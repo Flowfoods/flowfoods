@@ -23,22 +23,26 @@ export default async function ConsultoriaNoBarney(props: {
     recorteDaConsultoria(ctx.cliente),
     ctx.podeEscrever ? opcoesDeRecorteDaConsultoria(ctx.cliente, teste ? 'TEST' : 'PRODUCAO') : [],
   ]);
-  const liberada = recorte?.liberado ?? false;
+  const liberada = recorte.liberado;
+  const totalOrigens = 1 + recorte.conexoesAdicionais.length;
   const inicio = `/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}`;
   return <TelaConsultoriaDelivery
     base={`${inicio}/consultoria-delivery`} inicio={inicio} resultado={resultado} teste={teste}
     administracao={<Painel titulo="Acesso à prévia" subtitulo={ctx.parceiro.nome}>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-suave">{liberada ? 'Liberada para a origem selecionada' : 'Bloqueada neste parceiro'}</p>
+          <p className="text-sm text-suave">{liberada
+            ? (totalOrigens === 1 ? 'Liberada para a origem selecionada' : `Liberada para ${totalOrigens} origens da mesma loja`)
+            : 'Bloqueada neste parceiro'}</p>
           {ctx.podeEscrever && liberada && <BotaoAcao
-            acao={acaoPausarConsultoria.bind(null, ctx.parceiro.slug)}
+            acao={acaoPausarConsultoria.bind(null, ctx.parceiro.slug, recorte.versaoRecorte)}
             confirmar="Pausar a prévia para este parceiro?"
           >Pausar prévia</BotaoAcao>}
         </div>
         {ctx.podeEscrever && (opcoes.length > 0 ? <FormularioDoRecorte
           acao={acaoLiberarConsultoria.bind(null, ctx.parceiro.slug)}
-          opcoes={opcoes} atual={recorte?.consultoriaConexaoId ?? null} liberada={liberada}
+          opcoes={opcoes} atual={recorte.consultoriaConexaoId} adicionais={recorte.conexoesAdicionais}
+          versao={recorte.versaoRecorte} liberada={liberada}
         /> : <p className="text-sm text-suave">Nenhuma origem Analytics ativa neste ambiente.</p>)}
       </div>
     </Painel>}

@@ -16,6 +16,7 @@
 import type { ClienteDoParceiro } from './tenant';
 import type { AmbienteDeIntegracao } from '@prisma/client';
 import { alcancaLoja, type Alcance } from './permissoes';
+import { rotularOrigensDaConsultoria } from './consultoria-rotulos';
 
 export const MODULOS_COM_LIBERACAO = ['integracao', 'consultoria-de-delivery', 'pedidos-na-cozinha'] as const;
 export type ModuloComLiberacao = (typeof MODULOS_COM_LIBERACAO)[number];
@@ -39,11 +40,38 @@ export async function moduloLiberado(cliente: ClienteDoParceiro, modulo: ModuloC
   return r?.liberado ?? false;
 }
 
-export function recorteDaConsultoria(cliente: ClienteDoParceiro) {
-  return cliente.liberacaoDeModulo.findUnique({
-    where: { parceiroId_modulo: { parceiroId: cliente.parceiroId, modulo: 'consultoria-de-delivery' } },
-    select: { liberado: true, consultoriaLojaId: true, consultoriaConexaoId: true },
-  });
+interface LiberacaoGravada {
+  id: string;
+  liberado: boolean;
+  consultoriaLojaId: string | null;
+  consultoriaConexaoId: string | null;
+  consultoriaRevisao: number;
+  conexoesAdicionais: string[];
+}
+
+async function lerLiberacao(cliente: ClienteDoParceiro, modulo: ModuloComLiberacao): Promise<LiberacaoGravada | undefined> {
+  // Uma única leitura mantém a seleção e sua versão no mesmo snapshot.
+  const [linha] = await cliente.sql<LiberacaoGravada>`
+    SELECT l.id, l.liberado, l."consultoriaLojaId", l."consultoriaConexaoId", l."consultoriaRevisao",
+      ARRAY(SELECT f."conexaoId" FROM "ConsultoriaFonteAdicional" f
+        WHERE f."parceiroId"=l."parceiroId" AND f."lojaId"=l."consultoriaLojaId" AND f."principalId"=l."consultoriaConexaoId") AS "conexoesAdicionais"
+    FROM "LiberacaoDeModulo" l WHERE l."parceiroId"=${cliente.parceiroId} AND l.modulo=${modulo}`;
+  return linha && { ...linha, conexoesAdicionais: linha.conexoesAdicionais.sort() };
+}
+
+async function apresentarRecorte(parceiroId: string, linha?: LiberacaoGravada) {
+  const recorte = {
+    liberado: linha?.liberado ?? false, consultoriaLojaId: linha?.consultoriaLojaId ?? null,
+    consultoriaConexaoId: linha?.consultoriaConexaoId ?? null, conexoesAdicionais: linha?.conexoesAdicionais ?? [],
+  };
+  const dados = new TextEncoder().encode(JSON.stringify([parceiroId, linha?.consultoriaRevisao ?? 0, recorte]));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', dados));
+  const versaoRecorte = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+  return { ...recorte, versaoRecorte };
+}
+
+export async function recorteDaConsultoria(cliente: ClienteDoParceiro) {
+  return apresentarRecorte(cliente.parceiroId, await lerLiberacao(cliente, 'consultoria-de-delivery'));
 }
 
 function origemDaConsultoria(ambiente: AmbienteDeIntegracao) {
@@ -53,15 +81,16 @@ function origemDaConsultoria(ambiente: AmbienteDeIntegracao) {
 export async function opcoesDeRecorteDaConsultoria(cliente: ClienteDoParceiro, ambiente: AmbienteDeIntegracao) {
   const origens = await cliente.integracaoConexao.findMany({
     where: origemDaConsultoria(ambiente),
-    select: { id: true, nomeExterno: true, loja: { select: { nome: true } }, marca: { select: { nome: true } } },
+    select: { id: true, lojaId: true, nomeExterno: true, loja: { select: { nome: true } }, marca: { select: { nome: true } } },
     orderBy: [{ loja: { nome: 'asc' } }, { nomeExterno: 'asc' }, { id: 'asc' }],
   });
-  return origens.map(origem => ({
+  return rotularOrigensDaConsultoria(origens.map(origem => ({
     id: origem.id,
+    lojaId: origem.lojaId,
     rotulo: origem.marca && origem.marca.nome !== origem.nomeExterno
       ? `${origem.loja.nome} · ${origem.marca.nome} (${origem.nomeExterno})`
       : `${origem.loja.nome} · ${origem.nomeExterno}`,
-  }));
+  })));
 }
 
 /** Os módulos liberados para o parceiro (para o menu e o hub decidirem as abas que dependem de liberação). */
@@ -100,51 +129,106 @@ export async function liberacoesDoParceiro(cliente: ClienteDoParceiro): Promise<
 
 export type ResultadoDaLiberacao = { ok: true; mudou: boolean; liberado: boolean } | { ok: false; erro: string };
 
+interface EscolhaDaConsultoria {
+  conexaoId?: string;
+  ambiente?: AmbienteDeIntegracao;
+  conexoesAdicionais?: string[];
+  versaoEsperada?: string;
+}
+
+function idDeConexaoValido(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id.length <= 128;
+}
+
+interface RecorteEscolhido { lojaId: string; conexaoId: string; conexoesAdicionais: string[] }
+
+async function validarOrigens(
+  tx: ClienteDoParceiro, conexaoId: string, ambiente: AmbienteDeIntegracao, adicionais: string[],
+): Promise<{ recorte: RecorteEscolhido } | { erro: string }> {
+  const integracao = await tx.sql`SELECT id FROM "LiberacaoDeModulo"
+    WHERE "parceiroId"=${tx.parceiroId} AND modulo='integracao' AND liberado FOR SHARE`;
+  if (!integracao.length) return { erro: 'Libere Integração para este parceiro antes de configurar a origem da Consultoria.' };
+
+  // Uma desativação concorrente da loja, da conexão ou de Analytics aguarda a decisão já em curso.
+  const ids = [conexaoId, ...adicionais];
+  const linhas = await tx.sql<{ id: string; lojaId: string; merchant: string }>`
+    SELECT c.id, c."lojaId", c."idExterno" AS merchant FROM "IntegracaoConexao" c
+    JOIN "Loja" l ON l."parceiroId"=c."parceiroId" AND l.id=c."lojaId" AND l.ativa
+    JOIN "IntegracaoConexaoModulo" m ON m."parceiroId"=c."parceiroId" AND m."conexaoId"=c.id
+    WHERE c."parceiroId"=${tx.parceiroId} AND c.id=ANY(${ids}::text[]) AND c.provedor='IFOOD'
+      AND c.ambiente=${ambiente}::"AmbienteDeIntegracao" AND c.estado='ATIVA' AND m.modulo='ANALYTICS' AND m.estado='ATIVO'
+    ORDER BY c.id, m.id FOR SHARE OF c,l,m`;
+  const origens = new Map(linhas.map(origem => [origem.id, origem]));
+  const principal = origens.get(conexaoId);
+  if (!principal || origens.size !== ids.length) return { erro: 'Toda origem escolhida precisa ter Analytics ativo neste parceiro e ambiente.' };
+  if (linhas.some(origem => origem.lojaId !== principal.lojaId)) return { erro: 'Escolha marcas da mesma loja da origem principal.' };
+  if (new Set([...origens.values()].map(origem => origem.merchant)).size !== ids.length) {
+    return { erro: 'Cada loja do iFood só pode aparecer uma vez no recorte.' };
+  }
+  return { recorte: { lojaId: principal.lojaId, conexaoId, conexoesAdicionais: adicionais } };
+}
+
 /**
  * Liberar ou bloquear um módulo para o parceiro (nível 1). Mesma mudança repetida não grava nada. Grava o histórico do
  * parceiro na mesma transação: ou fica a mudança com o registro, ou nada.
  */
 export async function mudarLiberacao(
   cliente: ClienteDoParceiro, modulo: unknown, liberado: boolean, autorNome: string,
-  recorteConsultoria?: { conexaoId: string; ambiente: AmbienteDeIntegracao },
+  recorteConsultoria?: EscolhaDaConsultoria,
 ): Promise<ResultadoDaLiberacao> {
   if (!ehModuloComLiberacao(modulo)) return { ok: false, erro: 'Módulo desconhecido.' };
   if (typeof liberado !== 'boolean') return { ok: false, erro: 'Diga se é para liberar ou bloquear.' };
   const habilitarConsultoria = modulo === 'consultoria-de-delivery' && liberado;
-  if (habilitarConsultoria && (!recorteConsultoria?.conexaoId ||
-      recorteConsultoria.conexaoId.length > 128 ||
-      !['PRODUCAO', 'TEST'].includes(recorteConsultoria.ambiente))) {
+  const { conexaoId, ambiente, conexoesAdicionais, versaoEsperada } = recorteConsultoria ?? {};
+  if (habilitarConsultoria && (!idDeConexaoValido(conexaoId) || (ambiente !== 'PRODUCAO' && ambiente !== 'TEST'))) {
     return { ok: false, erro: 'Escolha a loja e a origem Analytics da prévia.' };
   }
+  if (conexoesAdicionais !== undefined && (!Array.isArray(conexoesAdicionais) || !conexoesAdicionais.every(idDeConexaoValido)
+      || new Set([conexaoId, ...conexoesAdicionais]).size !== conexoesAdicionais.length + 1)) {
+    return { ok: false, erro: 'Escolha cada marca uma única vez, separando a principal das adicionais.' };
+  }
+  const erroDeVersao = { ok: false, erro: 'A liberação mudou ou o formulário expirou. Atualize para conferir as marcas e tente de novo.' } as const;
+  if (conexoesAdicionais !== undefined && versaoEsperada === undefined) return erroDeVersao;
+  if (versaoEsperada !== undefined && (typeof versaoEsperada !== 'string' || !/^[a-f0-9]{64}$/.test(versaoEsperada))) return erroDeVersao;
   const autor = String(autorNome ?? '').trim().slice(0, 120);
   if (!autor) return { ok: false, erro: 'Falta quem fez a mudança.' };
   return cliente.transacao(async (tx): Promise<ResultadoDaLiberacao> => {
     // Uma mudança por parceiro e módulo de cada vez: dois cliques ao mesmo tempo não gravam dois históricos.
     await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`erp-liberacao:${tx.parceiroId}:${modulo}`}, 0))::text AS "trava"`;
-    const atual = await tx.liberacaoDeModulo.findUnique({
-      where: { parceiroId_modulo: { parceiroId: tx.parceiroId, modulo } },
-      select: { id: true, liberado: true, consultoriaLojaId: true, consultoriaConexaoId: true },
-    });
-    if (habilitarConsultoria && !await moduloLiberado(tx, 'integracao')) {
-      return { ok: false, erro: 'Libere Integração para este parceiro antes de configurar a origem da Consultoria.' };
+    const atual = await lerLiberacao(tx, modulo);
+    const anteriores = atual?.conexoesAdicionais ?? [];
+    let recorte: RecorteEscolhido | undefined;
+    if (habilitarConsultoria && conexaoId && ambiente) {
+      // O formulário antigo desconhece as adicionais. Não pode trocá-las de principal nem reativá-las por acidente.
+      if (conexoesAdicionais === undefined && anteriores.length && (conexaoId !== atual?.consultoriaConexaoId || !atual.liberado)) return erroDeVersao;
+      const escolha = await validarOrigens(tx, conexaoId, ambiente, conexoesAdicionais ? [...conexoesAdicionais].sort() : anteriores);
+      if ('erro' in escolha) return { ok: false, erro: escolha.erro };
+      recorte = escolha.recorte;
     }
-    const conexao = habilitarConsultoria && recorteConsultoria ? await tx.integracaoConexao.findFirst({
-      where: { id: recorteConsultoria.conexaoId, ...origemDaConsultoria(recorteConsultoria.ambiente) },
-      select: { id: true, lojaId: true },
-    }) : null;
-    if (habilitarConsultoria && !conexao) return { ok: false, erro: 'A origem escolhida precisa ter Analytics ativo neste parceiro e ambiente.' };
-    const mudouRecorte = !!conexao && (atual?.consultoriaLojaId !== conexao.lojaId || atual?.consultoriaConexaoId !== conexao.id);
+    const mudouRecorte = !!recorte && (atual?.consultoriaConexaoId !== recorte.conexaoId ||
+      recorte.conexoesAdicionais.length !== anteriores.length || recorte.conexoesAdicionais.some((id, i) => id !== anteriores[i]));
     if (atual?.liberado === liberado && !mudouRecorte) return { ok: true, mudou: false, liberado };
     if (!atual && !liberado) return { ok: true, mudou: false, liberado: false };
+    if (versaoEsperada !== undefined && (await apresentarRecorte(tx.parceiroId, atual)).versaoRecorte !== versaoEsperada) return erroDeVersao;
+    if (mudouRecorte && anteriores.length && atual?.consultoriaConexaoId) {
+      await tx.consultoriaFonteAdicional.deleteMany({ where: { principalId: atual.consultoriaConexaoId } });
+    }
     const dados = {
       liberado, mudadoEm: new Date(), mudadoPorNome: autor,
-      ...(conexao ? { consultoriaLojaId: conexao.lojaId, consultoriaConexaoId: conexao.id } : {}),
+      ...(modulo === 'consultoria-de-delivery' ? { consultoriaRevisao: (atual?.consultoriaRevisao ?? 0) + 1 } : {}),
+      ...(recorte ? { consultoriaLojaId: recorte.lojaId, consultoriaConexaoId: recorte.conexaoId } : {}),
     };
     const linha = atual
       ? await tx.liberacaoDeModulo.update({ where: { id: atual.id }, data: dados, select: { id: true } })
       : await tx.liberacaoDeModulo.create({ data: { parceiroId: tx.parceiroId, modulo, ...dados }, select: { id: true } });
-    const recorteAnterior = atual?.consultoriaConexaoId ? { lojaId: atual.consultoriaLojaId, conexaoId: atual.consultoriaConexaoId } : {};
-    const recorteNovo = conexao ? { lojaId: conexao.lojaId, conexaoId: conexao.id } : recorteAnterior;
+    if (mudouRecorte && recorte?.conexoesAdicionais.length) {
+      await tx.consultoriaFonteAdicional.createMany({ data: recorte.conexoesAdicionais.map(id => ({
+        parceiroId: tx.parceiroId, lojaId: recorte.lojaId, principalId: recorte.conexaoId, conexaoId: id,
+      })) });
+    }
+    const recorteAnterior = atual?.consultoriaConexaoId
+      ? { lojaId: atual.consultoriaLojaId, conexaoId: atual.consultoriaConexaoId, conexoesAdicionais: anteriores } : {};
+    const recorteNovo = recorte ?? recorteAnterior;
     await tx.historicoAlteracao.create({
       data: {
         parceiroId: tx.parceiroId,

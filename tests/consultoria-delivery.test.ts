@@ -45,8 +45,8 @@ beforeEach(() => {
   caso.ctx.podeEscrever = true;
   caso.ctx.bloqueio = null;
   caso.ler.mockResolvedValue({ ok: false, motivo: 'consulta', mensagem: 'Fonte em preparação.' });
-  caso.recorte.mockResolvedValue(null);
-  caso.opcoes.mockResolvedValue([{ id: 'conexao-autorizada', rotulo: 'Loja · Marca' }]);
+  caso.recorte.mockResolvedValue({ liberado: false, consultoriaConexaoId: null, conexoesAdicionais: [], versaoRecorte: 'versao-inicial' });
+  caso.opcoes.mockResolvedValue([{ id: 'conexao-autorizada', lojaId: 'loja-1', rotulo: 'Loja · Marca' }]);
   caso.mudar.mockResolvedValue({ ok: true, mudou: true, liberado: true });
 });
 
@@ -89,10 +89,15 @@ it('a ação de nível 1 exige uma origem, conserva o ambiente autenticado e rec
   caso.sessaoBarney.mockClear();
   form.set('conexao', 'conexao-autorizada');
   form.set('ambiente', 'TEST');
+  expect(await acaoLiberarConsultoria('apelido-da-rota', null, form)).toMatchObject({ ok: false });
+  expect(await acaoPausarConsultoria('apelido-da-rota')).toMatchObject({ ok: false });
+  expect(caso.mudar).not.toHaveBeenCalled();
+  caso.sessaoBarney.mockClear();
+  form.set('versaoRecorte', 'versao-exibida');
   expect(await acaoLiberarConsultoria('apelido-da-rota', null, form)).toMatchObject({ ok: true, vez: 1 });
   expect(caso.sessaoBarney).toHaveBeenCalledExactlyOnceWith('apelido-da-rota');
   expect(caso.mudar).toHaveBeenCalledExactlyOnceWith(caso.ctx.cliente, 'consultoria-de-delivery', true, 'Operador de teste', {
-    conexaoId: 'conexao-autorizada', ambiente: 'PRODUCAO',
+    conexaoId: 'conexao-autorizada', ambiente: 'PRODUCAO', versaoEsperada: 'versao-exibida', conexoesAdicionais: [],
   });
   caso.mudar.mockClear();
   caso.ctx.podeEscrever = false;
@@ -101,11 +106,34 @@ it('a ação de nível 1 exige uma origem, conserva o ambiente autenticado e rec
   expect(caso.mudar).not.toHaveBeenCalled();
 });
 
+it('o formulário versionado salva as marcas marcadas e permite remover a última adicional', async () => {
+  const form = new FormData();
+  form.set('conexao', 'principal');
+  form.set('adicional', 'segunda');
+  expect(await acaoLiberarConsultoria('casa', null, form)).toMatchObject({ ok: false });
+  expect(caso.mudar).not.toHaveBeenCalled();
+  form.set('versaoRecorte', 'versao-exibida');
+  for (const adicionais of [['segunda'], []]) {
+    expect(await acaoLiberarConsultoria('casa', null, form)).toMatchObject({ ok: true });
+    expect(caso.mudar).toHaveBeenLastCalledWith(caso.ctx.cliente, 'consultoria-de-delivery', true, 'Operador de teste', {
+      conexaoId: 'principal', ambiente: 'PRODUCAO', conexoesAdicionais: adicionais, versaoEsperada: 'versao-exibida',
+    });
+    form.delete('adicional');
+  }
+  form.append('versaoRecorte', 'outra');
+  expect(await acaoLiberarConsultoria('casa', null, form)).toMatchObject({ ok: false });
+  expect(caso.mudar).toHaveBeenCalledTimes(2);
+  expect(await acaoPausarConsultoria('casa', 'versao-exibida')).toMatchObject({ ok: true });
+  expect(caso.mudar).toHaveBeenLastCalledWith(caso.ctx.cliente, 'consultoria-de-delivery', false, 'Operador de teste',
+    { versaoEsperada: 'versao-exibida' });
+});
+
 it('identifica a última publicação do dia e mantém a revisão como parcial na tela', async () => {
   const dois = { estado: 'disponivel', valor: '2' };
   caso.ler.mockResolvedValue({
     ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', loja: { id: 'loja-1', nome: 'Loja de teste' },
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' },
+    fontesLiberadas: [{ chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }],
     visaoGeral: {
       estado: 'parcial', mensagem: 'A revisão deste dia está pendente.', publicadaEm: '2026-11-27T12:15:00Z',
       revisaoPendente: true, ultimaLeituraAnterior: null, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
@@ -126,6 +154,7 @@ it('identifica a última publicação do dia e mantém a revisão como parcial n
   expect(html).toContain('A revisão deste dia está pendente.');
   expect(html).toContain('R$ 15,00');
   expect(html).not.toContain('>Disponível<');
+  expect(html).not.toContain('Ver marca');
 });
 
 it('compara dias civis inclusivos, com limite de 31 e referência válida antes do início', () => {
@@ -144,6 +173,7 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
   const busca = { inicio: dia, fim: dia, loja: 'loja-1', fonte: 'fonte-1' };
   const zero = { estado: 'disponivel', valor: '0' };
   caso.ler.mockResolvedValue({ ok: true, dia, ambiente: 'TEST', loja: { id: 'loja-1', nome: 'Loja de teste' },
+    fontesLiberadas: [{ chave: 'fonte-1', nome: 'Marca de teste', marca: null }, { chave: 'fonte-2', nome: 'Outra marca', marca: null }],
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }, comparacao: {
       selecionado: { inicio: dia, fim: dia, diasEsperados: 1, diasCobertos: 1, dias: [{ dia, estado: 'vazio-oficial', publicadaEm: '2026-11-27T12:00:00Z', revisaoPendente: true }],
         indicadores: { gmvConcluido: zero, pedidos: zero, concluidos: zero, cancelados: zero, ticketConcluidos: { estado: 'sem-dado', motivo: 'sem-pedidos' } } },
@@ -154,6 +184,8 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
     await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve(busca) }),
   ]) {
     const html = renderToStaticMarkup(pagina);
+    const seletor = html.match(/<form[^>]*aria-label="Consultar outra marca"[\s\S]*?<\/form>/)?.[0];
+    for (const trecho of ['Marca para consultar', 'Ver marca', 'name="inicio"', 'name="fim"', 'name="loja"', 'Outra marca', dia]) expect(seletor).toContain(trecho);
     for (const trecho of ['Comparação de períodos', '26/11/2026', '25/11/2026', 'Marca de teste', '1 de 1 dias', '0 de 1 dias',
       'Revisão pendente', 'Zero confirmado', 'Sem leitura', 'R$ 0,00', 'Cobertura incompleta',
       'Falha na leitura', 'Falha na última tentativa.', 'A leitura recebida precisa ser conferida.']) expect(html).toContain(trecho);

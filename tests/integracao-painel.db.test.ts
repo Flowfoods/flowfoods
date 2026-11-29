@@ -11,7 +11,7 @@ vi.mock('@/lib/db', async () => {
 import { prisma } from '@/lib/db';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { resolverAlcance, type Alcance, type Permissao } from '@/lib/erp/permissoes';
-import { modulosLiberados, mudarLiberacao } from '@/lib/erp/liberacao';
+import { modulosLiberados, mudarLiberacao, recorteDaConsultoria } from '@/lib/erp/liberacao';
 import { desligarConexao } from '@/lib/integracoes/core/conexoes';
 import { pausarAnalytics } from '@/lib/integracoes/core/controle-analytics';
 import { lerConsultoriaDelivery } from '@/lib/integracoes/core/consultoria-delivery';
@@ -109,6 +109,40 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('Consultoria mantém a fonte principal por padrão e isola dia e período de cada marca liberada', async () => {
+    const principal = await massa();
+    const mesmaLoja = { cliente: principal.cliente, lojaId: principal.lojaId };
+    const segunda = await massaFinanceira(db, inventario, mesmaLoja);
+    const terceira = await massaFinanceira(db, inventario, mesmaLoja);
+    await liberarRecorte(principal);
+    const { versaoRecorte } = await recorteDaConsultoria(principal.cliente);
+    expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+      ambiente: principal.ambiente, conexaoId: principal.conexaoId, conexoesAdicionais: [segunda.conexaoId], versaoEsperada: versaoRecorte,
+    })).toMatchObject({ ok: true, mudou: true });
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 2)]);
+    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20)]);
+    const lerDia = (fonteId?: unknown) => lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { dia: DIA, fonteId });
+    const padrao = await lerDia();
+    expect(padrao).toMatchObject({ ok: true, fonte: { chave: principal.conexaoId }, visaoGeral: {
+      indicadores: { pedidos: d('2') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
+    } });
+    if (!padrao.ok) throw new Error('Consulta da marca principal indisponível.');
+    expect(padrao.fontesLiberadas.map(f => f.chave).sort()).toEqual([principal.conexaoId, segunda.conexaoId].sort());
+    expect(await lerDia(segunda.conexaoId)).toMatchObject({ ok: true, fonte: { chave: segunda.conexaoId },
+      visaoGeral: { indicadores: { pedidos: d('20') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 } } });
+    expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), {
+      fonteId: segunda.conexaoId, inicio: DIA, fim: DIA,
+    })).toMatchObject({ ok: true, comparacao: { selecionado: { diasCobertos: 1, diasEsperados: 1, indicadores: { pedidos: d('20') } } } });
+    for (const origem of [terceira.conexaoId, [principal.conexaoId, segunda.conexaoId]]) {
+      expect(await lerDia(origem)).toMatchObject({ ok: false, motivo: 'consulta' });
+    }
+    expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+      ambiente: principal.ambiente, conexaoId: principal.conexaoId, conexoesAdicionais: [],
+      versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,
+    })).toMatchObject({ ok: true, mudou: true });
+    expect(await lerDia(segunda.conexaoId)).toMatchObject({ ok: false, motivo: 'consulta' });
   });
 
   it('Consultoria: leitura anterior fica separada e zero confirmado de TEST é Demonstração', async () => {
