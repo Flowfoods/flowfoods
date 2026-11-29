@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { hash } from 'bcryptjs';
 import type { PrismaClient } from '@prisma/client';
+import { encerrarSessao, entrarComSenha, gravarPreferenciaDeAjuda } from '@/lib/erp/credenciais';
 import { doParceiro } from '@/lib/erp/tenant';
 import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
 
@@ -30,6 +31,16 @@ export async function prepararCompra(db: PrismaClient, slug: string, emails: str
     const usuario = await db.usuarioErp.create({ data: { email: emails[i], nome: pessoa.nome, senhaHash, senhaDefinidaEm: new Date() } });
     await db.acessoParceiro.create({ data: { usuarioId: usuario.id, parceiroId, redeInteira: false, lojaIds: [pessoa.lojaId],
       perfilBase: pessoa.leitura ? 'OPERADOR' : 'GERENTE', permissoesExtras: pessoa.leitura ? ['compras.ver'] : [] } });
+  }
+  // O gerente já escolheu desligar as dicas no primeiro acesso. O restante da jornada começa em outra sessão.
+  const opcoes = { base: db };
+  const sessao = await entrarComSenha({ email: emails[0], senha, ip: '127.0.0.1' }, opcoes);
+  if (!sessao.ok) throw new Error('Não foi possível iniciar a sessão de preparação do gerente.');
+  try {
+    const resposta = await gravarPreferenciaDeAjuda(sessao.token, { tipo: 'dicas', ligadas: false }, opcoes);
+    if (!resposta.ok) throw new Error('A escolha de dicas do gerente não foi gravada.');
+  } finally {
+    await encerrarSessao(sessao.token, opcoes);
   }
   return { cliente, loja, vizinha, insumo, fornecedor };
 }
