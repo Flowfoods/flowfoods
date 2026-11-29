@@ -1,7 +1,7 @@
 import { recorteDaConsultoria } from '@/lib/erp/liberacao';
 import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
-import { ontemDoPainelAnalytics, type IndicadoresAnalytics } from '../ifood/painel-campos';
+import type { IndicadoresAnalytics } from '../ifood/painel-campos';
 import { lerPainelAnalytics } from './painel-analytics';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
 import type { ContextoServidorAnalytics, FonteDaSituacaoAnalytics } from './situacao-analytics-campos';
@@ -37,11 +37,10 @@ export async function lerConsultoriaDelivery(
   cliente: ClienteDoParceiro,
   alcance: Alcance,
   contexto: ContextoServidorAnalytics,
-  filtros: { lojaId?: unknown; fonteId?: unknown },
+  filtros: { lojaId?: unknown; fonteId?: unknown; dia?: unknown },
 ): Promise<ResultadoConsultoriaDelivery> {
   if (cliente.parceiroId !== contexto.parceiroId || typeof contexto.homologacaoDeIntegracao !== 'boolean' ||
       !pode(alcance, 'consultoria.ver')) return consultaRecusada('Esta consulta não está incluída no seu acesso.');
-  const dia = ontemDoPainelAnalytics();
   try {
     return await cliente.transacao(async (tx): Promise<ResultadoConsultoriaDelivery> => {
       const recorte = await recorteDaConsultoria(tx);
@@ -57,9 +56,9 @@ export async function lerConsultoriaDelivery(
       if (!pode(alcance, 'integracao.ver', { lojaId }) || !pode(alcance, 'faturamento.ver', { lojaId })) {
         return consultaRecusada('A Visão geral usa as permissões de leitura de Integração e Faturamento.');
       }
-      const leitura = await lerSituacaoAnalyticsDaLoja(tx, alcance, contexto, { lojaId, dia });
+      const leitura = await lerSituacaoAnalyticsDaLoja(tx, alcance, contexto, { lojaId, dia: filtros.dia });
       if (!leitura.ok) return consultaRecusada(leitura.mensagem);
-      const { situacao, ambiente } = leitura;
+      const { situacao, ambiente, dia } = leitura;
       const fonte = situacao?.fontes.find(f => f.chave === fonteId);
       if (!situacao || situacao.loja.id !== lojaId || !fonte) {
         return consultaRecusada('A origem liberada está indisponível. Confira o vínculo desta loja.');

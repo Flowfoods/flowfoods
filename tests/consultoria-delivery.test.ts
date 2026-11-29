@@ -58,18 +58,22 @@ it('o ERP bloqueia URL direta sem permissão e volta ao hub se o módulo estiver
   await expect(ConsultoriaNoERP({})).rejects.toThrow('REDIRECT /erp?sem-modulo=consultoria-de-delivery');
 });
 
-it('o ERP encaminha a seleção explícita e ignora parceiro, ambiente e dia vindos da URL', async () => {
+it('o ERP encaminha dia e origem sem aceitar parceiro ou ambiente da URL', async () => {
   await ConsultoriaNoERP({ searchParams: Promise.resolve({
     parceiroId: 'outro', dia: '2026-01-01', homologacaoDeIntegracao: 'true', fonte: 'fonte-1',
   }) });
   expect(caso.ler).toHaveBeenCalledExactlyOnceWith(caso.ctx.cliente, caso.ctx.alcance,
-    { parceiroId: 'parceiro-servidor', homologacaoDeIntegracao: false }, { lojaId: undefined, fonteId: 'fonte-1' });
+    { parceiroId: 'parceiro-servidor', homologacaoDeIntegracao: false }, { lojaId: undefined, fonteId: 'fonte-1', dia: '2026-01-01' });
 });
 
 it('o Barney mantém o contexto TEST explícito e a administração na rota de nível 1', async () => {
   caso.ctx.parceiro.homologacaoDeIntegracao = true;
-  const html = renderToStaticMarkup(await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'apelido-da-rota' }) }));
+  const html = renderToStaticMarkup(await ConsultoriaNoBarney({
+    params: Promise.resolve({ slug: 'apelido-da-rota' }), searchParams: Promise.resolve({ dia: '2026-01-01' }),
+  }));
   expect(caso.sessaoBarney).toHaveBeenCalledExactlyOnceWith('apelido-da-rota');
+  expect(caso.ler).toHaveBeenCalledExactlyOnceWith(caso.ctx.cliente, caso.ctx.alcance,
+    { parceiroId: 'parceiro-servidor', homologacaoDeIntegracao: true }, { lojaId: undefined, fonteId: undefined, dia: '2026-01-01' });
   expect(html).toContain('Prévia por loja · TEST');
   expect(html).toContain('Liberar prévia');
   expect(html).toContain('href="/rodolfo/erp/casa-de-teste"');
@@ -112,6 +116,10 @@ it('identifica a última publicação do dia e mantém a revisão como parcial n
     },
   });
   const html = renderToStaticMarkup(await ConsultoriaNoERP({}));
+  expect(html).toContain('action="/erp/consultoria-delivery"');
+  expect(html).toContain('name="dia"');
+  expect(html).toContain('value="2026-11-26"');
+  expect(html).toContain('value="fonte-1"');
   expect(html).toContain('>Parcial<');
   expect(html).toContain('Última publicação do dia');
   expect(html).toContain('A revisão deste dia está pendente.');
