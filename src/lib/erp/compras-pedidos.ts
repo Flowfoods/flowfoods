@@ -236,7 +236,7 @@ export async function pedidosParaNotaFiscal(cliente: ClienteDoParceiro, alcance:
 }
 
 export async function existePedidoParaNota(tx: ClienteDoParceiro, alcance: Alcance, nota: DadosDaNota) {
-  if (!podeAlterar(alcance, nota.lojaId)) return false;
+  if (!pode(alcance, 'compras.lancar', { lojaId: nota.lojaId })) return false;
   return (await tx.pedidoCompra.findFirst({
     where: { lojaId: nota.lojaId, fornecedorId: nota.fornecedorId, loja: { ativa: true }, notas: { none: { status: 'LANCADA' } },
       itens: { some: { insumoId: { in: nota.itens.map(i => i.insumoId) } } } },

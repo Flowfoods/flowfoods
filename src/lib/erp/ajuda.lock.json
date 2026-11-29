@@ -176,8 +176,12 @@
     "hash": "967a58f6e95eb0f6"
   },
   "compras": {
-    "versao": 3,
-    "hash": "6922e1c6a1a6477f"
+    "versao": 4,
+    "hash": "2b28d1c6bb5e3893"
+  },
+  "compras-pedidos": {
+    "versao": 1,
+    "hash": "8e89ad05e514bb7f"
   },
   "compras-orcamento": {
     "versao": 4,

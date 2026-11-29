@@ -37,7 +37,7 @@ describe.skipIf(!url)('Compras · pedido, confirmação, entregas reais e nota n
     registrarRecebimentoDeCompra(c.a, acesso(), p, { referencia, itens: [{ id: i, quantidade }] }, autor, agora);
   const confirmar = (p: string, i: string, quantidade: string, versao = '0') =>
     confirmarPedidoDeCompra(c.a, acesso(), p, versao, [{ id: i, quantidade }], autor);
-  const nota = (pedidoCompraId: string | undefined, numero: string, total = '580,00') => lancarNota(c.a, acesso(), {
+  const nota = (pedidoCompraId: string | undefined, numero: string, total = '580,00', alcance = acesso()) => lancarNota(c.a, alcance, {
     pedidoCompraId, lojaId: c.ids.vp, fornecedorId: fornecedor, numero, serie: '1', data: '2026-10-22', total, frete: '',
     itens: [{ insumoId: c.ids.mucarela, embalagem: 'padrao', quantidade: '8', valor: total }],
   }, autor);
@@ -75,6 +75,13 @@ describe.skipIf(!url)('Compras · pedido, confirmação, entregas reais e nota n
     expect(await confirmar(id, i, '7')).toMatchObject({ ok: false });
     expect(await nota(undefined, '7301')).toMatchObject({
       ok: false, erros: { pedidoCompraId: expect.stringMatching(/vincule.*avulsa/i) },
+    });
+    const soLanca = resolverAlcance({
+      perfilBase: null, perfilProprio: ['compras.lancar'], permissoesExtras: [], permissoesRemovidas: [],
+      redeInteira: false, lojaIds: [c.ids.vp],
+    });
+    expect(await nota(undefined, '7301', undefined, soLanca)).toEqual({
+      ok: false, erros: { geral: 'Recarregue a página para conferir e lançar a nota avulsa.' },
     });
     expect(await c.a.notaEntrada.count({ where: { lojaId: c.ids.vp, fornecedorId: fornecedor } })).toBe(0);
     const saldo = await c.a.saldoEstoque.findFirst({

@@ -1050,13 +1050,26 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     area: 'compras',
     rotas: ['compras'],
     titulo: 'Compras',
-    versao: 3,
+    versao: 4,
     aula: [
       { texto: 'As notas de compra de cada loja.' },
-      { texto: 'Nota lançada muda o custo do insumo e entra no estoque, se a loja já abriu o estoque.' },
+      { texto: 'A nota lançada pode atualizar o custo do insumo, e a nota avulsa entra no estoque se a loja já concluiu a abertura.' },
       { texto: 'A mesma nota não entra duas vezes.', para: ['compras.lancar'] },
       { texto: 'Tem o XML da nota fiscal? Em Notas recebidas o sistema lê os itens para você.', para: ['compras.lancar'] },
       { texto: 'Em Relatórios você vê o histórico de um insumo e tudo o que foi comprado num dia ou período, e leva para a planilha ou para o PDF.' },
+    ],
+  },
+  {
+    chave: 'compras-pedidos',
+    area: 'compras',
+    rotas: ['compras/pedidos', 'compras/pedidos/novo', 'compras/pedidos/[id]'],
+    titulo: 'Pedidos de compra',
+    versao: 1,
+    aula: [
+      { texto: 'Confira no pedido as quantidades pedidas, confirmadas, faturadas e recebidas.' },
+      { texto: 'Vincule a nota ao pedido para que o estoque acompanhe as entregas.', para: ['compras.lancar'] },
+      { texto: 'Use uma referência para cada entrega e repita a mesma referência se precisar reenviar.', para: ['compras.lancar'] },
+      { texto: 'Para corrigir uma entrega, registre o estorno e use nova referência para a reposição.', para: ['compras.lancar'] },
     ],
   },
   {

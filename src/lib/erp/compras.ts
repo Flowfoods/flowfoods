@@ -707,7 +707,7 @@ export async function lancarNotaNaTransacao(
     const erro = await validarNotaParaPedido(tx, alcance, pedidoCompraId, d, { gravar: true });
     if (erro) throw new Recusa({ ok: false, erros: { geral: erro } });
   } else if (entrada.pedidoCompraId !== 'avulsa' && await existePedidoParaNota(tx, alcance, d)) {
-    throw new Recusa({ ok: false, erros: { pedidoCompraId: PEDIDO_PARA_NOTA } });
+    throw new Recusa({ ok: false, erros: errosDaEscolhaDaNota(alcance, d.lojaId) });
   }
   // 1.6: trava a abertura da loja ANTES de marcar a hora do lançamento.
   await travarAberturas(tx, [d.lojaId]);
@@ -802,7 +802,11 @@ const SELECAO_DA_NOTA_GRAVADA = {
   },
 } as const;
 
-const PEDIDO_PARA_NOTA = 'Há um pedido deste fornecedor com insumo da nota. Vincule pelo pedido ou confirme que esta nota é avulsa.';
+function errosDaEscolhaDaNota(alcance: Alcance, lojaId: string): Erros {
+  return pode(alcance, 'compras.ver', { lojaId })
+    ? { pedidoCompraId: 'Há um pedido deste fornecedor com insumo da nota. Vincule pelo pedido ou confirme que esta nota é avulsa.' }
+    : { geral: 'Recarregue a página para conferir e lançar a nota avulsa.' };
+}
 
 type NotaGravada = Prisma.NotaEntradaGetPayload<{ select: typeof SELECAO_DA_NOTA_GRAVADA }>;
 
@@ -1100,7 +1104,7 @@ export async function previaDaNota(
       const erro = await validarNotaParaPedido(tx, alcance, pedidoCompraId, d, { notaId: atual?.id });
       if (erro) return { ok: false, erros: { geral: erro } };
     } else if (!atual && escolha !== 'avulsa' && await existePedidoParaNota(tx, alcance, d)) {
-      return { ok: false, erros: { pedidoCompraId: PEDIDO_PARA_NOTA } };
+      return { ok: false, erros: errosDaEscolhaDaNota(alcance, d.lojaId) };
     }
     if (atual) {
       const acesso = recusa(alcance, 'compras.ver', { lojaId: d.lojaId }) ?? recusa(alcance, 'compras.lancar', { lojaId: d.lojaId });

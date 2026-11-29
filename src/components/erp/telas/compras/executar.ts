@@ -70,9 +70,6 @@ export async function executarNota(
   base: string,
 ): Promise<EstadoNota> {
   const entrada = lerEntradaDaNota(form);
-  if (!notaId && !pode(alcance, 'compras.ver') && entrada.pedidoCompraId !== 'avulsa') {
-    return recusadoNaNota(anterior, 'Recarregue a página para abrir o formulário de nota avulsa.');
-  }
   if (form.get('intencao') === 'conferir') {
     const p = await previaDaNota(cliente, alcance, entrada, notaId || undefined);
     if (!p.ok) return { ok: false, erros: p.erros, vez: vezDe(anterior) };
