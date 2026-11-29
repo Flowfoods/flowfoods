@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppDeIntegracao } from '@/lib/integracoes/core/apps';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
-import { executarConferenciaCatalogItemTest } from '@/lib/integracoes/ifood/conferencia-catalog-item-test';
+import { executarConferenciaCatalogItemTest, type ObservacaoOfertaCatalogTest } from '@/lib/integracoes/ifood/conferencia-catalog-item-test';
 import { CAMINHO_DAS_LOJAS } from '@/lib/integracoes/ifood/leitura-test';
 import type { PedidoHttp, Transporte } from '@/lib/integracoes/ifood/transporte';
 
@@ -50,6 +50,7 @@ interface Opcoes {
   app?: AppDeIntegracao | null;
   agora?: () => number;
   aposChamada?: (caminho: string) => void;
+  aoConferirOferta?: (oferta: ObservacaoOfertaCatalogTest) => Promise<void>;
 }
 function montar(opcoes: Opcoes = {}) {
   const respostas = {
@@ -74,6 +75,7 @@ function montar(opcoes: Opcoes = {}) {
     pedidos, caminhos: () => pedidos.map(p => new URL(p.url).pathname), buscarApp,
     executar: (args = ARGUMENTOS) => executarConferenciaCatalogItemTest(args, {
       env: opcoes.env ?? ENV, buscarApp, transporte, armazem: armazemEmMemoria(), agora: opcoes.agora,
+      aoConferirOferta: opcoes.aoConferirOferta,
     }),
   };
 }
@@ -165,6 +167,55 @@ describe('conferência Catalog TEST de um item', () => {
     } });
     expect(await m.executar()).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva' } });
     expect(m.caminhos()).toEqual([OAUTH, CAMINHO_DAS_LOJAS]);
+  });
+});
+
+describe('observação interna para vincular a oferta de Catalog', () => {
+  it('entrega somente a projeção da origem confirmada e mantém o recibo sanitizado', async () => {
+    const aoConferirOferta = vi.fn(async (_oferta: ObservacaoOfertaCatalogTest) => {});
+    const agora = Date.UTC(2026, 10, 29, 13);
+    const m = montar({ aoConferirOferta, agora: () => agora, respostas: {
+      [FLAT]: json({ item: { ...item, contextModifiers: [{ ...contexto, externalCode: null }], campoPrivado: 'campo que não pertence à oferta' } }),
+    } });
+    const recibo = await m.executar();
+    const consultaSha256 = createHash('sha256').update(JSON.stringify([APP.id, LOJA, CATALOGO, ITEM, 'DEFAULT'])).digest('hex');
+    expect(aoConferirOferta).toHaveBeenCalledExactlyOnceWith({
+      ambiente: 'TEST', appId: APP.id, merchantId: LOJA, catalogoId: CATALOGO, grupoId: GRUPO,
+      itemId: ITEM, contexto: 'DEFAULT', itemContextoId: ITEM_CONTEXTO, categoriaId: CATEGORIA,
+      codigoExterno: contexto.externalCode, statusCatalogo: 'AVAILABLE', statusCategoria: 'AVAILABLE',
+      statusItem: 'AVAILABLE', statusContexto: 'AVAILABLE', listagem: 'presente', preco: 32.5,
+      observadoEm: new Date(agora).toISOString(), consultaSha256,
+    });
+    expect(m.caminhos()).toEqual(ROTAS);
+    for (const privado of [APP.id, LOJA, ITEM, ITEM_CONTEXTO, CATEGORIA, CATALOGO, GRUPO, contexto.externalCode]) {
+      expect(JSON.stringify(recibo)).not.toContain(privado);
+    }
+  });
+
+  it.each([
+    { caso: 'ausência na lista completa', presentes: [], listagem: 'ausente', preco: null },
+    { caso: 'preço ausente', presentes: [{ ...vendavel, itemPrice: null }], listagem: 'presente', preco: null },
+    { caso: 'preço zero', presentes: [{ ...vendavel, itemPrice: { value: 0 } }], listagem: 'presente', preco: 0 },
+  ])('preserva a indisponibilidade do item e distingue $caso', async ({ presentes, listagem, preco }) => {
+    const aoConferirOferta = vi.fn(async (_oferta: ObservacaoOfertaCatalogTest) => {});
+    const m = montar({ aoConferirOferta, respostas: {
+      [FLAT]: json({ item: { ...item, status: 'UNAVAILABLE' } }), [VENDAVEIS]: json(presentes),
+    } });
+    expect(await m.executar()).toMatchObject({ codigo: 1 });
+    expect(aoConferirOferta).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      statusItem: 'UNAVAILABLE', listagem, preco, codigoExterno: contexto.externalCode,
+    }));
+  });
+
+  it.each([
+    { caso: 'falha de acesso', caminho: CATEGORIAS, resposta: json({}, 403) },
+    { caso: 'merchant divergente', caminho: FLAT, resposta: json({ merchantId: OUTRA_LOJA, item }) },
+    { caso: 'linha ambígua no último GET', caminho: VENDAVEIS, resposta: json([vendavel, vendavel]) },
+  ])('não entrega observação parcial se ocorrer $caso', async ({ caminho, resposta }) => {
+    const aoConferirOferta = vi.fn(async (_oferta: ObservacaoOfertaCatalogTest) => {});
+    const m = montar({ aoConferirOferta, respostas: { [caminho]: resposta } });
+    expect(await m.executar()).toMatchObject({ codigo: 1 });
+    expect(aoConferirOferta).not.toHaveBeenCalled();
   });
 });
 

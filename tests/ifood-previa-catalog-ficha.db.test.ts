@@ -1,0 +1,179 @@
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
+import { custoPorCanal, salvarPrecos } from '@/lib/erp/canais';
+import { cadastrarFicha, obterFicha } from '@/lib/erp/fichas';
+import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
+import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import { executarConferenciaCatalogItemTest } from '@/lib/integracoes/ifood/conferencia-catalog-item-test';
+import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-catalog-ficha-test';
+import type { Transporte } from '@/lib/integracoes/ifood/transporte';
+import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+
+const url = process.env.ERP_DB_TESTE;
+const nome = 'QA de catálogo e fichas';
+const observadoEm = '2026-11-29T12:00:00.000Z';
+const proveniencia = { observadoEm, consultaSha256: expect.stringMatching(/^[0-9a-f]{64}$/) };
+const itemId = randomUUID(), itemContexto = randomUUID(), sku = 'ABC-0';
+const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
+  IFOOD_TEST_CLIENT_SECRET: 'fixture-local', INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64) };
+
+describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQL', () => {
+  let db: PrismaClient, perfil: PerfilDoBanco, appId: string;
+  const parceiros: string[] = [];
+
+  beforeAll(async () => {
+    if (!['localhost', '127.0.0.1'].includes(new URL(url!).hostname)) throw new Error('Use um banco de teste local.');
+    db = new PrismaClient({ datasources: { db: { url } } });
+    perfil = await perfilDoBanco(db);
+    const app = await db.integracaoApp.create({ data: { provedor: 'IFOOD', ambiente: 'TEST', categoria: 'TEST',
+      nome, clientId: randomUUID(), nomeDoSegredo: 'IFOOD_TEST_CLIENT_SECRET', modulos: ['MERCHANT'], criadoPorNome: nome } });
+    appId = app.id;
+  });
+  afterAll(async () => {
+    if (!db) return;
+    try {
+      if (parceiros.length) await limparParceiros(db, perfil, parceiros);
+      if (appId) await db.$transaction(async tx => {
+        await tx.$executeRawUnsafe('ALTER TABLE "IntegracaoApp" DISABLE TRIGGER "IntegracaoApp_nao_apaga"');
+        await tx.integracaoApp.delete({ where: { id: appId } });
+        await tx.$executeRawUnsafe('ALTER TABLE "IntegracaoApp" ENABLE TRIGGER "IntegracaoApp_nao_apaga"');
+      });
+    } finally { await db.$disconnect(); }
+  });
+
+  async function parceiro() {
+    const p = await db.parceiroFlow.create({ data: { nome, slug: randomUUID(), status: 'ATIVO', homologacaoDeIntegracao: true } });
+    parceiros.push(p.id);
+    return doParceiro(p.id, db);
+  }
+  async function origem(tx: ClienteDoParceiro, comMarca = true) {
+    const parceiroId = tx.parceiroId;
+    const loja = await tx.loja.create({ data: { parceiroId, nome: randomUUID(), slug: randomUUID() } });
+    const marca = comMarca ? await tx.marca.create({ data: { parceiroId, nome: randomUUID() } }) : null;
+    const merchant = randomUUID();
+    const conexao = await ligarConexao(tx, { provedor: 'IFOOD', ambiente: 'TEST', idExterno: merchant,
+      nomeExterno: nome, lojaId: loja.id, marcaId: marca?.id }, { nome });
+    if (!conexao.ok) throw new Error('Conexão sintética inválida.');
+    const vinculo = await tx.integracaoConexaoModulo.create({ data: { parceiroId, conexaoId: conexao.id, appId,
+      modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: nome } });
+    expect(await mudarModulo(tx, vinculo.id, 'ativar', nome)).toMatchObject({ ok: true });
+    return { parceiroId, merchant, conexaoId: conexao.id, marcaId: marca?.id ?? null, vinculoId: vinculo.id };
+  }
+  async function produto(tx: ClienteDoParceiro, marcaId: string | null, codigoExterno: string,
+    opcoes: { ativo?: boolean; fichaAtiva?: boolean; canalAtivo?: boolean; manual?: number | null } = {}) {
+    const parceiroId = tx.parceiroId;
+    const ficha = await tx.fichaTecnica.create({ data: { parceiroId, nome: randomUUID(), tipo: 'PRATO', ativa: opcoes.fichaAtiva,
+      rendimentoMilesimos: 1000, unidadeRendimento: 'UN' } });
+    const p = await tx.produtoVenda.create({ data: { parceiroId, nome: randomUUID(), marcaId, codigoExterno,
+      ativo: opcoes.ativo, fichaId: ficha.id } });
+    if (opcoes.canalAtivo !== undefined || opcoes.manual !== undefined) {
+      await tx.produtoCanal.create({ data: { parceiroId, produtoId: p.id, canal: 'IFOOD', ativo: opcoes.canalAtivo,
+        precoManualCentavos: opcoes.manual } });
+    }
+    return p;
+  }
+  function consultar(alvo: Awaited<ReturnType<typeof origem>>, opcoes: { codigo?: string | null; preco?: number | null;
+    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string } = {}) {
+    const caminhos: string[] = [];
+    const item = opcoes.item ?? itemId;
+    const codigo = opcoes.codigo === undefined ? sku : opcoes.codigo;
+    const preco = opcoes.preco === undefined ? 25 : opcoes.preco;
+    const transporte: Transporte = async pedido => {
+      const caminho = new URL(pedido.url).pathname;
+      caminhos.push(caminho);
+      const base = '/catalog/v2.0/merchants/' + alvo.merchant;
+      const json = (dados: unknown, status = 200) => ({ status, cabecalhos: {}, corpo: JSON.stringify(dados) });
+      if (caminho === '/authentication/v1.0/oauth/token') return json({ accessToken: 'fixture-local', expiresIn: 3600 });
+      expect(pedido.metodo).toBe('GET');
+      if (caminho === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
+      if (caminho === base + '/catalogs') return json([{ catalogId: 'menu', groupId: 'grupo', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 }]);
+      if (caminho === base + '/items/' + item + '/flat') return json({ id: item, categoryId: 'cat', status: 'AVAILABLE',
+        contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: itemContexto, externalCode: codigo, status: 'AVAILABLE' }] });
+      if (caminho === base + '/catalogs/menu/categories') return json([{ id: 'cat', name: 'Categoria', index: 0, status: 'AVAILABLE' }]);
+      expect(caminho).toBe(base + '/catalogs/grupo/sellableItems');
+      await opcoes.noUltimo?.();
+      return json([{ itemId: itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
+    };
+    const args = ['--parceiro', opcoes.parceiro ?? alvo.parceiroId, '--conexao', alvo.conexaoId, '--app', appId, '--item', item];
+    const deps = { env, transporte, armazem: armazemEmMemoria(), agora: () => Date.parse(observadoEm),
+      buscarApp: (id: string) => db.integracaoApp.findUnique({ where: { id } }) };
+    return { caminhos, executar: () => executarPreviaCatalogFichaTest(args, deps, db),
+      conferencia: () => executarConferenciaCatalogItemTest(['--app-id', appId, '--loja', alvo.merchant, '--item', item], deps) };
+  }
+
+  it('mantém a origem, o código exato e a elegibilidade de produto, ficha e canal', async () => {
+    const a = await parceiro(), b = await parceiro(), alvo = await origem(a), outra = await origem(a);
+    await produto(a, outra.marcaId, sku);
+    await produto(b, null, sku);
+    await produto(a, alvo.marcaId, sku, { ativo: false });
+    await produto(a, alvo.marcaId, sku, { fichaAtiva: false });
+    await produto(a, alvo.marcaId, sku, { canalAtivo: false });
+    expect(await consultar(alvo).executar()).toEqual({ ...proveniencia, codigo: 0, situacao: 'sem-candidato', candidatos: 0, porMarca: { daMarca: 0, semMarca: 0 }, produtosElegiveis: 0, preco: 'nao-comparado' });
+    expect(await consultar(alvo, { codigo: null }).executar()).toEqual({ ...proveniencia, codigo: 0, situacao: 'sem-codigo', candidatos: null, porMarca: null, produtosElegiveis: 0, preco: 'nao-comparado' });
+    const estrangeira = consultar(alvo, { parceiro: b.parceiroId });
+    expect(await estrangeira.executar()).toEqual({ codigo: 2, motivo: 'origem-indisponivel' });
+    expect(estrangeira.caminhos).toEqual([]);
+    await produto(a, alvo.marcaId, sku.toLowerCase());
+    expect(await consultar(alvo).executar()).toMatchObject({ situacao: 'sem-candidato', candidatos: 0, produtosElegiveis: 1 });
+    expect(await consultar(outra).executar()).toMatchObject({ situacao: 'candidato-unico-sem-vinculo', candidatos: 1, porMarca: { daMarca: 1, semMarca: 0 }, produtosElegiveis: 1 });
+  });
+
+  it('correlaciona o recibo com a consulta oficial mesmo sem base e diferencia duas ofertas da mesma loja', async () => {
+    const a = await parceiro(), alvo = await origem(a);
+    const conferencia = await consultar(alvo).conferencia();
+    if (conferencia.codigo !== 0) throw new Error('Conferência sintética incompleta.');
+    const hash = conferencia.evidencia.consultaSha256;
+    expect(await consultar(alvo).executar()).toMatchObject({ observadoEm, consultaSha256: hash, produtosElegiveis: 0 });
+    const outra = await consultar(alvo, { item: randomUUID() }).executar();
+    expect(outra).toMatchObject({ ...proveniencia, produtosElegiveis: 0 });
+    expect(outra.consultaSha256).not.toBe(hash);
+  });
+
+  it('considera o produto da casa criado na ficha e explicita o mesmo código em uma variante da marca', async () => {
+    const a = await parceiro(), alvo = await origem(a), neutra = await origem(a, false);
+    const insumo = await cadastrarInsumoDeTeste(a, { nome: 'Ingrediente', tipo: 'INGREDIENTE', unidade: 'UN', escala: 'base', conteudo: '1', preco: '3' });
+    if (!insumo.ok) throw new Error('Insumo de teste inválido.');
+    const ficha = await cadastrarFicha(a, { nome: 'Prato de teste', tipo: 'PRATO', rendimento: '1',
+      itens: [{ insumoId: insumo.id, quantidade: '1', unidade: 'un' }] }, { tipo: 'manter' }, nome);
+    if (!ficha.ok) throw new Error('Ficha de teste inválida.');
+    const inicial = (await custoPorCanal(a, (await obterFicha(a, ficha.id))!))!;
+    expect(await salvarPrecos(a, ficha.id, { impressao: inicial.impressaoDosPrecos,
+      custos: inicial.impressaoDosCustos, precos: { IFOOD: '25,00' } }, nome)).toMatchObject({ ok: true });
+    const casa = await a.produtoVenda.findFirstOrThrow({ where: { fichaId: ficha.id, marcaId: null } });
+    expect(await consultar(alvo).executar()).toMatchObject({ situacao: 'sem-candidato', produtosElegiveis: 1 });
+    await a.produtoVenda.update({ where: { id: casa.id }, data: { codigoExterno: sku } });
+    expect(await consultar(alvo).executar()).toMatchObject({ situacao: 'candidato-unico-sem-vinculo', porMarca: { daMarca: 0, semMarca: 1 }, preco: 'igual' });
+    await produto(a, alvo.marcaId, sku);
+    expect(await consultar(alvo).executar()).toMatchObject({ situacao: 'ambigua', candidatos: 2, porMarca: { daMarca: 1, semMarca: 1 }, preco: 'nao-comparado' });
+    expect(await consultar(neutra).executar()).toMatchObject({ situacao: 'candidato-unico-sem-vinculo', candidatos: 1, porMarca: { daMarca: 0, semMarca: 1 } });
+  });
+
+  it('mostra preço manual, ausência de base e ambiguidade sem gravar vínculo', async () => {
+    const a = await parceiro(), alvo = await origem(a, false);
+    const p = await produto(a, null, sku);
+    expect(await consultar(alvo).executar()).toEqual({ ...proveniencia, codigo: 0, situacao: 'candidato-unico-sem-vinculo', candidatos: 1, porMarca: { daMarca: 0, semMarca: 1 }, produtosElegiveis: 1, preco: 'sem-preco-manual-ifood' });
+    await a.produtoCanal.create({ data: { parceiroId: a.parceiroId, produtoId: p.id, canal: 'IFOOD', ativo: true, precoManualCentavos: 0 } });
+    expect(await consultar(alvo, { preco: 0 }).executar()).toMatchObject({ preco: 'igual' });
+    expect(await consultar(alvo, { preco: 0.01 }).executar()).toMatchObject({ preco: 'divergente' });
+    expect(await consultar(alvo, { preco: null }).executar()).toMatchObject({ preco: 'sem-preco-no-catalogo' });
+    expect(await consultar(alvo, { preco: 0.001 }).executar()).toMatchObject({ preco: 'preco-sem-base-em-centavos' });
+    await produto(a, null, sku);
+    const diagnostico = await consultar(alvo).executar();
+    expect(diagnostico).toEqual({ ...proveniencia, codigo: 0, situacao: 'ambigua', candidatos: 2, porMarca: { daMarca: 0, semMarca: 2 }, produtosElegiveis: 2, preco: 'nao-comparado' });
+    for (const privado of [alvo.merchant, a.parceiroId, appId, sku, itemId, itemContexto, p.id, p.fichaId]) {
+      expect(JSON.stringify(diagnostico)).not.toContain(privado);
+    }
+  });
+
+  it('encerra a leitura parcial e recusa a revogação entre o GET e a consulta de fichas', async () => {
+    const a = await parceiro(), alvo = await origem(a);
+    expect(await consultar(alvo, { statusUltimo: 503 }).executar()).toEqual({ codigo: 1, motivo: 'leitura-inconclusiva' });
+    const revogada = consultar(alvo, { noUltimo: async () => {
+      expect(await mudarModulo(a, alvo.vinculoId, 'pausar', nome)).toMatchObject({ ok: true });
+    } });
+    expect(await revogada.executar()).toEqual({ codigo: 2, motivo: 'origem-indisponivel' });
+    expect(revogada.caminhos).toHaveLength(6);
+  });
+});
