@@ -34,6 +34,29 @@ function lerArgumentos(args: readonly string[]) {
 type Passo = 'lojas' | 'catalogos' | 'item' | 'categorias' | 'vendaveis';
 type Registro = { estado: 'nao-consultado' | 'conferido' | 'acesso-negado' | 'erro-contrato' | 'indisponivel'; http: number | null };
 type Status = z.infer<typeof statusCatalog>;
+
+/** Oferta da origem após conferir a loja, o catálogo, o item, a categoria e os vendáveis. */
+export interface ObservacaoOfertaCatalogTest {
+  ambiente: 'TEST';
+  appId: string;
+  merchantId: string;
+  catalogoId: string;
+  grupoId: string;
+  itemId: string;
+  contexto: 'DEFAULT';
+  itemContextoId: string;
+  categoriaId: string;
+  codigoExterno: string | null;
+  statusCatalogo: Status;
+  statusCategoria: Status;
+  statusItem: Status;
+  statusContexto: Status;
+  listagem: 'presente' | 'ausente';
+  preco: number | null;
+  observadoEm: string;
+  consultaSha256: string;
+}
+
 type Evidencia = {
   ambiente: 'TEST'; contexto: 'DEFAULT'; quando: string; consultaSha256: string; catalogoSha256?: string;
   resultado: 'vendavel-confirmado' | 'inconclusiva';
@@ -50,6 +73,8 @@ interface Dependencias {
   armazem: ArmazemDeToken;
   transporte: Transporte;
   agora?: () => number;
+  /** Expõe a projeção validada ao consumidor interno do worker. */
+  aoConferirOferta?: (oferta: ObservacaoOfertaCatalogTest) => Promise<void>;
 }
 
 class LeituraInterrompida extends Error {}
@@ -136,8 +161,9 @@ export async function executarConferenciaCatalogItemTest(args: readonly string[]
     const chamada = chamadaDaListagemCatalog(loja);
     const selecionado = await conferir('catalogos', chamada, dados => {
       const grupo = conferirGrupoCatalog({ merchantId, catalogId: catalogoPedido }, dados);
-      evidencia.observado.statusCatalogo = statusCatalog.parse(grupo.status);
-      return grupo;
+      const status = statusCatalog.parse(grupo.status);
+      evidencia.observado.statusCatalogo = status;
+      return { ...grupo, status };
     });
     const catalogo = { merchantId, catalogId: selecionado.catalogId };
     evidencia.catalogoSha256 = hash(selecionado.catalogId);
@@ -147,15 +173,26 @@ export async function executarConferenciaCatalogItemTest(args: readonly string[]
       dados => conferirItemFlat(merchantId, itemId, dados));
     evidencia.observado.statusItem = item.status;
     evidencia.observado.statusContexto = item.contexto.status;
-    evidencia.observado.statusCategoria = await conferir('categorias', chamadaDaListagemCategoriasCatalog(catalogo),
+    const statusCategoria = await conferir('categorias', chamadaDaListagemCategoriasCatalog(catalogo),
       dados => statusCatalog.parse(conferirCategoriaDoItem(catalogo, item.categoryId, dados)));
+    evidencia.observado.statusCategoria = statusCategoria;
     const venda = await conferir('vendaveis', { metodo: 'GET', familia: 'catalog', caminho: `${chamada.caminho}/${selecionado.groupId}/sellableItems` },
       dados => conferirPresencaVendavel(merchantId, item, dados));
-    Object.assign(evidencia.observado, venda);
-    if (venda.listagem === 'presente' && evidencia.observado.statusCatalogo === 'AVAILABLE'
-      && evidencia.observado.statusCategoria === 'AVAILABLE' && item.contexto.status === 'AVAILABLE' && item.status === 'AVAILABLE') {
+    // O recibo do CLI é sanitizado e não contém o SKU ou os IDs da oferta privada.
+    evidencia.observado.listagem = venda.listagem;
+    if (venda.listagem === 'presente') evidencia.observado.preco = venda.preco;
+    if (venda.listagem === 'presente' && selecionado.status === 'AVAILABLE'
+      && statusCategoria === 'AVAILABLE' && item.contexto.status === 'AVAILABLE' && item.status === 'AVAILABLE') {
       evidencia.resultado = 'vendavel-confirmado';
     }
+    await d.aoConferirOferta?.({
+      ambiente: 'TEST', appId, merchantId, catalogoId: selecionado.catalogId, grupoId: selecionado.groupId,
+      itemId, contexto: 'DEFAULT', itemContextoId: item.contexto.itemContextId, categoriaId: item.categoryId,
+      codigoExterno: venda.listagem === 'presente' ? venda.codigoExterno : item.contexto.externalCode ?? null,
+      statusCatalogo: selecionado.status, statusCategoria, statusItem: item.status, statusContexto: item.contexto.status,
+      listagem: venda.listagem, preco: venda.listagem === 'presente' ? venda.preco : null,
+      observadoEm: new Date((d.agora ?? Date.now)()).toISOString(), consultaSha256: evidencia.consultaSha256,
+    });
   } catch (erro) {
     if (!(erro instanceof LeituraInterrompida)) throw erro;
   }

@@ -51,5 +51,8 @@ export function conferirPresencaVendavel(merchantId: string, item: ReturnType<ty
   exigir(alvo.categoryId === item.categoryId, 'A categoria diverge do item consultado.');
   exigir(alvo.itemExternalCode == null || item.contexto.externalCode == null || alvo.itemExternalCode === item.contexto.externalCode,
     'O código externo do item diverge no mesmo contexto.');
-  return { listagem: 'presente' as const, preco: alvo.itemPrice?.value ?? null };
+  return {
+    listagem: 'presente' as const, preco: alvo.itemPrice?.value ?? null,
+    codigoExterno: alvo.itemExternalCode ?? item.contexto.externalCode ?? null,
+  };
 }
