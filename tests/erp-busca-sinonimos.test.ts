@@ -183,9 +183,9 @@ describe('busca ⌘K · nomes curtos do plano', () => {
     expect(rotulos(filtrarLocais(doParceiro('DONO', NENHUM_MODULO_LIBERADO), 'integração'))).toContain('Integrações');
   });
 
-  it('módulo sem tela não vira resultado (CRM Clube, Checklists, Flow Ads, Patrimônio); Delivery e Pessoas só acham telas que existem', () => {
+  it('módulo sem tela não vira resultado (CRM Clube, Checklists, Agência de Marketing, Patrimônio); Delivery e Pessoas só acham telas que existem', () => {
     for (const locais of [doParceiro('DONO'), doNivel1()]) {
-      for (const q of ['crm clube', 'crm', 'checklists', 'flow ads', 'patrimônio']) expect(filtrarLocais(locais, q), q).toEqual([]);
+      for (const q of ['crm clube', 'crm', 'checklists', 'agência de marketing', 'flow ads', 'patrimônio']) expect(filtrarLocais(locais, q), q).toEqual([]);
       expect(rotulos(filtrarLocais(locais, 'delivery'))).toEqual(['Precificação', 'Visão geral']);
       expect(rotulos(filtrarLocais(locais, 'pessoas'))).toEqual(['Equipe']);
     }
