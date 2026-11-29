@@ -2065,11 +2065,10 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     titulo: 'Consultoria de Delivery',
     versao: 2,
     aula: [
-      { texto: 'A prévia abre no último dia fechado em São Paulo. Se houver mais de uma marca liberada na loja, escolha uma e use Ver marca. O dia ou período escolhido continua na tela.' },
-      { texto: 'Compare até 31 dias concluídos com o período anterior de mesma duração. Os indicadores e a cobertura são da marca selecionada.' },
-      { texto: 'A cobertura mostra se há leitura do dia, com a publicação anterior indicada separadamente quando houver atraso.' },
+      { texto: 'A prévia abre no último dia fechado em São Paulo e mantém as datas quando você troca a marca em Ver marca.' },
+      { texto: 'Compare até 31 dias concluídos com o período anterior de mesma duração para a marca selecionada.' },
+      { texto: 'Confira a cobertura e a data de publicação para distinguir uma leitura em atraso de um dia confirmado sem movimento.' },
       { texto: 'O GMV e o ticket usam os pedidos concluídos.' },
-      { texto: 'Um dia confirmado sem movimento tem contagens iguais a zero.' },
     ],
   },
   {
