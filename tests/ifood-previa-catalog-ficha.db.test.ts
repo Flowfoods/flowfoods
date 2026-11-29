@@ -128,7 +128,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(await consultar(alvo).executar()).toMatchObject({ observadoEm, consultaSha256: hash, produtosElegiveis: 0 });
     const outra = await consultar(alvo, { item: randomUUID() }).executar();
     expect(outra).toMatchObject({ ...proveniencia, produtosElegiveis: 0 });
-    expect(outra.consultaSha256).not.toBe(hash);
+    expect(outra).not.toHaveProperty('consultaSha256', hash);
   });
 
   it('considera o produto da casa criado na ficha e explicita o mesmo código em uma variante da marca', async () => {
