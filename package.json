@@ -27,6 +27,7 @@
     "integracao:ler-test": "tsx scripts/integracao-ler-test.ts",
     "integracao:conferir-review-test": "tsx scripts/integracao-conferir-review-test.ts",
     "integracao:conferir-catalog-item-test": "tsx scripts/integracao-conferir-catalog-item-test.ts",
+    "integracao:importar-pedido-test": "tsx scripts/integracao-importar-pedido-test.ts",
     "integracao:validar-analytics-test": "tsx scripts/integracao-validar-analytics-test.ts",
     "integracao:analytics-controle": "tsx scripts/integracao-analytics-controle.ts",
     "integracao:financial-simular": "tsx scripts/integracao-financial-simular.ts",
