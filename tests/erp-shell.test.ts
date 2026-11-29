@@ -71,7 +71,6 @@ const NOMES_EM_BREVE = [
   'Pedidos Próprios',
   'Equipe e RH',
   'Freelancers',
-  'Pedidos na Cozinha (KDS)',
   'Entregas',
   'Monitoramento por Câmeras',
   'Patrimônio e Dispositivos',
@@ -353,6 +352,7 @@ describe('ERP 1.1 · menu e hub do parceiro só com o que o alcance libera', () 
       '/rodolfo/erp/valentins/dre/metas-categorias',
       '/rodolfo/erp/valentins/integracoes',
       '/rodolfo/erp/valentins/consultoria-delivery',
+      '/rodolfo/erp/valentins/pedidos-na-cozinha',
       '/rodolfo/erp/valentins/lojas',
       '/rodolfo/erp/valentins/equipe',
       '/rodolfo/erp/valentins/historico',
@@ -413,13 +413,15 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
       'Faturamento e DRE',
       'Integração',
       'Consultoria de Delivery',
+      'Pedidos na Cozinha (KDS)',
       'Rede e Equipe',
     ]);
     expect(grupos[1].itens.map((i) => i.rotulo)).toEqual(['Áreas da Rede']);
     // Decisão 539: no nível 1, a área Integração leva à Central do parceiro (a rota do espelho redireciona para ela).
     expect(grupos[8].itens.map((i) => i.href)).toEqual(['/rodolfo/erp/valentins/integracoes']);
     expect(grupos[9].itens.map((i) => i.href)).toEqual(['/rodolfo/erp/valentins/consultoria-delivery']);
-    expect(grupos[10].itens.map((i) => i.href)).toContain('/rodolfo/erp/valentins/cadastro');
+    expect(grupos[10].itens.map((i) => i.href)).toEqual(['/rodolfo/erp/valentins/pedidos-na-cozinha']);
+    expect(grupos[11].itens.map((i) => i.href)).toContain('/rodolfo/erp/valentins/cadastro');
     // As ações das áreas vão junto (o ⌘K do nível 1 as acha), sob a base do parceiro.
     expect(acoesDaNavegacao(dentro).map((a) => a.href)).toContain('/rodolfo/erp/valentins/compras/nova');
     expect(comParceiroAtual(nav, '/rodolfo/erp/outro/insumos', parceiros)).toBe(nav);

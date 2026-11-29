@@ -90,6 +90,7 @@ test.describe('Operador de outro parceiro (cenário G)', () => {
     for (const caminho of ['/erp/faturamento', '/erp/dre', '/erp/equipe']) await recusadaNoServidor(page, caminho);
     // Integrações: a Beta não tem o módulo liberado, e o Operador nem a permissão; a permissão é conferida primeiro.
     await recusadaNoServidor(page, '/erp/integracoes', 'sem-acesso');
+    await recusadaNoServidor(page, `/erp/pedidos-na-cozinha?loja=${d.alfa.lojaPenha.id}`, 'sem-acesso');
   });
 
   test('impressão da ficha da Alfa não revela a ficha', async ({ page }) => {
@@ -139,6 +140,10 @@ test.describe('Perfil próprio: só ver insumos e fichas', () => {
 
 test.describe('Dono: controle positivo', () => {
   test.use({ storageState: sessaoDe('dono') });
+
+  test('fila da cozinha nasce bloqueada para o parceiro mesmo com a permissão de Dono', async ({ page }) => {
+    await recusadaNoServidor(page, '/erp/pedidos-na-cozinha', 'sem-modulo');
+  });
 
   test('a planilha da rede traz as duas lojas dele e nada da Beta', async ({ page }) => {
     const r = await page.request.get(planilhaDeCompras('&rede=1'));

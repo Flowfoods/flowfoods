@@ -119,37 +119,29 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     await gravarLoteEventsIfood(cliente, alvo, lote(colocado, disputa));
     const pendente = await lerFilaDaCozinha(cliente, alcance(alvo.lojaId), ctx, formas);
     expect(pendente).toMatchObject({ pedidos: [], pendentes: [{ numero: colocado.orderId.slice(-8), codigo: 'PLACED' }] });
-    const registro = await cliente.integracaoEventoIfood.findFirstOrThrow({ where: { eventoId: colocado.id } });
-    const rollback = new Error('Fim da projeção sintética do KDS');
-    await expect(cliente.transacao(async tx => {
-      const pedido = await tx.pedidoVenda.create({ data: {
-        parceiroId: tx.parceiroId, ...alvo, eventoInternoId: registro.id, pedidoExternoId: colocado.orderId, modalidade: 'DELIVERY',
-        numeroExibicao: '4321', estado: 'PLACED', estadoEm: new Date(colocado.createdAt), criadoNoIfoodEm: new Date(colocado.createdAt),
-        revisao: 1, detalheSha256: 'a'.repeat(64),
-      } });
-      const item = { parceiroId: tx.parceiroId, pedidoId: pedido.id, produtoExternoId: 'produto1', nome: 'Prato', quantidade: 1, unidade: 'UN' };
-      await tx.pedidoVendaItem.createMany({ data: [
-        { ...item, indice: 0, uniqueId: 'A', complementos: [{ nome: 'Guarnição', quantidade: 2, grupo: 'Opções', personalizacoes: [{ nome: 'Molho', quantidade: 1 }] }] },
-        { ...item, indice: 1, uniqueId: 'B', complementos: [] },
-      ] });
-      const confirmado = novoEvento('CONFIRMED', '2026-11-28T13:00:00.123456790Z');
-      const despachado = novoEvento('DISPATCHED', '2026-11-28T10:00:00.123456791-03:00');
-      await gravarLoteEventsIfood(tx, alvo, lote(despachado, confirmado));
-      const filtros = { ...formas, pedido: pedido.id };
-      expect(await lerFilaDaCozinha(tx, alcance(alvo.lojaId), ctx, formas)).toMatchObject({ pedidos: [{ id: pedido.id, estado: 'DISPATCHED', conflito: false }], pendentes: [] });
-      expect(await lerFilaDaCozinha(tx, alcance(alvo.lojaId), ctx, filtros)).toMatchObject({ detalhe: {
-        numero: '4321', estado: 'DISPATCHED', revisao: 1, conflito: false,
-        itens: [{ chave: 'A', quantidade: '1', complementos: [{ personalizacoes: [{ nome: 'Molho' }] }] }, { chave: 'B', complementos: [] }],
-        eventos: [{ codigo: 'DISPATCHED' }, { codigo: 'CONFIRMED' }, { codigo: 'PLACED' }],
-      } });
-      expect(await lerFilaDaCozinha(tx, alcance(vizinha.id), ctx, { loja: vizinha.id, pedido: pedido.id })).toMatchObject({ ok: false });
-      expect(await lerFilaDaCozinha(tx, alcance(vizinha.id), ctx, filtros)).toMatchObject({ ok: false });
-      expect(await lerFilaDaCozinha(tx, alcance(alvo.lojaId), { ...ctx, homologacaoDeIntegracao: false }, filtros)).toMatchObject({ ok: false });
-      expect(await lerFilaDaCozinha(outro.cliente, alcance(outro.alvo.lojaId), { ...ctx, parceiroId: outro.cliente.parceiroId }, { loja: outro.alvo.lojaId, pedido: pedido.id })).toMatchObject({ ok: false });
-      await gravarLoteEventsIfood(tx, alvo, lote(novoEvento('PLACED', '2026-11-29T00:00:00Z')));
-      expect(await lerFilaDaCozinha(tx, alcance(alvo.lojaId), ctx, filtros)).toMatchObject({ detalhe: { conflito: true, estado: 'PLACED', revisao: 1 } });
-      throw rollback;
-    })).rejects.toThrow(rollback.message);
+    const item = { id: randomUUID(), uniqueId: randomUUID(), index: 0, name: 'Prato', quantity: 1, unit: 'UN',
+      options: [{ id: randomUUID(), name: 'Guarnição', quantity: 2, customizations: [{ id: randomUUID(), name: 'Molho', quantity: 1 }] }] };
+    const segunda = { ...item, index: 1, uniqueId: randomUUID(), options: [] };
+    const { pedidoId: id } = await gravarPedidoVendaIfood(cliente, { ...alvo, eventoId: colocado.id, pedidoId: colocado.orderId }, {
+      id: colocado.orderId, merchant: { id: alvo.merchantId }, category: 'FOOD', isTest: true, displayId: '4321', salesChannel: 'IFOOD',
+      orderType: 'DELIVERY', orderTiming: 'IMMEDIATE', createdAt: colocado.createdAt, total: { subTotal: 10, orderAmount: 10 }, items: [item, segunda],
+    });
+    const confirmado = novoEvento('CONFIRMED', '2026-11-28T13:00:00.123456790Z');
+    const despachado = novoEvento('DISPATCHED', '2026-11-28T10:00:00.123456791-03:00');
+    await gravarLoteEventsIfood(cliente, alvo, lote(despachado, confirmado));
+    const filtros = { ...formas, pedido: id };
+    expect(await lerFilaDaCozinha(cliente, alcance(alvo.lojaId), ctx, formas)).toMatchObject({ pedidos: [{ id, estado: 'DISPATCHED', conflito: false }], pendentes: [] });
+    expect(await lerFilaDaCozinha(cliente, alcance(alvo.lojaId), ctx, filtros)).toMatchObject({ detalhe: {
+      numero: '4321', estado: 'DISPATCHED', revisao: 1, conflito: false,
+      itens: [{ chave: item.uniqueId, quantidade: '1', complementos: [{ personalizacoes: [{ nome: 'Molho' }] }] }, { chave: segunda.uniqueId, complementos: [] }],
+      eventos: [{ codigo: 'DISPATCHED' }, { codigo: 'CONFIRMED' }, { codigo: 'PLACED' }],
+    } });
+    expect(await lerFilaDaCozinha(cliente, alcance(vizinha.id), ctx, { loja: vizinha.id, pedido: id })).toMatchObject({ ok: false });
+    expect(await lerFilaDaCozinha(cliente, alcance(vizinha.id), ctx, filtros)).toMatchObject({ ok: false });
+    expect(await lerFilaDaCozinha(cliente, alcance(alvo.lojaId), { ...ctx, homologacaoDeIntegracao: false }, filtros)).toMatchObject({ ok: false });
+    expect(await lerFilaDaCozinha(outro.cliente, alcance(outro.alvo.lojaId), { ...ctx, parceiroId: outro.cliente.parceiroId }, { loja: outro.alvo.lojaId, pedido: id })).toMatchObject({ ok: false });
+    await gravarLoteEventsIfood(cliente, alvo, lote(novoEvento('PLACED', '2026-11-29T00:00:00Z')));
+    expect(await lerFilaDaCozinha(cliente, alcance(alvo.lojaId), ctx, filtros)).toMatchObject({ detalhe: { conflito: true, estado: 'PLACED', revisao: 1 } });
   });
 
   it('hidrata uma origem recebida, preserva linhas distintas e não regride em reentrega concorrente ou atrasada', async () => {

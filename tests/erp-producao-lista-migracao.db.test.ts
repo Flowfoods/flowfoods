@@ -110,7 +110,7 @@ describe.skipIf(!URL_TESTE || !temPsql)('ERP 3.2 · migration da lista do dia co
         expect(plantado.ok, plantado.aviso).toBe(true);
         // Perfis próprios salvos no catálogo v1 (fora do tenant: sem RLS): o "copiado do Dono" (todas as da v1), um parcial,
         // o da cozinha e um salvo na v2 sem "definir a lista" (escolha de quem salvou).
-        const V1 = TODAS_AS_PERMISSOES.filter((p) => p !== 'producao.planejar');
+        const V1 = TODAS_AS_PERMISSOES.filter((p) => !['producao.planejar', 'insumos.categorias', 'integracao.ver', 'consultoria.ver', 'kds.ver'].includes(p));
         const arr = (l: readonly string[]) => `ARRAY[${l.map((x) => `'${x}'`).join(',')}]::text[]`;
         const perfis = psql(dono, [
           '-c',
@@ -136,7 +136,7 @@ describe.skipIf(!URL_TESTE || !temPsql)('ERP 3.2 · migration da lista do dia co
           // Duas vezes: rodar de novo não muda nada.
           const c = psql(dono, ['-f', join(MIGRACOES, CATALOGO_V2, 'migration.sql')]);
           expect(c.ok, c.aviso).toBe(true);
-          expect(lerPerfis()).toEqual([`pa1:2:true:${TODAS_AS_PERMISSOES.length}`, `pa2:1:false:${V1.length - 1}`, 'pa3:1:false:3', `pa4:2:false:${V1.length}`]);
+          expect(lerPerfis()).toEqual([`pa1:2:true:${V1.length + 1}`, `pa2:1:false:${V1.length - 1}`, 'pa3:1:false:3', `pa4:2:false:${V1.length}`]);
         }
         // O sócio volta a cobrir o Gerente e o Dono base (lido do banco, como a sessão lê).
         const socio = psql(superuser, ['-c', `SELECT array_to_string(permissoes, ',') || '|' || "catalogoVersao" FROM "PerfilAcesso" WHERE id = 'pa1'`]).saida.split('|');

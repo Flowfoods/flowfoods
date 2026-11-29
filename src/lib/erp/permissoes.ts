@@ -30,9 +30,9 @@ import type { ModuloComLiberacao } from './liberacao';
 
 /**
  * Sobe quando o catálogo ganha permissão nova (perfil próprio guarda em que versão nasceu). 2 = 3.2, `producao.planejar`.
- * 3 = I.1a, `insumos.categorias`. 4 = INT-1.8, `integracao.ver`. 5 = `consultoria.ver`.
+ * 3 = I.1a, `insumos.categorias`. 4 = INT-1.8, `integracao.ver`. 5 = `consultoria.ver`. 6 = `kds.ver`.
  */
-export const VERSAO_DO_CATALOGO = 5;
+export const VERSAO_DO_CATALOGO = 6;
 
 export interface DefinicaoDePermissao {
   rotulo: string;
@@ -172,6 +172,14 @@ export const CATALOGO = [
       'consultoria.ver': { rotulo: 'Ver a Consultoria de Delivery da loja', porLoja: true },
     },
   },
+  {
+    chave: 'pedidos-na-cozinha',
+    rotulo: 'Pedidos na Cozinha (KDS)',
+    liberacao: 'pedidos-na-cozinha',
+    permissoes: {
+      'kds.ver': { rotulo: 'Ver os pedidos na cozinha da loja', porLoja: true },
+    },
+  },
 ] as const satisfies readonly ModuloDoCatalogo[];
 
 type ChavesDe<M> = M extends { permissoes: infer P } ? keyof P & string : never;
@@ -217,7 +225,7 @@ export type PerfilBase = 'DONO' | 'GERENTE' | 'OPERADOR';
 // INT-1.8 (decisão 491): `integracao.ver` fica só no Dono pelo perfil base. No Gerente base, quem cuida da equipe com um perfil
 // próprio parcial deixaria de cobrir os Gerentes; quem precisar ganha como extra.
 const SEM_GERENTE = new Set<Permissao>([
-  'acessos.gerir', 'lojas.gerir', 'metas.editar', 'precos.editar', 'insumos.categorias', 'integracao.ver', 'consultoria.ver',
+  'acessos.gerir', 'lojas.gerir', 'metas.editar', 'precos.editar', 'insumos.categorias', 'integracao.ver', 'consultoria.ver', 'kds.ver',
 ]);
 
 const DO_OPERADOR: Permissao[] = [
@@ -326,7 +334,7 @@ export interface VinculoDePermissao {
 
 /** O que entrou no catálogo em cada versão (a 1 é a de nascença). */
 const NOVAS_NA_VERSAO: Readonly<Record<number, readonly Permissao[]>> = {
-  2: ['producao.planejar'], 3: ['insumos.categorias'], 4: ['integracao.ver'], 5: ['consultoria.ver'],
+  2: ['producao.planejar'], 3: ['insumos.categorias'], 4: ['integracao.ver'], 5: ['consultoria.ver'], 6: ['kds.ver'],
 };
 
 /** O catálogo como era na versão `versao`: o de hoje menos o que entrou depois. */
