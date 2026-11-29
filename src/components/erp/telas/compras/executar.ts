@@ -31,7 +31,9 @@ export function lerEntradaDaNota(form: FormData): EntradaDaNota & { lojaId: stri
   const itens = insumos
     .map((insumoId, i) => ({ insumoId, embalagem: embalagens[i] ?? '', quantidade: quantidades[i] ?? '', valor: valores[i] ?? '' }))
     .filter((i) => i.insumoId || i.quantidade.trim() || i.valor.trim());
+  const pedidoCompraId = textoDe(form.get('pedidoCompraId'));
   return {
+    ...(pedidoCompraId && { pedidoCompraId }),
     lojaId: textoDe(form.get('lojaId')),
     fornecedorId: textoDe(form.get('fornecedorId')),
     numero: textoDe(form.get('numero')),

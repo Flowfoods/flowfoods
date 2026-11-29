@@ -769,6 +769,7 @@ export async function opcoesDeInsumosDoDocumento(cliente: ClienteDoParceiro, alc
 // ================================================================ conferir, salvar, conciliar, ligar
 
 export interface EntradaDaConferencia {
+  pedidoCompraId?: unknown;
   versao?: unknown;
   lojaId?: unknown;
   fornecedorId?: unknown;
@@ -1123,7 +1124,7 @@ function montar(doc: DocumentoLido, q: { lojaId: string; fornecedorId: string },
     texto(entrada.data),
   );
   if (!m.ok) throw new RecusaDoc({ ok: false, erros: m.erros });
-  return m.montada;
+  return { ...m.montada, entrada: { ...m.montada.entrada, pedidoCompraId: entrada.pedidoCompraId } };
 }
 
 /** O total do documento fecha? Senão, a frase com a diferença, no lugar de qualquer lançamento. */
@@ -1251,7 +1252,7 @@ export async function conciliarDocumento(cliente: ClienteDoParceiro, alcance: Al
  * documento como conciliado com ela. NENHUM efeito novo: não cria nota, não mexe no estoque nem no custo. Mostra a diferença de total
  * na tela, mas a decisão é da pessoa. A nota ligada deixa de ser editável (ela é o que o documento diz).
  */
-export async function ligarDocumento(cliente: ClienteDoParceiro, alcance: Alcance, id: string, notaId: unknown, versao: unknown, entrada: Pick<EntradaDaConferencia, 'lojaId' | 'fornecedorId' | 'confirmouDiferenca'> = {}, autorNome = 'Sistema'): Promise<ResultadoDoc> {
+export async function ligarDocumento(cliente: ClienteDoParceiro, alcance: Alcance, id: string, notaId: unknown, versao: unknown, entrada: Pick<EntradaDaConferencia, 'lojaId' | 'fornecedorId' | 'confirmouDiferenca' | 'pedidoCompraId'> = {}, autorNome = 'Sistema'): Promise<ResultadoDoc> {
   try {
     return await cliente.transacao(async (tx) => {
       await travarParaEscrever(tx);
@@ -1260,7 +1261,7 @@ export async function ligarDocumento(cliente: ClienteDoParceiro, alcance: Alcanc
       // Loja do documento: a que ele tem, ou a da nota (que tem de ser uma das lojas do CNPJ).
       const nota = await tx.notaEntrada.findFirst({
         where: { id: notaId },
-        select: { id: true, numero: true, serie: true, lojaId: true, fornecedorId: true, status: true, chaveAcesso: true, entradaEm: true, totalCentavos: true, atualizadoEm: true, fornecedorNomeSnapshot: true, fornecedor: { select: { documento: true } } },
+        select: { id: true, numero: true, serie: true, lojaId: true, fornecedorId: true, status: true, chaveAcesso: true, entradaEm: true, totalCentavos: true, atualizadoEm: true, fornecedorNomeSnapshot: true, pedidoCompraId: true, fornecedor: { select: { documento: true } } },
       });
       const donas = await lojasDoDestinatario(tx, alcance, doc.destinatarioDocumento);
       const lojaOk = nota && (doc.lojaId ? nota.lojaId === doc.lojaId : donas.some((l) => l.id === nota.lojaId));
@@ -1269,6 +1270,9 @@ export async function ligarDocumento(cliente: ClienteDoParceiro, alcance: Alcanc
       }
       const negado = recusa(alcance, 'compras.lancar', { lojaId: nota.lojaId });
       if (negado) throw new RecusaDoc({ ok: false, erros: { geral: negado } });
+      if (entrada.pedidoCompraId && entrada.pedidoCompraId !== 'avulsa' && entrada.pedidoCompraId !== nota.pedidoCompraId) {
+        throw new RecusaDoc({ ok: false, erros: { geral: 'A nota já lançada tem seu próprio registro de estoque. Confira o vínculo existente antes de receber no pedido.' } });
+      }
       if (nota.chaveAcesso) throw new RecusaDoc({ ok: false, erros: { geral: 'Essa nota já está ligada a uma nota fiscal.' } });
       // Total diferente: ligar não muda o valor da nota lançada, então a pessoa precisa ter visto a diferença e confirmado.
       if (nota.totalCentavos !== doc.vNfCentavos && !entrada.confirmouDiferenca) {

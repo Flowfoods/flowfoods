@@ -43,6 +43,7 @@ export function TelaDocumento({
   podeEditarFornecedor,
   bloqueio,
   opcoesDeInsumos,
+  pedidos,
   hoje,
   acaoConferir,
   acaoCancelar,
@@ -67,6 +68,7 @@ export function TelaDocumento({
   podeEditarFornecedor: boolean;
   bloqueio: string | null;
   opcoesDeInsumos: FormularioDeNota['insumos'];
+  pedidos?: { id: string; rotulo: string }[];
   hoje: string;
   acaoConferir: AcaoDeDocumento;
   acaoCancelar: AcaoDeDocumento;
@@ -184,6 +186,7 @@ export function TelaDocumento({
                 emitidaEm: d.emitidaEm,
               }}
               opcoesDeInsumos={opcoesDeInsumos}
+              pedidos={pedidos}
               hoje={hoje}
               dataInicial={dataInicial}
               bloqueio={bloqueio}

@@ -220,7 +220,7 @@ function PonteDaUnidade({ u, liga, verValores, linhasNoRecorte }: { u: ResumoDaU
         </tbody>
       </table>
       <p className="border-t border-linha px-4 py-3 text-[13px] leading-relaxed text-suave sm:px-5">
-        <span className="font-semibold text-texto">Compras:</span> {frases.compras.lancadas} lançadas, {frases.compras.cancelamentos} em cancelamentos e correções de nota = <span className="font-semibold text-texto">{frases.compras.liquidas} líquidas</span>.{' '}
+        <span className="font-semibold text-texto">Compras:</span> {frases.compras.lancadas} lançadas, {frases.compras.cancelamentos} em correções e estornos = <span className="font-semibold text-texto">{frases.compras.liquidas} líquidas</span>.{' '}
         <span className="font-semibold text-texto">Uso:</span> {frases.uso.requisitados} requisitados, {frases.uso.devolvidos} devolvidos = <span className="font-semibold text-texto">{frases.uso.liquidos} líquidos</span>.
       </p>
     </Painel>
@@ -400,9 +400,9 @@ export function TabelaDoConsumo({
 // ------------------------------------------------------------------ o linha a linha de um insumo
 
 const GRUPOS_DO_DETALHE: { titulo: string; buckets: BucketId[] }[] = [
-  { titulo: 'Entradas', buckets: ['abertura', 'compra', 'producao', 'transf_entrada'] },
+  { titulo: 'Entradas', buckets: ['abertura', 'compra', 'recebimento_compra', 'producao', 'transf_entrada'] },
   { titulo: 'Saídas', buckets: ['uso_producao', 'uso_setor', 'perda', 'transf_saida'] },
-  { titulo: 'Desfazer e devolver', buckets: ['devolucao_producao', 'devolucao_setor', 'nota_cancelada', 'nota_corrigida', 'lote_estornado', 'estorno_outro'] },
+  { titulo: 'Desfazer e devolver', buckets: ['devolucao_producao', 'devolucao_setor', 'nota_cancelada', 'nota_corrigida', 'recebimento_estornado', 'lote_estornado', 'estorno_outro'] },
   { titulo: 'Ajustes de inventário', buckets: ['contagem_sobra', 'contagem_falta', 'ajuste'] },
 ];
 

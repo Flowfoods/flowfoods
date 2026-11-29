@@ -102,6 +102,7 @@ type PropsDaConferencia = {
   base: string;
   doc: Pick<DocumentoDetalhado, 'id' | 'versao' | 'loja' | 'lojasCandidatas' | 'fornecedoresCandidatos' | 'itens' | 'conferencia' | 'notaParaLigar' | 'totais' | 'emitidaEm'>;
   opcoesDeInsumos: Insumo[];
+  pedidos?: { id: string; rotulo: string }[];
   hoje: string;
   /** A data de entrada que a tela oferece (dd/mm/aaaa). */
   dataInicial: string;
@@ -114,6 +115,7 @@ type PropsDaConferencia = {
 
 /** O que a pessoa tinha escolhido antes de sair para cadastrar o insumo que faltava (só no navegador desta aba; ver `rascunho.tsx`). */
 interface RascunhoDaConferencia {
+  pedidoId?: string;
   escolhas: Record<number, Escolha>;
   lojaId: string;
   fornecedorId: string;
@@ -154,6 +156,7 @@ export function FormConferencia(props: PropsDaConferencia) {
       key={r.valores === undefined ? 'carregando' : descartou ? 'descartado' : 'pronto'}
       {...props}
       escolhasIniciais={escolhas}
+      pedidoInicial={recuperado?.pedidoId}
       lojaInicial={recuperado?.lojaId ?? ''}
       fornecedorInicial={recuperado?.fornecedorId ?? ''}
       dataInformada={recuperado?.data || props.dataInicial}
@@ -180,6 +183,8 @@ function FormConferenciaBase({
   base,
   doc,
   opcoesDeInsumos,
+  pedidos,
+  pedidoInicial,
   hoje,
   bloqueio,
   podeEditarVinculos,
@@ -190,7 +195,7 @@ function FormConferenciaBase({
   dataInformada,
   chaveDoRascunho,
   avisos,
-}: PropsDaConferencia & { escolhasIniciais: Record<number, Escolha>; lojaInicial: string; fornecedorInicial: string; dataInformada: string; chaveDoRascunho: string; avisos: ReactNode }) {
+}: PropsDaConferencia & { escolhasIniciais: Record<number, Escolha>; lojaInicial: string; fornecedorInicial: string; dataInformada: string; chaveDoRascunho: string; avisos: ReactNode; pedidoInicial?: string }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [estado, enviar] = useActionState<EstadoDocumento, FormData>(acao, null);
   const saida = useAvisoDeSaida(estado);
@@ -202,7 +207,7 @@ function FormConferenciaBase({
     if (!formRef.current) return;
     const f = new FormData(formRef.current);
     const t = (k: string) => (typeof f.get(k) === 'string' ? (f.get(k) as string) : '');
-    const valores: RascunhoDaConferencia = { escolhas, lojaId: t('lojaId'), fornecedorId: t('fornecedorId'), data: t('data'), item };
+    const valores: RascunhoDaConferencia = { escolhas, lojaId: t('lojaId'), fornecedorId: t('fornecedorId'), data: t('data'), pedidoId: t('pedidoCompraId'), item };
     guardarRascunho(chaveDoRascunho, valores, doc.versao);
   }
   const erros = estado?.erros ?? {};
@@ -350,6 +355,17 @@ function FormConferenciaBase({
             )}
           </Painel>
         )}
+
+        {pedidos && pedidos.length > 0 && <Painel titulo="Pedido da compra">
+          <label htmlFor="xml-pedido" className={ROTULO}>Pedido de compra</label>
+          <select id="xml-pedido" name="pedidoCompraId" defaultValue={pedidoInicial ?? ''} className={CAMPO}
+            aria-invalid={!!erros.pedidoCompraId} aria-describedby="xml-pedido-ajuda">
+            <option value="">Escolha como lançar</option>
+            <option value="avulsa">Confirmar nota avulsa</option>
+            {pedidos.map(p => <option key={p.id} value={p.id}>{p.rotulo}</option>)}
+          </select>
+          <p className={AJUDA} id="xml-pedido-ajuda">Selecione o pedido ou confirme uma nota avulsa ao conciliar.</p>
+        </Painel>}
 
         <Painel titulo="Itens da nota fiscal" semRespiro>
           <p className="border-b border-linha px-4 py-3 text-[13px] text-suave sm:px-5" aria-live="polite">

@@ -16,6 +16,8 @@ import { concluirCompra, executarCancelamento, executarNota, recusadoNaNota } fr
 import { concluir, entradaDe, querAtivo, recusado } from '@/components/erp/telas/cadastro/executar';
 import type { EstadoCadastro } from '@/components/erp/telas/cadastro/estado';
 import { caminhoDeVolta } from '@/lib/erp/volta';
+import { executarPedido, type OperacaoDoPedido } from '@/components/erp/telas/compras/pedidos-executar';
+import type { EstadoForm } from '@/components/erp/ui/campos';
 import type { EstadoDocumento } from '@/components/erp/telas/compras/documentos-estado';
 import { executarCancelamentoDoDocumento, executarConferencia, executarImportacao, recusadoNoDocumento } from '@/components/erp/telas/compras/documentos-executar';
 
@@ -42,6 +44,12 @@ export async function acaoSalvarNota(notaId: string, anterior: EstadoNota, form:
   const leitura = notaId ? recusaDaAcao(ctx, 'compras.ver') : null;
   if (leitura) return recusadoNaNota(anterior, leitura);
   return executarNota(ctx.cliente, ctx.alcance, ctx.sessao.autorNome, String(notaId), anterior, form, NOTAS);
+}
+
+export async function acaoPedidoDeCompra(operacao: OperacaoDoPedido, pedidoId: string, anterior: EstadoForm, form: FormData): Promise<EstadoForm> {
+  const { ctx, negado } = await paraLancar();
+  const motivo = negado ?? recusaDaAcao(ctx, 'compras.ver');
+  return executarPedido(ctx, NOTAS, motivo, operacao, pedidoId, anterior, form);
 }
 
 export async function acaoCancelarNota(notaId: string, anterior: EstadoNota, form: FormData): Promise<EstadoNota> {

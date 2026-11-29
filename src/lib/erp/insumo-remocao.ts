@@ -13,6 +13,7 @@ export type ChaveDeVinculo =
   | 'fichas'
   | 'embalagensDePrato'
   | 'notas'
+  | 'pedidosCompra'
   | 'documentos'
   | 'memoria'
   | 'saldos'
@@ -42,6 +43,7 @@ const FRASE_DO_VINCULO: Record<ChaveDeVinculo, (n: number) => string> = {
   fichas: (n) => `Usado em ${plural(n, 'ficha técnica', 'fichas técnicas')}`,
   embalagensDePrato: (n) => `Na embalagem de ${plural(n, 'prato', 'pratos')} (custo por canal)`,
   notas: (n) => `${plural(n, 'item', 'itens')} de notas de compra (é daqui que vem o histórico de preço pago)`,
+  pedidosCompra: (n) => `${plural(n, 'item', 'itens')} de pedido de compra`,
   documentos: (n) => `${plural(n, 'item', 'itens')} de notas fiscais recebidas por XML`,
   memoria: (n) => `${plural(n, 'código', 'códigos')} de fornecedor lembrado${n === 1 ? '' : 's'} para as próximas notas fiscais`,
   saldos: (n) => `${plural(n, 'saldo', 'saldos')} de estoque`,
@@ -84,6 +86,7 @@ export async function vinculosDoInsumo(tx: ClienteDoParceiro, id: string): Promi
           variantes: true,
           usosComoEmbalagem: true,
           notaItens: true,
+          itensPedidoCompra: true,
           documentoItens: true,
           vinculosDeItem: true,
           saldos: true,
@@ -113,6 +116,7 @@ export async function vinculosDoInsumo(tx: ClienteDoParceiro, id: string): Promi
     fichas: fichas[0]?.n ?? 0,
     embalagensDePrato: c.usosComoEmbalagem,
     notas: c.notaItens,
+    pedidosCompra: c.itensPedidoCompra,
     documentos: c.documentoItens,
     memoria: c.vinculosDeItem,
     saldos: c.saldos,

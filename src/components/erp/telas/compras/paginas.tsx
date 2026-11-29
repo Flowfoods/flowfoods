@@ -26,6 +26,7 @@ export function TelaFormNota({
   contexto,
   opcoes,
   lojaSugerida,
+  pedido,
   acao,
   bloqueio,
   periodos,
@@ -41,6 +42,7 @@ export function TelaFormNota({
   opcoes: FormularioDeNota;
   /** A loja da visão do topo, quando é uma loja. */
   lojaSugerida?: string;
+  pedido?: { id: string; fornecedorId: string; lojaId: string };
   acao: AcaoDeNota;
   bloqueio: string | null;
   periodos: AvisoDePeriodos;
@@ -53,8 +55,8 @@ export function TelaFormNota({
   const inicial: ValoresDaNota = nota
     ? valoresDaNota(nota)
     : {
-        lojaId: lojaSugerida && opcoes.lojas.some((l) => l.id === lojaSugerida) ? lojaSugerida : opcoes.lojas.length === 1 ? opcoes.lojas[0].id : '',
-        fornecedorId: '',
+        lojaId: pedido?.lojaId ?? (lojaSugerida && opcoes.lojas.some((l) => l.id === lojaSugerida) ? lojaSugerida : opcoes.lojas.length === 1 ? opcoes.lojas[0].id : ''),
+        fornecedorId: pedido?.fornecedorId ?? '',
         numero: '',
         serie: '',
         data: hoje,
@@ -62,16 +64,16 @@ export function TelaFormNota({
         total: '',
         itens: [],
       };
-  const volta = nota ? `${base}/${nota.id}` : voltarParaInicio ? base.replace(/\/compras$/, '') : base;
+  const volta = nota ? `${base}/${nota.id}` : pedido ? `${base}/pedidos/${pedido.id}` : voltarParaInicio ? base.replace(/\/compras$/, '') : base;
   const lancada = !nota && retornoDoLancamento && opcoes.lojas.some((l) => l.id === retornoDoLancamento.lojaId) ? retornoDoLancamento : null;
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <TrilhaDaPagina itens={nota ? [{ rotulo: nota.rotulo, href: volta }, { rotulo: 'Editar' }] : [{ rotulo: 'Lançar nota' }]} />
-      <Voltar href={volta}>{nota ? 'Voltar para a nota' : voltarParaInicio ? 'Voltar para o início' : 'Voltar para as notas'}</Voltar>
+      <Voltar href={volta}>{nota ? 'Voltar para a nota' : pedido ? 'Voltar para o pedido' : voltarParaInicio ? 'Voltar para o início' : 'Voltar para as notas'}</Voltar>
       <PageHeader
         icone="compras"
         cor={COR.compras}
-        titulo={nota ? 'Editar nota' : 'Lançar nota'}
+        titulo={nota ? 'Editar nota' : pedido ? 'Lançar nota do pedido' : 'Lançar nota'}
         subtitulo={
           nota ? (
             `${contexto} · ${nota.rotulo} · ${nota.fornecedorNome}`
@@ -82,6 +84,7 @@ export function TelaFormNota({
           )
         }
       />
+      {pedido && <Aviso titulo="Nota do pedido">As quantidades entram no estoque ao registrar os recebimentos físicos.</Aviso>}
       {lancada && <Aviso tom="ok" titulo="Nota lançada.">Você já pode lançar outra compra.</Aviso>}
       {opcoes.fornecedores.length === 0 && (
         <Aviso tom="alerta" titulo="Nenhum fornecedor cadastrado.">
@@ -89,14 +92,16 @@ export function TelaFormNota({
         </Aviso>
       )}
       <FormNota
-        key={lancada?.chave}
+        key={pedido?.id ?? lancada?.chave}
         acao={acao}
         modo={nota ? 'editar' : 'lancar'}
         base={base}
-        aqui={nota ? `${base}/${nota.id}/editar` : `${base}/nova`}
+        aqui={nota ? `${base}/${nota.id}/editar` : pedido ? `${base}/nova?pedido=${pedido.id}` : `${base}/nova`}
         cancelar={volta}
         opcoes={opcoes}
         inicial={inicial}
+        pedidoId={pedido?.id}
+        avulsa={!nota && voltarParaInicio}
         versao={nota?.versao}
         hoje={hoje}
         bloqueio={bloqueio}

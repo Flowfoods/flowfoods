@@ -101,7 +101,8 @@ export function FormNota(props: PropsDoFormNota) {
   // F.1a: voltou de "Fornecedor novo: cadastrar"? O fornecedor novo já está na lista e vem escolhido.
   const fornecedorNovo = !descartou && r.fornecedorCriado ? props.opcoes.fornecedores.find((f) => f.id === r.fornecedorCriado) : undefined;
   let valores = recuperado ?? props.inicial;
-  if (fornecedorNovo) valores = { ...valores, fornecedorId: fornecedorNovo.id };
+  if (props.pedidoId) valores = { ...valores, lojaId: props.inicial.lojaId, fornecedorId: props.inicial.fornecedorId };
+  else if (fornecedorNovo) valores = { ...valores, fornecedorId: fornecedorNovo.id };
   const raizDoNovo = fornecedorNovo?.raizCnpj ?? null;
   const outrosDaMesmaEmpresa = fornecedorNovo && raizDoNovo ? props.opcoes.fornecedores.filter((f) => f.id !== fornecedorNovo.id && f.raizCnpj === raizDoNovo) : [];
   let escolhido = false;
@@ -150,6 +151,8 @@ export function FormNota(props: PropsDoFormNota) {
 
 type PropsDoFormNota = {
   acao: AcaoDeNota;
+  pedidoId?: string;
+  avulsa?: boolean;
   modo: 'lancar' | 'editar';
   /** Lista de notas de quem usa a tela (link da nota repetida). */
   base: string;
@@ -170,6 +173,8 @@ type PropsDoFormNota = {
 function FormNotaBase({
   acao,
   modo,
+  pedidoId,
+  avulsa,
   base,
   aqui,
   cancelar,
@@ -186,6 +191,7 @@ function FormNotaBase({
 }: PropsDoFormNota & { chaveDoRascunho: string; avisos: ReactNode }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [estado, enviar] = useActionState<EstadoNota, FormData>(acao, null);
+  const [confirmaAvulsa, setConfirmaAvulsa] = useState(false);
   // F.1a: esta mesma tela, sem os avisos de "criado" que a trouxeram, é para onde o cadastro do fornecedor volta.
   const pathname = usePathname() ?? '';
   const busca = useSearchParams();
@@ -286,6 +292,12 @@ function FormNotaBase({
   return (
     <FormularioComAcao ref={formRef} action={enviar} onChange={saida.aoMudar} onSubmit={saida.aoEnviar} noValidate className="space-y-4">
       {versao && <input type="hidden" name="versao" value={versao} />}
+      {avulsa && <input type="hidden" name="pedidoCompraId" value="avulsa" />}
+      {pedidoId && <>
+        <input type="hidden" name="pedidoCompraId" value={pedidoId} />
+        <input type="hidden" name="lojaId" value={inicial.lojaId} />
+        <input type="hidden" name="fornecedorId" value={inicial.fornecedorId} />
+      </>}
       {avisos}
       <ResumoDeErros erros={erros} idBase={idBase} rotulos={rotuloDoCampo} />
       {avisoNoTopo && <AvisoDoPeriodoFechado id={`${idBase}-periodo-fechado`} periodo={fechadoDaData!} href={periodos.href} frase="Esta nota é desse período: não dá para corrigir nem cancelar." />}
@@ -300,6 +312,16 @@ function FormNotaBase({
           )}
         </div>
       )}
+      {modo === 'lancar' && !pedidoId && !avulsa && (erros.pedidoCompraId || confirmaAvulsa) && <Painel titulo="Vínculo com pedido">
+        <p id="nota-pedido-aviso" className="text-sm text-atencao">{erros.pedidoCompraId}</p>
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" name="pedidoCompraId" value="avulsa" checked={confirmaAvulsa} disabled={!!bloqueio}
+            aria-describedby={erros.pedidoCompraId ? 'nota-pedido-aviso' : undefined}
+            onChange={e => setConfirmaAvulsa(e.target.checked)} />
+          Confirmo que esta nota é avulsa
+        </label>
+        <Link href={`${base}/pedidos`} className={LINK_DE_TEXTO}>Abrir pedidos de compra</Link>
+      </Painel>}
 
       <fieldset disabled={!!bloqueio} className="min-w-0 space-y-4">
         <Painel titulo="A nota">
@@ -317,7 +339,8 @@ function FormNotaBase({
               </div>
               <select
                 id={`${idBase}-lojaId`}
-                name="lojaId"
+                name={pedidoId ? undefined : 'lojaId'}
+                disabled={!!pedidoId}
                 defaultValue={inicial.lojaId}
                 className={`${CAMPO} pr-8`}
                 aria-invalid={!!erros.lojaId}
@@ -339,7 +362,8 @@ function FormNotaBase({
               </label>
               <select
                 id={`${idBase}-fornecedorId`}
-                name="fornecedorId"
+                name={pedidoId ? undefined : 'fornecedorId'}
+                disabled={!!pedidoId}
                 defaultValue={inicial.fornecedorId}
                 className={`${CAMPO} pr-8`}
                 aria-invalid={!!erros.fornecedorId}
@@ -681,7 +705,7 @@ function FormNotaBase({
           {previa ? 'Conferir de novo' : 'Conferir o impacto'}
         </Enviar>
         <Enviar intencao="lancar" variante="primario" disabled={!!bloqueio}>
-          {modo === 'lancar' ? 'Lançar nota' : 'Salvar alterações'}
+          {modo === 'editar' ? 'Salvar alterações' : avulsa ? 'Lançar nota avulsa' : 'Lançar nota'}
         </Enviar>
       </div>
       {bloqueio && <p className="text-right text-[13px] text-suave">{bloqueio}</p>}

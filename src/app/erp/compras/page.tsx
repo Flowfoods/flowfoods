@@ -30,6 +30,7 @@ export default async function ErpNotasPage(
   return (
     <div className="space-y-6">
       <CabecalhoDasNotas
+        pedidosHref={`${BASE}/pedidos`}
         subtitulo={subtituloDasNotas(rotuloDaVisao(visao), pagina.total, pagina.somaCentavos, temFiltroDeNota(lidos))}
         novaHref={lanca ? `${BASE}/nova` : undefined}
         bloqueio={ctx.bloqueio}

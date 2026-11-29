@@ -320,6 +320,7 @@ export interface MovimentoNovo {
   motivo: string | null;
   chave: string;
   notaId?: string | null;
+  recebimentoCompraItemId?: string | null;
   contagemItemId?: string | null;
   /** 1.8: o item da requisição que gerou a baixa (o estorno aponta o mesmo). */
   requisicaoItemId?: string | null;
@@ -449,7 +450,7 @@ export function entradasDaNota(
 
 /** O estorno de um movimento: espelho exato (o banco confere por trigger). */
 export function estornoDe(
-  m: { id: string; lojaId: string; insumoId: string; tipo: TipoDeMovimento; quantidadeMilesimos: number; valorCentavos: number; insumoNomeSnapshot: string; unidadeSnapshot: Unidade; notaId: string | null; contagemItemId: string | null; requisicaoItemId?: string | null; ordemProducaoId?: string | null },
+  m: { id: string; lojaId: string; insumoId: string; tipo: TipoDeMovimento; quantidadeMilesimos: number; valorCentavos: number; insumoNomeSnapshot: string; unidadeSnapshot: Unidade; notaId: string | null; recebimentoCompraItemId?: string | null; contagemItemId: string | null; requisicaoItemId?: string | null; ordemProducaoId?: string | null },
   motivo: string,
 ): MovimentoNovo {
   return {
@@ -463,6 +464,7 @@ export function estornoDe(
     motivo,
     chave: `estorno:${m.id}`,
     notaId: m.notaId,
+    recebimentoCompraItemId: m.recebimentoCompraItemId ?? null,
     contagemItemId: m.contagemItemId,
     requisicaoItemId: m.requisicaoItemId ?? null,
     ordemProducaoId: m.ordemProducaoId ?? null,
@@ -508,8 +510,12 @@ export function aplicarNosSaldos(
       return { ...m, valorCentavos: r.valorCentavos, saldoAntesMilesimos: antes, saldoDepoisMilesimos: r.depois.quantidadeMilesimos, valorMetodo: r.metodo };
     }
     const depois = antes + m.quantidadeMilesimos;
-    finais.set(k, { quantidadeMilesimos: depois, valorCentavos: s.valorCentavos + m.valorCentavos, valorIncompleto: s.valorIncompleto });
-    return { ...m, saldoAntesMilesimos: antes, saldoDepoisMilesimos: depois, valorMetodo: null };
+    // Uma entrada física sem preço não pode virar custo zero completo na futura ativação da média.
+    const pendente = !!m.recebimentoCompraItemId && !m.estornoDeId && m.semCusto === true;
+    const valorIncompleto = depois > 0 ? s.valorIncompleto || pendente : depois < 0 && pendente;
+    finais.set(k, { quantidadeMilesimos: depois, valorCentavos: s.valorCentavos + m.valorCentavos, valorIncompleto });
+    const valorMetodo = pendente ? 'SEM_CUSTO' as const : null;
+    return { ...m, saldoAntesMilesimos: antes, saldoDepoisMilesimos: depois, valorMetodo };
   });
   return { linhas, finais };
 }

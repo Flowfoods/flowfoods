@@ -307,6 +307,7 @@ export async function gravarMovimentos(
       ocorridoEm: quando,
       chaveIdempotencia: m.chave,
       notaId: m.notaId ?? null,
+      recebimentoCompraItemId: m.recebimentoCompraItemId ?? null,
       contagemItemId: m.contagemItemId ?? null,
       requisicaoItemId: m.requisicaoItemId ?? null,
       ordemProducaoId: m.ordemProducaoId ?? null,
@@ -352,6 +353,8 @@ export async function lojasComCustoMedioEm(tx: ClienteDoParceiro, lojaIds: reado
 
 // ================================================================ nota × estoque (decisão 68)
 
+const ESTOQUE_DA_CONFERENCIA = 'O estoque desta compra acompanha os recebimentos físicos do pedido.';
+
 /**
  * Põe o estoque de acordo com a nota, na transação da nota: o que ela deve
  * ter no razão agora (entradas, se movimenta) contra o que ela tem (entradas
@@ -364,6 +367,7 @@ export async function aplicarNotaNoEstoque(tx: ClienteDoParceiro, notaId: string
     select: {
       id: true,
       lojaId: true,
+      pedidoCompraId: true,
       status: true,
       numero: true,
       serie: true,
@@ -376,7 +380,7 @@ export async function aplicarNotaNoEstoque(tx: ClienteDoParceiro, notaId: string
       },
     },
   });
-  if (!nota) return;
+  if (!nota || nota.pedidoCompraId) return;
   const ativos = await tx.movimentoEstoque.findMany({
     where: { notaId, estornoDeId: null, estorno: { is: null } },
     select: { id: true, lojaId: true, insumoId: true, tipo: true, quantidadeMilesimos: true, valorCentavos: true, insumoNomeSnapshot: true, unidadeSnapshot: true, notaId: true, contagemItemId: true },
@@ -403,7 +407,8 @@ export async function aplicarNotaNoEstoque(tx: ClienteDoParceiro, notaId: string
 }
 
 /** O que a nota fez no estoque, para o detalhe dela (frase + movimentos, inclusive estornos). */
-export async function estoqueDaNota(tx: ClienteDoParceiro, nota: { id: string; lojaId: string; loja: string; status: string; lancadaEm: Date | null; entradaEm: string }) {
+export async function estoqueDaNota(tx: ClienteDoParceiro, nota: { id: string; lojaId: string; loja: string; status: string; lancadaEm: Date | null; entradaEm: string; pedidoCompraId?: string | null }) {
+  if (nota.pedidoCompraId) return { frase: ESTOQUE_DA_CONFERENCIA, movimenta: false, movimentos: [] };
   const aberturas = await aberturasDe(tx, [nota.lojaId]);
   const a = aberturaFechada(aberturas.get(nota.lojaId));
   const efeito = efeitoDaNota(nota, a);
@@ -431,7 +436,8 @@ export async function estoqueDaNota(tx: ClienteDoParceiro, nota: { id: string; l
 }
 
 /** Para a prévia da nota (sem gravar, sem travar): o efeito se ela for lançada/salva assim. */
-export async function efeitoPrevistoDaNota(tx: ClienteDoParceiro, nota: { lojaId: string; lojaNome: string; lancadaEm: Date | null; entradaEm: string }): Promise<{ movimenta: boolean; frase: string }> {
+export async function efeitoPrevistoDaNota(tx: ClienteDoParceiro, nota: { lojaId: string; lojaNome: string; lancadaEm: Date | null; entradaEm: string; pedidoCompraId?: string | null }): Promise<{ movimenta: boolean; frase: string }> {
+  if (nota.pedidoCompraId) return { frase: ESTOQUE_DA_CONFERENCIA, movimenta: false };
   const aberturas = await aberturasDe(tx, [nota.lojaId]);
   const a = aberturaFechada(aberturas.get(nota.lojaId));
   const e = efeitoDaNota({ status: 'LANCADA', lancadaEm: nota.lancadaEm ?? new Date(), entradaEm: nota.entradaEm }, a);
@@ -1067,6 +1073,7 @@ export interface MovimentoDaTela {
   motivo: string | null;
   estorno: boolean;
   notaId: string | null;
+  pedidoCompraId?: string | null;
   /** 1.8: a requisição que gerou a baixa (link no livro). */
   requisicaoId: string | null;
   /** 3.1: o lote que entrou no estoque (link no livro). */
@@ -1090,6 +1097,7 @@ export const SELECAO_DO_MOVIMENTO = {
   ocorridoEm: true,
   ordemProducaoId: true,
   requisicaoItem: { select: { requisicaoId: true } },
+  recebimentoCompraItem: { select: { pedidoId: true } },
 } as const;
 
 export function movimentoParaTela(m: {
@@ -1108,6 +1116,7 @@ export function movimentoParaTela(m: {
   ocorridoEm: Date;
   ordemProducaoId?: string | null;
   requisicaoItem?: { requisicaoId: string } | null;
+  recebimentoCompraItem?: { pedidoId: string } | null;
 }): MovimentoDaTela {
   return {
     id: m.id,
@@ -1122,6 +1131,7 @@ export function movimentoParaTela(m: {
     motivo: m.motivo,
     estorno: !!m.estornoDeId,
     notaId: m.notaId,
+    pedidoCompraId: m.recebimentoCompraItem?.pedidoId ?? null,
     requisicaoId: m.requisicaoItem?.requisicaoId ?? null,
     ordemProducaoId: m.ordemProducaoId ?? null,
     ocorridoEm: m.ocorridoEm,
@@ -1195,7 +1205,7 @@ export async function obterEstoqueDaLoja(cliente: ClienteDoParceiro, alcance: Al
         contagem: null,
         linhas,
         total: verValores ? somarValores(todas.filter((l) => l.quantidadeMilesimos !== 0).map((l) => l.valorCentavos)) : { centavos: 0, pendentes: 0 },
-        movimentos: movimentos.map(movimentoParaTela).map((m) => (verValores ? m : { ...m, valorCentavos: 0 })),
+        movimentos: movimentos.map(movimentoParaTela).map((m) => (verValores ? m : { ...m, valorCentavos: 0, pedidoCompraId: null })),
         totalDeItens,
         itensComSaldo,
       };

@@ -30,6 +30,8 @@ export { OPCOES_POR_PAGINA, POR_PAGINA_PADRAO, atalhosDePeriodo, somarDias };
 export type BucketId =
   | 'abertura'
   | 'compra'
+  | 'recebimento_compra'
+  | 'recebimento_estornado'
   | 'nota_corrigida'
   | 'nota_cancelada'
   | 'producao'
@@ -49,6 +51,8 @@ export type BucketId =
 export const LISTA_DE_BUCKETS: BucketId[] = [
   'abertura',
   'compra',
+  'recebimento_compra',
+  'recebimento_estornado',
   'nota_corrigida',
   'nota_cancelada',
   'producao',
@@ -86,6 +90,8 @@ export interface DefinicaoDoBucket {
 export const BUCKETS: Record<BucketId, DefinicaoDoBucket> = {
   abertura: { coluna: 'ajustes', rotulo: 'Abertura do estoque', sinal: 'entra', origem: 'a 1ª contagem da loja', explica: 'O que se contou na abertura do estoque da loja: vira o saldo inicial dela. Não é compra.' },
   compra: { coluna: 'compras', rotulo: 'Notas lançadas (compra)', sinal: 'entra', origem: 'nota de compra lançada', explica: 'Entrada de uma nota de compra lançada. Entrada de nota não é uso: o insumo só sai pela requisição.' },
+  recebimento_compra: { coluna: 'compras', rotulo: 'Entregas de compras', sinal: 'entra', origem: 'recebimento conferido no pedido', explica: 'Quantidade fisicamente recebida e registrada no pedido de compra.' },
+  recebimento_estornado: { coluna: 'estornos', rotulo: 'Entregas estornadas', sinal: 'sai', origem: 'estorno de recebimento do pedido', explica: 'Estorno de uma entrega registrada no pedido de compra.' },
   nota_corrigida: { coluna: 'estornos', rotulo: 'Notas corrigidas', sinal: 'ambos', origem: 'nota editada depois de lançada', explica: 'Nota editada: o sistema desfaz a entrada antiga e lança a nova. Aqui entra só a diferença que a correção fez.' },
   nota_cancelada: { coluna: 'estornos', rotulo: 'Notas canceladas', sinal: 'sai', origem: 'nota cancelada', explica: 'Entrada de nota desfeita porque a nota foi cancelada. O movimento original continua no livro; este o desfaz.' },
   producao: { coluna: 'produzido', rotulo: 'Lotes produzidos', sinal: 'entra', origem: 'lote de produção concluído', explica: 'O lote produzido entra no estoque como o insumo que a ficha produz. Não é compra de fora.' },
@@ -104,12 +110,12 @@ export const BUCKETS: Record<BucketId, DefinicaoDoBucket> = {
 };
 
 export const BUCKETS_DA_COLUNA: Record<ColunaId, BucketId[]> = {
-  compras: ['compra'],
+  compras: ['compra', 'recebimento_compra'],
   produzido: ['producao'],
   uso: ['uso_producao', 'uso_setor'],
   perdas: ['perda'],
   devolucoes: ['devolucao_producao', 'devolucao_setor'],
-  estornos: ['nota_cancelada', 'nota_corrigida', 'lote_estornado', 'estorno_outro'],
+  estornos: ['nota_cancelada', 'nota_corrigida', 'recebimento_estornado', 'lote_estornado', 'estorno_outro'],
   ajustes: ['abertura', 'contagem_sobra', 'contagem_falta', 'ajuste'],
   transferencias: ['transf_entrada', 'transf_saida'],
 };
@@ -190,10 +196,11 @@ export interface BrutoELiquido {
 }
 const junta = (a: Soma, b: Soma): Soma => ({ n: a.n + b.n, q: a.q + b.q, v: a.v + b.v });
 
-/** Compras: notas lançadas (bruto), notas canceladas ou corrigidas (desfeito) e o que vale (líquido). */
+/** Entradas de compras e seus estornos, a partir do livro de estoque. */
 export function comprasBrutaELiquida(s: SomasPorBucket): BrutoELiquido {
-  const bruto = somaDoBucket(s, 'compra');
-  const desfeito = junta(somaDoBucket(s, 'nota_cancelada'), somaDoBucket(s, 'nota_corrigida'));
+  const bruto = somaDaColuna(s, 'compras');
+  const notasDesfeitas = junta(somaDoBucket(s, 'nota_cancelada'), somaDoBucket(s, 'nota_corrigida'));
+  const desfeito = junta(notasDesfeitas, somaDoBucket(s, 'recebimento_estornado'));
   return { bruto, desfeito, liquido: junta(bruto, desfeito) };
 }
 

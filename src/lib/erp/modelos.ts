@@ -37,6 +37,10 @@ export const MODELOS_DE_TENANT = [
   'produtoEmbalagem',
   'canalConfig',
   'notaEntrada',
+  'pedidoCompra',
+  'pedidoCompraItem',
+  'recebimentoCompra',
+  'recebimentoCompraItem',
   'notaEntradaItem',
   // F.1b: o documento fiscal recebido por XML, os itens dele e a memória código do fornecedor → insumo.
   'documentoFiscal',
@@ -124,6 +128,7 @@ export const RELACOES_DE_TENANT = [
   'erpProdutoEmbalagens',
   'erpCanaisConfig',
   'erpNotasEntrada',
+  'erpPedidosCompra',
   'erpNotaEntradaItens',
   'erpDocumentosFiscais',
   'erpDocumentoFiscalItens',

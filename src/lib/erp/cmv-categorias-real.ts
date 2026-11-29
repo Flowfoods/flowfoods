@@ -18,7 +18,7 @@
  * abertura antiga, o corte e as entradas do livro, todos de uma vez para todos os pedidos.
  */
 
-import { cortesDosFechamentos } from './cmv';
+import { cortesDosFechamentos, entradasDeCompraDoLivro } from './cmv';
 import { realDoMontante, type MontantesDoEstoque, type RealDaLoja } from './cmv-categorias-campos';
 import type { ClienteDoParceiro } from './tenant';
 
@@ -136,15 +136,9 @@ export async function realPorCategoria(tx: ClienteDoParceiro, pedidos: readonly 
     return out;
   };
 
-  // As entradas de compra do livro de cada loja e período (a data da nota decide o período), por categoria.
+  // As entradas por categoria usam a mesma fonte do real do DRE.
   const entradas = new Map<string, Estoque>();
-  const linhas = await tx.sql<{ lojaId: string; inicio: string; categoriaId: string | null; preparo: boolean; centavos: bigint }>`
-    SELECT p."lojaId", p."inicio"::text AS "inicio", ins."categoriaId", (ins."tipo" = 'PRE_PREPARO') AS "preparo", sum(m."valorCentavos")::bigint AS "centavos"
-    FROM unnest(${pedidos.map((p) => p.lojaId)}::text[], ${pedidos.map((p) => p.inicio)}::date[], ${pedidos.map((p) => p.fim)}::date[]) AS p("lojaId", "inicio", "fim")
-    JOIN "NotaEntrada" n ON n."parceiroId" = ${tx.parceiroId} AND n."entradaEm" >= p."inicio" AND n."entradaEm" <= p."fim"
-    JOIN "MovimentoEstoque" m ON m."parceiroId" = n."parceiroId" AND m."notaId" = n."id" AND m."lojaId" = p."lojaId" AND m."tipo" = 'ENTRADA_COMPRA'
-    JOIN "Insumo" ins ON ins."parceiroId" = m."parceiroId" AND ins."id" = m."insumoId"
-    GROUP BY p."lojaId", p."inicio", ins."categoriaId", (ins."tipo" = 'PRE_PREPARO')`;
+  const linhas = await entradasDeCompraDoLivro(tx, pedidos);
   for (const l of linhas) {
     const k = chaveDoPedido(l);
     if (!entradas.has(k)) entradas.set(k, new Map());

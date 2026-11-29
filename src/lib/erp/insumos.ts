@@ -268,6 +268,7 @@ const SELECAO_DE_USO = {
       usosEmFichas: true,
       usosComoEmbalagem: true,
       notaItens: true,
+      itensPedidoCompra: true,
       saldos: true,
       movimentos: true,
       contagemItens: true,

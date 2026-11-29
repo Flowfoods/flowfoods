@@ -467,6 +467,7 @@ export interface ItemDigitadoDaNota {
 }
 
 export interface EntradaDaNota {
+  pedidoCompraId?: unknown;
   lojaId?: unknown;
   fornecedorId?: unknown;
   numero?: unknown;

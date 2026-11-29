@@ -90,6 +90,9 @@ function Origem({ m, e, links, volta }: { m: MovimentoDoConsumo; e: EnderecosDos
       <span>{texto ?? 'Nota de compra'}</span>
     );
   }
+  if (m.pedidoCompraId && links?.nota) {
+    return <Link href={`${e.comprasBase}/pedidos/${m.pedidoCompraId}`} className={L}>{texto ?? 'Ver o pedido de compra'}</Link>;
+  }
   return m.semOrigem ? <span className="text-atencao">Sem origem{texto ? `: ${texto}` : ''}</span> : <span>{texto ?? '—'}</span>;
 }
 

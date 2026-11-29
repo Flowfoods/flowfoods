@@ -27,6 +27,7 @@ export default async function ParceiroNotasPage(
   return (
     <div className="space-y-6">
       <CabecalhoDasNotas
+        pedidosHref={`${base}/pedidos`}
         subtitulo={`${ctx.parceiro.nome} · ${subtituloDasNotas(rotuloDaVisao(visao), pagina.total, pagina.somaCentavos, temFiltroDeNota(lidos))}`}
         novaHref={`${base}/nova`}
         bloqueio={ctx.bloqueio}

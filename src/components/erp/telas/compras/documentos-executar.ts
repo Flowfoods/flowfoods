@@ -54,7 +54,9 @@ export function lerEntradaDaConferencia(form: FormData): EntradaDaConferencia {
   const insumos = form.getAll('item_insumo').map(textoDe);
   const embalagens = form.getAll('item_embalagem').map(textoDe);
   const fatores = form.getAll('item_fator').map(textoDe);
+  const pedidoCompraId = textoDe(form.get('pedidoCompraId'));
   return {
+    ...(pedidoCompraId && { pedidoCompraId }),
     versao: textoDe(form.get('versao')),
     lojaId: textoDe(form.get('lojaId')),
     fornecedorId: textoDe(form.get('fornecedorId')),
@@ -81,7 +83,9 @@ export async function executarConferencia(
   const entrada = lerEntradaDaConferencia(form);
   const ligar = textoDe(form.get('ligar'));
   if (ligar) {
-    const r = await ligarDocumento(cliente, alcance, documentoId, ligar, entrada.versao, { lojaId: entrada.lojaId, fornecedorId: entrada.fornecedorId, confirmouDiferenca: entrada.confirmouDiferenca }, autorNome);
+    const r = await ligarDocumento(cliente, alcance, documentoId, ligar, entrada.versao, {
+      lojaId: entrada.lojaId, fornecedorId: entrada.fornecedorId, confirmouDiferenca: entrada.confirmouDiferenca, pedidoCompraId: entrada.pedidoCompraId,
+    }, autorNome);
     return concluir(r, anterior, base, () => 'ligada');
   }
   const intencao = textoDe(form.get('intencao'));
