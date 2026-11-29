@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { comPosseAnalytics, ErroDePosseAnalytics, type PosseAnalytics } from '@/lib/integracoes/core/posse-analytics';
+import { comPosseAnalytics, comPossePedidoIfoodTest, ErroDePosseAnalytics, type PosseAnalytics } from '@/lib/integracoes/core/posse-analytics';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const NAMESPACE = 0x4646414e;
@@ -16,11 +16,11 @@ describe.skipIf(!URL_TESTE)('posse global Analytics · sessões PostgreSQL reais
     return url.toString();
   };
   const nomeUnico = () => `ff-posse-teste-${randomUUID()}`;
-  const donoAtual = async (nome: string) => db.$queryRaw<{ pid: number; inicio: string; estado: string; transacao: Date | null }[]>`
+  const donoAtual = async (nome: string, namespace = NAMESPACE) => db.$queryRaw<{ pid: number; inicio: string; estado: string; transacao: Date | null }[]>`
     SELECT a.pid, a.backend_start::text AS inicio, a.state AS estado, a.xact_start AS transacao
     FROM pg_stat_activity a JOIN pg_locks l ON l.pid = a.pid AND l.database = a.datid
     WHERE a.datname = current_database() AND a.application_name = ${nome}
-      AND l.locktype = 'advisory' AND l.classid = ${NAMESPACE}::oid AND l.objid = ${CHAVE}::oid
+      AND l.locktype = 'advisory' AND l.classid = ${namespace}::oid AND l.objid = ${CHAVE}::oid
       AND l.objsubid = 2 AND l.mode = 'ExclusiveLock' AND l.granted`;
 
   beforeAll(() => {
@@ -50,6 +50,23 @@ describe.skipIf(!URL_TESTE)('posse global Analytics · sessões PostgreSQL reais
     expect(await comPosseAnalytics(comNome(nomeUnico()), async posse => {
       expect(posse.id).not.toBe(anterior); expect(await posse.confirmar()).toBe(true); return 'novo';
     })).toBe('novo');
+  });
+
+  it('duas importações de pedido TEST disputam uma posse própria enquanto Analytics segue disponível', async () => {
+    const segunda = vi.fn(async () => 'segunda importação');
+    const primeiro = await comPossePedidoIfoodTest(URL_TESTE!, async pedido => {
+      expect(await donoAtual(`flowfoods-pedido-test:${pedido.id}`, 0x46465054)).toHaveLength(1);
+      expect(await comPosseAnalytics(URL_TESTE!, async analytics => {
+        expect(await donoAtual(`flowfoods-analytics:${analytics.id}`)).toHaveLength(1);
+        expect(await comPossePedidoIfoodTest(URL_TESTE!, segunda)).toBeNull();
+        expect(await pedido.confirmar()).toBe(true);
+        return analytics.confirmar();
+      })).toBe(true);
+      return 'primeira importação';
+    });
+    expect(primeiro).toBe('primeira importação');
+    expect(segunda).not.toHaveBeenCalled();
+    expect(await comPossePedidoIfoodTest(URL_TESTE!, segunda)).toBe('segunda importação');
   });
 
   it('erro do callback libera a sessão e não impede um novo dono', async () => {
