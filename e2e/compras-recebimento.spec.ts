@@ -18,10 +18,18 @@ async function verificarQuantidade(page: Page, rotulo: string, unidades: number)
   await expect(valor.locator('..').locator('dd')).toHaveText(new RegExp('^' + unidades + '(?:\\s+un)?$'));
 }
 
+async function enviarFormulario(page: Page, rotulo: string) {
+  const botao = page.getByRole('button', { name: rotulo, exact: true });
+  await botao.scrollIntoViewIfNeeded();
+  await expect(botao).toBeInViewport({ ratio: 1 });
+  if (test.info().project.use.hasTouch) await botao.tap();
+  else await botao.click();
+}
+
 async function entregar(page: Page, referencia: string, quantidade: number) {
   await page.getByLabel('Referência da entrega').fill(referencia);
   await page.getByLabel('Quantidade recebida 1', { exact: true }).fill(String(quantidade));
-  await page.getByRole('button', { name: 'Registrar recebimento', exact: true }).click();
+  await enviarFormulario(page, 'Registrar recebimento');
 }
 
 test('duas entregas de três preservam o efeito de cada conferência e os dois saldos pendentes do pedido', async ({ page, browser, baseURL }) => {
@@ -30,18 +38,6 @@ test('duas entregas de três preservam o efeito de cada conferência e os dois s
   }
   const db = new PrismaClient();
   const { slug, emails, senha } = identidades();
-  page.on('console', msg => { if (msg.text().startsWith('form-qa')) console.log(msg.text()); });
-  await page.addInitScript(() => {
-    for (const tipo of ['click', 'invalid', 'submit']) {
-      document.addEventListener(tipo, event => {
-        if (!location.pathname.includes('compras/pedidos/')) return;
-        const el = event.target as HTMLElement;
-        const form = el.closest('form');
-        console.log('form-qa', tipo, el.tagName, el.id, el.className.toString().slice(0,100), el.closest('button')?.textContent,
-          form?.querySelector('button[type=submit]')?.textContent, form && Array.from(form.querySelectorAll(':invalid')).map(e => e.id).join(','));
-      }, true);
-    }
-  });
   try {
     const { cliente, loja, vizinha, insumo, fornecedor } = await prepararCompra(db, slug, emails, senha);
     const estoque = { lojaId: loja.id, insumoId: insumo.id };
@@ -68,10 +64,7 @@ test('duas entregas de três preservam o efeito de cada conferência e os dois s
     const caminho = new URL(page.url()).pathname, pedidoId = caminho.split('/').at(-1)!;
     await verificarQuantidade(page, 'Pedida', 10);
     await page.getByLabel('Quantidade confirmada 1', { exact: true }).fill('8');
-    console.log('form-qa botão antes', await page.getByRole('button', { name: 'Salvar confirmação', exact: true }).evaluate(b => {
-      const r=b.getBoundingClientRect();return { form: b.closest('form')?.outerHTML.slice(0,100), x:r.x,y:r.y,scrollY };
-    }));
-    await page.getByRole('button', { name: 'Salvar confirmação', exact: true }).click();
+    await enviarFormulario(page, 'Salvar confirmação');
     await verificarQuantidade(page, 'Confirmada', 8);
     const semEntrada = { saldo: 0, movimentos: [] };
     expect(await lerEstoque()).toEqual(semEntrada);
@@ -151,8 +144,8 @@ test('duas entregas de três preservam o efeito de cada conferência e os dois s
         } else {
           await abrir(outraPessoa, base);
           await expect(outraPessoa.getByText(fornecedor.nome, { exact: true })).toHaveCount(0);
-          await outraPessoa.goto(caminho);
-          await expect(outraPessoa.getByRole('heading', { name: /página não encontrada/i })).toBeVisible();
+          const resposta = await outraPessoa.goto(caminho);
+          expect(resposta?.status()).toBe(404);
           await expect(outraPessoa.getByText(insumo.nome, { exact: true })).toHaveCount(0);
           await expect(outraPessoa.getByRole('button', { name: 'Registrar recebimento' })).toHaveCount(0);
         }
