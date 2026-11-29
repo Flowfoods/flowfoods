@@ -442,20 +442,21 @@ describe('conferência da avaliação de um pedido específico', () => {
   });
 
   it.each([
-    { caso: 'vazia', reviews: [], localizacao: 'ausente' },
-    { caso: 'apenas outro pedido', reviews: [outro], localizacao: 'ausente' },
-    { caso: 'sem identificação de pedido', reviews: [REVISAO], localizacao: 'indeterminada' },
-    { caso: 'alvo e outra avaliação sem pedido', reviews: [alvo, { ...REVISAO, id: OUTRA_AVALIACAO }], localizacao: 'indeterminada' },
-    { caso: 'dois identificadores conflitantes', reviews: [{ ...alvo, orderId: OUTRO_PEDIDO }], localizacao: 'indeterminada' },
-    { caso: 'outra loja informada', reviews: [{ ...alvo, merchant: { id: OUTRA_LOJA } }], localizacao: 'indeterminada' },
-    { caso: 'duas avaliações do mesmo pedido', reviews: [alvo, { ...alvo, id: OUTRA_AVALIACAO }], localizacao: 'indeterminada' },
-  ])('não abre um detalhe por suposição quando a lista é inconclusiva para o alvo ($caso)', async ({ reviews, localizacao }) => {
+    { caso: 'vazia', reviews: [], localizacao: 'ausente', motivo: undefined },
+    { caso: 'apenas outro pedido', reviews: [outro], localizacao: 'ausente', motivo: undefined },
+    { caso: 'sem identificação de pedido', reviews: [REVISAO], localizacao: 'indeterminada', motivo: 'vinculo-com-pedido-omitido' },
+    { caso: 'alvo e outra avaliação sem pedido', reviews: [alvo, { ...REVISAO, id: OUTRA_AVALIACAO }], localizacao: 'indeterminada', motivo: 'vinculo-com-pedido-omitido' },
+    { caso: 'dois identificadores conflitantes', reviews: [{ ...alvo, orderId: OUTRO_PEDIDO }], localizacao: 'indeterminada', motivo: 'listagem-interrompida' },
+    { caso: 'outra loja informada', reviews: [{ ...alvo, merchant: { id: OUTRA_LOJA } }], localizacao: 'indeterminada', motivo: 'listagem-interrompida' },
+    { caso: 'duas avaliações do mesmo pedido', reviews: [alvo, { ...alvo, id: OUTRA_AVALIACAO }], localizacao: 'indeterminada', motivo: 'listagem-interrompida' },
+  ])('não abre um detalhe por suposição quando a lista é inconclusiva para o alvo ($caso)', async ({ reviews, localizacao, motivo }) => {
     const m = montar({ respostas: { [LISTA]: pagina(reviews) } });
     const r = await m.executar(argumentos);
     expect(r).toMatchObject({ codigo: 1, evidencia: {
       resultado: 'inconclusiva', pedido: { localizacao },
       passos: { detalhe: { http: null }, resumo: { estado: 'conferido' } },
     } });
+    expect(evidencia(r).pedido?.motivoIndeterminacao).toBe(motivo);
     expect(m.caminhos().filter(c => c.startsWith(LISTA + '/'))).toEqual([]);
   });
 
@@ -507,14 +508,16 @@ describe('conferência da avaliação de um pedido específico', () => {
   });
 
   it.each([
-    { caso: 'contagem mudou', segunda: pagina([alvo, outro], 52, tamanho) },
-    { caso: 'offset repetido', segunda: pagina([alvo], 51, 0) },
-    { caso: 'avaliação repetida', segunda: pagina([{ ...alvo, id: avaliacoesDeOutrosPedidos(1)[0].id }], 51, tamanho) },
-  ])('não confirma o pedido com paginação instável ($caso)', async ({ segunda }) => {
+    { caso: 'contagem mudou', segunda: pagina([alvo, outro], 52, tamanho), motivo: 'paginacao-divergente' },
+    { caso: 'offset repetido', segunda: pagina([alvo], 51, 0), motivo: 'paginacao-divergente' },
+    { caso: 'avaliação repetida', segunda: pagina([{ ...alvo, id: avaliacoesDeOutrosPedidos(1)[0].id }], 51, tamanho), motivo: 'listagem-interrompida' },
+    { caso: 'total omitido', segunda: json({ page: tamanho, size: tamanho, reviews: [alvo] }), motivo: 'contagem-nao-informada' },
+  ])('não confirma o pedido com paginação instável ($caso)', async ({ segunda, motivo }) => {
     const m = montar({ listarPagina: consulta => consulta.get('page') === '1'
       ? pagina(avaliacoesDeOutrosPedidos(1), 51) : segunda });
     const r = await m.executar(argumentos);
-    expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva', passos: { resumo: { estado: 'conferido' } } } });
+    expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva',
+      pedido: { localizacao: 'indeterminada', motivoIndeterminacao: motivo }, passos: { resumo: { estado: 'conferido' } } } });
     expect(m.caminhos().filter(c => c.startsWith(LISTA + '/'))).toEqual([]);
   });
 
@@ -524,7 +527,9 @@ describe('conferência da avaliação de um pedido específico', () => {
       return pagina(avaliacoesDeOutrosPedidos(itensAnteriores + 1), tamanho * 21, itensAnteriores);
     } });
     const r = await m.executar(argumentos);
-    expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva', pedido: { cobertura: 'parcial' } } });
+    expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva', pedido: {
+      cobertura: 'parcial', paginasConferidas: 20, motivoIndeterminacao: 'limite-de-paginas',
+    } } });
     expect(m.caminhos().filter(c => c === LISTA).length).toBeLessThanOrEqual(20);
     expect(m.caminhos().filter(c => c.startsWith(LISTA + '/'))).toEqual([]);
   });
