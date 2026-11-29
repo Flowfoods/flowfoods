@@ -5,9 +5,10 @@ import type { RecebimentoParaOrders } from './importar-pedido-test';
 import { compararObservacoesIfood, ESTADOS_OPERACIONAIS_IFOOD } from './pedido-venda-estados';
 
 export async function resolverRecebimentoPedidoTest(parceiroId: string, recebimentoId: string, banco?: PrismaClient): Promise<RecebimentoParaOrders> {
-  const parceiro = await (banco ?? prisma).parceiroFlow.findFirst({
+  const consulta = {
     where: { id: parceiroId, status: 'ATIVO', homologacaoDeIntegracao: true }, select: { id: true },
-  });
+  } as const;
+  const parceiro = banco ? await banco.parceiroFlow.findFirst(consulta) : await prisma.parceiroFlow.findFirst(consulta);
   if (!parceiro) return { situacao: 'indisponivel' };
   return doParceiro(parceiro.id, banco).transacao(async tx => {
     const recebimento = await tx.integracaoEventoIfoodAck.findFirst({
