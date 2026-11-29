@@ -6,6 +6,7 @@
 
 import { exigirParceiro, exigirPermissao, visaoDaRequisicao } from '@/lib/erp/contexto';
 import { listarFichas } from '@/lib/erp/fichas';
+import { listarLojasOfertasFicha } from '@/lib/erp/ofertas-catalog-fichas';
 import { lerFiltrosDeFicha, queryDosFiltrosDeFicha, temFiltroDeFicha } from '@/lib/erp/ficha-campos';
 import { FICHAS, subtituloDaLista } from '@/components/erp/telas/cadastro/subtitulo';
 import { FiltrosDasFichas, TelaListaFichas } from '@/components/erp/telas/fichas/lista';
@@ -29,7 +30,10 @@ export default async function ParceiroFichasPage(
   const ctx = await exigirParceiro(params.slug);
   exigirPermissao(ctx, 'fichas.ver');
   const base = `/rodolfo/erp/${ctx.parceiro.slug}/fichas`;
-  const [pagina, { visao }] = await Promise.all([listarFichas(ctx.cliente, lerFiltrosDeFicha(searchParams), { verPrecos: true }), visaoDaRequisicao(ctx)]);
+  const [pagina, { visao }, lojasComOfertas] = await Promise.all([
+    listarFichas(ctx.cliente, lerFiltrosDeFicha(searchParams), { verPrecos: true }), visaoDaRequisicao(ctx),
+    ctx.parceiro.homologacaoDeIntegracao ? listarLojasOfertasFicha(ctx.cliente, ctx.alcance) : [],
+  ]);
   const filtros = pagina.filtros;
   const de = queryDosFiltrosDeFicha(filtros);
   const classificacao = await carregarClassificacaoDosFiltros(acaoBuscarClassificacao.bind(null, ctx.parceiro.slug), filtros.secao, filtros.subsecao);
@@ -42,6 +46,7 @@ export default async function ParceiroFichasPage(
         podeEditar
         bloqueio={ctx.bloqueio}
         de={de}
+        temCatalogoIfood={lojasComOfertas.length > 0}
       >
         <FiltrosDasFichas key={de} base={base} filtros={filtros} classificacao={{ ...classificacao, gerir: ctx.bloqueio ? undefined : acaoGerirClassificacao.bind(null, ctx.parceiro.slug) }} />
       </CabecalhoDasFichas>

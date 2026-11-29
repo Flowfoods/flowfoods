@@ -7,6 +7,7 @@
 
 import { exigirParceiroDaSessao, exigirPermissaoNaPagina, pode, visaoDaRequisicao } from '@/lib/erp/contexto';
 import { listarFichas } from '@/lib/erp/fichas';
+import { listarLojasOfertasFicha } from '@/lib/erp/ofertas-catalog-fichas';
 import { lerFiltrosDeFicha, queryDosFiltrosDeFicha, temFiltroDeFicha } from '@/lib/erp/ficha-campos';
 import { FICHAS, subtituloDaLista } from '@/components/erp/telas/cadastro/subtitulo';
 import { FiltrosDasFichas, linhasSemCusto, TelaListaFichas } from '@/components/erp/telas/fichas/lista';
@@ -30,7 +31,10 @@ export default async function ErpFichasPage(
   // N.2: preço e CMV por canal na lista só para quem vê preços (nem sai do servidor para os outros); o filtro pelo CMV também.
   const verPrecos = pode(ctx.alcance, 'precos.ver');
   const lidos = lerFiltrosDeFicha(searchParams);
-  const [pagina, { visao }] = await Promise.all([listarFichas(ctx.cliente, lidos, { verPrecos }), visaoDaRequisicao(ctx)]);
+  const [pagina, { visao }, lojasComOfertas] = await Promise.all([
+    listarFichas(ctx.cliente, lidos, { verPrecos }), visaoDaRequisicao(ctx),
+    ctx.parceiro.homologacaoDeIntegracao ? listarLojasOfertasFicha(ctx.cliente, ctx.alcance) : [],
+  ]);
   const filtros = pagina.filtros;
   const de = queryDosFiltrosDeFicha(filtros);
   const edita = pode(ctx.alcance, 'fichas.editar');
@@ -46,6 +50,7 @@ export default async function ErpFichasPage(
         podeEditar={edita}
         bloqueio={ctx.bloqueio}
         de={de}
+        temCatalogoIfood={lojasComOfertas.length > 0}
       >
         <FiltrosDasFichas key={de} base={BASE} filtros={filtros} verCustos={verPrecos} classificacao={{ ...classificacao, gerir: livre ? acaoGerirClassificacao : undefined }} />
       </CabecalhoDasFichas>

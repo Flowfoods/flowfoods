@@ -477,6 +477,17 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     ],
   },
   {
+    chave: 'ofertas-ifood-fichas',
+    area: 'cadastros',
+    rotas: ['fichas/ofertas-ifood'],
+    titulo: 'Ofertas do iFood',
+    versao: 1,
+    aula: [
+      { texto: 'Escolha a loja e abra a oferta para conferir a origem, o SKU e o produto interno vinculado. A data indica a última leitura do catálogo de teste.' },
+      { texto: 'Para vincular, escolha um produto e confira a ficha antes de confirmar. O histórico da oferta registra quem alterou ou removeu o vínculo.', para: ['fichas.editar'] },
+    ],
+  },
+  {
     chave: 'ficha-importar',
     area: 'cadastros',
     rotas: ['fichas/importar'],

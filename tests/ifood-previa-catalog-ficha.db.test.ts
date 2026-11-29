@@ -4,10 +4,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { custoPorCanal, salvarPrecos } from '@/lib/erp/canais';
 import { cadastrarFicha, obterFicha } from '@/lib/erp/fichas';
+import { escolherProdutoOferta } from '@/lib/erp/ofertas-catalog-fichas';
+import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { executarConferenciaCatalogItemTest } from '@/lib/integracoes/ifood/conferencia-catalog-item-test';
 import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-catalog-ficha-test';
+import { executarRegistroOfertaFichaTest } from '@/lib/integracoes/ifood/registrar-oferta-ficha-test';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
 import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
@@ -76,7 +79,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   }
   function consultar(alvo: Awaited<ReturnType<typeof origem>>, opcoes: { codigo?: string | null; preco?: number | null;
     naListagem?: boolean; statusItem?: 'AVAILABLE' | 'UNAVAILABLE';
-    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string } = {}) {
+    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string } = {}) {
     const caminhos: string[] = [];
     const item = opcoes.item ?? itemId;
     const codigo = opcoes.codigo === undefined ? sku : opcoes.codigo;
@@ -99,9 +102,10 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         [{ itemId: itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
     };
     const args = ['--parceiro', opcoes.parceiro ?? alvo.parceiroId, '--conexao', alvo.conexaoId, '--app', appId, '--item', item];
-    const deps = { env, transporte, armazem: armazemEmMemoria(), agora: () => Date.parse(observadoEm),
+    const deps = { env, transporte, armazem: armazemEmMemoria(), agora: () => Date.parse(opcoes.quando ?? observadoEm),
       buscarApp: (id: string) => db.integracaoApp.findUnique({ where: { id } }) };
     return { caminhos, executar: () => executarPreviaCatalogFichaTest(args, deps, db),
+      registrar: () => executarRegistroOfertaFichaTest(args, deps, db),
       conferencia: () => executarConferenciaCatalogItemTest(['--app-id', appId, '--loja', alvo.merchant, '--item', item], deps) };
   }
 
@@ -120,6 +124,38 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     await produto(a, alvo.marcaId, sku.toLowerCase());
     expect(await consultar(alvo).executar()).toMatchObject({ situacao: 'sem-candidato', candidatos: 0, produtosElegiveis: 1 });
     expect(await consultar(outra).executar()).toMatchObject({ situacao: 'candidato-unico-sem-vinculo', candidatos: 1, porMarca: { daMarca: 1, semMarca: 0 }, produtosElegiveis: 1 });
+  });
+
+  it('a captura explícita registra disponibilidade e reexecução, com um recibo sem identificadores privados', async () => {
+    const a = await parceiro(), alvo = await origem(a);
+    const previa = await consultar(alvo).executar();
+    if (!('consultaSha256' in previa)) throw new Error('A prévia sintética esperada ficou indisponível.');
+    expect(await a.ofertaCatalogFicha.count()).toBe(0);
+    const primeira = await consultar(alvo).registrar();
+    expect(primeira).toEqual({ ...proveniencia, codigo: 0, situacao: 'registrada', vendabilidade: 'confirmada' });
+    expect(primeira).toHaveProperty('consultaSha256', previa.consultaSha256);
+    expect(await consultar(alvo).registrar()).toMatchObject({ codigo: 0, situacao: 'repetida' });
+    const depois = '2026-11-29T12:05:00.000Z';
+    expect(await consultar(alvo, { statusUltimo: 503, quando: depois }).registrar()).toEqual({ codigo: 1, motivo: 'leitura-inconclusiva' });
+    expect(await consultar(alvo, { naListagem: false, quando: depois }).registrar()).toMatchObject({
+      codigo: 0, situacao: 'registrada', vendabilidade: 'nao-confirmada', observadoEm: depois,
+    });
+    expect(await consultar(alvo).registrar()).toMatchObject({ codigo: 1, situacao: 'anterior' });
+  });
+
+  it('compara o preço do vínculo escolhido mesmo quando outro produto tem o código do catálogo', async () => {
+    const a = await parceiro(), alvo = await origem(a);
+    expect(await consultar(alvo).registrar()).toMatchObject({ situacao: 'registrada' });
+    const oferta = await a.ofertaCatalogFicha.findFirstOrThrow();
+    await produto(a, alvo.marcaId, sku, { manual: 2500 });
+    const escolhido = await produto(a, null, 'CODIGO-INTERNO', { manual: 2400 });
+    expect(await escolherProdutoOferta(a, ALCANCE_FLOWFOODS, { lojaId: oferta.lojaId, ofertaId: oferta.id,
+      produtoId: escolhido.id, revisaoOferta: oferta.revisaoOferta, revisaoVinculo: oferta.revisaoVinculo },
+      { nome, usuarioId: randomUUID() })).toEqual({ situacao: 'vinculado' });
+    expect(await consultar(alvo).executar()).toMatchObject({ situacao: 'vinculo-registrado', candidatos: 1, preco: 'divergente' });
+    expect(await consultar(alvo, { codigo: null }).executar()).toMatchObject({ situacao: 'vinculo-registrado', candidatos: null, preco: 'divergente' });
+    await a.produtoVenda.update({ where: { id: escolhido.id }, data: { ativo: false } });
+    expect(await consultar(alvo).executar()).toMatchObject({ situacao: 'vinculo-a-revisar', candidatos: 1, preco: 'nao-comparado' });
   });
 
   it('correlaciona o recibo com a consulta oficial mesmo sem base e diferencia duas ofertas da mesma loja', async () => {

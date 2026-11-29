@@ -175,18 +175,19 @@ describe('observação interna para vincular a oferta de Catalog', () => {
     const aoConferirOferta = vi.fn(async (_oferta: ObservacaoOfertaCatalogTest) => {});
     const agora = Date.UTC(2026, 10, 29, 13);
     const m = montar({ aoConferirOferta, agora: () => agora, respostas: {
-      [FLAT]: json({ item: { ...item, contextModifiers: [{ ...contexto, externalCode: null }], campoPrivado: 'campo que não pertence à oferta' } }),
+      [FLAT]: json({ item: { ...item, name: 'Prato de exemplo', contextModifiers: [{ ...contexto, externalCode: null }], campoPrivado: 'campo que não pertence à oferta' } }),
     } });
     const recibo = await m.executar();
     const consultaSha256 = createHash('sha256').update(JSON.stringify([APP.id, LOJA, CATALOGO, ITEM, 'DEFAULT'])).digest('hex');
     expect(aoConferirOferta).toHaveBeenCalledExactlyOnceWith({
       ambiente: 'TEST', appId: APP.id, merchantId: LOJA, catalogoId: CATALOGO, grupoId: GRUPO,
-      itemId: ITEM, contexto: 'DEFAULT', itemContextoId: ITEM_CONTEXTO, categoriaId: CATEGORIA,
+      itemId: ITEM, contexto: 'DEFAULT', itemContextoId: ITEM_CONTEXTO, categoriaId: CATEGORIA, nome: 'Prato de exemplo',
       codigoExterno: contexto.externalCode, statusCatalogo: 'AVAILABLE', statusCategoria: 'AVAILABLE',
       statusItem: 'AVAILABLE', statusContexto: 'AVAILABLE', listagem: 'presente', preco: 32.5,
       observadoEm: new Date(agora).toISOString(), consultaSha256,
     });
     expect(m.caminhos()).toEqual(ROTAS);
+    expect(JSON.stringify(recibo)).not.toContain('Prato de exemplo');
     for (const privado of [APP.id, LOJA, ITEM, ITEM_CONTEXTO, CATEGORIA, CATALOGO, GRUPO, contexto.externalCode]) {
       expect(JSON.stringify(recibo)).not.toContain(privado);
     }

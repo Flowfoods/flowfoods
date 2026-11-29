@@ -9,7 +9,7 @@ const contexto = z.object({
   catalogContext: texto, itemContextId: uuid, externalCode: z.string().nullish(), status: statusCatalog,
 });
 const itemFlat = loja.extend({
-  id: uuid, categoryId: texto, status: statusCatalog, contextModifiers: z.array(contexto),
+  id: uuid, name: z.unknown().optional(), categoryId: texto, status: statusCatalog, contextModifiers: z.array(contexto),
 });
 const itemVendavel = loja.extend({
   itemId: uuid, categoryId: texto, itemExternalCode: z.string().nullish(),
@@ -30,7 +30,8 @@ export function conferirItemFlat(merchantId: string, itemId: string, dados: unkn
   const alvo = padroes[0];
   exigir(item.contextModifiers.filter(c => c.itemContextId === alvo.itemContextId).length === 1,
     'O identificador de venda é ambíguo.');
-  return { categoryId: item.categoryId, status: item.status, contexto: alvo };
+  const nome = typeof item.name === 'string' ? item.name.trim() : '';
+  return { nome: nome && nome.length <= 200 ? nome : null, categoryId: item.categoryId, status: item.status, contexto: alvo };
 }
 
 export function conferirPresencaVendavel(merchantId: string, item: ReturnType<typeof conferirItemFlat>, dados: unknown) {

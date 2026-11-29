@@ -206,6 +206,8 @@ describe('0.6 · a rota casa a entrada certa', () => {
     expect(chave('/erp/insumos/cl1/editar')).toBe('insumo-novo');
     expect(chave('/erp/insumos/cl1')).toBe('insumo');
     expect(chave('/erp/fichas/canais')).toBe('precificacao');
+    expect(chave('/erp/fichas/ofertas-ifood')).toBe('ofertas-ifood-fichas');
+    expect(chave('/rodolfo/erp/casa/fichas/ofertas-ifood')).toBe('ofertas-ifood-fichas');
     expect(chave('/erp/fichas/cl1')).toBe('ficha');
     expect(chave('/erp/fichas/cl1/canais')).toBe('ficha-embalagens');
     expect(chave('/erp/compras/fornecedores')).toBe('fornecedores');

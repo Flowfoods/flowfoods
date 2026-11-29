@@ -634,6 +634,7 @@ model ParceiroFlow {
   erpIntegracaoEventosIfood    IntegracaoEventoIfood[]
   erpIntegracaoEventosIfoodAck IntegracaoEventoIfoodAck[]
   erpPedidosVenda              PedidoVenda[]
+  erpOfertasCatalogFicha       OfertaCatalogFicha[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
 
@@ -1501,8 +1502,10 @@ model ProdutoVenda {
 
   canais     ProdutoCanal[]
   embalagens ProdutoEmbalagem[]
+  ofertasCatalog OfertaCatalogFicha[]
 
   @@unique([parceiroId, id])
+  @@unique([parceiroId, id, fichaId], map: "ProdutoVenda_tenant_id_ficha_key")
   // NULLS NOT DISTINCT (no SQL): sem marca, o nome também não repete.
   @@unique([parceiroId, marcaId, nome])
   @@index([parceiroId, fichaId])
@@ -3172,6 +3175,7 @@ model IntegracaoConexao {
   recortesConsultoria LiberacaoDeModulo[]
   eventosIfood IntegracaoEventoIfood[]
   pedidosVenda PedidoVenda[]
+  ofertasCatalog OfertaCatalogFicha[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, lojaId, id], map: "IntegracaoConexao_tenant_loja_id_key")
@@ -3179,6 +3183,41 @@ model IntegracaoConexao {
 }
 
 // O estado de cada módulo (Analytics, Financial...) numa conexão, pelo app que o usa.
+model OfertaCatalogFicha {
+  id              String @id @default(cuid())
+  parceiroId      String
+  parceiro        ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lojaId          String
+  conexaoId       String
+  conexao         IntegracaoConexao @relation(fields: [parceiroId, lojaId, conexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict)
+  marcaId         String?
+  appId           String
+  ambiente        AmbienteDeIntegracao
+  merchantId      String
+  catalogoId      String
+  grupoId         String
+  contexto        String
+  itemId          String
+  itemContextoId   String
+  categoriaId     String
+  codigoExterno   String?
+  nome            String?
+  identidade      String
+  conteudoSha256  String
+  consultaSha256  String
+  observadoEm     DateTime @db.Timestamptz(3)
+  atual           Boolean @default(true)
+  vendavel        Boolean
+  revisaoOferta   Int @default(1)
+  revisaoVinculo  Int @default(0)
+  produtoId       String?
+  fichaId         String?
+  produto         ProdutoVenda? @relation(fields: [parceiroId, produtoId, fichaId], references: [parceiroId, id, fichaId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([parceiroId, identidade], map: "OfertaCatalogFicha_identidade_key")
+  @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
+}
+
 model IntegracaoConexaoModulo {
   id             String                     @id @default(cuid())
   parceiroId     String
