@@ -5,6 +5,7 @@ import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { desligarConexao, ligarConexao } from '@/lib/integracoes/core/conexoes';
 import { enviarAckPendenteIfood, gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
 import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
+import { resolverRecebimentoPedidoTest } from '@/lib/integracoes/ifood/recebimento-pedido-test';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
@@ -335,6 +336,9 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     expect(novaConexao.id).not.toBe(alvo.conexaoId);
     const novoAlvo = { ...alvo, conexaoId: novaConexao.id };
     const enviar = vi.fn<EnviarAck>(async () => ({ status: 202 }));
+    await expect(resolverRecebimentoPedidoTest(cliente.parceiroId, original.acks[0].id, db)).resolves.toMatchObject({
+      situacao: 'consultar', alvo: { conexaoId: novaConexao.id, lojaId: alvo.lojaId, pedidoId: recebido.orderId },
+    });
 
     await expect(enviarAckPendenteIfood(cliente, alvo, enviar)).rejects.toMatchObject({ codigo: 'ALVO' });
     expect(enviar).not.toHaveBeenCalled();
