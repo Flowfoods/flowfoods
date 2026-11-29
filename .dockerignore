@@ -12,6 +12,7 @@ node_modules
 
 # Nada disso roda em producao.
 tests
+e2e
 docs
 *.md
 !README.md
