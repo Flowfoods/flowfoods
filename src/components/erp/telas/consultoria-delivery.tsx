@@ -3,10 +3,12 @@ import { Voltar } from '@/components/erp/telas/cadastro/partes';
 import { diaAnalytics, dinheiroAnalytics, instanteAnalytics, quantidadeAnalytics, ticketAnalytics } from '@/components/erp/telas/integracoes/formato-analytics';
 import { MedidaDoPainel } from '@/components/erp/telas/integracoes/painel-medidas';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
+import { Campo, CAMPO } from '@/components/erp/ui/campos';
+import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Aviso, Painel, Selo } from '@/components/erp/ui/superficies';
 import { COR } from '@/lib/erp/modulos';
 import type { ResultadoConsultoriaDelivery, VisaoGeralConsultoria } from '@/lib/integracoes/core/consultoria-delivery';
-import { FUSO_DO_PAINEL, type IndicadoresAnalytics, type MedidaAnalytics } from '@/lib/integracoes/ifood/painel-campos';
+import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type IndicadoresAnalytics, type MedidaAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import type { ReactNode } from 'react';
 
 const ESTADOS = {
@@ -50,12 +52,20 @@ function Informacao({ rotulo, children }: { rotulo: string; children: ReactNode 
   return <div className="min-w-0"><dt className="text-sm text-suave">{rotulo}</dt><dd className="break-words font-medium text-texto">{children}</dd></div>;
 }
 
-function VisaoGeral({ resultado }: { resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }> }) {
+function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }>; base: string }) {
   const { dia, loja, fonte, visaoGeral, ambiente } = resultado;
   const estado = ESTADOS[visaoGeral.estado];
   return (
     <Painel titulo="Visão geral" acessorio={<Selo tom={estado.tom}>{estado.rotulo}</Selo>}>
       <div className="space-y-5">
+        <form key={dia} action={base} method="get" className="flex flex-wrap items-end gap-3" aria-label="Consultar dia da Visão geral">
+          <input type="hidden" name="loja" value={loja.id} />
+          <input type="hidden" name="fonte" value={fonte.chave} />
+          <Campo id="consultoria-dia" rotulo="Consultar dia">
+            <input id="consultoria-dia" name="dia" type="date" required max={ontemDoPainelAnalytics()} defaultValue={dia} className={CAMPO} />
+          </Campo>
+          <button type="submit" className={classeDeBotao('secundario')}>Consultar</button>
+        </form>
         <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
           <Informacao rotulo="Loja">{loja.nome}</Informacao>
           <Informacao rotulo="Marca">{fonte.marca ?? fonte.nome}</Informacao>
@@ -88,7 +98,7 @@ export function TelaConsultoriaDelivery({ resultado, base, inicio, teste, admini
       <Voltar href={inicio}>Voltar para Áreas da Rede</Voltar>
       <PageHeader icone="consultoria" cor={COR.consultoria} titulo="Consultoria de Delivery" subtitulo={teste ? 'Prévia por loja · TEST' : 'Prévia por loja'} />
       {administracao}
-      {resultado.ok ? <VisaoGeral resultado={resultado} /> : (
+      {resultado.ok ? <VisaoGeral resultado={resultado} base={base} /> : (
         <Aviso titulo={resultado.motivo === 'bloqueada' ? 'Prévia bloqueada' : 'Visão geral indisponível'}>
           {resultado.mensagem}
           {resultado.motivo === 'consulta' && <Link href={base} className="ml-2 underline underline-offset-4">Voltar à seleção inicial</Link>}

@@ -13,7 +13,7 @@ export default async function ConsultoriaNoERP(props: {
   const filtros = await props.searchParams;
   const resultado = await lerConsultoriaDelivery(ctx.cliente, ctx.alcance,
     { parceiroId: ctx.parceiro.id, homologacaoDeIntegracao: ctx.parceiro.homologacaoDeIntegracao },
-    { lojaId: filtros?.loja, fonteId: filtros?.fonte });
+    { lojaId: filtros?.loja, fonteId: filtros?.fonte, dia: filtros?.dia });
   if (!resultado.ok && resultado.motivo === 'bloqueada') redirect('/erp?sem-modulo=consultoria-de-delivery');
   return <TelaConsultoriaDelivery resultado={resultado} base="/erp/consultoria-delivery" inicio="/erp" teste={ctx.parceiro.homologacaoDeIntegracao} />;
 }

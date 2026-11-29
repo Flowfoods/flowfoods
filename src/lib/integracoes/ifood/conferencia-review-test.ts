@@ -84,6 +84,8 @@ export type EvidenciaConferenciaReviewTest = {
     paginasConferidas: number;
     cobertura: 'nao-conferida' | 'parcial' | 'completa';
     localizacao: 'nao-conferida' | 'ausente' | 'indeterminada' | 'localizada';
+    motivoIndeterminacao?: 'limite-de-paginas' | 'contagem-nao-informada' | 'paginacao-divergente'
+      | 'vinculo-com-pedido-omitido' | 'listagem-interrompida';
     reviewSha256?: string;
   };
   resultado: 'amostra-conferida' | 'janela-vazia-confirmada' | 'pedido-conferido' | 'inconclusiva';
@@ -266,7 +268,8 @@ export async function executarConferenciaReviewTest(
       const params = { merchantId, de, ate, pagina, tamanho: TAMANHO_POR_PEDIDO, ordem: 'ASC' as const };
       const resposta = await consultar('listagem', chamadaDaListagemReview(params), dados => {
         const recebida = conferirPaginaReviewPorPedido(params, dados);
-        if (recebida.paginaInformada !== (pagina - 1) * params.tamanho || (totalAnterior !== null && recebida.total !== totalAnterior)) {
+        if (recebida.paginaInformada !== (pagina - 1) * params.tamanho ||
+            (totalAnterior !== null && recebida.total !== null && recebida.total !== totalAnterior)) {
           throw new ErroContratoReview('PAGINACAO', 'O offset ou a contagem da busca por pedido divergiu.');
         }
         totalAnterior = recebida.total;
@@ -280,16 +283,33 @@ export async function executarConferenciaReviewTest(
         }
         return { ...registrarPagina(recebida), valor: recebida };
       });
-      if (!resposta) return;
+      if (!resposta) {
+        busca.motivoIndeterminacao = evidencia.passos.listagem.codigoContrato === 'PAGINACAO'
+          ? 'paginacao-divergente' : 'listagem-interrompida';
+        return;
+      }
       busca.paginasConferidas++;
-      if (resposta.total === null || resposta.paginas === null) return;
+      if (resposta.total === null || resposta.paginas === null) {
+        busca.motivoIndeterminacao = 'contagem-nao-informada';
+        return;
+      }
       if (pagina >= resposta.paginas) {
-        if (vistas.size !== resposta.total) return;
+        if (vistas.size !== resposta.total) {
+          busca.motivoIndeterminacao = 'paginacao-divergente';
+          return;
+        }
         busca.cobertura = 'completa';
         break;
       }
     }
-    if (busca.cobertura !== 'completa' || haPedidoOmitido) return;
+    if (busca.cobertura !== 'completa') {
+      busca.motivoIndeterminacao = 'limite-de-paginas';
+      return;
+    }
+    if (haPedidoOmitido) {
+      busca.motivoIndeterminacao = 'vinculo-com-pedido-omitido';
+      return;
+    }
     if (reviewId === null) {
       busca.localizacao = 'ausente';
       return;

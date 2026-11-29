@@ -123,6 +123,15 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
           estado: 'atraso', publicadaEm: null, ultimaLeituraAnterior: { dia: anterior }, indicadores: null,
         },
       });
+      expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia: anterior })).toMatchObject({
+        ok: true, dia: anterior, visaoGeral: {
+          estado: 'demonstracao', cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
+          indicadores: { pedidos: d('2') },
+        },
+      });
+      for (const dia of [deslocarDiaDoPainel(DIA, 1), '2026-02-30', [anterior, DIA]]) {
+        expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia })).toMatchObject({ ok: false, motivo: 'consulta' });
+      }
       await publicarFinanceiro(m, lider.posse, []);
       expect(await consultoria(m)).toMatchObject({
         dia: DIA, ambiente: 'TEST', visaoGeral: {
