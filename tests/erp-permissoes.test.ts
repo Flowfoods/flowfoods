@@ -435,7 +435,7 @@ describe('ERP 0.4 · toda página e server action do /erp passa pela checagem', 
 
 describe('catálogo v2 (3.2): perfil próprio salvo na v1 (decisão 219)', () => {
   // A v1 exclui as permissões acrescentadas depois dela.
-  const V1 = TODAS_AS_PERMISSOES.filter((p) => p !== 'producao.planejar' && p !== 'insumos.categorias' && p !== 'integracao.ver' && p !== 'consultoria.ver');
+  const V1 = TODAS_AS_PERMISSOES.filter((p) => p !== 'producao.planejar' && p !== 'insumos.categorias' && p !== 'integracao.ver' && p !== 'consultoria.ver' && p !== 'kds.ver');
   const proprio = (permissoes: readonly string[], catalogoVersao: number | null, lojas: 'rede' | string[] = 'rede') =>
     resolverAlcance({ perfilBase: null, perfilProprio: permissoes, perfilCatalogoVersao: catalogoVersao, permissoesExtras: [], permissoesRemovidas: [], redeInteira: lojas === 'rede', lojaIds: lojas === 'rede' ? [] : lojas });
   const base = (perfilBase: 'DONO' | 'GERENTE', lojas: 'rede' | string[]) => resolverAlcance({ perfilBase, perfilProprio: null, permissoesExtras: [], permissoesRemovidas: [], redeInteira: lojas === 'rede', lojaIds: lojas === 'rede' ? [] : lojas });
@@ -455,14 +455,14 @@ describe('catálogo v2 (3.2): perfil próprio salvo na v1 (decisão 219)', () =>
     const semPrecos = V1.filter((p) => p !== 'precos.editar');
     expect(permissoesNoCatalogoAtual(semPrecos, 1)).toEqual(semPrecos);
     expect(proprio(semPrecos, 1).permissoes.has('producao.planejar')).toBe(false);
-    expect(novasDesdeOPerfil(semPrecos, 1)).toEqual(['insumos.categorias', 'producao.planejar', 'integracao.ver', 'consultoria.ver']);
+    expect(novasDesdeOPerfil(semPrecos, 1)).toEqual(['insumos.categorias', 'producao.planejar', 'integracao.ver', 'consultoria.ver', 'kds.ver']);
     const cozinha = ['producao.ver', 'producao.registrar', 'insumos.ver'];
     expect(proprio(cozinha, 1).permissoes.has('producao.planejar')).toBe(false);
-    expect(novasDesdeOPerfil(normalizarPermissoes(cozinha), 1)).toEqual(['insumos.categorias', 'producao.planejar', 'integracao.ver', 'consultoria.ver']);
+    expect(novasDesdeOPerfil(normalizarPermissoes(cozinha), 1)).toEqual(['insumos.categorias', 'producao.planejar', 'integracao.ver', 'consultoria.ver', 'kds.ver']);
     // Salvo na v2 com tudo menos "definir a lista": foi escolha de quem salvou, nada entra; só as da v3 e da v4 ficam a revisar.
     expect(permissoesNoCatalogoAtual(V1, 2)).toEqual(V1);
     expect(proprio(V1, 2).permissoes.has('producao.planejar')).toBe(false);
-    expect(novasDesdeOPerfil(V1, 2)).toEqual(['insumos.categorias', 'integracao.ver', 'consultoria.ver']);
+    expect(novasDesdeOPerfil(V1, 2)).toEqual(['insumos.categorias', 'integracao.ver', 'consultoria.ver', 'kds.ver']);
     // Lojas e "exige rede" continuam valendo: o sócio de UMA loja não passa a cobrir quem tem a rede.
     expect(cobre(proprio(V1, 1, ['l1']), base('DONO', 'rede'))).toBe(false);
   });
@@ -476,7 +476,7 @@ describe('catálogo v2 (3.2): perfil próprio salvo na v1 (decisão 219)', () =>
 });
 
 describe('catálogo v3 (I.1a): gerir categorias de insumos (decisão 248)', () => {
-  const V2 = TODAS_AS_PERMISSOES.filter((p) => p !== 'insumos.categorias' && p !== 'integracao.ver' && p !== 'consultoria.ver');
+  const V2 = TODAS_AS_PERMISSOES.filter((p) => p !== 'insumos.categorias' && p !== 'integracao.ver' && p !== 'consultoria.ver' && p !== 'kds.ver');
   const proprio = (permissoes: readonly string[], catalogoVersao: number | null, lojas: 'rede' | string[] = 'rede') =>
     resolverAlcance({ perfilBase: null, perfilProprio: permissoes, perfilCatalogoVersao: catalogoVersao, permissoesExtras: [], permissoesRemovidas: [], redeInteira: lojas === 'rede', lojaIds: lojas === 'rede' ? [] : lojas });
   const base = (perfilBase: 'DONO' | 'GERENTE' | 'OPERADOR', lojas: 'rede' | string[]) =>
@@ -497,9 +497,9 @@ describe('catálogo v3 (I.1a): gerir categorias de insumos (decisão 248)', () =
     expect(cobre(proprio(V2, 2), base('DONO', 'rede'))).toBe(true);
     const semPrecos = V2.filter((p) => p !== 'precos.editar');
     expect(permissoesNoCatalogoAtual(semPrecos, 2)).toEqual(semPrecos);
-    expect(novasDesdeOPerfil(semPrecos, 2)).toEqual(['insumos.categorias', 'integracao.ver', 'consultoria.ver']);
+    expect(novasDesdeOPerfil(semPrecos, 2)).toEqual(['insumos.categorias', 'integracao.ver', 'consultoria.ver', 'kds.ver']);
     // Salvo na v3 sem a nova da v3: escolha de quem salvou.
-    expect(novasDesdeOPerfil(V2, 3)).toEqual(['integracao.ver', 'consultoria.ver']);
+    expect(novasDesdeOPerfil(V2, 3)).toEqual(['integracao.ver', 'consultoria.ver', 'kds.ver']);
   });
 
   it('a migration 20261101010000_erp_catalogo_v3 confere exatamente o catálogo da v2 (todas menos insumos.categorias)', () => {
@@ -511,7 +511,7 @@ describe('catálogo v3 (I.1a): gerir categorias de insumos (decisão 248)', () =
 });
 
 describe('catálogo v4 (INT-1.8): ver as integrações das lojas (decisão 491)', () => {
-  const V3 = TODAS_AS_PERMISSOES.filter((p) => p !== 'integracao.ver' && p !== 'consultoria.ver');
+  const V3 = TODAS_AS_PERMISSOES.filter((p) => p !== 'integracao.ver' && p !== 'consultoria.ver' && p !== 'kds.ver');
   const proprio = (permissoes: readonly string[], catalogoVersao: number | null, lojas: 'rede' | string[] = 'rede') =>
     resolverAlcance({ perfilBase: null, perfilProprio: permissoes, perfilCatalogoVersao: catalogoVersao, permissoesExtras: [], permissoesRemovidas: [], redeInteira: lojas === 'rede', lojaIds: lojas === 'rede' ? [] : lojas });
   const base = (perfilBase: 'DONO' | 'GERENTE' | 'OPERADOR', lojas: 'rede' | string[]) =>
@@ -532,8 +532,8 @@ describe('catálogo v4 (INT-1.8): ver as integrações das lojas (decisão 491)'
     expect(cobre(proprio(V3, 3), base('DONO', 'rede'))).toBe(true);
     const semPrecos = V3.filter((p) => p !== 'precos.editar');
     expect(permissoesNoCatalogoAtual(semPrecos, 3)).toEqual(semPrecos);
-    expect(novasDesdeOPerfil(semPrecos, 3)).toEqual(['integracao.ver', 'consultoria.ver']);
-    expect(novasDesdeOPerfil(V3, 4)).toEqual(['consultoria.ver']);
+    expect(novasDesdeOPerfil(semPrecos, 3)).toEqual(['integracao.ver', 'consultoria.ver', 'kds.ver']);
+    expect(novasDesdeOPerfil(V3, 4)).toEqual(['consultoria.ver', 'kds.ver']);
   });
 
   it('a migration 20261118000000_erp_catalogo_v4 confere exatamente o catálogo da v3', () => {
@@ -545,7 +545,7 @@ describe('catálogo v4 (INT-1.8): ver as integrações das lojas (decisão 491)'
 });
 
 describe('catálogo v5 · leitura da Consultoria por loja', () => {
-  const V4 = TODAS_AS_PERMISSOES.filter(p => p !== 'consultoria.ver');
+  const V4 = TODAS_AS_PERMISSOES.filter(p => p !== 'consultoria.ver' && p !== 'kds.ver');
 
   it('mantém perfis próprios parciais e permite a leitura só nas lojas do alcance', () => {
     expect(permissoesNoCatalogoAtual(V4, 4)).toEqual(TODAS_AS_PERMISSOES);
@@ -565,6 +565,20 @@ describe('catálogo v5 · leitura da Consultoria por loja', () => {
     const lista = sql.slice(sql.indexOf('ARRAY['), sql.indexOf(']::text[]'));
     expect(Array.from(lista.matchAll(/'([a-z]+\.[a-z]+)'/g)).map(m => m[1])).toEqual(V4);
   });
+});
+
+it('catálogo v6: a leitura da cozinha só entra no perfil completo ou como concessão explícita por loja', () => {
+  const v5 = TODAS_AS_PERMISSOES.filter(p => p !== 'kds.ver');
+  expect(permissoesNoCatalogoAtual(v5, 5)).toEqual(TODAS_AS_PERMISSOES);
+  expect(novasDesdeOPerfil(['producao.ver'], 5)).toEqual(['kds.ver']);
+  expect(PERFIS_BASE.OPERADOR.permissoes).not.toContain('kds.ver');
+  expect(PERFIS_BASE.GERENTE.permissoes).not.toContain('kds.ver');
+  const autorizado = alcance({ perfilBase: 'OPERADOR', permissoesExtras: ['kds.ver'], redeInteira: false, lojaIds: ['l1'] });
+  expect(pode(autorizado, 'kds.ver', { lojaId: 'l1' })).toBe(true);
+  expect(pode(autorizado, 'kds.ver', { lojaId: 'l2' })).toBe(false);
+  const sql = readFileSync(join(process.cwd(), 'prisma', 'migrations', '20261208000000_erp_pedido_venda_kds', 'migration.sql'), 'utf8');
+  const lista = sql.slice(sql.lastIndexOf('AND "permissoes" @> ARRAY['), sql.lastIndexOf(']::text[]'));
+  expect(Array.from(lista.matchAll(/'([a-z]+\.[a-z]+)'/g)).map(m => m[1])).toEqual(v5);
 });
 
 // Para o TypeScript: Alcance é estrutural (usado nas asserções acima).

@@ -221,6 +221,7 @@ describe.skipIf(!URL_TESTE)('INT-1.1 · fundação da Central de Integrações (
     expect((await liberacoesDoParceiro(a)).map((l) => [l.modulo, l.liberado, l.mudadoPorNome])).toEqual([
       ['integracao', false, AUTOR.nome],
       ['consultoria-de-delivery', false, null],
+      ['pedidos-na-cozinha', false, null],
     ]);
     expect(await mudarLiberacao(a, 'compras', true, AUTOR.nome)).toEqual({ ok: false, erro: 'Módulo desconhecido.' });
     // Bloquear não apagou conexão nenhuma.
