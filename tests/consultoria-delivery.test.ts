@@ -36,6 +36,7 @@ vi.mock('@/lib/integracoes/core/consultoria-delivery', () => ({ lerConsultoriaDe
 import ConsultoriaNoERP from '@/app/erp/consultoria-delivery/page';
 import ConsultoriaNoBarney from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-delivery/page';
 import { acaoLiberarConsultoria, acaoPausarConsultoria } from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-delivery/actions';
+import { periodosDaConsultoria } from '@/lib/integracoes/core/consultoria-periodos';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -125,4 +126,38 @@ it('identifica a última publicação do dia e mantém a revisão como parcial n
   expect(html).toContain('A revisão deste dia está pendente.');
   expect(html).toContain('R$ 15,00');
   expect(html).not.toContain('>Disponível<');
+});
+
+it('compara dias civis inclusivos, com limite de 31 e referência válida antes do início', () => {
+  const ontem = '2024-04-01';
+  expect(periodosDaConsultoria('2024-03-01', '2024-03-31', ontem)).toEqual({
+    selecionado: { inicio: '2024-03-01', fim: '2024-03-31' }, anterior: { inicio: '2024-01-30', fim: '2024-02-29' },
+  });
+  for (const [a, b] of [[undefined, ontem], [ontem, ''], [['2024-03-01'], ontem], ['2024-02-30', ontem],
+    ['2024-03-01', ontem], [ontem, '2024-03-31'], [ontem, '2024-04-02'], ['0001-01-01', '0001-01-01']]) {
+    expect(periodosDaConsultoria(a, b, ontem)).toBeNull();
+  }
+});
+
+it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da origem selecionada', async () => {
+  const dia = '2026-11-26', anterior = '2026-11-25';
+  const busca = { inicio: dia, fim: dia, loja: 'loja-1', fonte: 'fonte-1' };
+  const zero = { estado: 'disponivel', valor: '0' };
+  caso.ler.mockResolvedValue({ ok: true, dia, ambiente: 'TEST', loja: { id: 'loja-1', nome: 'Loja de teste' },
+    fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }, comparacao: {
+      selecionado: { inicio: dia, fim: dia, diasEsperados: 1, diasCobertos: 1, dias: [{ dia, estado: 'vazio-oficial', publicadaEm: '2026-11-27T12:00:00Z', revisaoPendente: true }],
+        indicadores: { gmvConcluido: zero, pedidos: zero, concluidos: zero, cancelados: zero, ticketConcluidos: { estado: 'sem-dado', motivo: 'sem-pedidos' } } },
+      anterior: { inicio: anterior, fim: anterior, diasEsperados: 1, diasCobertos: 0, dias: [{ dia: anterior, estado: 'ausente', publicadaEm: null, revisaoPendente: false }], indicadores: null },
+    } });
+  for (const pagina of [
+    await ConsultoriaNoERP({ searchParams: Promise.resolve(busca) }),
+    await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve(busca) }),
+  ]) {
+    const html = renderToStaticMarkup(pagina);
+    for (const trecho of ['Comparação de períodos', '26/11/2026', '25/11/2026', 'Marca de teste', '1 de 1 dias', '0 de 1 dias',
+      'Revisão pendente', 'Zero confirmado', 'Sem leitura', 'R$ 0,00', 'Cobertura incompleta']) expect(html).toContain(trecho);
+  }
+  expect(caso.ler.mock.calls.map(chamada => chamada[3])).toEqual(Array(2).fill({
+    lojaId: 'loja-1', fonteId: 'fonte-1', dia: undefined, inicio: dia, fim: dia,
+  }));
 });

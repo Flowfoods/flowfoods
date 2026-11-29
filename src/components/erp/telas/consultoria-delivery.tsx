@@ -10,6 +10,7 @@ import { COR } from '@/lib/erp/modulos';
 import type { ResultadoConsultoriaDelivery, VisaoGeralConsultoria } from '@/lib/integracoes/core/consultoria-delivery';
 import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type IndicadoresAnalytics, type MedidaAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import type { ReactNode } from 'react';
+import { CompararPeriodos } from './consultoria-periodos';
 
 const ESTADOS = {
   disponivel: { rotulo: 'Disponível', tom: 'ok' },
@@ -52,7 +53,7 @@ function Informacao({ rotulo, children }: { rotulo: string; children: ReactNode 
   return <div className="min-w-0"><dt className="text-sm text-suave">{rotulo}</dt><dd className="break-words font-medium text-texto">{children}</dd></div>;
 }
 
-function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }>; base: string }) {
+function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultoriaDelivery, { visaoGeral: VisaoGeralConsultoria }>; base: string }) {
   const { dia, loja, fonte, visaoGeral, ambiente } = resultado;
   const estado = ESTADOS[visaoGeral.estado];
   return (
@@ -98,7 +99,10 @@ export function TelaConsultoriaDelivery({ resultado, base, inicio, teste, admini
       <Voltar href={inicio}>Voltar para Áreas da Rede</Voltar>
       <PageHeader icone="consultoria" cor={COR.consultoria} titulo="Consultoria de Delivery" subtitulo={teste ? 'Prévia por loja · TEST' : 'Prévia por loja'} />
       {administracao}
-      {resultado.ok ? <VisaoGeral resultado={resultado} base={base} /> : (
+      {resultado.ok ? <>
+        {resultado.visaoGeral && <VisaoGeral resultado={resultado} base={base} />}
+        <CompararPeriodos resultado={resultado} base={base} />
+      </> : (
         <Aviso titulo={resultado.motivo === 'bloqueada' ? 'Prévia bloqueada' : 'Visão geral indisponível'}>
           {resultado.mensagem}
           {resultado.motivo === 'consulta' && <Link href={base} className="ml-2 underline underline-offset-4">Voltar à seleção inicial</Link>}

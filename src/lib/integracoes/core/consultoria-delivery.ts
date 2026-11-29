@@ -3,6 +3,7 @@ import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import type { IndicadoresAnalytics } from '../ifood/painel-campos';
 import { lerPainelAnalytics } from './painel-analytics';
+import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
 import type { ContextoServidorAnalytics, FonteDaSituacaoAnalytics } from './situacao-analytics-campos';
 
@@ -21,14 +22,16 @@ export interface VisaoGeralConsultoria {
 
 export type ResultadoConsultoriaDelivery =
   | { ok: false; motivo: 'bloqueada' | 'consulta'; mensagem: string }
-  | {
+  | ({
       ok: true;
       dia: string;
       ambiente: 'TEST' | 'PRODUCAO';
       loja: LojaDaConsultoria;
       fonte: FonteDaConsultoria;
-      visaoGeral: VisaoGeralConsultoria;
-    };
+    } & (
+      | { visaoGeral: VisaoGeralConsultoria; comparacao?: never }
+      | { visaoGeral?: never; comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria } }
+    ));
 
 const consultaRecusada = (mensagem: string): ResultadoConsultoriaDelivery => ({ ok: false, motivo: 'consulta', mensagem });
 const resumirFonte = ({ chave, nome, marca }: FonteDaSituacaoAnalytics): FonteDaConsultoria => ({ chave, nome, marca });
@@ -37,7 +40,7 @@ export async function lerConsultoriaDelivery(
   cliente: ClienteDoParceiro,
   alcance: Alcance,
   contexto: ContextoServidorAnalytics,
-  filtros: { lojaId?: unknown; fonteId?: unknown; dia?: unknown },
+  filtros: { lojaId?: unknown; fonteId?: unknown; dia?: unknown; inicio?: unknown; fim?: unknown },
 ): Promise<ResultadoConsultoriaDelivery> {
   if (cliente.parceiroId !== contexto.parceiroId || typeof contexto.homologacaoDeIntegracao !== 'boolean' ||
       !pode(alcance, 'consultoria.ver')) return consultaRecusada('Esta consulta não está incluída no seu acesso.');
@@ -56,7 +59,12 @@ export async function lerConsultoriaDelivery(
       if (!pode(alcance, 'integracao.ver', { lojaId }) || !pode(alcance, 'faturamento.ver', { lojaId })) {
         return consultaRecusada('A Visão geral usa as permissões de leitura de Integração e Faturamento.');
       }
-      const leitura = await lerSituacaoAnalyticsDaLoja(tx, alcance, contexto, { lojaId, dia: filtros.dia });
+      const comparar = filtros.inicio !== undefined || filtros.fim !== undefined;
+      const periodos = comparar ? periodosDaConsultoria(filtros.inicio, filtros.fim) : null;
+      if (comparar && (!periodos || filtros.dia !== undefined)) {
+        return consultaRecusada(`Escolha um intervalo de até ${MAX_DIAS_COMPARACAO} dias concluídos com um período anterior válido.`);
+      }
+      const leitura = await lerSituacaoAnalyticsDaLoja(tx, alcance, contexto, { lojaId, dia: periodos?.selecionado.fim ?? filtros.dia });
       if (!leitura.ok) return consultaRecusada(leitura.mensagem);
       const { situacao, ambiente, dia } = leitura;
       const fonte = situacao?.fontes.find(f => f.chave === fonteId);
@@ -73,8 +81,10 @@ export async function lerConsultoriaDelivery(
         revisaoPendente: fonte.revisaoPendente,
         ultimaLeituraAnterior: fonte.ultimaLeituraAnterior, cobertura: null, indicadores: null,
       };
-      if (!loja.ativa) return { ...base, visaoGeral: { ...estadoSemValores, mensagem: 'A loja deste recorte está inativa.' } };
-      if (!fonte.vinculada) return { ...base, visaoGeral: estadoSemValores };
+      const indisponivel = (visaoGeral: VisaoGeralConsultoria): ResultadoConsultoriaDelivery =>
+        periodos ? consultaRecusada(visaoGeral.mensagem) : { ...base, visaoGeral };
+      if (!loja.ativa) return indisponivel({ ...estadoSemValores, mensagem: 'A loja deste recorte está inativa.' });
+      if (!fonte.vinculada) return indisponivel(estadoSemValores);
 
       // A situação usa o ID da conexão e o painel usa o ID do merchant. Resolva a mesma fonte no escopo autorizado.
       const conexao = await tx.integracaoConexao.findFirst({
@@ -82,12 +92,25 @@ export async function lerConsultoriaDelivery(
         select: { idExterno: true, modulos: { where: { modulo: 'ANALYTICS' }, select: { estado: true } } },
       });
       if (!conexao || conexao.modulos.length > 1) {
-        return { ...base, visaoGeral: { ...estadoSemValores, estado: 'parcial', mensagem: 'A identificação desta fonte precisa ser conferida.' } };
+        return indisponivel({ ...estadoSemValores, estado: 'parcial', mensagem: 'A identificação desta fonte precisa ser conferida.' });
       }
       const estadoDoModulo = conexao.modulos[0]?.estado;
       if (estadoDoModulo !== 'ATIVO') {
         const estado = estadoDoModulo === 'PAUSADO' || estadoDoModulo === 'ERRO_PERMISSAO' ? 'pausado' : 'sem-dados';
-        return { ...base, visaoGeral: { ...estadoSemValores, estado } };
+        return indisponivel({ ...estadoSemValores, estado });
+      }
+      if (periodos) {
+        const lerPeriodo = (periodo: { inicio: string; fim: string }) => lerPainelAnalytics(tx, alcance, contexto, {
+          lojaId, merchants: conexao.idExterno, ...periodo,
+        });
+        const selecionado = await lerPeriodo(periodos.selecionado);
+        if (!selecionado.ok) return consultaRecusada(selecionado.mensagem);
+        const anterior = await lerPeriodo(periodos.anterior);
+        if (!anterior.ok) return consultaRecusada(anterior.mensagem);
+        if (!selecionado.painel || !anterior.painel) return consultaRecusada('Não foi possível conferir os dois períodos.');
+        return { ...base, comparacao: {
+          selecionado: resumirPeriodoDaConsultoria(selecionado.painel), anterior: resumirPeriodoDaConsultoria(anterior.painel),
+        } };
       }
       const resultado = await lerPainelAnalytics(tx, alcance, contexto, {
         lojaId: loja.id, inicio: dia, fim: dia, merchants: conexao.idExterno,
