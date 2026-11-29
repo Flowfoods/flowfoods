@@ -6,6 +6,7 @@ import { desligarConexao, ligarConexao } from '@/lib/integracoes/core/conexoes';
 import { enviarAckPendenteIfood, gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
 import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
 import { resolverRecebimentoPedidoTest } from '@/lib/integracoes/ifood/recebimento-pedido-test';
+import { listarRecebimentosEventsTest, resolverOrigemEventsTest } from '@/lib/integracoes/ifood/origem-events-test';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 import { lerFilaDaCozinha } from '@/lib/erp/cozinha-pedidos';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
@@ -103,6 +104,64 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
       acks: await tx.integracaoEventoIfoodAck.findMany({ orderBy: { id: 'asc' } }),
     }));
   }
+
+  it('admite apenas a conexão ativa de uma loja de homologação com MERCHANT autorizado para o mesmo app', async () => {
+    const { cliente, alvo } = await massa();
+    const resolver = () => resolverOrigemEventsTest(cliente.parceiroId, alvo.conexaoId, alvo.appId, db);
+    await expect(resolver()).resolves.toBeNull();
+    const modulo = await cliente.integracaoConexaoModulo.create({ data: {
+      parceiroId: cliente.parceiroId, conexaoId: alvo.conexaoId, appId: alvo.appId, modulo: 'MERCHANT', criadoPorNome: AUTOR,
+    } });
+    await expect(resolver()).resolves.toBeNull();
+    await cliente.integracaoConexaoModulo.update({ where: { id: modulo.id }, data: { estado: 'AUTORIZADO' } });
+    await expect(resolver()).resolves.toEqual(alvo);
+    const outro = await criarParceiro(), outroApp = await criarApp();
+    await expect(resolverOrigemEventsTest(outro.parceiroId, alvo.conexaoId, alvo.appId, db)).resolves.toBeNull();
+    await expect(resolverOrigemEventsTest(cliente.parceiroId, alvo.conexaoId, outroApp, db)).resolves.toBeNull();
+    await cliente.integracaoConexaoModulo.update({ where: { id: modulo.id }, data: { estado: 'ATIVO', ativadoPorNome: AUTOR, ativadoEm: new Date() } });
+    await expect(resolver()).resolves.toEqual(alvo);
+    await cliente.loja.update({ where: { id: alvo.lojaId }, data: { ativa: false } });
+    await expect(resolver()).resolves.toBeNull();
+    await cliente.loja.update({ where: { id: alvo.lojaId }, data: { ativa: true } });
+    await db.parceiroFlow.update({ where: { id: cliente.parceiroId }, data: { status: 'SUSPENSO' } });
+    await expect(resolver()).resolves.toBeNull();
+  });
+
+  it('lista IDs internos do lote FOOD da mesma origem, inclusive reentrega depois de religar o merchant', async () => {
+    const { cliente, alvo } = await massa(), outroApp = await criarApp();
+    const parceiroId = cliente.parceiroId;
+    await cliente.integracaoConexaoModulo.create({ data: {
+      parceiroId, conexaoId: alvo.conexaoId, appId: alvo.appId, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: AUTOR,
+    } });
+    const food = evento(alvo.merchantId), legado = { ...evento(alvo.merchantId), category: null };
+    const outroCodigo = { ...evento(alvo.merchantId), fullCode: 'DELIVERY_STATUS' };
+    const foraDoLote = evento(alvo.merchantId);
+    await gravarLoteEventsIfood(cliente, alvo, { status: 200, dados: [food, legado, outroCodigo, foraDoLote] });
+    await gravarLoteEventsIfood(cliente, { ...alvo, appId: outroApp }, lote(food));
+    const ids = [food.id, legado.id, outroCodigo.id, food.id];
+    const acks = await cliente.integracaoEventoIfoodAck.findMany({
+      where: { appId: alvo.appId, evento: { eventoId: { in: [food.id, legado.id] } } }, select: { id: true }, orderBy: { id: 'asc' },
+    });
+    const esperados = acks.map(ack => ack.id);
+    expect(esperados).toHaveLength(2);
+    await expect(listarRecebimentosEventsTest(parceiroId, alvo, ids, db)).resolves.toEqual(esperados);
+    await expect(listarRecebimentosEventsTest(parceiroId, { ...alvo, lojaId: 'outra' }, ids, db)).resolves.toEqual([]);
+    await expect(listarRecebimentosEventsTest(parceiroId, { ...alvo, merchantId: randomUUID() }, ids, db)).resolves.toEqual([]);
+    await expect(listarRecebimentosEventsTest(parceiroId, { ...alvo, appId: outroApp }, ids, db)).resolves.toEqual([]);
+    await expect(listarRecebimentosEventsTest(parceiroId, alvo, [], db)).resolves.toEqual([]);
+    await desligarConexao(cliente, alvo.conexaoId, AUTOR);
+    await expect(listarRecebimentosEventsTest(parceiroId, alvo, ids, db)).resolves.toEqual([]);
+    const nova = await ligarConexao(cliente, {
+      provedor: 'IFOOD', ambiente: 'TEST', lojaId: alvo.lojaId, idExterno: alvo.merchantId, nomeExterno: AUTOR,
+    }, { nome: AUTOR });
+    if (!nova.ok) throw new Error('A reconexão sintética falhou.');
+    const atual = { ...alvo, conexaoId: nova.id };
+    await cliente.integracaoConexaoModulo.create({ data: {
+      parceiroId, conexaoId: nova.id, appId: alvo.appId, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: AUTOR,
+    } });
+    await gravarLoteEventsIfood(cliente, atual, lote(food));
+    await expect(listarRecebimentosEventsTest(parceiroId, atual, ids, db)).resolves.toEqual(esperados);
+  });
 
   it('KDS: separa evento sem detalhe, itens e estado recente por loja/ambiente e restringe a URL direta', async () => {
     const { cliente, alvo } = await massa(), outro = await massa(), vizinha = await criarLoja(cliente);
