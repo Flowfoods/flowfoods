@@ -5,7 +5,7 @@ import type { IndicadoresAnalytics } from '../ifood/painel-campos';
 import { lerPainelAnalytics } from './painel-analytics';
 import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
-import type { ContextoServidorAnalytics, FonteDaSituacaoAnalytics } from './situacao-analytics-campos';
+import { mensagemDaTentativaAnalytics, type ContextoServidorAnalytics, type FonteDaSituacaoAnalytics } from './situacao-analytics-campos';
 
 type FonteDaConsultoria = Pick<FonteDaSituacaoAnalytics, 'chave' | 'nome' | 'marca'>;
 type LojaDaConsultoria = { id: string; nome: string };
@@ -89,14 +89,14 @@ export async function lerConsultoriaDelivery(
       // A situação usa o ID da conexão e o painel usa o ID do merchant. Resolva a mesma fonte no escopo autorizado.
       const conexao = await tx.integracaoConexao.findFirst({
         where: { id: fonte.chave, lojaId: loja.id, provedor: 'IFOOD', ambiente },
-        select: { idExterno: true, modulos: { where: { modulo: 'ANALYTICS' }, select: { estado: true } } },
+        select: { idExterno: true, modulos: { where: { modulo: 'ANALYTICS' }, select: { id: true, estado: true } } },
       });
       if (!conexao || conexao.modulos.length > 1) {
         return indisponivel({ ...estadoSemValores, estado: 'parcial', mensagem: 'A identificação desta fonte precisa ser conferida.' });
       }
-      const estadoDoModulo = conexao.modulos[0]?.estado;
-      if (estadoDoModulo !== 'ATIVO') {
-        const estado = estadoDoModulo === 'PAUSADO' || estadoDoModulo === 'ERRO_PERMISSAO' ? 'pausado' : 'sem-dados';
+      const modulo = conexao.modulos[0];
+      if (modulo?.estado !== 'ATIVO') {
+        const estado = modulo?.estado === 'PAUSADO' || modulo?.estado === 'ERRO_PERMISSAO' ? 'pausado' : 'sem-dados';
         return indisponivel({ ...estadoSemValores, estado });
       }
       if (periodos) {
@@ -108,8 +108,20 @@ export async function lerConsultoriaDelivery(
         const anterior = await lerPeriodo(periodos.anterior);
         if (!anterior.ok) return consultaRecusada(anterior.mensagem);
         if (!selecionado.painel || !anterior.painel) return consultaRecusada('Não foi possível conferir os dois períodos.');
+        // Uma execução vigente por parceiro, módulo, dia e perfil. O snapshot pode sobreviver à falha.
+        const falhas = await tx.integracaoExecucao.findMany({
+          where: { moduloId: modulo.id, perfil: 'diario', estado: 'FALHA', dia: {
+            gte: new Date(periodos.anterior.inicio), lte: new Date(periodos.selecionado.fim),
+          } },
+          select: { dia: true, ultimoErro: true },
+        });
+        const nivel1 = alcance.nivel === 'FLOWFOODS' && ambiente === 'PRODUCAO';
+        const falhasPorDia = new Map(falhas.map(f => [
+          f.dia.toISOString().slice(0, 10), mensagemDaTentativaAnalytics('FALHA', f.ultimoErro, nivel1).explicacao,
+        ]));
         return { ...base, comparacao: {
-          selecionado: resumirPeriodoDaConsultoria(selecionado.painel), anterior: resumirPeriodoDaConsultoria(anterior.painel),
+          selecionado: resumirPeriodoDaConsultoria(selecionado.painel, falhasPorDia),
+          anterior: resumirPeriodoDaConsultoria(anterior.painel, falhasPorDia),
         } };
       }
       const resultado = await lerPainelAnalytics(tx, alcance, contexto, {

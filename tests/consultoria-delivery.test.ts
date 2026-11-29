@@ -147,7 +147,7 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }, comparacao: {
       selecionado: { inicio: dia, fim: dia, diasEsperados: 1, diasCobertos: 1, dias: [{ dia, estado: 'vazio-oficial', publicadaEm: '2026-11-27T12:00:00Z', revisaoPendente: true }],
         indicadores: { gmvConcluido: zero, pedidos: zero, concluidos: zero, cancelados: zero, ticketConcluidos: { estado: 'sem-dado', motivo: 'sem-pedidos' } } },
-      anterior: { inicio: anterior, fim: anterior, diasEsperados: 1, diasCobertos: 0, dias: [{ dia: anterior, estado: 'ausente', publicadaEm: null, revisaoPendente: false }], indicadores: null },
+      anterior: { inicio: anterior, fim: anterior, diasEsperados: 1, diasCobertos: 0, dias: [{ dia: anterior, estado: 'ausente', publicadaEm: null, revisaoPendente: false, falhaDaTentativa: 'A leitura recebida precisa ser conferida.' }], indicadores: null },
     } });
   for (const pagina of [
     await ConsultoriaNoERP({ searchParams: Promise.resolve(busca) }),
@@ -155,7 +155,8 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
   ]) {
     const html = renderToStaticMarkup(pagina);
     for (const trecho of ['Comparação de períodos', '26/11/2026', '25/11/2026', 'Marca de teste', '1 de 1 dias', '0 de 1 dias',
-      'Revisão pendente', 'Zero confirmado', 'Sem leitura', 'R$ 0,00', 'Cobertura incompleta']) expect(html).toContain(trecho);
+      'Revisão pendente', 'Zero confirmado', 'Sem leitura', 'R$ 0,00', 'Cobertura incompleta',
+      'Falha na leitura', 'Falha na última tentativa.', 'A leitura recebida precisa ser conferida.']) expect(html).toContain(trecho);
   }
   expect(caso.ler.mock.calls.map(chamada => chamada[3])).toEqual(Array(2).fill({
     lojaId: 'loja-1', fonteId: 'fonte-1', dia: undefined, inicio: dia, fim: dia,

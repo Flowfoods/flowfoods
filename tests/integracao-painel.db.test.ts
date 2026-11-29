@@ -200,6 +200,38 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     expect(await comparar()).toMatchObject({ ok: false });
   });
 
+  it('Consultoria: falha vigente no interior de cada janela fica separada da cobertura e da fonte vizinha', async () => {
+    const m = await massa(), vizinha = await massaFinanceira(db, inventario, { cliente: m.cliente, lojaId: m.lojaId });
+    const inicio = deslocarDiaDoPainel(DIA, -2);
+    const meio = deslocarDiaDoPainel(DIA, -1), meioAnterior = deslocarDiaDoPainel(DIA, -4);
+    await liberarRecorte(m);
+    for (const dia of [inicio, meio, DIA]) await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(10, 1)], { dia });
+    async function falhar(origem: MassaFinanceira, dia: string) {
+      await agendarJanela(origem.cliente, { moduloId: origem.moduloId, dia, ciclo: '2026-10-21', tipo: 'D1', fuso: 'America/Sao_Paulo', unidade: 'REAL' });
+      const repo = criarRepositorioAnalytics(origem.cliente, lider.posse, () => true), tarefa = await repo.adquirir();
+      if (!tarefa || tarefa.moduloId !== origem.moduloId || tarefa.perfil !== 'diario' || tarefa.identidade.dia !== dia) throw new Error('A fixture precisa da janela da origem escolhida.');
+      await repo.falhar(tarefa, { codigo: 'contrato' });
+    }
+    await falhar(m, meio);
+    await falhar(m, meioAnterior);
+    await falhar(vizinha, DIA);
+    const comparar = () => lerConsultoriaDelivery(m.cliente, todas, contexto(m), { inicio, fim: DIA });
+    expect(await comparar()).toMatchObject({ comparacao: {
+      selecionado: { diasCobertos: 3, indicadores: { pedidos: d('3') }, dias: [
+        { dia: inicio, falhaDaTentativa: null },
+        { dia: meio, estado: 'publicado', publicadaEm: expect.any(String), falhaDaTentativa: expect.any(String) },
+        { dia: DIA, falhaDaTentativa: null },
+      ] },
+      anterior: { diasCobertos: 0, indicadores: null, dias: [
+        { falhaDaTentativa: null }, { dia: meioAnterior, estado: 'ausente', publicadaEm: null, falhaDaTentativa: expect.any(String) }, { falhaDaTentativa: null },
+      ] },
+    } });
+    await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(10, 1)], { dia: meio, ciclo: '2026-10-22' });
+    expect(await comparar()).toMatchObject({ comparacao: { selecionado: {
+      indicadores: { pedidos: d('3') }, dias: [{ falhaDaTentativa: null }, { falhaDaTentativa: null }, { falhaDaTentativa: null }],
+    } } });
+  });
+
   it('domínio exige duas permissões, loja, tenant e liberação antes das métricas', async () => {
     const m = await massa(), outra = await massa(); await publicarFinanceiro(m, lider.posse);
     for (const permissoes of [[], ['integracao.ver'], ['faturamento.ver']] as Permissao[][]) expect(await ler(m, m.cliente, al(m.lojaId, permissoes))).toMatchObject({ motivo: 'sem-permissao' });

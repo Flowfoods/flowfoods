@@ -19,18 +19,22 @@ const ESTADOS_DO_DIA: Record<EstadoCoberturaAnalytics, string> = {
 function Cobertura({ rotulo, periodo }: { rotulo: string; periodo: PeriodoDaConsultoria }) {
   const completa = periodo.diasCobertos === periodo.diasEsperados;
   const revisao = periodo.dias.some(d => d.revisaoPendente);
+  const haFalha = periodo.dias.some(d => d.falhaDaTentativa);
+  const estado = haFalha ? 'Falha na leitura' : completa && !revisao ? 'Completo' : periodo.diasCobertos === 0 && !revisao ? 'Sem cobertura' : 'Parcial';
   return <section className="min-w-0 space-y-2 rounded-lg border border-linha p-3">
     <h3 className="text-sm font-semibold text-texto">{rotulo}</h3>
     <p className="text-sm">{diaAnalytics(periodo.inicio)} a {diaAnalytics(periodo.fim)}</p>
-    <Selo tom={completa && !revisao ? 'ok' : 'alerta'}>{completa && !revisao ? 'Completo' : periodo.diasCobertos === 0 && !revisao ? 'Sem cobertura' : 'Parcial'}</Selo>
+    <Selo tom={haFalha ? 'erro' : estado === 'Completo' ? 'ok' : 'alerta'}>{estado}</Selo>
     <p className="text-sm">{periodo.diasCobertos} de {periodo.diasEsperados} dias com leitura publicada</p>
     {revisao && <p className="text-sm text-suave">Há revisão pendente. Os dias cobertos usam a última versão publicada.</p>}
+    {haFalha && <p className="text-sm text-suave">A última tentativa falhou em pelo menos um dia. A cobertura considera as publicações já confirmadas.</p>}
     <details>
       <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-texto">Conferir dias e publicações</summary>
       <ul className="space-y-2 text-sm text-suave">{periodo.dias.map(d => <li key={d.dia}>
         <time dateTime={d.dia}>{diaAnalytics(d.dia)}</time> · {ESTADOS_DO_DIA[d.estado]}
         {d.publicadaEm && <> · {instanteAnalytics(d.publicadaEm)}</>}
         {d.revisaoPendente && ' · Revisão pendente'}
+        {d.falhaDaTentativa && <> · Falha na última tentativa. {d.falhaDaTentativa}</>}
       </li>)}</ul>
     </details>
   </section>;
