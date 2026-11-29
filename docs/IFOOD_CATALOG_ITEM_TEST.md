@@ -1,6 +1,8 @@
 # Conferência de um item vendável em Catalog FOOD TEST
 
-No worker com o cofre TEST carregado, execute `npm run integracao:conferir-catalog-item-test -- --app-id <id cadastrado> --loja <UUID> --catalogo <id> --item <UUID>`. A opção `--contexto DEFAULT` explicita o contexto da conferência. Informe o identificador base do item.
+No worker com o cofre TEST carregado, execute `npm run integracao:conferir-catalog-item-test -- --app-id <id cadastrado> --loja <UUID> --item <UUID>`. Informe o identificador base do item. A opção `--contexto DEFAULT` explicita o contexto da conferência.
+
+A listagem da loja permite selecionar automaticamente o catálogo quando há um único catálogo com contexto `DEFAULT`. A busca inclui os indisponíveis e exige identificadores únicos. Se houver vários candidatos, informe `--catalogo <id>` para conferir um deles. O recibo registra o hash SHA-256 do identificador do catálogo selecionado.
 
 O comando confirma a loja com o mesmo token usado nas leituras de Catalog. Confere o grupo do catálogo, o item, o modificador de contexto e a categoria. Em `sellableItems`, procura o identificador de venda do contexto e confere a categoria e os códigos externos quando disponíveis.
 

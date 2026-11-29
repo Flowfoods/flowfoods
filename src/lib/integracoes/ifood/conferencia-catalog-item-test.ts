@@ -17,11 +17,11 @@ import type { Transporte } from './transporte';
 const uuid = z.guid().transform(id => id.toLowerCase());
 const argumentos = z.strictObject({
   '--app-id': z.string().regex(/^[A-Za-z0-9_-]{1,60}$/), '--loja': uuid,
-  '--catalogo': segmentoCatalog, '--item': uuid, '--contexto': z.literal('DEFAULT').default('DEFAULT'),
+  '--catalogo': segmentoCatalog.optional(), '--item': uuid, '--contexto': z.literal('DEFAULT').default('DEFAULT'),
 });
 
 function lerArgumentos(args: readonly string[]) {
-  if (args.length !== 8 && args.length !== 10) return null;
+  if (![6, 8, 10].includes(args.length)) return null;
   const valores = new Map<string, string>();
   for (let i = 0; i < args.length; i += 2) {
     if (valores.has(args[i])) return null;
@@ -35,7 +35,8 @@ type Passo = 'lojas' | 'catalogos' | 'item' | 'categorias' | 'vendaveis';
 type Registro = { estado: 'nao-consultado' | 'conferido' | 'acesso-negado' | 'erro-contrato' | 'indisponivel'; http: number | null };
 type Status = z.infer<typeof statusCatalog>;
 type Evidencia = {
-  ambiente: 'TEST'; contexto: 'DEFAULT'; quando: string; consultaSha256: string; resultado: 'vendavel-confirmado' | 'inconclusiva';
+  ambiente: 'TEST'; contexto: 'DEFAULT'; quando: string; consultaSha256: string; catalogoSha256?: string;
+  resultado: 'vendavel-confirmado' | 'inconclusiva';
   passos: Record<Passo, Registro>;
   observado: {
     statusCatalogo?: Status; statusItem?: Status; statusContexto?: Status; statusCategoria?: Status;
@@ -54,11 +55,12 @@ interface Dependencias {
 class LeituraInterrompida extends Error {}
 const recusar = (motivo: string) => ({ codigo: 2 as const, motivo });
 const pendente = (): Registro => ({ estado: 'nao-consultado', http: null });
+const hash = (valor: string) => createHash('sha256').update(valor).digest('hex');
 
 export async function executarConferenciaCatalogItemTest(args: readonly string[], d: Dependencias) {
   const consulta = lerArgumentos(args);
   if (!consulta) return recusar('argumentos-invalidos');
-  const { '--app-id': appId, '--loja': merchantId, '--catalogo': catalogId, '--item': itemId } = consulta;
+  const { '--app-id': appId, '--loja': merchantId, '--catalogo': catalogoPedido, '--item': itemId } = consulta;
   if (d.env.SERVICO_DA_INTEGRACAO !== '1') return recusar('fora-do-worker');
   if (!integracaoIfoodAtiva(d.env)) return recusar('integracao-desligada');
   const app = await d.buscarApp(appId);
@@ -72,9 +74,10 @@ export async function executarConferenciaCatalogItemTest(args: readonly string[]
     throw erro;
   }
 
+  const hashConsulta = (catalogo?: string) => hash(JSON.stringify([appId, merchantId, catalogo ?? null, itemId, 'DEFAULT']));
   const evidencia: Evidencia = {
     ambiente: 'TEST', contexto: 'DEFAULT', quando: new Date((d.agora ?? Date.now)()).toISOString(), resultado: 'inconclusiva',
-    consultaSha256: createHash('sha256').update(JSON.stringify([appId, merchantId, catalogId, itemId, 'DEFAULT'])).digest('hex'),
+    consultaSha256: hashConsulta(catalogoPedido),
     passos: { lojas: pendente(), catalogos: pendente(), item: pendente(), categorias: pendente(), vendaveis: pendente() },
     observado: {},
   };
@@ -130,13 +133,15 @@ export async function executarConferenciaCatalogItemTest(args: readonly string[]
       if (lojas.filter(loja => loja.id === merchantId).length !== 1) throw new ErroContratoCatalog('ESQUEMA', 'Loja não confirmada.');
     });
     const loja = { merchantId };
-    const catalogo = { merchantId, catalogId };
     const chamada = chamadaDaListagemCatalog(loja);
-    const grupo = await conferir('catalogos', chamada, dados => {
-      const selecionado = conferirGrupoCatalog(catalogo, dados);
-      evidencia.observado.statusCatalogo = statusCatalog.parse(selecionado.status);
-      return selecionado.groupId;
+    const selecionado = await conferir('catalogos', chamada, dados => {
+      const grupo = conferirGrupoCatalog({ merchantId, catalogId: catalogoPedido }, dados);
+      evidencia.observado.statusCatalogo = statusCatalog.parse(grupo.status);
+      return grupo;
     });
+    const catalogo = { merchantId, catalogId: selecionado.catalogId };
+    evidencia.catalogoSha256 = hash(selecionado.catalogId);
+    evidencia.consultaSha256 = hashConsulta(selecionado.catalogId);
     const caminhoDoItem = `/catalog/v2.0/merchants/${merchantId}/items/${itemId}/flat`;
     const item = await conferir('item', { metodo: 'GET', familia: 'catalog', caminho: caminhoDoItem },
       dados => conferirItemFlat(merchantId, itemId, dados));
@@ -144,7 +149,7 @@ export async function executarConferenciaCatalogItemTest(args: readonly string[]
     evidencia.observado.statusContexto = item.contexto.status;
     evidencia.observado.statusCategoria = await conferir('categorias', chamadaDaListagemCategoriasCatalog(catalogo),
       dados => statusCatalog.parse(conferirCategoriaDoItem(catalogo, item.categoryId, dados)));
-    const venda = await conferir('vendaveis', { metodo: 'GET', familia: 'catalog', caminho: `${chamada.caminho}/${grupo}/sellableItems` },
+    const venda = await conferir('vendaveis', { metodo: 'GET', familia: 'catalog', caminho: `${chamada.caminho}/${selecionado.groupId}/sellableItems` },
       dados => conferirPresencaVendavel(merchantId, item, dados));
     Object.assign(evidencia.observado, venda);
     if (venda.listagem === 'presente' && evidencia.observado.statusCatalogo === 'AVAILABLE'

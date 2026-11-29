@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppDeIntegracao } from '@/lib/integracoes/core/apps';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
@@ -25,6 +26,7 @@ const OUTRA_CATEGORIA = 'aa00bb00-ca11-4120-a101-000000000007';
 const CATALOGO = 'Menu-TEST-a';
 const GRUPO = 'Grupo-TEST-a';
 const ARGUMENTOS = ['--app-id', APP.id, '--loja', LOJA.toUpperCase(), '--catalogo', CATALOGO, '--item', ITEM];
+const SEM_CATALOGO = ['--app-id', APP.id, '--loja', LOJA.toUpperCase(), '--item', ITEM];
 const OAUTH = '/authentication/v1.0/oauth/token';
 const API = '/catalog/v2.0/merchants/' + LOJA;
 const CATALOGOS = API + '/catalogs';
@@ -163,6 +165,55 @@ describe('conferência Catalog TEST de um item', () => {
     } });
     expect(await m.executar()).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva' } });
     expect(m.caminhos()).toEqual([OAUTH, CAMINHO_DAS_LOJAS]);
+  });
+});
+
+describe('descoberta do catálogo DEFAULT na loja', () => {
+  const outroCatalogo = { ...catalogo, catalogId: 'Outro-menu', groupId: 'Outro-grupo', context: ['WHITELABEL'] };
+
+  it('usa o único DEFAULT e o seu grupo com as mesmas requisições e evidência da seleção explícita', async () => {
+    const respostas = { [CATALOGOS]: json([outroCatalogo, { ...catalogo, context: ['DEFAULT', 'WHITELABEL'] }]) };
+    const descoberta = montar({ respostas });
+    const explicita = montar({ respostas });
+    const resultado = await descoberta.executar(SEM_CATALOGO);
+    const referencia = await explicita.executar(ARGUMENTOS);
+    expect(resultado).toMatchObject({ codigo: 0, evidencia: {
+      resultado: 'vendavel-confirmado',
+      catalogoSha256: createHash('sha256').update(CATALOGO).digest('hex'),
+      consultaSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    } });
+    expect(referencia.codigo).toBe(0);
+    if (resultado.codigo === 2 || referencia.codigo === 2) throw new Error('A fixture precisa chegar ao Catalog.');
+    expect(resultado.evidencia.consultaSha256).toBe(referencia.evidencia.consultaSha256);
+    expect(resultado.evidencia.catalogoSha256).toBe(referencia.evidencia.catalogoSha256);
+    expect(descoberta.caminhos()).toEqual(ROTAS);
+    expect(descoberta.pedidos.map(p => p.url)).toEqual(explicita.pedidos.map(p => p.url));
+    for (const identificador of [CATALOGO, GRUPO, outroCatalogo.catalogId, outroCatalogo.groupId]) {
+      expect(JSON.stringify(resultado)).not.toContain(identificador);
+    }
+  });
+
+  it.each([
+    { caso: 'lista vazia', catalogos: [] },
+    { caso: 'apenas outro contexto', catalogos: [outroCatalogo] },
+    { caso: 'dois catálogos DEFAULT disponíveis', catalogos: [catalogo, { ...outroCatalogo, context: ['DEFAULT'] }] },
+    { caso: 'segundo DEFAULT indisponível', catalogos: [catalogo, { ...outroCatalogo, context: ['DEFAULT'], status: 'UNAVAILABLE' }] },
+    { caso: 'catálogo repetido', catalogos: [catalogo, catalogo] },
+    { caso: 'mesmo ID em dois grupos e contextos', catalogos: [catalogo, { ...outroCatalogo, catalogId: CATALOGO }] },
+    { caso: 'lista inclui catálogo atribuído a outra loja', catalogos: [catalogo, { ...outroCatalogo, merchantId: OUTRA_LOJA }] },
+    { caso: 'DEFAULT duplicado em um catálogo', catalogos: [{ ...catalogo, context: ['DEFAULT', 'DEFAULT'] }] },
+    { caso: 'ID do catálogo fora de um segmento', catalogos: [{ ...catalogo, catalogId: 'menu/inesperado' }] },
+    { caso: 'ID do grupo fora de um segmento', catalogos: [{ ...catalogo, groupId: 'grupo?outro' }] },
+  ])('encerra no único GET de catálogos quando a seleção é incerta ($caso)', async ({ catalogos }) => {
+    const m = montar({ respostas: { [CATALOGOS]: json(catalogos) } });
+    const r = await m.executar([...SEM_CATALOGO, '--contexto', 'DEFAULT']);
+    expect(r).toMatchObject({ codigo: 1, evidencia: {
+      resultado: 'inconclusiva', passos: {
+        catalogos: { http: 200, estado: 'erro-contrato' }, item: { http: null, estado: 'nao-consultado' },
+      },
+    } });
+    expect(r).not.toHaveProperty('evidencia.catalogoSha256');
+    expect(m.caminhos()).toEqual([OAUTH, CAMINHO_DAS_LOJAS, CATALOGOS]);
   });
 });
 

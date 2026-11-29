@@ -11,7 +11,7 @@ async function principal() {
     });
     console.log(JSON.stringify(resultado));
     if (resultado.codigo === 2 && resultado.motivo === 'argumentos-invalidos') {
-      console.error('Use --app-id <id cadastrado> --loja <UUID> --catalogo <id> --item <UUID> [--contexto DEFAULT].');
+      console.error('Use --app-id <id cadastrado> --loja <UUID> --item <UUID> [--catalogo <id>] [--contexto DEFAULT].');
     }
     process.exitCode = resultado.codigo;
   } catch {

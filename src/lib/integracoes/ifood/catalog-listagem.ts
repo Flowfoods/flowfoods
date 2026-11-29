@@ -6,6 +6,7 @@ const consultaSchema = z.strictObject({
 });
 export const segmentoCatalog = z.string().regex(/^[A-Za-z0-9._~:-]+$/).refine(id => id !== '.' && !id.includes('..'));
 const consultaCategoriasSchema = consultaSchema.extend({ catalogId: segmentoCatalog });
+const lojaDeclarada = z.object({ merchantId: z.guid().optional() });
 
 const texto = z.string().refine(valor => valor.trim().length > 0);
 const respostaSchema = z.array(z.object({
@@ -95,17 +96,27 @@ export function conferirCatalogos(entrada: unknown, resposta: unknown) {
 
 /** O catálogo identifica as categorias. Seu grupo identifica a listagem de vendáveis. */
 export function conferirGrupoCatalog(entrada: unknown, resposta: unknown) {
-  const { merchantId, catalogId } = lerConsultaCategorias(entrada);
+  const parametros = consultaCategoriasSchema.partial({ catalogId: true }).safeParse(entrada);
+  if (!parametros.success) throw new ErroContratoCatalog('PARAMETROS', 'Loja ou catálogo de consulta inválidos.');
+  const { merchantId, catalogId } = parametros.data;
   const { catalogos } = conferirCatalogos({ merchantId }, resposta);
-  const encontrados = catalogos.filter(catalogo => catalogo.catalogId === catalogId);
+  if (catalogId === undefined) {
+    const lojas = z.array(lojaDeclarada).safeParse(resposta);
+    if (!lojas.success || lojas.data.some(c => c.merchantId && c.merchantId.toLowerCase() !== merchantId)
+      || new Set(catalogos.map(c => c.catalogId)).size !== catalogos.length) {
+      throw new ErroContratoCatalog('ESQUEMA', 'A loja ou a identidade dos catálogos ficou inconclusiva.');
+    }
+  }
+  const encontrados = catalogos.filter(c => catalogId === undefined ? c.context.includes('DEFAULT') : c.catalogId === catalogId);
   if (encontrados.length !== 1 || !Array.isArray(resposta)) throw new ErroContratoCatalog('ESQUEMA', 'Catálogo não identificado.');
   const catalogo = encontrados[0];
-  const grupo = z.object({ groupId: segmentoCatalog, merchantId: z.guid().optional() }).safeParse(resposta[catalogos.indexOf(catalogo)]);
+  const grupo = lojaDeclarada.extend({ catalogId: segmentoCatalog, groupId: segmentoCatalog })
+    .safeParse(resposta[catalogos.indexOf(catalogo)]);
   if (!grupo.success || (grupo.data.merchantId && grupo.data.merchantId.toLowerCase() !== merchantId)
     || catalogo.context.filter(contexto => contexto === 'DEFAULT').length !== 1) {
     throw new ErroContratoCatalog('ESQUEMA', 'Grupo ou contexto do catálogo não confirmado.');
   }
-  return { groupId: grupo.data.groupId, status: catalogo.status };
+  return { catalogId: grupo.data.catalogId, groupId: grupo.data.groupId, status: catalogo.status };
 }
 
 export function conferirCategoriaDoItem(entrada: unknown, categoryId: string, resposta: unknown) {
