@@ -39,6 +39,10 @@ const paginaSchema = z.object({
 });
 
 const respostaDetalheSchema = avaliacaoSchema.extend({ merchant: z.object({ id: uuid.optional() }).nullish() });
+const referencia = z.object({ id: uuid.nullish() }).nullish();
+const lojaInformadaSchema = z.object({ merchantId: uuid.nullish(), merchant: referencia });
+const vinculoSchema = lojaInformadaSchema.extend({ orderId: uuid.nullish(), order: referencia });
+const vinculosDaPaginaSchema = z.object({ reviews: z.array(vinculoSchema).max(TAMANHO_MAXIMO) });
 const respostaResumoSchema = z.object({
   totalReviewsCount: contagem.nullish(),
   validReviewsCount: contagem.nullish(),
@@ -188,6 +192,46 @@ export function conferirDetalheReview(entrada: unknown, resposta: unknown) {
   return { estado: 'conferido', merchantId, avaliacao: projetarAvaliacao(dados) } as const;
 }
 
+function conferirLojaInformada(merchantId: string, loja: z.infer<typeof lojaInformadaSchema>) {
+  for (const id of [loja.merchantId, loja.merchant?.id]) {
+    exigir(id == null || id === merchantId, 'IDENTIDADE', 'O Review indica outra loja.');
+  }
+}
+
+function lerPedidoDoReview(merchantId: string, vinculo: z.infer<typeof vinculoSchema>) {
+  conferirLojaInformada(merchantId, vinculo);
+  const id = vinculo.order?.id;
+  exigir(id == null || vinculo.orderId == null || id === vinculo.orderId,
+    'IDENTIDADE', 'As referências do pedido no Review divergem.');
+  return id ?? vinculo.orderId ?? null;
+}
+
+/** A leitura por pedido exige os vínculos sem modificar a projeção usada pela amostragem. */
+export function conferirPaginaReviewPorPedido(entrada: unknown, resposta: unknown) {
+  const pagina = conferirPaginaReview(entrada, resposta);
+  const vinculos = vinculosDaPaginaSchema.safeParse(resposta);
+  exigir(vinculos.success, 'ESQUEMA', 'Os vínculos da listagem Review têm formato inesperado.');
+  return {
+    ...pagina,
+    avaliacoes: pagina.avaliacoes.map(({ id }, i) => ({ id, pedidoId: lerPedidoDoReview(pagina.merchantIdSolicitado, vinculos.data.reviews[i]) })),
+  };
+}
+
+export function conferirDetalheReviewPorPedido(entrada: { merchantId: string; reviewId: string; pedidoId: string; de: string; ate: string }, resposta: unknown) {
+  const { merchantId, reviewId, pedidoId, de, ate } = entrada;
+  const detalhe = conferirDetalheReview({ merchantId, reviewId }, resposta);
+  if (detalhe.estado !== 'conferido') return detalhe;
+  const vinculo = vinculoSchema.safeParse(resposta);
+  exigir(vinculo.success, 'ESQUEMA', 'O vínculo do detalhe Review tem formato inesperado.');
+  exigir(lerPedidoDoReview(detalhe.merchantId, vinculo.data) === pedidoId, 'IDENTIDADE', 'O detalhe Review não confirma o pedido solicitado.');
+  const criacao = lerInstante(detalhe.avaliacao.criadaEm);
+  exigir(compararInstantes(criacao, lerInstante(de)) >= 0 && compararInstantes(criacao, lerInstante(ate)) <= 0,
+    'PERIODO', 'O detalhe Review indica uma avaliação fora do período consultado.');
+  const { nota, criadaEm } = detalhe.avaliacao;
+  exigir(nota === null || (nota >= 1 && nota <= 5), 'ESQUEMA', 'O detalhe Review indica nota fora da escala.');
+  return { estado: detalhe.estado, criadaEm, nota };
+}
+
 /** Projeta os agregados da resposta bem-sucedida para a loja solicitada. */
 export function conferirResumoReview(entrada: unknown, resposta: unknown) {
   const { merchantId } = lerParametrosDoResumo(entrada);
@@ -200,4 +244,12 @@ export function conferirResumoReview(entrada: unknown, resposta: unknown) {
     avaliacoesValidas: validReviewsCount ?? null,
     nota: score === 0 ? null : score ?? null,
   };
+}
+
+export function conferirResumoReviewPorPedido(entrada: { merchantId: string }, resposta: unknown) {
+  const resumo = conferirResumoReview(entrada, resposta);
+  const loja = lojaInformadaSchema.safeParse(resposta);
+  exigir(loja.success, 'ESQUEMA', 'A identidade da loja no resumo Review tem formato inesperado.');
+  conferirLojaInformada(resumo.merchantIdSolicitado, loja.data);
+  return resumo;
 }

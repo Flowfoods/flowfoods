@@ -1,7 +1,8 @@
 /**
  * Conferência manual de leitura Review v2 em TEST, dentro do worker.
  * Carregue o cofre com . ./scripts/exportar-segredos.sh no mesmo shell.
- * Saída 0: amostra conferida ou janela vazia confirmada. 1: execução inconclusiva ou auditoria indisponível.
+ * Saída 0: amostra conferida, janela vazia confirmada ou detalhe do pedido e resumo conferidos.
+ * Saída 1: execução inconclusiva ou auditoria indisponível.
  * Saída 2: recusada antes de consultar.
  */
 import { prisma } from '@/lib/db';
@@ -21,7 +22,7 @@ async function principal() {
     if (resultado.codigo === 2) {
       console.error(JSON.stringify(resultado));
       if (resultado.motivo === 'argumentos-invalidos') {
-        console.error('Use --app-id <id cadastrado> --loja <uuid> --de <instante ISO com fuso> --ate <instante ISO com fuso>.');
+        console.error('Use --app-id <id cadastrado> --loja <uuid> --de <instante ISO com fuso> --ate <instante ISO com fuso> [--pedido <uuid>].');
       }
     } else {
       console.log(JSON.stringify(resultado));

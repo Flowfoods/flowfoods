@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { ehAppIfoodDeTeste, type appPorId } from '../core/apps';
 import { lerIdDaLojaIfood, segredoCombinaComAmbiente } from '../core/campos';
 import { ErroDeCofre, exigirConfiguracao, integracaoIfoodAtiva, lerSegredo } from '../core/cofre';
@@ -7,16 +9,20 @@ import { CAMINHO_DAS_LOJAS } from './leitura-test';
 import { Limitador } from './limitador';
 import {
   chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
-  conferirDetalheReview, conferirPaginaReview, conferirResumoReview, ErroContratoReview,
+  conferirDetalheReview, conferirDetalheReviewPorPedido, conferirPaginaReview, conferirPaginaReviewPorPedido,
+  conferirResumoReview, conferirResumoReviewPorPedido, ErroContratoReview,
 } from './review-leitura';
 import type { Transporte } from './transporte';
 
-const OPCOES = ['--app-id', '--loja', '--de', '--ate'];
+const OPCOES = ['--app-id', '--loja', '--de', '--ate', '--pedido'];
+const PAGINAS_POR_CONFERENCIA = 20;
+const TAMANHO_POR_PEDIDO = 50;
+const hash = (id: string) => createHash('sha256').update(id).digest('hex');
 const ID_DO_APP = /^[A-Za-z0-9_-]{1,60}$/;
 const ID_DE_CORRELACAO = /^[A-Za-z0-9_.:-]{1,120}$/;
 
 function prepararConsulta(args: readonly string[]) {
-  if (args.length !== OPCOES.length * 2) return null;
+  if (args.length !== 8 && args.length !== 10) return null;
   const opcoes = new Map<string, string>();
   for (let i = 0; i < args.length; i += 2) {
     const [opcao, valor] = [args[i], args[i + 1]];
@@ -27,10 +33,12 @@ function prepararConsulta(args: readonly string[]) {
   const merchantId = lerIdDaLojaIfood(opcoes.get('--loja'));
   const de = opcoes.get('--de');
   const ate = opcoes.get('--ate');
+  const pedido = z.guid().optional().safeParse(opcoes.get('--pedido'));
+  if (!pedido.success) return null;
   if (!appId || !ID_DO_APP.test(appId) || !merchantId || !de || !ate) return null;
   const parametros = { merchantId, de, ate, pagina: 1 };
   try {
-    return { appId, parametros, chamada: chamadaDaListagemReview(parametros) };
+    return { appId, parametros, pedidoId: pedido.data?.toLowerCase(), chamada: chamadaDaListagemReview(parametros) };
   } catch (erro) {
     if (erro instanceof ErroContratoReview || erro instanceof RangeError) return null;
     throw erro;
@@ -48,7 +56,7 @@ type RegistroHttp = {
 type LeituraDoPasso = {
   estado: 'nao-consultado' | 'loja-confirmada' | 'loja-nao-confirmada'
     | 'observada' | 'vazia' | 'contagem-incompleta' | 'fora-das-paginas' | 'sem-avaliacao-na-pagina'
-    | 'conferido' | 'acesso-negado' | 'autenticacao-inconclusiva' | 'indisponivel'
+    | 'conferido' | 'acesso-negado' | 'autenticacao-inconclusiva' | 'indisponivel' | 'sem-metricas'
     | 'erro-http' | 'sem-resposta' | 'erro-contrato' | 'erro-identidade';
   codigoContrato?: ErroContratoReview['codigo'];
   lojasRecebidas?: number;
@@ -60,6 +68,8 @@ type LeituraDoPasso = {
   totalAvaliacoes?: number | null;
   avaliacoesValidas?: number | null;
   notaDisponivel?: boolean;
+  nota?: number | null;
+  criadaEm?: string;
 };
 
 export type EvidenciaConferenciaReviewTest = {
@@ -69,7 +79,14 @@ export type EvidenciaConferenciaReviewTest = {
   quando: string;
   periodoDaListagem: { de: string; ate: string };
   paginaSolicitada: 1;
-  resultado: 'amostra-conferida' | 'janela-vazia-confirmada' | 'inconclusiva';
+  pedido?: {
+    sha256: string;
+    paginasConferidas: number;
+    cobertura: 'nao-conferida' | 'parcial' | 'completa';
+    localizacao: 'nao-conferida' | 'ausente' | 'indeterminada' | 'localizada';
+    reviewSha256?: string;
+  };
+  resultado: 'amostra-conferida' | 'janela-vazia-confirmada' | 'pedido-conferido' | 'inconclusiva';
   passos: Record<Passo, RegistroHttp & LeituraDoPasso>;
 };
 
@@ -100,12 +117,19 @@ class TransporteInterrompido extends ErroDeAutenticacao {
   }
 }
 
+function registrarPagina(pagina: Omit<ReturnType<typeof conferirPaginaReview>, 'avaliacoes'> & { avaliacoes: readonly unknown[] }) {
+  return {
+    estado: pagina.estado, paginaInformada: pagina.paginaInformada, tamanhoInformado: pagina.tamanhoInformado,
+    avaliacoesRecebidas: pagina.avaliacoes.length, total: pagina.total, paginas: pagina.paginas,
+  };
+}
+
 export async function executarConferenciaReviewTest(
   args: readonly string[], d: DependenciasDaConferencia,
 ): Promise<ResultadoDaConferencia> {
   const consulta = prepararConsulta(args);
   if (!consulta) return recusar('argumentos-invalidos');
-  const { appId, parametros, chamada } = consulta;
+  const { appId, parametros, chamada, pedidoId } = consulta;
   const { merchantId, de, ate } = parametros;
   if (d.env.SERVICO_DA_INTEGRACAO !== '1') return recusar('fora-do-worker');
   if (!integracaoIfoodAtiva(d.env)) return recusar('integracao-desligada');
@@ -128,16 +152,18 @@ export async function executarConferenciaReviewTest(
     periodoDaListagem: { de, ate }, paginaSolicitada: 1, resultado: 'inconclusiva',
     passos: { lojas: semConsulta(), listagem: semConsulta(), detalhe: semConsulta(), resumo: semConsulta() },
   };
+  if (pedidoId) evidencia.pedido = { sha256: hash(pedidoId), paginasConferidas: 0, cobertura: 'nao-conferida', localizacao: 'nao-conferida' };
 
   const segredo = lerSegredo(app.nomeDoSegredo, d.env);
   let credencialDaLista: string | undefined;
   let falhaHttp: RegistroHttp | null = null;
   let houveRespostaDeConsulta = false;
-  const idSeguro = (id: string | null) => (
-    id && ID_DE_CORRELACAO.test(id)
-    && ![segredo, d.env.INTEGRACAO_CHAVE_CIFRAGEM, credencialDaLista?.slice('Bearer '.length)].some(valor => valor && id.includes(valor))
-      ? id : null
-  );
+  const idSeguro = (id: string | null) => {
+    if (!id || !ID_DE_CORRELACAO.test(id)) return null;
+    const protegidos = [segredo, d.env.INTEGRACAO_CHAVE_CIFRAGEM, credencialDaLista?.slice('Bearer '.length)];
+    if (protegidos.some(valor => valor && id.includes(valor))) return null;
+    return pedidoId ? hash(id) : id;
+  };
   const transporte: Transporte = async pedido => {
     // A prova da loja vale para o mesmo token. Uma renovação automática exige nova execução, desde /merchants.
     if (falhaHttp || (credencialDaLista && pedido.cabecalhos.Authorization !== credencialDaLista)) {
@@ -207,6 +233,77 @@ export async function executarConferenciaReviewTest(
     }
   }
 
+  function conferirResumo() {
+    return consultar('resumo', chamadaDoResumoReview({ merchantId }), dados => {
+      const lerResumo = pedidoId ? conferirResumoReviewPorPedido : conferirResumoReview;
+      const resumo = lerResumo({ merchantId }, dados);
+      const semMetricas = pedidoId !== undefined && resumo.totalAvaliacoes === null && resumo.avaliacoesValidas === null && resumo.nota === null;
+      return {
+        estado: semMetricas ? 'sem-metricas' : 'conferido',
+        totalAvaliacoes: resumo.totalAvaliacoes, avaliacoesValidas: resumo.avaliacoesValidas,
+        notaDisponivel: resumo.nota !== null, ...(pedidoId ? { nota: resumo.nota } : {}), valor: !semMetricas,
+      };
+    });
+  }
+
+  async function conferirPorPedido(alvo: string, busca: NonNullable<EvidenciaConferenciaReviewTest['pedido']>) {
+    // O resumo pertence à loja. Uma resposta sem avaliação ou um detalhe inválido não apagam essa leitura.
+    const resumiu = await conferirResumo();
+    if (!resumiu) {
+      const { origem, estado, http } = evidencia.passos.resumo;
+      if (origem === 'autenticacao' || estado === 'acesso-negado' || estado === 'autenticacao-inconclusiva' || http === 429) return;
+      // O erro desse endpoint já está no seu próprio recibo. A prova do Merchant continua vinculada ao token.
+      falhaHttp = null;
+    }
+
+    let reviewId: string | null = null;
+    let haPedidoOmitido = false;
+    let totalAnterior: number | null = null;
+    const vistas = new Set<string>();
+    busca.localizacao = 'indeterminada';
+    busca.cobertura = 'parcial';
+    for (let pagina = 1; pagina <= PAGINAS_POR_CONFERENCIA; pagina++) {
+      const params = { merchantId, de, ate, pagina, tamanho: TAMANHO_POR_PEDIDO, ordem: 'ASC' as const };
+      const resposta = await consultar('listagem', chamadaDaListagemReview(params), dados => {
+        const recebida = conferirPaginaReviewPorPedido(params, dados);
+        if (recebida.paginaInformada !== (pagina - 1) * params.tamanho || (totalAnterior !== null && recebida.total !== totalAnterior)) {
+          throw new ErroContratoReview('PAGINACAO', 'O offset ou a contagem da busca por pedido divergiu.');
+        }
+        totalAnterior = recebida.total;
+        for (const avaliacao of recebida.avaliacoes) {
+          if (vistas.has(avaliacao.id)) throw new ErroContratoReview('IDENTIDADE', 'A busca repetiu uma avaliação entre páginas.');
+          vistas.add(avaliacao.id);
+          if (avaliacao.pedidoId === null) haPedidoOmitido = true;
+          if (avaliacao.pedidoId !== alvo) continue;
+          if (reviewId !== null) throw new ErroContratoReview('IDENTIDADE', 'A busca identificou mais de uma avaliação do pedido.');
+          reviewId = avaliacao.id;
+        }
+        return { ...registrarPagina(recebida), valor: recebida };
+      });
+      if (!resposta) return;
+      busca.paginasConferidas++;
+      if (resposta.total === null || resposta.paginas === null) return;
+      if (pagina >= resposta.paginas) {
+        if (vistas.size !== resposta.total) return;
+        busca.cobertura = 'completa';
+        break;
+      }
+    }
+    if (busca.cobertura !== 'completa' || haPedidoOmitido) return;
+    if (reviewId === null) {
+      busca.localizacao = 'ausente';
+      return;
+    }
+    busca.localizacao = 'localizada';
+    busca.reviewSha256 = hash(reviewId);
+    const detalhe = { merchantId, reviewId };
+    const conferiu = await consultar('detalhe', chamadaDoDetalheReview(detalhe), dados => {
+      const recebido = conferirDetalheReviewPorPedido({ ...detalhe, pedidoId: alvo, de, ate }, dados);
+      return { ...recebido, valor: recebido.estado === 'conferido' };
+    });
+    if (conferiu && resumiu) evidencia.resultado = 'pedido-conferido';
+  }
+
   async function conferirPassos() {
     const achouLoja = await consultar('lojas', { metodo: 'GET', caminho: CAMINHO_DAS_LOJAS, familia: 'merchant' }, dados => {
       if (!Array.isArray(dados)) throw new ErroContratoReview('ESQUEMA', 'Lista de lojas em formato inesperado.');
@@ -216,12 +313,12 @@ export async function executarConferenciaReviewTest(
       return { estado: valor ? 'loja-confirmada' : 'loja-nao-confirmada', lojasRecebidas: ids.length, valor };
     });
     if (!achouLoja) return;
+    if (pedidoId && evidencia.pedido) return conferirPorPedido(pedidoId, evidencia.pedido);
 
     const pagina = await consultar('listagem', chamada, dados => {
       const recebida = conferirPaginaReview(parametros, dados);
       return {
-        estado: recebida.estado, paginaInformada: recebida.paginaInformada, tamanhoInformado: recebida.tamanhoInformado,
-        avaliacoesRecebidas: recebida.avaliacoes.length, total: recebida.total, paginas: recebida.paginas,
+        ...registrarPagina(recebida),
         valor: { estado: recebida.estado, reviewId: recebida.avaliacoes[0]?.id },
       };
     });
@@ -238,13 +335,7 @@ export async function executarConferenciaReviewTest(
       evidencia.passos.detalhe.estado = 'sem-avaliacao-na-pagina';
     }
 
-    const resumiu = await consultar('resumo', chamadaDoResumoReview({ merchantId }), dados => {
-      const resumo = conferirResumoReview({ merchantId }, dados);
-      return {
-        estado: 'conferido', totalAvaliacoes: resumo.totalAvaliacoes, avaliacoesValidas: resumo.avaliacoesValidas,
-        notaDisponivel: resumo.nota !== null, valor: true,
-      };
-    });
+    const resumiu = await conferirResumo();
     if (!resumiu) return;
     if (pagina.estado === 'observada') evidencia.resultado = 'amostra-conferida';
     if (pagina.estado === 'vazia') evidencia.resultado = 'janela-vazia-confirmada';
