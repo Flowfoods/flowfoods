@@ -152,7 +152,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     try {
       const antes = await consultoria(m);
       expect(antes).toMatchObject({ ok: true, visaoGeral: { estado: 'disponivel', revisaoPendente: false } });
-      if (!antes.ok) throw new Error(antes.mensagem);
+      if (!antes.ok || !antes.visaoGeral) throw new Error('Visão diária esperada.');
       await m.cliente.transacao(tx => criarPeriodoFechadoDeTeste(tx, { nome: 'QA revisão', inicio: '2026-10-01', fim: '2026-10-31' }));
       await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(90, 20)], { ciclo: '2026-10-23' });
       expect(await consultoria(m)).toMatchObject({
@@ -161,9 +161,75 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
           ultimaLeituraAnterior: null, indicadores: { gmvConcluido: d('1500'), pedidos: d('2') },
         },
       });
+      expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { inicio: DIA, fim: DIA })).toMatchObject({
+        comparacao: { selecionado: { dias: [{ revisaoPendente: true }], diasCobertos: 1, indicadores: { gmvConcluido: d('1500'), pedidos: d('2') } } },
+      });
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('Consultoria: compara a mesma origem nos dois períodos, distinguindo ausência, zero e revisão publicada', async () => {
+    const m = await massa(), outraMarca = await massaFinanceira(db, inventario, { cliente: m.cliente, lojaId: m.lojaId });
+    const inicio = deslocarDiaDoPainel(DIA, -1), fimAnterior = deslocarDiaDoPainel(inicio, -1);
+    const inicioAnterior = deslocarDiaDoPainel(fimAnterior, -1);
+    await liberarRecorte(m);
+    await publicarFinanceiro(m, lider.posse, [], { dia: fimAnterior });
+    await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(10, 1)], { dia: inicio });
+    await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(25, 3)]);
+    await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(35, 4)], { ciclo: '2026-10-21' });
+    await publicarFinanceiro(outraMarca, lider.posse, [bucketFinanceiro(500, 100)]);
+    const intervalo = { inicio, fim: DIA };
+    const comparar = () => lerConsultoriaDelivery(m.cliente, todas, contexto(m), intervalo);
+    const parcial = await comparar();
+    expect(parcial).toMatchObject({ ok: true, comparacao: {
+      selecionado: { inicio, fim: DIA, diasEsperados: 2, diasCobertos: 2, indicadores: {
+        pedidos: d('5'), gmvConcluido: d('5500'), ticketConcluidos: { valor: { numerador: '5500', denominador: '5' } },
+      } },
+      anterior: { inicio: inicioAnterior, fim: fimAnterior, diasEsperados: 2, diasCobertos: 1, indicadores: null,
+        dias: [{ dia: inicioAnterior, estado: 'ausente' }, { dia: fimAnterior, estado: 'vazio-oficial' }] },
+    } });
+    expect(JSON.stringify(parcial)).not.toContain(m.merchantId);
+    expect(JSON.stringify(parcial)).not.toContain(outraMarca.conexaoId);
+    expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { ...intervalo, fonteId: outraMarca.conexaoId })).toMatchObject({ ok: false });
+    expect(await lerConsultoriaDelivery(m.cliente, al('outra-loja', ['consultoria.ver', 'integracao.ver', 'faturamento.ver']), contexto(m), intervalo)).toMatchObject({ ok: false });
+    expect(await lerConsultoriaDelivery(m.cliente, al(m.lojaId, ['consultoria.ver', 'integracao.ver']), contexto(m), intervalo)).toMatchObject({ ok: false });
+    await publicarFinanceiro(m, lider.posse, [], { dia: inicioAnterior });
+    expect(await comparar()).toMatchObject({ comparacao: { anterior: { diasCobertos: 2, indicadores: { pedidos: d('0'), ticketConcluidos: { estado: 'sem-dado' } } } } });
+    await desligarConexao(m.cliente, m.conexaoId, inventario.autor);
+    expect(await comparar()).toMatchObject({ ok: false });
+  });
+
+  it('Consultoria: falha vigente no interior de cada janela fica separada da cobertura e da fonte vizinha', async () => {
+    const m = await massa(), vizinha = await massaFinanceira(db, inventario, { cliente: m.cliente, lojaId: m.lojaId });
+    const inicio = deslocarDiaDoPainel(DIA, -2);
+    const meio = deslocarDiaDoPainel(DIA, -1), meioAnterior = deslocarDiaDoPainel(DIA, -4);
+    await liberarRecorte(m);
+    for (const dia of [inicio, meio, DIA]) await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(10, 1)], { dia });
+    async function falhar(origem: MassaFinanceira, dia: string) {
+      await agendarJanela(origem.cliente, { moduloId: origem.moduloId, dia, ciclo: '2026-10-21', tipo: 'D1', fuso: 'America/Sao_Paulo', unidade: 'REAL' });
+      const repo = criarRepositorioAnalytics(origem.cliente, lider.posse, () => true), tarefa = await repo.adquirir();
+      if (!tarefa || tarefa.moduloId !== origem.moduloId || tarefa.perfil !== 'diario' || tarefa.identidade.dia !== dia) throw new Error('A fixture precisa da janela da origem escolhida.');
+      await repo.falhar(tarefa, { codigo: 'contrato' });
+    }
+    await falhar(m, meio);
+    await falhar(m, meioAnterior);
+    await falhar(vizinha, DIA);
+    const comparar = () => lerConsultoriaDelivery(m.cliente, todas, contexto(m), { inicio, fim: DIA });
+    expect(await comparar()).toMatchObject({ comparacao: {
+      selecionado: { diasCobertos: 3, indicadores: { pedidos: d('3') }, dias: [
+        { dia: inicio, falhaDaTentativa: null },
+        { dia: meio, estado: 'publicado', publicadaEm: expect.any(String), falhaDaTentativa: expect.any(String) },
+        { dia: DIA, falhaDaTentativa: null },
+      ] },
+      anterior: { diasCobertos: 0, indicadores: null, dias: [
+        { falhaDaTentativa: null }, { dia: meioAnterior, estado: 'ausente', publicadaEm: null, falhaDaTentativa: expect.any(String) }, { falhaDaTentativa: null },
+      ] },
+    } });
+    await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(10, 1)], { dia: meio, ciclo: '2026-10-22' });
+    expect(await comparar()).toMatchObject({ comparacao: { selecionado: {
+      indicadores: { pedidos: d('3') }, dias: [{ falhaDaTentativa: null }, { falhaDaTentativa: null }, { falhaDaTentativa: null }],
+    } } });
   });
 
   it('domínio exige duas permissões, loja, tenant e liberação antes das métricas', async () => {
