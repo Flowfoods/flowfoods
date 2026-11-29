@@ -18,6 +18,8 @@ npm run integracao:prever-vinculo-catalog-ficha-test -- --parceiro <id> --conexa
 
 Cada prévia concluída registra o instante da observação em UTC e o mesmo `consultaSha256` da conferência Catalog daquela oferta.
 
+O worker só busca correspondências para uma oferta confirmada como vendável. A saída 1 informa `leitura-inconclusiva` quando uma etapa falha e `vendabilidade-nao-confirmada` quando as cinco etapas respondem, mas o item está ausente da lista de vendáveis ou há um estado indisponível.
+
 O ERP resolve a loja e a marca da conexão e confere a mesma origem ao consultar os produtos. Considera os produtos ativos da marca e os produtos sem marca do mesmo parceiro que tenham ficha de prato ativa e ofereçam o canal iFood. Uma conexão sem marca considera apenas os produtos sem marca. A ausência de configuração do canal mantém a oferta habilitada conforme a regra da Ficha Técnica.
 
 A saída apresenta a quantidade de produtos elegíveis e, quando o canal informa código externo, quantos produtos têm o código exato, com a contagem dos que têm marca e dos que pertencem à rede sem marca. Um código presente nos dois grupos é ambíguo. O resultado também distingue a falta de código, a ausência de candidatos e o candidato único ainda sem vínculo. Para um candidato único, a comparação de preço usa o preço publicado no catálogo e o preço manual vigente do canal iFood. A saída informa a falta da base quando algum preço está ausente. A conferência é somente leitura.

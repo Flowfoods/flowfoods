@@ -41,7 +41,7 @@ export async function executarPreviaCatalogFichaTest(args: readonly string[], d:
   if (leitura.codigo === 2) return { codigo: 2, motivo: leitura.motivo };
   const oferta = ofertaLida.atual;
   if (!oferta) return { codigo: 1, motivo: 'leitura-inconclusiva' };
-  if (leitura.codigo !== 0) return { codigo: 1, motivo: 'oferta-nao-vendavel' };
+  if (leitura.codigo !== 0) return { codigo: 1, motivo: 'vendabilidade-nao-confirmada' };
 
   const previa = await comOrigemMerchantTest(parceiro, conexao, app, async (tx, atual) => {
     if (!atual.marcaAtiva || atual.lojaId !== inicial.lojaId || atual.marcaId !== inicial.marcaId ||

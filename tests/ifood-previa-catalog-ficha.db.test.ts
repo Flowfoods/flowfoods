@@ -75,6 +75,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     return p;
   }
   function consultar(alvo: Awaited<ReturnType<typeof origem>>, opcoes: { codigo?: string | null; preco?: number | null;
+    naListagem?: boolean; statusItem?: 'AVAILABLE' | 'UNAVAILABLE';
     statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string } = {}) {
     const caminhos: string[] = [];
     const item = opcoes.item ?? itemId;
@@ -89,12 +90,13 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       expect(pedido.metodo).toBe('GET');
       if (caminho === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
       if (caminho === base + '/catalogs') return json([{ catalogId: 'menu', groupId: 'grupo', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 }]);
-      if (caminho === base + '/items/' + item + '/flat') return json({ id: item, categoryId: 'cat', status: 'AVAILABLE',
+      if (caminho === base + '/items/' + item + '/flat') return json({ id: item, categoryId: 'cat', status: opcoes.statusItem ?? 'AVAILABLE',
         contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: itemContexto, externalCode: codigo, status: 'AVAILABLE' }] });
       if (caminho === base + '/catalogs/menu/categories') return json([{ id: 'cat', name: 'Categoria', index: 0, status: 'AVAILABLE' }]);
       expect(caminho).toBe(base + '/catalogs/grupo/sellableItems');
       await opcoes.noUltimo?.();
-      return json([{ itemId: itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
+      return json(opcoes.naListagem === false ? [] :
+        [{ itemId: itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
     };
     const args = ['--parceiro', opcoes.parceiro ?? alvo.parceiroId, '--conexao', alvo.conexaoId, '--app', appId, '--item', item];
     const deps = { env, transporte, armazem: armazemEmMemoria(), agora: () => Date.parse(observadoEm),
@@ -165,6 +167,14 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     for (const privado of [alvo.merchant, a.parceiroId, appId, sku, itemId, itemContexto, p.id, p.fichaId]) {
       expect(JSON.stringify(diagnostico)).not.toContain(privado);
     }
+  });
+
+  it.each([{ naListagem: false }, { statusItem: 'UNAVAILABLE' as const }])('preserva a vendabilidade inconclusiva depois da leitura íntegra com %j', async opcoes => {
+    const a = await parceiro(), alvo = await origem(a);
+    await produto(a, alvo.marcaId, sku, { manual: 2500 });
+    const leitura = consultar(alvo, opcoes);
+    expect(await leitura.executar()).toEqual({ codigo: 1, motivo: 'vendabilidade-nao-confirmada' });
+    expect(leitura.caminhos).toHaveLength(6);
   });
 
   it('encerra a leitura parcial e recusa a revogação entre o GET e a consulta de fichas', async () => {
