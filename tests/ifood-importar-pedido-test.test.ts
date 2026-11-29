@@ -34,7 +34,8 @@ function massa(falha?: 'outro-merchant' | 'orders-404' | 'token-recusado') {
   const gravar = vi.fn(async () => ({ situacao: 'criado', revisao: 1 }));
   const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
     IFOOD_TEST_CLIENT_SECRET: 'fixture-local', INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64) };
-  return { detalhe, d: { transporte, armazem: armazemEmMemoria(), resolver, buscarApp, gravar, env },
+  const comPosse = <T>(executar: (confirmar: () => Promise<boolean>) => Promise<T>) => executar(async () => true);
+  return { detalhe, d: { transporte, armazem: armazemEmMemoria(), resolver, buscarApp, gravar, env, comPosse },
     rotas: () => transporte.mock.calls.map(([p]) => new URL(p.url).pathname) };
 }
 
@@ -62,6 +63,14 @@ it('somente o worker TEST pode hidratar um recebimento autorizado', async () => 
   expect(await importarPedidoTest(args, d)).toEqual({ codigo: 0, situacao: 'ja-processado', revisao: 3 });
   expect(d.transporte).not.toHaveBeenCalled();
   expect(d.gravar).not.toHaveBeenCalled();
+});
+
+it('deixa o titular concluir antes de uma segunda execução consultar o provedor', async () => {
+  const { d } = massa();
+  expect(await importarPedidoTest(args, { ...d, comPosse: async () => null }))
+    .toEqual({ codigo: 2, motivo: 'importacao-em-andamento' });
+  expect(d.resolver).not.toHaveBeenCalled();
+  expect(d.transporte).not.toHaveBeenCalled();
 });
 
 it.each(['outro-merchant', 'orders-404', 'token-recusado'] as const)('encerra sem gravação após %s', async falha => {

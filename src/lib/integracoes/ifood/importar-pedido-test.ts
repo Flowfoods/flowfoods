@@ -18,6 +18,7 @@ export type RecebimentoParaOrders =
   | { situacao: 'indisponivel' | 'fora-da-janela' };
 
 interface Dependencias extends DependenciasMerchantTest {
+  comPosse: <T>(executar: (confirmar: () => Promise<boolean>) => Promise<T>) => Promise<T | null>;
   resolver: (parceiroId: string, recebimentoId: string) => Promise<RecebimentoParaOrders>;
   gravar: (parceiroId: string, alvo: AlvoPedidoTest, detalhe: unknown) => Promise<{ situacao: string; revisao: number }>;
 }
@@ -33,15 +34,24 @@ export async function importarPedidoTest(args: readonly string[], d: Dependencia
     return { codigo: 2, motivo: 'worker-inativo' };
   }
   const { '--parceiro': parceiroId, '--recebimento': recebimentoId } = entrada.data;
+  const resultado = await d.comPosse(confirmar => importarRecebimento(parceiroId, recebimentoId, confirmar, d));
+  return resultado ?? { codigo: 2, motivo: 'importacao-em-andamento' };
+}
+
+async function importarRecebimento(parceiroId: string, recebimentoId: string, confirmar: () => Promise<boolean>, d: Dependencias) {
   const recebimento = await d.resolver(parceiroId, recebimentoId);
   if (recebimento.situacao === 'ja-processado') return { codigo: 0, ...recebimento };
   if (recebimento.situacao !== 'consultar') return { codigo: 2, motivo: recebimento.situacao };
   const { alvo } = recebimento;
   if (!z.guid().safeParse(alvo.pedidoId).success) return { codigo: 2, motivo: 'origem-invalida' };
-  const acesso = await confirmarMerchantTest(alvo, d);
+  const acesso = await confirmarMerchantTest(alvo, { ...d, transporte: async pedido => {
+    if (!await confirmar()) throw new Error('A execução perdeu a posse da importação TEST.');
+    return d.transporte(pedido);
+  } });
   if (acesso.falha) return acesso.falha;
   const detalhe = await acesso.cliente.chamar({ metodo: 'GET', familia: 'orders', caminho: `/order/v1.0/orders/${alvo.pedidoId}` });
   if (!detalhe.ok || detalhe.status !== 200) return { codigo: 1, motivo: 'consulta-orders', http: detalhe.status };
+  if (!await confirmar()) return { codigo: 1, motivo: 'posse-interrompida' };
   const { situacao, revisao } = await d.gravar(parceiroId, alvo, detalhe.dados);
   return { codigo: 0, situacao, revisao };
 }
