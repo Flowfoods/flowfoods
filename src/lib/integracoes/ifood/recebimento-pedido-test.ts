@@ -33,7 +33,8 @@ export async function resolverRecebimentoPedidoTest(parceiroId: string, recebime
       if (pedido.lojaId !== evento.lojaId) return { situacao: 'indisponivel' };
       const ordem = compararObservacoesIfood(evento, pedido.recebimento.evento);
       if (ordem === 'conflito') return { situacao: 'indisponivel' };
-      if (ordem !== 'posterior') return { situacao: 'ja-processado', revisao: pedido.revisao };
+      // O detalhe de Orders é imutável. A fila acompanha as novas fases diretamente nos eventos da inbox.
+      return { situacao: 'ja-processado', revisao: pedido.revisao };
     }
     // A janela de pedidos encerrados começa no desfecho observado. Um PLACED agendado pode ser mais antigo.
     const encerramentos = await tx.integracaoEventoIfood.findMany({

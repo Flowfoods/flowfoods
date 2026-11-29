@@ -164,6 +164,11 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     expect(resultados.map(r => r.situacao).sort()).toEqual(['criado', 'reentregue']);
     const id = resultados[0].pedidoId;
     expect(resultados[1]).toMatchObject({ pedidoId: id, revisao: 1 });
+    const confirmacao = await cliente.integracaoEventoIfoodAck.findFirstOrThrow({
+      where: { appId: alvo.appId, evento: { eventoId: cfm.id } }, select: { id: true },
+    });
+    await expect(resolverRecebimentoPedidoTest(cliente.parceiroId, confirmacao.id, db))
+      .resolves.toEqual({ situacao: 'ja-processado', revisao: 1 });
     const buscar = () => consultarPedidoPorId(cliente, id);
     const primeira = await buscar();
     expect(primeira).toMatchObject({ estado: 'PLACED', numeroExibicao: '0478', revisao: 1, itens: [
