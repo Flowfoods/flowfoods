@@ -79,6 +79,8 @@ const VERSAO = (a: string) => `(CASE WHEN ${a}."chaveIdempotencia" ~ '^compra:[^
  */
 const BUCKET = `(CASE
       WHEN m."tipo" = 'ABERTURA' AND m."estornoDeId" IS NULL THEN 'abertura'
+      WHEN m."recebimentoCompraItemId" IS NOT NULL THEN
+        CASE WHEN m."estornoDeId" IS NULL THEN 'recebimento_compra' ELSE 'recebimento_estornado' END
       WHEN m."tipo" = 'ENTRADA_COMPRA' AND m."estornoDeId" IS NULL THEN
         CASE WHEN ${VERSAO('m')} IS NULL OR nv."mn" IS NULL OR ${VERSAO('m')} <= nv."mn" THEN 'compra' ELSE 'nota_corrigida' END
       WHEN m."tipo" = 'ENTRADA_COMPRA' THEN
@@ -96,7 +98,8 @@ const BUCKET = `(CASE
     END)`;
 
 /** Movimento sem nada que diga de onde veio: nenhum documento e (para perda e ajuste) nem motivo escrito. */
-const SEM_ORIGEM = `(m."notaId" IS NULL AND m."notaItemId" IS NULL AND m."requisicaoItemId" IS NULL AND m."contagemItemId" IS NULL AND m."ordemProducaoId" IS NULL
+const SEM_ORIGEM = `(m."notaId" IS NULL AND m."notaItemId" IS NULL AND m."recebimentoCompraItemId" IS NULL
+      AND m."requisicaoItemId" IS NULL AND m."contagemItemId" IS NULL AND m."ordemProducaoId" IS NULL
       AND NOT (m."tipo"::text IN ('AJUSTE', 'PERDA') AND COALESCE(btrim(m."motivo"), '') <> ''))`;
 
 conferirSqlDoParceiro([BUCKET, SEM_ORIGEM]);
@@ -118,6 +121,8 @@ export function fonteDoConsumo(r: RecorteDoConsumo, o: OpcoesDaFonte = {}): Pris
       (CASE WHEN ${r.verValores}::boolean THEN m."valorCentavos" ELSE 0 END) AS "v",
       m."saldoAntesMilesimos" AS "antesDoMov", m."saldoDepoisMilesimos" AS "depois", m."ocorridoEm", m."criadoEm", m."unidadeSnapshot"::text AS "unidade",
       m."insumoNomeSnapshot", m."motivo", m."notaId", m."requisicaoItemId", m."contagemItemId", m."ordemProducaoId",
+      m."recebimentoCompraItemId",
+      m."valorMetodo"::text AS "metodoDoValor",
       (m."estornoDeId" IS NOT NULL) AS "estorno",
       (m."ocorridoEm" < ${INICIO(r)}) AS "antes",
       (m."ocorridoEm" < ${FIM(r)}) AS "ate",
@@ -162,7 +167,8 @@ function paresDoConsumo(r: RecorteDoConsumo): Prisma.Sql {
         (count(*) FILTER (WHERE NOT mv."antes" AND mv."ate"))::float8 AS "nDentro",
         (min(mv."depois") FILTER (WHERE NOT mv."antes" AND mv."ate"))::float8 AS "minSaldo",
         (count(*) FILTER (WHERE NOT mv."antes" AND mv."ate" AND mv."semOrigem"))::float8 AS "semOrigem",
-        (count(*) FILTER (WHERE NOT mv."antes" AND mv."ate" AND mv."q" <> 0 AND mv."v" = 0))::float8 AS "semValor",
+        (count(*) FILTER (WHERE NOT mv."antes" AND mv."ate" AND mv."q" <> 0 AND
+          CASE WHEN mv."recebimentoCompraItemId" IS NOT NULL THEN mv."metodoDoValor" = 'SEM_CUSTO' ELSE mv."v" = 0 END))::float8 AS "semValor",
         (count(DISTINCT mv."unidade"))::float8 AS "unidades",
         min(mv."unidade") AS "unidade"
       FROM mov mv GROUP BY mv."lojaId", mv."insumoId"
@@ -462,6 +468,7 @@ export interface MovimentoDoConsumo {
   motivo: string | null;
   semOrigem: boolean;
   notaId: string | null;
+  pedidoCompraId?: string | null;
   requisicaoId: string | null;
   requisicaoNumero: number | null;
   /** Contagem que gerou o movimento e se foi a abertura. */
@@ -492,6 +499,7 @@ export async function movimentosDoConsumo(tx: ClienteDoParceiro, r: RecorteDoCon
     ${cte}
     SELECT mv."id", mv."lojaId", l."nome" AS "loja", mv."insumoId", COALESCE(i."nome", mv."insumoNomeSnapshot") AS "insumo", mv."unidade", mv."tipo", mv."bucket", mv."estorno",
            mv."q", mv."v", mv."antesDoMov", mv."depois", mv."ocorridoEm", mv."motivo", mv."semOrigem", mv."notaId",
+           CASE WHEN ${r.verValores}::boolean THEN rc."pedidoId" ELSE NULL END AS "pedidoCompraId",
            ri."requisicaoId", rq."numero" AS "requisicaoNumero", ci."contagemId", ct."tipo"::text AS "contagemTipo", ct."titulo" AS "contagemTitulo",
            COALESCE(mv."ordemProducaoId", opr."id") AS "ordemProducaoId", COALESCE(op."codigoLote", opr."codigoLote") AS "codigoLote",
            count(*) OVER ()::float8 AS "quantos", (sum(mv."q") OVER ())::float8 AS "somaq", (sum(mv."v") OVER ())::float8 AS "somav",
@@ -501,6 +509,8 @@ export async function movimentosDoConsumo(tx: ClienteDoParceiro, r: RecorteDoCon
     JOIN "Loja" l ON l."parceiroId" = ${r.parceiroId}::text AND l."id" = mv."lojaId"
     JOIN "Insumo" i ON i."parceiroId" = ${r.parceiroId}::text AND i."id" = mv."insumoId"
     LEFT JOIN "RequisicaoItem" ri ON ri."parceiroId" = ${r.parceiroId}::text AND ri."id" = mv."requisicaoItemId"
+    LEFT JOIN "RecebimentoCompraItem" rc ON rc."parceiroId" = ${r.parceiroId}::text
+      AND rc."id" = mv."recebimentoCompraItemId" AND rc."lojaId" = mv."lojaId"
     LEFT JOIN "Requisicao" rq ON rq."parceiroId" = ${r.parceiroId}::text AND rq."id" = ri."requisicaoId"
     LEFT JOIN "ContagemItem" ci ON ci."parceiroId" = ${r.parceiroId}::text AND ci."id" = mv."contagemItemId"
     LEFT JOIN "Contagem" ct ON ct."parceiroId" = ${r.parceiroId}::text AND ct."id" = ci."contagemId"
@@ -514,6 +524,7 @@ export async function movimentosDoConsumo(tx: ClienteDoParceiro, r: RecorteDoCon
     id: string; lojaId: string; loja: string; insumoId: string; insumo: string; unidade: string; tipo: string; bucket: string; estorno: boolean;
     q: number; v: number; antesDoMov: number; depois: number; ocorridoEm: Date; motivo: string | null; semOrigem: boolean;
     notaId: string | null; requisicaoId: string | null; requisicaoNumero: number | null; contagemId: string | null; contagemTipo: string | null; contagemTitulo: string | null;
+    pedidoCompraId: string | null;
     ordemProducaoId: string | null; codigoLote: string | null; quantos: number; somaq: number; somav: number; uMin: string; uMax: string;
   }>`${consulta}`;
   const movimentos = (pagina ? lidos : lidos.slice(0, teto)).map(
@@ -535,6 +546,7 @@ export async function movimentosDoConsumo(tx: ClienteDoParceiro, r: RecorteDoCon
       motivo: m.motivo,
       semOrigem: m.semOrigem,
       notaId: m.notaId,
+      pedidoCompraId: m.pedidoCompraId,
       requisicaoId: m.requisicaoId,
       requisicaoNumero: m.requisicaoNumero,
       contagemId: m.contagemId,

@@ -31,7 +31,9 @@ export function lerEntradaDaNota(form: FormData): EntradaDaNota & { lojaId: stri
   const itens = insumos
     .map((insumoId, i) => ({ insumoId, embalagem: embalagens[i] ?? '', quantidade: quantidades[i] ?? '', valor: valores[i] ?? '' }))
     .filter((i) => i.insumoId || i.quantidade.trim() || i.valor.trim());
+  const pedidoCompraId = textoDe(form.get('pedidoCompraId'));
   return {
+    ...(pedidoCompraId && { pedidoCompraId }),
     lojaId: textoDe(form.get('lojaId')),
     fornecedorId: textoDe(form.get('fornecedorId')),
     numero: textoDe(form.get('numero')),
@@ -68,6 +70,9 @@ export async function executarNota(
   base: string,
 ): Promise<EstadoNota> {
   const entrada = lerEntradaDaNota(form);
+  if (!notaId && !pode(alcance, 'compras.ver') && entrada.pedidoCompraId !== 'avulsa') {
+    return recusadoNaNota(anterior, 'Recarregue a página para abrir o formulário de nota avulsa.');
+  }
   if (form.get('intencao') === 'conferir') {
     const p = await previaDaNota(cliente, alcance, entrada, notaId || undefined);
     if (!p.ok) return { ok: false, erros: p.erros, vez: vezDe(anterior) };

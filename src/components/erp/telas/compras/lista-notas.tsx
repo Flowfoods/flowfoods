@@ -23,11 +23,13 @@ import { BotaoOuMotivo } from '../cadastro/partes';
 
 export function CabecalhoDasNotas({
   subtitulo,
+  pedidosHref,
   novaHref,
   bloqueio,
   children,
 }: {
   subtitulo: string;
+  pedidosHref?: string;
   /** Só para quem lança nota. */
   novaHref?: string;
   bloqueio: string | null;
@@ -40,12 +42,13 @@ export function CabecalhoDasNotas({
       titulo="Compras"
       subtitulo={subtitulo}
       acao={
-        novaHref ? (
-          <BotaoOuMotivo href={novaHref} bloqueio={bloqueio} variante="primario">
+        pedidosHref || novaHref ? <div className="flex flex-wrap items-center gap-2">
+          {pedidosHref && <Link href={pedidosHref} className={classeDeBotao('secundario')}>Pedidos de compra</Link>}
+          {novaHref && <BotaoOuMotivo href={novaHref} bloqueio={bloqueio} variante="primario">
             <Plus size={16} aria-hidden />
             Lançar nota
-          </BotaoOuMotivo>
-        ) : undefined
+          </BotaoOuMotivo>}
+        </div> : undefined
       }
     >
       {children}

@@ -45,6 +45,9 @@ function Origem({ m, notasBase, requisicoesBase, producaoBase }: { m: MovimentoD
       </Link>
     );
   }
+  if (m.pedidoCompraId && notasBase) {
+    return <Link href={`${notasBase}/pedidos/${m.pedidoCompraId}`} className={LINK_DE_TEXTO}>{m.motivo ?? 'Ver o pedido de compra'}</Link>;
+  }
   return <span>{m.motivo ?? '—'}</span>;
 }
 

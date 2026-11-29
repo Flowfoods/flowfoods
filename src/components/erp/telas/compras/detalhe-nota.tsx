@@ -105,10 +105,13 @@ export function TelaDetalheNota({
       />
 
       {mensagem && <Aviso tom="ok" titulo={mensagem} />}
+      {n.pedidoCompraId && <Link href={`${base}/pedidos/${n.pedidoCompraId}`} className={LINK_DE_TEXTO}>Abrir o pedido de compra</Link>}
       {orcamento && <AvisoDoOrcamento o={orcamento} href={orcamentoHref} agora={feito === 'lancada' || feito === 'editada'} />}
       {n.chaveAcesso && !n.cancelada && (
         <Aviso tom="neutro" titulo="Esta nota veio da nota fiscal (XML).">
-          Ela não se edita. Para corrigir, cancele esta nota (o estoque e o custo voltam) e concilie a nota fiscal de novo.{' '}
+          {n.pedidoCompraId
+            ? 'Para corrigir o documento fiscal deste pedido, cancele a nota e concilie novamente. O estoque acompanha as entregas registradas.'
+            : 'Ela não se edita. Para corrigir, cancele esta nota (o estoque e o custo voltam) e concilie a nota fiscal de novo.'}{' '}
           {documentoHref && (
             <Link href={documentoHref} className={LINK_DE_TEXTO}>
               Abrir a nota fiscal

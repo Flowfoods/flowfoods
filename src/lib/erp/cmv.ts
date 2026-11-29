@@ -4,7 +4,7 @@
  *
  * Tudo vem em consultas AGRUPADAS por loja (o número de consultas é o mesmo com 1 ou com 50 lojas):
  *  1. as notas LANÇADAS do recorte, pela data da nota (`entradaEm`) → o CMV de compra;
- *  2. as entradas de compra que o livro registrou das notas do período → as compras do real;
+ *  2. as entradas de compra que o livro registrou de notas ou recebimentos → as compras do real;
  *  3. a abertura do estoque de cada loja;
  *  4. os fechamentos de estoque APLICADOS do período e do anterior;
  *  5. o corte do estoque final de cada fechamento (decisão 162), somado no banco.
@@ -71,6 +71,33 @@ export interface CorteDoFechamento {
   antes: number;
 }
 
+/** As mesmas entradas do livro abastecem o real da loja e sua abertura por categoria. */
+export async function entradasDeCompraDoLivro(tx: ClienteDoParceiro, periodos: readonly { lojaId: string; inicio: string; fim: string }[]) {
+  if (!periodos.length) return [];
+  const linhas = await tx.sql<{
+    lojaId: string; inicio: string; categoriaId: string | null; preparo: boolean; centavos: bigint; faltaCusto: boolean;
+  }>`
+    SELECT p."lojaId", p."inicio"::text AS "inicio", i."categoriaId", i."tipo" = 'PRE_PREPARO' AS preparo,
+      sum(m."valorCentavos")::bigint AS centavos,
+      bool_or(COALESCE(m."recebimentoCompraItemId" IS NOT NULL AND (
+        (m."valorMetodo" = 'SEM_CUSTO' AND m."estornoDeId" IS NULL AND NOT EXISTS (
+          SELECT 1 FROM "MovimentoEstoque" e WHERE e."parceiroId" = m."parceiroId" AND e."estornoDeId" = m.id
+            AND (e."ocorridoEm" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date <= p."fim"
+        )) OR (original."valorMetodo" = 'SEM_CUSTO'
+          AND (original."ocorridoEm" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < p."inicio")
+      ), false)) AS "faltaCusto"
+    FROM unnest(${periodos.map(p => p.lojaId)}::text[], ${periodos.map(p => p.inicio)}::date[], ${periodos.map(p => p.fim)}::date[])
+      AS p("lojaId", "inicio", "fim")
+    JOIN "MovimentoEstoque" m ON m."parceiroId" = ${tx.parceiroId} AND m."lojaId" = p."lojaId" AND m."tipo" = 'ENTRADA_COMPRA'
+    LEFT JOIN "MovimentoEstoque" original ON original."parceiroId" = m."parceiroId" AND original.id = m."estornoDeId"
+    LEFT JOIN "NotaEntrada" n ON n."parceiroId" = m."parceiroId" AND n.id = m."notaId"
+    JOIN "Insumo" i ON i."parceiroId" = m."parceiroId" AND i.id = m."insumoId"
+    WHERE (n."entradaEm" BETWEEN p."inicio" AND p."fim") OR (m."recebimentoCompraItemId" IS NOT NULL
+      AND (m."ocorridoEm" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN p."inicio" AND p."fim")
+    GROUP BY p."lojaId", p."inicio", i."categoriaId", i."tipo" = 'PRE_PREPARO'`;
+  return linhas.map(l => ({ ...l, centavos: numero(l.centavos) }));
+}
+
 /**
  * O corte do estoque final (decisão 162) de cada fechamento, aberto por categoria (de hoje) e por pré-preparo; a soma de todas as linhas de
  * um fechamento é o corte dele. É a ÚNICA conta do corte: o CMV real do DRE soma as linhas, e o real por categoria (I.2b) as usa abertas.
@@ -135,6 +162,7 @@ export async function cmvDasLojas(
 
   // ---- 2 a 5: só o período encerrado tem real
   const comprasReais = new Map<string, number>();
+  const lojasComRecebimentoSemCusto = new Set<string>();
   const aberturas = new Map<string, AberturaDeEstoque>();
   const fechosDoPeriodo = new Map<string, FechoDeEstoque>();
   const fechosAnteriores = new Map<string, FechoDeEstoque>();
@@ -155,14 +183,11 @@ export async function cmvDasLojas(
   }
 
   if (encerrado) {
-    const reais = await tx.sql<{ lojaId: string; centavos: bigint }>`
-      SELECT m."lojaId", sum(m."valorCentavos")::bigint AS "centavos"
-      FROM "NotaEntrada" n
-      JOIN "MovimentoEstoque" m ON m."parceiroId" = n."parceiroId" AND m."notaId" = n."id"
-      WHERE n."parceiroId" = ${tx.parceiroId} AND n."entradaEm" >= ${periodo.inicio}::date AND n."entradaEm" <= ${periodo.fim}::date
-        AND m."lojaId" = ANY(${ids}::text[]) AND m."tipo" = 'ENTRADA_COMPRA'
-      GROUP BY m."lojaId"`;
-    for (const r of reais) comprasReais.set(r.lojaId, numero(r.centavos));
+    const reais = await entradasDeCompraDoLivro(tx, ids.map(lojaId => ({ lojaId, inicio: periodo.inicio, fim: periodo.fim })));
+    for (const r of reais) {
+      comprasReais.set(r.lojaId, (comprasReais.get(r.lojaId) ?? 0) + r.centavos);
+      if (r.faltaCusto) lojasComRecebimentoSemCusto.add(r.lojaId);
+    }
 
     const quais = [periodo, ...(anterior ? [anterior] : [])];
     const fechos = await tx.contagem.findMany({
@@ -204,7 +229,9 @@ export async function cmvDasLojas(
       { comprasReaisCentavos: comprasReais.get(loja.id) ?? 0, abertura: aberturas.get(loja.id) ?? null, fechoDoPeriodo: fechosDoPeriodo.get(loja.id) ?? null, fechoAnterior: fechosAnteriores.get(loja.id) ?? null },
       contexto,
     );
-    return { lojaId: loja.id, lojaNome: loja.nome, compraCentavos: compras.has(loja.id) ? compras.get(loja.id)! : null, real, motivoSemReal: motivo };
+    const faltaCusto = real && lojasComRecebimentoSemCusto.has(loja.id);
+    return { lojaId: loja.id, lojaNome: loja.nome, compraCentavos: compras.get(loja.id) ?? null,
+      real: faltaCusto ? null : real, motivoSemReal: faltaCusto ? 'há entregas de compras com custo pendente' : motivo };
   });
   return { lojas: saida, parcial };
 }

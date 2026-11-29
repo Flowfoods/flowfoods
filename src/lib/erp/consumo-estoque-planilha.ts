@@ -232,7 +232,8 @@ async function montarPlanilhaDoConsumo(
     // Bruto e líquido da unidade (as mesmas contas da frase "Compras: … lançadas … = … líquidas" da tela e da impressão).
     const compras = comprasBrutaELiquida(u.somas);
     const uso = usoBrutoELiquido(u.somas);
-    partes.push(linha([texto(`Compras (${un}): lançadas | cancelamentos e correções de nota | líquidas`), quantidadeParaPlanilha(compras.bruto.q), quantidadeParaPlanilha(compras.desfeito.q), quantidadeParaPlanilha(compras.liquido.q)]));
+    const correcoes = u.somas.recebimento_estornado?.n ? 'correções e estornos' : 'cancelamentos e correções de nota';
+    partes.push(linha([texto(`Compras (${un}): lançadas | ${correcoes} | líquidas`), quantidadeParaPlanilha(compras.bruto.q), quantidadeParaPlanilha(compras.desfeito.q), quantidadeParaPlanilha(compras.liquido.q)]));
     partes.push(linha([texto(`Uso (${un}): requisitados | devolvidos | líquidos`), quantidadeParaPlanilha(uso.bruto.q), quantidadeParaPlanilha(uso.desfeito.q), quantidadeParaPlanilha(uso.liquido.q)]));
   }
   partes.push(linha([texto('Insumos × lojas no relatório'), r.resumo.linhas]));

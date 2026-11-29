@@ -54,6 +54,7 @@ import {
 } from './compra-campos';
 import { lojasComCompras, ultimasCompras, type UltimaCompra } from './compras-custo';
 import { aplicarNotaNoEstoque, efeitoPrevistoDaNota, estoqueDaNota, travarAberturas } from './estoque';
+import { existePedidoParaNota, validarNotaParaPedido } from './compras-pedidos';
 import { datasEmPeriodoFechado, fraseDoPeriodoFechado, travarParaEscrever } from './periodo-trava';
 import { ErroDeTeto } from './estoque-campos';
 import { formatarRendimento, porUnidadeDeRendimento, TIPOS_DE_FICHA, type CustoDaFicha } from './ficha-campos';
@@ -701,6 +702,13 @@ export async function lancarNotaNaTransacao(
   const fechado = (await datasEmPeriodoFechado(tx, [d.entradaEm])).get(d.entradaEm);
   if (fechado) throw new Recusa({ ok: false, erros: { data: fraseDoPeriodoFechado(fechado) } });
   await conferirDuplicada(tx, alcance, d);
+  const pedidoCompraId = entrada.pedidoCompraId === 'avulsa' ? null : entrada.pedidoCompraId;
+  if (pedidoCompraId !== undefined && pedidoCompraId !== null && pedidoCompraId !== '') {
+    const erro = await validarNotaParaPedido(tx, alcance, pedidoCompraId, d, { gravar: true });
+    if (erro) throw new Recusa({ ok: false, erros: { geral: erro } });
+  } else if (entrada.pedidoCompraId !== 'avulsa' && await existePedidoParaNota(tx, alcance, d)) {
+    throw new Recusa({ ok: false, erros: { pedidoCompraId: PEDIDO_PARA_NOTA } });
+  }
   // 1.6: trava a abertura da loja ANTES de marcar a hora do lançamento.
   await travarAberturas(tx, [d.lojaId]);
   const fornecedor = ctx.fornecedores.get(d.fornecedorId)!.nome;
@@ -710,6 +718,7 @@ export async function lancarNotaNaTransacao(
       lojaId: d.lojaId,
       fornecedorId: d.fornecedorId,
       fornecedorNomeSnapshot: fornecedor,
+      pedidoCompraId: typeof pedidoCompraId === 'string' && pedidoCompraId ? pedidoCompraId : null,
       numero: d.numero,
       serie: d.serie,
       entradaEm: dataDoBanco(d.entradaEm),
@@ -733,7 +742,8 @@ export async function lancarNotaNaTransacao(
       entidade: 'NotaEntrada',
       entidadeId: nota.id,
       acao: 'CRIOU',
-      depois: { ...retratoDaNota(d, { loja, fornecedor }), ...(extra?.chaveAcesso ? { chaveDeAcesso: extra.chaveAcesso, veioDoXml: 'sim' } : {}) },
+      depois: { ...retratoDaNota(d, { loja, fornecedor }), ...(pedidoCompraId ? { pedidoCompraId: String(pedidoCompraId) } : {}),
+        ...(extra?.chaveAcesso ? { chaveDeAcesso: extra.chaveAcesso, veioDoXml: 'sim' } : {}) },
       autorNome,
     },
   });
@@ -761,6 +771,7 @@ export async function lancarNota(cliente: ClienteDoParceiro, alcance: Alcance, e
 
 const SELECAO_DA_NOTA_GRAVADA = {
   id: true,
+  pedidoCompraId: true,
   chaveAcesso: true,
   lojaId: true,
   fornecedorId: true,
@@ -790,6 +801,8 @@ const SELECAO_DA_NOTA_GRAVADA = {
     },
   },
 } as const;
+
+const PEDIDO_PARA_NOTA = 'Há um pedido deste fornecedor com insumo da nota. Vincule pelo pedido ou confirme que esta nota é avulsa.';
 
 type NotaGravada = Prisma.NotaEntradaGetPayload<{ select: typeof SELECAO_DA_NOTA_GRAVADA }>;
 
@@ -860,6 +873,10 @@ export async function editarNota(
       const fechadas = await datasEmPeriodoFechado(tx, [dataAntes, d.entradaEm]);
       if (fechadas.has(dataAntes)) throw new Recusa({ ok: false, erros: { geral: fraseDoPeriodoFechado(fechadas.get(dataAntes)!) } });
       if (fechadas.has(d.entradaEm)) throw new Recusa({ ok: false, erros: { data: fraseDoPeriodoFechado(fechadas.get(d.entradaEm)!) } });
+      if (atual.pedidoCompraId) {
+        const erro = await validarNotaParaPedido(tx, alcance, atual.pedidoCompraId, d, { notaId: id, gravar: true });
+        if (erro) throw new Recusa({ ok: false, erros: { geral: erro } });
+      }
       const fornecedor = ctx.fornecedores.get(d.fornecedorId)!.nome;
       const nomesAntes = { loja: atual.loja.nome, fornecedor: atual.fornecedorNomeSnapshot ?? '' };
       const nomesDepois = { loja: ctx.lojas.get(d.lojaId)!.nome, fornecedor };
@@ -916,6 +933,10 @@ export async function cancelarNotaNaTransacao(tx: ClienteDoParceiro, alcance: Al
   const dataDaNota = atual.entradaEm.toISOString().slice(0, 10);
   const fechado = (await datasEmPeriodoFechado(tx, [dataDaNota])).get(dataDaNota);
   if (fechado) throw new Recusa({ ok: false, erros: { geral: fraseDoPeriodoFechado(fechado) } });
+  if (atual.pedidoCompraId) {
+    // A conferência física pode usar a nota como fonte do custo. Termine a decisão fiscal antes da próxima entrada.
+    await tx.sql`SELECT id FROM "PedidoCompra" WHERE "parceiroId" = ${tx.parceiroId} AND id = ${atual.pedidoCompraId} FOR UPDATE`;
+  }
   await travarAberturas(tx, [atual.lojaId]);
   const r = await tx.notaEntrada.updateMany({
     where: { id, status: 'LANCADA' },
@@ -1073,6 +1094,14 @@ export async function previaDaNota(
     const { lido, ctx } = await lerNota(tx, alcance, entrada, false, atual ?? undefined);
     if (!lido.ok) return lido;
     const d = lido.dados;
+    const escolha = entrada.pedidoCompraId;
+    const pedidoCompraId = atual ? atual.pedidoCompraId : escolha === 'avulsa' ? null : escolha;
+    if (pedidoCompraId !== undefined && pedidoCompraId !== null && pedidoCompraId !== '') {
+      const erro = await validarNotaParaPedido(tx, alcance, pedidoCompraId, d, { notaId: atual?.id });
+      if (erro) return { ok: false, erros: { geral: erro } };
+    } else if (!atual && escolha !== 'avulsa' && await existePedidoParaNota(tx, alcance, d)) {
+      return { ok: false, erros: { pedidoCompraId: PEDIDO_PARA_NOTA } };
+    }
     if (atual) {
       const acesso = recusa(alcance, 'compras.ver', { lojaId: d.lojaId }) ?? recusa(alcance, 'compras.lancar', { lojaId: d.lojaId });
       if (acesso) return { ok: false, erros: { lojaId: acesso } };
@@ -1121,7 +1150,8 @@ export async function previaDaNota(
       : { veCusto: false as const, custos: [] as [], fichas: [] as [], maisFichas: 0 as const };
 
     const somaItens = d.itens.reduce((s, i) => s + i.valorCentavos, 0);
-    const estoque = await efeitoPrevistoDaNota(tx, { lojaId: d.lojaId, lojaNome: ctx.lojas.get(d.lojaId)?.nome ?? 'loja', lancadaEm: atual?.lancadaEm ?? null, entradaEm: d.entradaEm });
+    const estoque = await efeitoPrevistoDaNota(tx, { lojaId: d.lojaId, lojaNome: ctx.lojas.get(d.lojaId)?.nome ?? 'loja',
+      lancadaEm: atual?.lancadaEm ?? null, entradaEm: d.entradaEm, pedidoCompraId: typeof pedidoCompraId === 'string' ? pedidoCompraId : null });
     // 2.5: o orçamento da loja SEM a versão gravada desta nota (na edição) e com ela como está na tela. Aviso, nunca bloqueio.
     const orcamento = await orcamentoNaNota(tx, alcance, { lojaId: d.lojaId, entradaEm: d.entradaEm, notaCentavos: somaItens + d.freteCentavos, semNotaId: atual?.id, hoje });
     return {
@@ -1302,9 +1332,11 @@ export async function obterNota(cliente: ClienteDoParceiro, alcance: Alcance, id
     const valem = await ultimasCompras(tx, insumoIds);
     const historico = await listarHistorico(tx, { de: [{ entidade: 'NotaEntrada', ids: [id] }], limite: 10, verPrecos: false });
     const somaItens = n.itens.reduce((s, i) => s + i.valorTotalCentavos, 0);
-    const estoque = await estoqueDaNota(tx, { id: n.id, lojaId: n.lojaId, loja: n.loja.nome, status: n.status, lancadaEm: n.lancadaEm, entradaEm: n.entradaEm.toISOString().slice(0, 10) });
+    const estoque = await estoqueDaNota(tx, { id: n.id, lojaId: n.lojaId, loja: n.loja.nome, status: n.status,
+      lancadaEm: n.lancadaEm, entradaEm: n.entradaEm.toISOString().slice(0, 10), pedidoCompraId: n.pedidoCompraId });
     return {
       id: n.id,
+      pedidoCompraId: n.pedidoCompraId,
       rotulo: rotuloDaNota(n),
       numero: n.numero,
       serie: n.serie,

@@ -585,6 +585,7 @@ model ParceiroFlow {
   erpProdutoEmbalagens        ProdutoEmbalagem[]
   erpCanaisConfig             CanalConfig[]
   erpNotasEntrada             NotaEntrada[]
+  erpPedidosCompra            PedidoCompra[]
   erpNotaEntradaItens         NotaEntradaItem[]
   erpDocumentosFiscais        DocumentoFiscal[]
   erpDocumentoFiscalItens     DocumentoFiscalItem[]
@@ -721,6 +722,7 @@ model Loja {
 
   colaboradores        Colaborador[]
   notasEntrada         NotaEntrada[]
+  pedidosCompra        PedidoCompra[]
   documentosFiscais    DocumentoFiscal[]
   saldos               SaldoEstoque[]
   movimentos           MovimentoEstoque[]
@@ -839,6 +841,7 @@ model Fornecedor {
   insumosPadrao     Insumo[]
   variantes         InsumoVariante[]
   notas             NotaEntrada[]
+  pedidosCompra     PedidoCompra[]
   // F.1b: as notas fiscais recebidas por XML e o que o sistema lembra dos itens dele.
   documentosFiscais DocumentoFiscal[]
   vinculosDeItem    VinculoItemFornecedor[]
@@ -928,6 +931,7 @@ model Insumo {
   vinculosDeItem    VinculoItemFornecedor[]
   saldos            SaldoEstoque[]
   movimentos        MovimentoEstoque[]
+  itensPedidoCompra PedidoCompraItem[]
   contagemItens     ContagemItem[]
   retratos          ContagemRetratoItem[]
   requisicaoItens   RequisicaoItem[]
@@ -1103,6 +1107,86 @@ enum NotaStatus {
 // transação; editar e cancelar estornam (decisão 68).
 // Idempotência: fornecedor + número + série é único por parceiro entre as não
 // canceladas (índice parcial escrito no SQL da migration 20261018010000).
+model PedidoCompra {
+  id                     String       @id @default(cuid())
+  parceiroId             String
+  parceiro               ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lojaId                 String
+  loja                   Loja         @relation(fields: [parceiroId, lojaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  fornecedorId           String
+  fornecedor             Fornecedor   @relation(fields: [parceiroId, fornecedorId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  fornecedorNomeSnapshot String
+  chaveEnvio             String
+  versao                 Int          @default(0)
+  criadoEm               DateTime     @default(now())
+  autorNome              String
+  itens                  PedidoCompraItem[]
+  recebimentos           RecebimentoCompra[]
+  notas                  NotaEntrada[]
+
+  @@unique([parceiroId, chaveEnvio])
+  @@unique([parceiroId, lojaId, id])
+  @@unique([parceiroId, lojaId, fornecedorId, id], map: "PedidoCompra_origem_fiscal_key")
+  @@index([parceiroId, lojaId, criadoEm])
+}
+
+model PedidoCompraItem {
+  id                           String       @id @default(cuid())
+  parceiroId                   String
+  lojaId                       String
+  pedidoId                     String
+  pedido                       PedidoCompra @relation(fields: [parceiroId, lojaId, pedidoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict)
+  insumoId                     String
+  insumo                       Insumo       @relation(fields: [parceiroId, insumoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  insumoNomeSnapshot           String
+  unidadeSnapshot              String
+  quantidadePedidaMilesimos    Int
+  quantidadeConfirmadaMilesimos Int?
+  recebimentos                 RecebimentoCompraItem[]
+
+  @@unique([parceiroId, pedidoId, insumoId])
+  @@unique([parceiroId, lojaId, pedidoId, insumoId, id], map: "PedidoCompraItem_origem_key")
+}
+
+model RecebimentoCompra {
+  id              String       @id @default(cuid())
+  parceiroId      String
+  lojaId          String
+  pedidoId        String
+  pedido          PedidoCompra @relation(fields: [parceiroId, lojaId, pedidoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict)
+  referencia      String
+  recebidoEm      DateTime
+  autorNome       String
+  estornadoEm     DateTime?
+  estornadoPorNome String?
+  motivoEstorno   String?
+  itens           RecebimentoCompraItem[]
+
+  @@unique([parceiroId, pedidoId, referencia])
+  @@unique([parceiroId, lojaId, pedidoId, id], map: "RecebimentoCompra_origem_key")
+}
+
+model RecebimentoCompraItem {
+  id                  String           @id @default(cuid())
+  parceiroId          String
+  lojaId              String
+  pedidoId            String
+  recebimentoId       String
+  recebimento         RecebimentoCompra @relation(fields: [parceiroId, lojaId, pedidoId, recebimentoId], references: [parceiroId, lojaId, pedidoId, id], onDelete: Restrict, onUpdate: Restrict, map: "RecebimentoCompraItem_recebimento_fkey")
+  pedidoItemId        String
+  insumoId            String
+  pedidoItem          PedidoCompraItem @relation(fields: [parceiroId, lojaId, pedidoId, insumoId, pedidoItemId], references: [parceiroId, lojaId, pedidoId, insumoId, id], onDelete: Restrict, onUpdate: Restrict, map: "RecebimentoCompraItem_pedido_item_fkey")
+  quantidadeMilesimos Int
+  custoNotaId         String?
+  custoNota           NotaEntrada? @relation(fields: [parceiroId, lojaId, pedidoId, custoNotaId], references: [parceiroId, lojaId, pedidoCompraId, id], onDelete: Restrict, onUpdate: Restrict, map: "RecebimentoCompraItem_nota_custo_fkey")
+  custoBaseQuantidadeMilesimos Int?
+  custoBaseCentavos   Int?
+  movimentos          MovimentoEstoque[]
+
+  @@unique([parceiroId, recebimentoId, pedidoItemId])
+  @@unique([parceiroId, lojaId, insumoId, id], map: "RecebimentoCompraItem_estoque_key")
+}
+
 model NotaEntrada {
   id                     String       @id @default(cuid())
   parceiroId             String
@@ -1112,6 +1196,8 @@ model NotaEntrada {
   fornecedorId           String?
   fornecedor             Fornecedor?  @relation(fields: [parceiroId, fornecedorId], references: [parceiroId, id], onDelete: Restrict)
   fornecedorNomeSnapshot String?
+  pedidoCompraId         String?
+  pedidoCompra           PedidoCompra? @relation(fields: [parceiroId, lojaId, fornecedorId, pedidoCompraId], references: [parceiroId, lojaId, fornecedorId, id], onDelete: Restrict, onUpdate: Restrict, map: "NotaEntrada_pedido_compra_fkey")
   numero                 String?
   // Chave de acesso da NF-e (44 dígitos): impede lançar a mesma nota duas vezes.
   chaveAcesso            String?
@@ -1132,6 +1218,7 @@ model NotaEntrada {
   motivoCancelamento     String?
 
   itens          NotaEntradaItem[]
+  custosDeRecebimentos RecebimentoCompraItem[]
   // 1.6: entradas e estornos no estoque da loja (só com o estoque aberto).
   movimentos     MovimentoEstoque[]
   // F.1b: o documento fiscal (XML) que esta nota concilia, quando veio dele ou foi ligada a ele.
@@ -1143,6 +1230,8 @@ model NotaEntrada {
   // F.1b: a chave de acesso é única por parceiro SÓ entre as notas que valem (índice parcial `NotaEntrada_chave_ativa_key`, escrito no
   // SQL da migration): a nota cancelada libera a chave para conciliar o mesmo documento de novo. Aqui fica o índice comum.
   @@index([parceiroId, chaveAcesso])
+  @@index([parceiroId, pedidoCompraId])
+  @@unique([parceiroId, lojaId, pedidoCompraId, id], map: "NotaEntrada_pedido_base_custo_key")
   @@index([parceiroId, lojaId, entradaEm])
   @@index([parceiroId, fornecedorId, entradaEm])
   // L.2: os relatórios de compras também filtram pela emissão da nota fiscal e pelo dia do lançamento (a entrada já tem o índice acima).
@@ -1645,6 +1734,8 @@ model MovimentoEstoque {
   colaboradorId        String?
   colaborador          Colaborador?      @relation(fields: [parceiroId, colaboradorId], references: [parceiroId, id], onDelete: Restrict)
   // Documento que gerou o movimento (no máximo um, CHECK no banco).
+  recebimentoCompraItemId String?
+  recebimentoCompraItem RecebimentoCompraItem? @relation(fields: [parceiroId, lojaId, insumoId, recebimentoCompraItemId], references: [parceiroId, lojaId, insumoId, id], onDelete: Restrict, onUpdate: Restrict, map: "MovimentoEstoque_recebimento_compra_fkey")
   notaItemId           String?
   notaItem             NotaEntradaItem?  @relation(fields: [parceiroId, notaItemId], references: [parceiroId, id], onDelete: Restrict)
   requisicaoItemId     String?
