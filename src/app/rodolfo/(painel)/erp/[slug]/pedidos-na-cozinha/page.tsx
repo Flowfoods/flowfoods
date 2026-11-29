@@ -1,10 +1,10 @@
 import { TelaPedidosNaCozinha } from '@/components/erp/telas/pedidos-na-cozinha';
-import { BotaoAcao } from '@/components/erp/ui/botoes';
 import { Painel } from '@/components/erp/ui/superficies';
 import { exigirParceiro } from '@/lib/erp/contexto';
 import { lerFilaDaCozinha } from '@/lib/erp/cozinha-pedidos';
 import { moduloLiberado } from '@/lib/erp/liberacao';
 import { mudarAcessoDaCozinha } from './actions';
+import { ConfirmacaoDeAcesso } from './confirmacao-de-acesso';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,10 +24,8 @@ export default async function CozinhaNoBarney(props: {
   return <TelaPedidosNaCozinha fila={fila} base={`${inicio}/pedidos-na-cozinha`} inicio={inicio}
     administracao={<Painel titulo="Acesso à fila" subtitulo={ctx.parceiro.nome}>
       <p className="mb-3 text-sm">{liberado ? 'Consulta liberada para pessoas com acesso à cozinha nas suas lojas.' : 'Consulta bloqueada para este parceiro.'}</p>
-      {ctx.podeEscrever && <BotaoAcao acao={mudarAcessoDaCozinha.bind(null, slug, !liberado)}
-        confirmar={liberado ? 'Bloquear a consulta da cozinha neste parceiro?' : 'Liberar a consulta da cozinha neste parceiro?'}>
-        {liberado ? 'Bloquear consulta' : 'Liberar consulta'}
-      </BotaoAcao>}
+      {ctx.podeEscrever && <ConfirmacaoDeAcesso key={ctx.parceiro.id} parceiro={ctx.parceiro.nome} liberar={!liberado}
+        acao={mudarAcessoDaCozinha.bind(null, slug, !liberado)} />}
     </Painel>}
   />;
 }
