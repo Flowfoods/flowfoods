@@ -633,6 +633,8 @@ model ParceiroFlow {
   erpIntegracaoSomasFinancial IntegracaoSomasFinancial[]
   erpIntegracaoEventosIfood    IntegracaoEventoIfood[]
   erpIntegracaoEventosIfoodAck IntegracaoEventoIfoodAck[]
+  erpPedidosVenda              PedidoVenda[]
+  erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
 
   // Acesso das pessoas (0.3): FORA do tenant, só por `src/lib/erp/credenciais.ts`
@@ -3169,6 +3171,7 @@ model IntegracaoConexao {
   recibosFinancial IntegracaoReciboFinancial[]
   recortesConsultoria LiberacaoDeModulo[]
   eventosIfood IntegracaoEventoIfood[]
+  pedidosVenda PedidoVenda[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, lojaId, id], map: "IntegracaoConexao_tenant_loja_id_key")
@@ -3507,6 +3510,7 @@ model IntegracaoEventoIfood {
 
   @@unique([parceiroId, id], map: "IfoodEvento_tenant_key")
   @@unique([parceiroId, ambiente, merchantId, eventoId], map: "IfoodEvento_evento_key")
+  @@index([parceiroId, lojaId, ambiente, merchantId, pedidoId], map: "IfoodEvento_pedido_idx")
 }
 
 // Cada app registra seu próprio recebimento e a confirmação de ACK. O app global é conferido no banco.
@@ -3522,9 +3526,55 @@ model IntegracaoEventoIfoodAck {
   posseAte        DateTime?             @db.Timestamptz(3)
   parceiro        ParceiroFlow          @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "IfoodEventoAck_parceiro_fkey")
   evento          IntegracaoEventoIfood @relation(fields: [parceiroId, eventoInternoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IfoodEventoAck_evento_fkey")
+  pedidosVenda    PedidoVenda[]
 
   @@unique([parceiroId, eventoInternoId, appId], map: "IfoodEventoAck_evento_app_key")
   @@index([parceiroId, appId, ackAceitoEm, recebidoEm], map: "IfoodEventoAck_pendencias_idx")
+}
+
+// Pedido recebido da origem, independente de quantas conexões/apps o tenham observado.
+model PedidoVenda {
+  id               String                  @id @default(cuid())
+  parceiroId       String
+  lojaId           String
+  conexaoId        String
+  ambiente         AmbienteDeIntegracao
+  merchantId       String
+  pedidoExternoId  String
+  eventoInternoId  String
+  appId            String
+  numeroExibicao   String?
+  canal            String?
+  modalidade       String
+  estado           String
+  estadoEm         DateTime                @db.Timestamptz(3)
+  criadoNoIfoodEm  DateTime                @db.Timestamptz(3)
+  revisao          Int
+  detalheSha256    String
+  parceiro         ParceiroFlow            @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  conexao          IntegracaoConexao       @relation(fields: [parceiroId, lojaId, conexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict, map: "PedidoVenda_conexao_fkey")
+  recebimento      IntegracaoEventoIfoodAck @relation(fields: [parceiroId, eventoInternoId, appId], references: [parceiroId, eventoInternoId, appId], onDelete: Restrict, onUpdate: Restrict, map: "PedidoVenda_recebimento_fkey")
+  itens            PedidoVendaItem[]
+
+  @@unique([parceiroId, id])
+  @@unique([parceiroId, ambiente, merchantId, pedidoExternoId], map: "PedidoVenda_origem_key")
+  @@index([parceiroId, lojaId, ambiente, estadoEm, id], map: "PedidoVenda_fila_idx")
+}
+
+model PedidoVendaItem {
+  parceiroId      String
+  pedidoId        String
+  uniqueId        String
+  produtoExternoId String
+  indice          Int
+  nome            String
+  quantidade      Decimal       @db.Decimal(65, 30)
+  unidade         String?
+  complementos    Json
+  parceiro        ParceiroFlow  @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  pedido          PedidoVenda   @relation(fields: [parceiroId, pedidoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([parceiroId, pedidoId, uniqueId])
 }
 
 // Liberação de um módulo do ERP para um parceiro (decisão de Rodolfo de 25/10/2026: "cada módulo liberado individualmente").
