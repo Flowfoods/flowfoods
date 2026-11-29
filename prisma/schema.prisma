@@ -3182,7 +3182,7 @@ model IntegracaoConexao {
   @@index([parceiroId, lojaId])
 }
 
-// O estado de cada módulo (Analytics, Financial...) numa conexão, pelo app que o usa.
+// A oferta observada no catálogo. Produto e ficha só são preenchidos após a escolha registrada no histórico.
 model OfertaCatalogFicha {
   id              String @id @default(cuid())
   parceiroId      String
@@ -3198,7 +3198,7 @@ model OfertaCatalogFicha {
   grupoId         String
   contexto        String
   itemId          String
-  itemContextoId   String
+  itemContextoId  String
   categoriaId     String
   codigoExterno   String?
   nome            String?
@@ -3218,6 +3218,7 @@ model OfertaCatalogFicha {
   @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
 }
 
+// O estado de cada módulo (Analytics, Financial...) numa conexão, pelo app que o usa.
 model IntegracaoConexaoModulo {
   id             String                     @id @default(cuid())
   parceiroId     String
