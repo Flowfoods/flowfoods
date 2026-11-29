@@ -444,6 +444,10 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     expect(novaConexao.id).not.toBe(alvo.conexaoId);
     const novoAlvo = { ...alvo, conexaoId: novaConexao.id };
     const enviar = vi.fn<EnviarAck>(async () => ({ status: 202 }));
+    await expect(resolverRecebimentoPedidoTest(cliente.parceiroId, original.acks[0].id, db))
+      .resolves.toEqual({ situacao: 'indisponivel' });
+    await cliente.integracaoConexaoModulo.create({ data: { parceiroId: cliente.parceiroId, conexaoId: novaConexao.id,
+      appId: alvo.appId, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: AUTOR } });
     await expect(resolverRecebimentoPedidoTest(cliente.parceiroId, original.acks[0].id, db)).resolves.toMatchObject({
       situacao: 'consultar', alvo: { conexaoId: novaConexao.id, lojaId: alvo.lojaId, pedidoId: recebido.orderId },
     });

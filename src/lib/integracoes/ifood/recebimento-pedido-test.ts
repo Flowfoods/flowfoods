@@ -37,6 +37,11 @@ export async function resolverRecebimentoPedidoTest(parceiroId: string, recebime
       return { situacao: 'ja-processado', revisao: pedido.revisao };
     }
     // A janela de pedidos encerrados começa no desfecho observado. Um PLACED agendado pode ser mais antigo.
+    const vinculo = await tx.integracaoConexaoModulo.findFirst({
+      where: { conexaoId: conexao.id, appId, modulo: 'MERCHANT', estado: { in: ['AUTORIZADO', 'ATIVO'] } },
+      select: { id: true },
+    });
+    if (!vinculo) return { situacao: 'indisponivel' };
     const encerramentos = await tx.integracaoEventoIfood.findMany({
       where: { lojaId: evento.lojaId, ambiente: 'TEST', merchantId: evento.merchantId, pedidoId: evento.pedidoId,
         codigoCompleto: { in: ['CONCLUDED', 'CANCELLED'] }, OR: [{ categoria: 'FOOD' }, { categoria: null }] }, select: { criadoNoIfoodEm: true },
