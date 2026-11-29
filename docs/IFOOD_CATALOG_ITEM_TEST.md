@@ -23,3 +23,15 @@ O worker só busca correspondências para uma oferta confirmada como vendável. 
 O ERP resolve a loja e a marca da conexão e confere a mesma origem ao consultar os produtos. Considera os produtos ativos da marca e os produtos sem marca do mesmo parceiro que tenham ficha de prato ativa e ofereçam o canal iFood. Uma conexão sem marca considera apenas os produtos sem marca. A ausência de configuração do canal mantém a oferta habilitada conforme a regra da Ficha Técnica.
 
 A saída apresenta a quantidade de produtos elegíveis e, quando o canal informa código externo, quantos produtos têm o código exato, com a contagem dos que têm marca e dos que pertencem à rede sem marca. Um código presente nos dois grupos é ambíguo. O resultado também distingue a falta de código, a ausência de candidatos e o candidato único ainda sem vínculo. Para um candidato único, a comparação de preço usa o preço publicado no catálogo e o preço manual vigente do canal iFood. A saída informa a falta da base quando algum preço está ausente. A conferência é somente leitura.
+
+Quando a equipe já escolheu um produto para a oferta, a prévia apresenta `vinculo-registrado` e compara o preço do produto escolhido. As contagens por código continuam independentes da escolha. Se o produto escolhido perder a elegibilidade, a prévia informa `vinculo-a-revisar` e suspende a comparação de preço.
+
+## Registrar uma observação para a equipe de Fichas
+
+No worker, faça a captura explícita de uma oferta da loja de homologação.
+
+```sh
+npm run integracao:registrar-oferta-ficha-test -- --parceiro <id> --conexao <id> --app <id> --item <UUID> [--catalogo <id>]
+```
+
+Após conferir as cinco respostas do provedor e revalidar a conexão, o ERP pode mostrar a oferta em Fichas. Uma leitura completa registra também uma mudança de disponibilidade. Uma leitura interrompida preserva a observação anterior. O recibo indica quando o worker leu a oferta e a impressão da consulta. A pessoa autorizada escolhe o produto e a ficha na loja correspondente.

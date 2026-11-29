@@ -46,6 +46,7 @@ export interface ObservacaoOfertaCatalogTest {
   contexto: 'DEFAULT';
   itemContextoId: string;
   categoriaId: string;
+  nome?: string | null;
   codigoExterno: string | null;
   statusCatalogo: Status;
   statusCategoria: Status;
@@ -187,7 +188,7 @@ export async function executarConferenciaCatalogItemTest(args: readonly string[]
     }
     await d.aoConferirOferta?.({
       ambiente: 'TEST', appId, merchantId, catalogoId: selecionado.catalogId, grupoId: selecionado.groupId,
-      itemId, contexto: 'DEFAULT', itemContextoId: item.contexto.itemContextId, categoriaId: item.categoryId,
+      itemId, contexto: 'DEFAULT', itemContextoId: item.contexto.itemContextId, categoriaId: item.categoryId, nome: item.nome,
       codigoExterno: venda.listagem === 'presente' ? venda.codigoExterno : item.contexto.externalCode ?? null,
       statusCatalogo: selecionado.status, statusCategoria, statusItem: item.status, statusContexto: item.contexto.status,
       listagem: venda.listagem, preco: venda.listagem === 'presente' ? venda.preco : null,

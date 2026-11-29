@@ -17,7 +17,7 @@ export const TABELAS_DE_TENANT = MODELOS_DE_TENANT.map((m) => m[0].toUpperCase()
 
 /** Filhos antes dos pais. */
 const ORDEM_DE_LIMPEZA = [
-  'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
+  'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
   'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
   'ReviewPoliticaVersao', 'ReviewPolitica',
   'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial',

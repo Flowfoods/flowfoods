@@ -1,0 +1,154 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { expect, test, type Page } from '@playwright/test';
+import { hash } from 'bcryptjs';
+import { doParceiro } from '@/lib/erp/tenant';
+import { ligarConexao } from '@/lib/integracoes/core/conexoes';
+import { registrarObservacaoOfertaFicha } from '@/lib/integracoes/ifood/oferta-ficha';
+import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
+import { abrir, dados } from './apoio';
+
+const rota = '/erp/fichas/ofertas-ifood';
+const produtoNome = 'Produto da cozinha';
+const fichaNome = 'Ficha do prato';
+const ofertaNome = 'Oferta observada na loja';
+
+async function entrar(page: Page, email: string, senha: string, barney = false) {
+  await page.goto(barney ? '/rodolfo/login' : '/entrar');
+  await page.locator(barney ? '#email' : 'input[name="email"]').fill(email);
+  await page.locator(barney ? '#senha' : 'input[name="senha"]').fill(senha);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await page.waitForURL(url => !['/rodolfo/login', '/entrar'].includes(url.pathname));
+}
+
+test('oferta da loja exige escolha explícita, confere alterações concorrentes e preserva histórico no ERP e Barney', async ({ page, browser, baseURL }) => {
+  for (const url of [process.env.DATABASE_URL, baseURL]) {
+    if (!url || !['localhost', '127.0.0.1'].includes(new URL(url).hostname)) throw new Error('Use o ERP e o banco locais.');
+  }
+  const db = new PrismaClient();
+  const id = randomUUID(), email = `catalogo-${id}@example.invalid`, senha = randomUUID();
+  const slug = `prova-catalogo-${id}`, senhaHash = await hash(senha, 8);
+  const criarOrigem = async (parceiroId: string, appId: string, nome: string) => {
+    const tx = doParceiro(parceiroId, db);
+    const loja = await tx.loja.create({ data: { parceiroId, nome, slug: randomUUID() } });
+    const merchantId = randomUUID();
+    const conexao = await ligarConexao(tx, { lojaId: loja.id, provedor: 'IFOOD', ambiente: 'TEST',
+      idExterno: merchantId, nomeExterno: nome }, { nome: 'Prova de Fichas' });
+    if (!conexao.ok) throw new Error('A origem sintética da loja não foi aceita.');
+    await tx.integracaoConexaoModulo.create({ data: { parceiroId, conexaoId: conexao.id, appId, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: 'Prova de Fichas' } });
+    return { lojaId: loja.id, conexaoId: conexao.id, merchantId, appId, marcaId: null, marcaAtiva: true, ambiente: 'TEST' as const };
+  };
+  const { isMobile, hasTouch } = test.info().project.use;
+  const barney = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile, hasTouch });
+  try {
+    const parceiro = await db.parceiroFlow.create({ data: { nome: 'Homologação de fichas', slug, status: 'ATIVO', homologacaoDeIntegracao: true } });
+    const parceiroId = parceiro.id;
+    const cliente = doParceiro(parceiroId, db);
+    const app = await db.integracaoApp.upsert({
+      where: { provedor_ambiente_clientId: { provedor: 'IFOOD', ambiente: 'TEST', clientId: '7ed4d170-9ebc-4b8a-b98c-abec0ecf41ab' } },
+      update: {}, create: { provedor: 'IFOOD', ambiente: 'TEST', clientId: '7ed4d170-9ebc-4b8a-b98c-abec0ecf41ab', nome: 'App sintético de Fichas',
+        nomeDoSegredo: 'IFOOD_TEST_CLIENT_SECRET', modulos: ['MERCHANT'], categoria: 'TEST', criadoPorNome: 'Prova de Fichas' },
+    });
+    const alvo = await criarOrigem(parceiroId, app.id, 'Loja da oferta');
+    const outra = await criarOrigem(parceiroId, app.id, 'Loja vizinha');
+    const usuario = await db.usuarioErp.create({ data: { email, nome: 'Pessoa de Fichas', senhaHash, senhaDefinidaEm: new Date() } });
+    const acesso = await db.acessoParceiro.create({ data: { parceiroId, usuarioId: usuario.id, perfilBase: 'OPERADOR',
+      permissoesExtras: ['fichas.ver', 'fichas.editar'], redeInteira: false, lojaIds: [alvo.lojaId] } });
+    const administrador = await db.user.create({ data: { email, senhaHash } });
+    await entrar(page, email, senha);
+    await abrir(page, '/erp/fichas');
+    await page.getByRole('link', { name: 'Ofertas do iFood' }).click();
+    await expect(page.getByText('Nenhuma oferta observada nesta loja.')).toBeVisible();
+    const itemId = randomUUID(), primeiroContexto = randomUUID();
+    let instante = Date.now();
+    const observar = async (itemContextoId: string, codigoExterno: string) => {
+      const consultaSha256 = createHash('sha256').update(JSON.stringify([app.id, alvo.merchantId, 'menu', itemId, 'DEFAULT'])).digest('hex');
+      const leitura = await registrarObservacaoOfertaFicha(cliente, alvo, { ambiente: 'TEST', appId: app.id, merchantId: alvo.merchantId,
+        catalogoId: 'menu', grupoId: 'grupo', contexto: 'DEFAULT', itemId, itemContextoId, categoriaId: 'pratos', nome: ofertaNome,
+        codigoExterno, statusCatalogo: 'AVAILABLE', statusCategoria: 'AVAILABLE', statusItem: 'AVAILABLE', statusContexto: 'AVAILABLE',
+        listagem: 'presente', preco: null, consultaSha256, observadoEm: new Date(++instante).toISOString() });
+      if (leitura.situacao !== 'registrada') throw new Error(`Leitura sintética recusada: ${leitura.situacao}`);
+      return leitura.ofertaId;
+    };
+    const ofertaId = await observar(primeiroContexto, 'SKU-1');
+    await page.reload();
+    await page.getByRole('link', { name: new RegExp(ofertaNome) }).click();
+    await expect(page.getByText('Sem vínculo', { exact: true })).toBeVisible();
+    await expect(page.getByText(/nenhum produto interno com ficha de prato/i)).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Produto interno e ficha' })).toHaveCount(0);
+    const detalhe = page.url();
+    const ficha = await cliente.fichaTecnica.create({ data: { parceiroId, nome: fichaNome, tipo: 'PRATO', rendimentoMilesimos: 1000, unidadeRendimento: 'UN' } });
+    const produto = await cliente.produtoVenda.create({ data: { parceiroId, fichaId: ficha.id, nome: produtoNome, codigoExterno: 'SKU-1' } });
+    await page.reload();
+    const escolha = page.getByRole('combobox', { name: 'Produto interno e ficha' });
+    await expect(escolha).toHaveValue('');
+    await escolha.selectOption(produto.id);
+    const vincular = page.getByRole('button', { name: 'Vincular produto' });
+    await vincular.click();
+    const dialogo = page.getByRole('dialog');
+    await expect(dialogo).toContainText(ofertaNome);
+    await expect(dialogo).toContainText(produtoNome);
+    await dialogo.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(vincular).toBeFocused();
+    await expect(page.getByText('Nenhuma alteração de vínculo registrada.')).toBeVisible();
+    await vincular.click();
+    expect(await observar(primeiroContexto, 'SKU-2')).toBe(ofertaId);
+    await dialogo.getByRole('button', { name: 'Confirmar vínculo' }).click();
+    await expect(page.getByText(/a oferta ou o vínculo mudou/i)).toBeVisible();
+    await expect(page.getByText('Sem vínculo', { exact: true })).toBeVisible();
+    await escolha.selectOption(produto.id);
+    await vincular.click();
+    await dialogo.getByRole('button', { name: 'Confirmar vínculo' }).click();
+    await expect(page.getByText('Vínculo salvo.', { exact: true })).toBeVisible();
+    await expect(page.getByText(`Sem vínculo → ${produtoNome}`)).toBeVisible();
+    await db.acessoParceiro.update({ where: { id: acesso.id }, data: { permissoesExtras: ['fichas.ver'], permissoesRemovidas: ['fichas.editar', 'precos.ver'] } });
+    await page.reload();
+    await expect(page.getByRole('link', { name: `${produtoNome} · ${fichaNome}` })).toBeVisible();
+    await expect(page.getByRole('button', { name: /alterar vínculo|remover vínculo/i })).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('R$');
+    for (const loja of [outra.lojaId, dados().beta.loja.id]) {
+      await page.goto(`${rota}?${new URLSearchParams({ loja, oferta: ofertaId })}`);
+      await expect(page.getByText(ofertaNome, { exact: true })).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: 'Ofertas do iFood' })).toHaveCount(0);
+    }
+    const admin = await barney.newPage();
+    await entrar(admin, email, senha, true);
+    const fichasBarney = `/rodolfo/erp/${slug}/fichas`;
+    await admin.goto(fichasBarney);
+    await admin.getByRole('link', { name: 'Ofertas do iFood' }).click();
+    await admin.getByRole('combobox', { name: 'Loja' }).selectOption(alvo.lojaId);
+    await admin.getByRole('button', { name: 'Ver ofertas' }).click();
+    await admin.getByRole('link', { name: new RegExp(ofertaNome) }).click();
+    await expect(admin.getByRole('heading', { name: ofertaNome, exact: true })).toBeVisible();
+    await cliente.produtoVenda.update({ where: { id: produto.id }, data: { ativo: false } });
+    await admin.reload();
+    await expect(admin.getByText(/o produto vinculado deixou de ser elegível/i)).toBeVisible();
+    await admin.getByRole('button', { name: 'Remover vínculo' }).click();
+    await admin.getByRole('dialog').getByRole('button', { name: 'Confirmar remoção' }).click();
+    await expect(admin.getByText('Vínculo removido.', { exact: true })).toBeVisible();
+    await page.goto(detalhe);
+    await expect(page.getByText(`${produtoNome} → Sem vínculo`)).toBeVisible();
+    await expect(page.getByText('Sem vínculo', { exact: true })).toBeVisible();
+    expect(await cliente.historicoAlteracao.findMany({ where: { entidade: 'OfertaCatalogFicha', entidadeId: ofertaId },
+      orderBy: { ocorridoEm: 'asc' }, select: { acao: true, depois: true } })).toMatchObject([
+      { acao: 'VINCULOU', depois: { autorUsuarioId: usuario.id } }, { acao: 'REMOVEU', depois: { autorUsuarioId: administrador.id } },
+    ]);
+    expect(await observar(randomUUID(), 'SKU-3')).not.toBe(ofertaId);
+    await page.reload();
+    await expect(page.getByText('Histórica · substituída no catálogo')).toBeVisible();
+    await expect(page.getByText('Confirmada', { exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Voltar às ofertas da loja' }).click();
+    await expect(page.getByRole('link', { name: /Oferta histórica/ })).toContainText(ofertaNome);
+  } finally {
+    await barney.close();
+    const p = await db.parceiroFlow.findUnique({ where: { slug } });
+    if (p) {
+      const where = { parceiroId: p.id };
+      await db.$transaction([db.sessaoErp.deleteMany({ where }), db.acessoParceiro.deleteMany({ where })]);
+      await limparParceiros(db, await perfilDoBanco(db), [p.id]);
+    }
+    await db.usuarioErp.deleteMany({ where: { email } });
+    await db.user.deleteMany({ where: { email } });
+    await db.$disconnect();
+  }
+});

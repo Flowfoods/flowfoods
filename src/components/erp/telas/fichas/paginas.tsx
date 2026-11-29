@@ -43,6 +43,7 @@ export function CabecalhoDasFichas({
   subtitulo,
   base,
   podeEditar,
+  temCatalogoIfood,
   bloqueio,
   children,
   de,
@@ -51,6 +52,7 @@ export function CabecalhoDasFichas({
   base: string;
   /** Só para quem cria e edita fichas. */
   podeEditar: boolean;
+  temCatalogoIfood?: boolean;
   bloqueio: string | null;
   children: ReactNode;
   de?: string;
@@ -62,8 +64,9 @@ export function CabecalhoDasFichas({
       titulo="Fichas técnicas"
       subtitulo={subtitulo}
       acao={
-        podeEditar ? (
-          <>
+        (podeEditar || temCatalogoIfood) && <>
+          {temCatalogoIfood && <BotaoOuMotivo href={`${base}/ofertas-ifood`} bloqueio={null}>Ofertas do iFood</BotaoOuMotivo>}
+          {podeEditar && <>
             <BotaoOuMotivo href={`${base}/importar`} bloqueio={bloqueio}>
               <FileUp size={16} aria-hidden />
               Importar planilha
@@ -72,8 +75,8 @@ export function CabecalhoDasFichas({
               <Plus size={16} aria-hidden />
               Nova ficha
             </BotaoOuMotivo>
-          </>
-        ) : undefined
+          </>}
+        </>
       }
     >
       {children}
