@@ -3173,6 +3173,7 @@ model IntegracaoConexao {
   fontesFaturamento IntegracaoFaturamentoFonte[]
   recibosFinancial IntegracaoReciboFinancial[]
   recortesConsultoria LiberacaoDeModulo[]
+  fontesAdicionaisConsultoria ConsultoriaFonteAdicional[]
   eventosIfood IntegracaoEventoIfood[]
   pedidosVenda PedidoVenda[]
   ofertasCatalog OfertaCatalogFicha[]
@@ -3631,7 +3632,22 @@ model LiberacaoDeModulo {
   consultoriaLojaId    String?
   consultoriaConexaoId String?
   consultoriaConexao   IntegracaoConexao? @relation(fields: [parceiroId, consultoriaLojaId, consultoriaConexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict, map: "LiberacaoDeModulo_consultoria_conexao_fkey")
+  consultoriaRevisao Int @default(0)
+  fontesAdicionais ConsultoriaFonteAdicional[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, modulo])
+  @@unique([parceiroId, consultoriaLojaId, consultoriaConexaoId], map: "LiberacaoDeModulo_recorte_key")
+}
+
+// A principal permanece em LiberacaoDeModulo. Cada linha amplia explicitamente esse mesmo recorte.
+model ConsultoriaFonteAdicional {
+  parceiroId String
+  lojaId     String
+  principalId String
+  conexaoId  String
+  liberacao LiberacaoDeModulo @relation(fields: [parceiroId, lojaId, principalId], references: [parceiroId, consultoriaLojaId, consultoriaConexaoId], onDelete: Restrict, onUpdate: Restrict, map: "ConsultoriaFonteAdicional_recorte_fkey")
+  conexao   IntegracaoConexao @relation(fields: [parceiroId, lojaId, conexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict, map: "ConsultoriaFonteAdicional_conexao_fkey")
+
+  @@id([parceiroId, conexaoId])
 }

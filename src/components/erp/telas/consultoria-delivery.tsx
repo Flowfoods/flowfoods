@@ -7,6 +7,7 @@ import { Campo, CAMPO } from '@/components/erp/ui/campos';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Aviso, Painel, Selo } from '@/components/erp/ui/superficies';
 import { COR } from '@/lib/erp/modulos';
+import { rotularOrigensDaConsultoria } from '@/lib/erp/consultoria-rotulos';
 import type { ResultadoConsultoriaDelivery, VisaoGeralConsultoria } from '@/lib/integracoes/core/consultoria-delivery';
 import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type IndicadoresAnalytics, type MedidaAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import type { ReactNode } from 'react';
@@ -51,6 +52,28 @@ function IndicadoresDoDia({ indicadores }: { indicadores: IndicadoresAnalytics }
 
 function Informacao({ rotulo, children }: { rotulo: string; children: ReactNode }) {
   return <div className="min-w-0"><dt className="text-sm text-suave">{rotulo}</dt><dd className="break-words font-medium text-texto">{children}</dd></div>;
+}
+
+function SelecaoDaMarca({ resultado, base }: { resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }>; base: string }) {
+  const { loja, fonte, fontesLiberadas, dia, comparacao } = resultado;
+  if (fontesLiberadas.length < 2) return null;
+  const intervalo = comparacao?.selecionado;
+  const opcoes = rotularOrigensDaConsultoria(fontesLiberadas.map(f => ({
+    id: f.chave, rotulo: f.marca && f.marca !== f.nome ? `${f.marca} · ${f.nome}` : f.nome,
+  })));
+  return <form action={base} method="get" className="flex flex-wrap items-end gap-3" aria-label="Consultar outra marca">
+    <input type="hidden" name="loja" value={loja.id} />
+    {intervalo ? <>
+      <input type="hidden" name="inicio" value={intervalo.inicio} />
+      <input type="hidden" name="fim" value={intervalo.fim} />
+    </> : <input type="hidden" name="dia" value={dia} />}
+    <Campo id="consultoria-marca" rotulo="Marca para consultar">
+      <select key={fonte.chave} name="fonte" id="consultoria-marca" className={CAMPO} defaultValue={fonte.chave}>
+        {opcoes.map(o => <option value={o.id} key={o.id}>{o.rotulo}</option>)}
+      </select>
+    </Campo>
+    <button type="submit" className={classeDeBotao('secundario')}>Ver marca</button>
+  </form>;
 }
 
 function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultoriaDelivery, { visaoGeral: VisaoGeralConsultoria }>; base: string }) {
@@ -100,6 +123,7 @@ export function TelaConsultoriaDelivery({ resultado, base, inicio, teste, admini
       <PageHeader icone="consultoria" cor={COR.consultoria} titulo="Consultoria de Delivery" subtitulo={teste ? 'Prévia por loja · TEST' : 'Prévia por loja'} />
       {administracao}
       {resultado.ok ? <>
+        <SelecaoDaMarca resultado={resultado} base={base} />
         {resultado.visaoGeral && <VisaoGeral resultado={resultado} base={base} />}
         <CompararPeriodos resultado={resultado} base={base} />
       </> : (

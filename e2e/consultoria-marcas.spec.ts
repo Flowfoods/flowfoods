@@ -1,0 +1,92 @@
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { expect, test, type Page } from '@playwright/test';
+import { DIA, limparMarcas, prepararMarcas } from './consultoria-marcas-apoio';
+
+const rota = '/erp/consultoria-delivery';
+
+async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: string, senha: string) {
+  await page.goto(caminho);
+  await page.locator('#email').fill(email);
+  await page.locator('#senha').fill(senha);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await page.waitForURL(url => url.pathname !== caminho);
+}
+
+test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na comparação', async ({ page, browser, baseURL }) => {
+  for (const url of [process.env.DATABASE_URL, baseURL]) {
+    if (!url || !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('A prova exige ERP e banco locais.');
+  }
+  const id = randomUUID(), slug = 'qa-marcas-' + id, email = id + '@example.invalid', senha = randomUUID();
+  const db = new PrismaClient();
+  const { isMobile, hasTouch } = test.info().project.use;
+  const contexto = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile, hasTouch });
+  const where = { id: 'IFOOD_ANALYTICS' };
+  const controle = await db.integracaoControle.findUniqueOrThrow({ where,
+    select: { pausada: true, donoAtual: true, bloqueadaAte: true, proximaChamadaEm: true } });
+  try {
+    await db.integracaoControle.update({ where, data: { pausada: false, bloqueadaAte: null, proximaChamadaEm: null } });
+    const { loja, vizinha, principal, segunda, restrita, externa } = await prepararMarcas(db, slug, email, senha);
+    const admin = await contexto.newPage();
+    await entrar(admin, '/rodolfo/login', email, senha);
+    await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery`);
+    const recorte = admin.getByRole('combobox', { name: 'Loja e origem Analytics' });
+    await recorte.selectOption(principal.id);
+    await admin.getByRole('button', { name: 'Liberar prévia' }).click();
+    await expect(admin.getByText('Liberada para a origem selecionada')).toBeVisible();
+
+    await entrar(page, '/entrar', email, senha);
+    await page.goto(`${rota}?dia=${DIA}`);
+    const seletor = page.getByRole('combobox', { name: 'Marca para consultar' });
+    const pedidosDoDia = page.locator('dt', { hasText: /^Pedidos$/ }).locator('..').locator('dd');
+    await expect(pedidosDoDia).toHaveText('4');
+    await expect(seletor).toHaveCount(0);
+
+    const liberacoes = admin.getByRole('group', { name: 'Outras marcas da mesma loja' });
+    await expect(liberacoes.getByRole('checkbox', { name: new RegExp(externa.nome) })).toHaveCount(0);
+    await liberacoes.getByRole('checkbox', { name: new RegExp(segunda.nome) }).check();
+    await admin.getByRole('button', { name: 'Atualizar recorte' }).click();
+    await expect(admin.getByText('Liberada para 2 origens da mesma loja')).toBeVisible();
+    await page.reload();
+    await expect(seletor).toHaveValue(principal.id);
+    await expect(seletor.getByRole('option')).toHaveCount(2);
+    expect(await seletor.locator('option').evaluateAll(opcoes => opcoes.map(o => o.getAttribute('value')).sort())).toEqual([principal.id, segunda.id].sort());
+    const trocar = async (idFonte: string) => {
+      await seletor.selectOption(idFonte);
+      await page.getByRole('button', { name: 'Ver marca' }).click();
+      await page.waitForURL(url => url.searchParams.get('fonte') === idFonte);
+    };
+    await trocar(segunda.id);
+    expect(new URL(page.url()).searchParams.get('dia')).toBe(DIA);
+    await expect(pedidosDoDia).toHaveText('40');
+
+    const periodo = page.getByRole('form', { name: 'Comparar períodos' });
+    await periodo.getByLabel('De', { exact: true }).fill('2026-10-18');
+    await periodo.getByLabel('Até', { exact: true }).fill(DIA);
+    await periodo.getByRole('button', { name: 'Comparar períodos' }).click();
+    const tabela = page.getByRole('table', { name: 'Indicadores dos dois períodos da mesma origem' });
+    const linha = tabela.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Pedidos', exact: true }) });
+    await expect(linha.getByRole('cell')).toHaveText(['70', '30']);
+    await trocar(principal.id);
+    const filtros = new URL(page.url()).searchParams;
+    expect([filtros.get('inicio'), filtros.get('fim'), filtros.get('loja')]).toEqual(['2026-10-18', DIA, loja.id]);
+    await expect(linha.getByRole('cell')).toHaveText(['7', '3']);
+    await page.getByRole('link', { name: 'Consultar o último dia do período' }).click();
+    await expect(pedidosDoDia).toHaveText('4');
+    await expect(seletor).toHaveValue(principal.id);
+
+    for (const [lojaId, fonteId] of [[loja.id, restrita.id], [vizinha.id, principal.id], [vizinha.id, externa.id]]) {
+      await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-18', fim: DIA, loja: lojaId, fonte: fonteId })}`);
+      await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
+      await expect(tabela).toHaveCount(0);
+      await expect(seletor).toHaveCount(0);
+    }
+  } finally {
+    await contexto.close();
+    try { await limparMarcas(db, slug, email); }
+    finally {
+      await db.integracaoControle.update({ where, data: controle });
+      await db.$disconnect();
+    }
+  }
+});

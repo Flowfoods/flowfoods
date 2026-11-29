@@ -28,6 +28,7 @@ export type ResultadoConsultoriaDelivery =
       ambiente: 'TEST' | 'PRODUCAO';
       loja: LojaDaConsultoria;
       fonte: FonteDaConsultoria;
+      fontesLiberadas: FonteDaConsultoria[];
     } & (
       | { visaoGeral: VisaoGeralConsultoria; comparacao?: never }
       | { visaoGeral?: never; comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria } }
@@ -50,9 +51,11 @@ export async function lerConsultoriaDelivery(
       if (!recorte?.liberado || !recorte.consultoriaLojaId || !recorte.consultoriaConexaoId) {
         return { ok: false, motivo: 'bloqueada', mensagem: 'A prévia da Consultoria está bloqueada neste parceiro.' };
       }
-      const { consultoriaLojaId: lojaId, consultoriaConexaoId: fonteId } = recorte;
+      const lojaId = recorte.consultoriaLojaId;
+      const fonteId = filtros.fonteId === undefined ? recorte.consultoriaConexaoId : filtros.fonteId;
+      const liberadas = new Set([recorte.consultoriaConexaoId, ...recorte.conexoesAdicionais]);
       if ((filtros.lojaId !== undefined && filtros.lojaId !== lojaId) ||
-          (filtros.fonteId !== undefined && filtros.fonteId !== fonteId) ||
+          typeof fonteId !== 'string' || !liberadas.has(fonteId) ||
           !pode(alcance, 'consultoria.ver', { lojaId })) {
         return consultaRecusada('Esta loja ou marca não está incluída no recorte liberado para o seu acesso.');
       }
@@ -74,6 +77,7 @@ export async function lerConsultoriaDelivery(
       const { loja } = situacao;
       const base = {
         ok: true, dia, ambiente, loja: { id: loja.id, nome: loja.nome }, fonte: resumirFonte(fonte),
+        fontesLiberadas: situacao.fontes.filter(f => liberadas.has(f.chave)).map(resumirFonte),
       } as const;
 
       const estadoSemValores: VisaoGeralConsultoria = {

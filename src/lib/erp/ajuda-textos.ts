@@ -2063,9 +2063,10 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     area: 'consultoria-de-delivery',
     rotas: ['consultoria-delivery'],
     titulo: 'Consultoria de Delivery',
-    versao: 1,
+    versao: 2,
     aula: [
-      { texto: 'A prévia mostra o último dia fechado em São Paulo para a loja e a origem liberadas pela FlowFoods.' },
+      { texto: 'A prévia abre no último dia fechado em São Paulo. Se houver mais de uma marca liberada na loja, escolha uma e use Ver marca. O dia ou período escolhido continua na tela.' },
+      { texto: 'Compare até 31 dias concluídos com o período anterior de mesma duração. Os indicadores e a cobertura são da marca selecionada.' },
       { texto: 'A cobertura mostra se há leitura do dia, com a publicação anterior indicada separadamente quando houver atraso.' },
       { texto: 'O GMV e o ticket usam os pedidos concluídos.' },
       { texto: 'Um dia confirmado sem movimento tem contagens iguais a zero.' },

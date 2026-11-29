@@ -86,6 +86,7 @@ export const MODELOS_DE_TENANT = [
   'pedidoVendaItem',
   'ofertaCatalogFicha',
   'liberacaoDeModulo',
+  'consultoriaFonteAdicional',
 ] as const;
 
 export type ModeloDeTenant = (typeof MODELOS_DE_TENANT)[number];
