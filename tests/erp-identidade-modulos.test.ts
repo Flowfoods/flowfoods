@@ -71,7 +71,8 @@ describe('Identidade central das áreas no hub e no menu', () => {
   });
 
   it('catálogo "Em breve": card neutro, com selo e sem controle; o menu lateral não ganha entrada para ele', () => {
-    expect(emBreve).toHaveLength(17);
+    expect(emBreve).toHaveLength(16);
+    expect(emBreve.map(m => m.chave)).not.toContain('pedidos-na-cozinha');
     expect(nav.modulos.filter((m) => !m.href)).toEqual([]);
     // O menu de quem enxerga o catálogo (nível 1), aberto e recolhido.
     const menuDoNivel1 = (recolhido = false) => renderToStaticMarkup(createElement(NavLateral, {

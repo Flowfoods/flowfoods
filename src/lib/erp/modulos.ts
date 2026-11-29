@@ -164,6 +164,7 @@ export const COR = {
   // Decisão 539: Integração virou área própria e ganha cor própria (decisão de 29/10: uma cor por módulo), fora do vermelho.
   integracao: '#6E56CF',
   consultoria: '#0E7490',
+  cozinha: '#8B5A32',
   comercial: '#2563A8',
   clientes: '#A16207',
   parceiros: '#57534E',
@@ -781,6 +782,16 @@ function areasConstruidas(base: string, nivel1: boolean): DefinicaoDeArea[] {
       acoes: [],
     },
     {
+      chave: 'pedidos-na-cozinha', nome: 'Pedidos na Cozinha (KDS)', subtitulo: 'Fila e itens dos pedidos por loja',
+      resumo: 'Fila da cozinha', icone: 'cozinha', cor: COR.cozinha,
+      grupos: [{
+        rotulo: 'Fila da cozinha', icone: 'cozinha',
+        telas: [{ href: `${base}/pedidos-na-cozinha`, rotulo: 'Fila da cozinha', subtitulo: 'Pedidos, itens e eventos da loja',
+          icone: 'cozinha', permissao: 'kds.ver', modulo: 'pedidos-na-cozinha' }],
+      }],
+      acoes: [],
+    },
+    {
       chave: 'rede',
       nome: 'Rede e Equipe',
       subtitulo: 'Lojas, marcas, pessoas, perfis, histórico e acessos',
@@ -824,7 +835,6 @@ export const MODULOS_FUTUROS: readonly ModuloFuturo[] = [
   { chave: 'pedidos-proprios', nome: 'Pedidos Próprios', subtitulo: 'Canal próprio de catálogo e pedidos', icone: 'pedidos' },
   { chave: 'equipe-e-rh', nome: 'Equipe e RH', subtitulo: 'Cadastro funcional, cargos, setores e organização da equipe', icone: 'rh' },
   { chave: 'freelancers', nome: 'Freelancers', subtitulo: 'Serviços, presença e acertos de quem trabalha como freelancer', icone: 'freelancers' },
-  { chave: 'pedidos-na-cozinha', nome: 'Pedidos na Cozinha (KDS)', subtitulo: 'Fila e preparo dos pedidos na cozinha', icone: 'cozinha' },
   { chave: 'entregas', nome: 'Entregas', subtitulo: 'Rotas, distribuição e acompanhamento das entregas', icone: 'entregas' },
   { chave: 'monitoramento-por-cameras', nome: 'Monitoramento por Câmeras', subtitulo: 'Eventos da operação observados por câmera', icone: 'cameras' },
   { chave: 'patrimonio-e-dispositivos', nome: 'Patrimônio e Dispositivos', subtitulo: 'Equipamentos e dispositivos: manutenção, garantia e estado', icone: 'patrimonio' },

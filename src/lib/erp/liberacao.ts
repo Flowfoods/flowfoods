@@ -17,12 +17,13 @@ import type { ClienteDoParceiro } from './tenant';
 import type { AmbienteDeIntegracao } from '@prisma/client';
 import { alcancaLoja, type Alcance } from './permissoes';
 
-export const MODULOS_COM_LIBERACAO = ['integracao', 'consultoria-de-delivery'] as const;
+export const MODULOS_COM_LIBERACAO = ['integracao', 'consultoria-de-delivery', 'pedidos-na-cozinha'] as const;
 export type ModuloComLiberacao = (typeof MODULOS_COM_LIBERACAO)[number];
 
 export const ROTULO_DO_MODULO: Record<ModuloComLiberacao, string> = {
   integracao: 'Integração',
   'consultoria-de-delivery': 'Consultoria de Delivery',
+  'pedidos-na-cozinha': 'Pedidos na Cozinha (KDS)',
 };
 
 export function ehModuloComLiberacao(x: unknown): x is ModuloComLiberacao {

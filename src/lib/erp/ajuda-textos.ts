@@ -2036,6 +2036,18 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     }],
   },
   {
+    chave: 'pedidos-na-cozinha',
+    area: 'pedidos-na-cozinha',
+    rotas: ['pedidos-na-cozinha'],
+    titulo: 'Pedidos na Cozinha',
+    versao: 1,
+    aula: [
+      { texto: 'Escolha a loja e abra um pedido para conferir as quantidades, os complementos e as personalizações de cada item.' },
+      { texto: 'O estado acompanha os eventos recebidos do iFood. A revisão identifica a versão dos itens exibidos.' },
+      { texto: 'Em Aguardando detalhe, a loja já recebeu um evento e os itens aparecem após a importação do pedido.' },
+    ],
+  },
+  {
     chave: 'consultoria-de-delivery',
     area: 'consultoria-de-delivery',
     rotas: ['consultoria-delivery'],

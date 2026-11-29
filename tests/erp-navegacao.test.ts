@@ -57,7 +57,7 @@ const AREAS = ['Ficha Técnica', 'Compras e Fornecedores', 'Estoque e Movimenta�
 // o enxerga (hoje, o nível 1); para as pessoas do parceiro não há módulo futuro na navegação.
 const FUTUROS: string[] = [
   'CRM Time', 'CRM Clube', 'Divulgação em TVs', 'Atendimento com IA', 'Pedidos Próprios', 'Equipe e RH', 'Freelancers',
-  'Pedidos na Cozinha (KDS)', 'Entregas', 'Monitoramento por Câmeras', 'Patrimônio e Dispositivos', 'Anúncios', 'Contratos e Royalties', 'Implantação',
+  'Entregas', 'Monitoramento por Câmeras', 'Patrimônio e Dispositivos', 'Anúncios', 'Contratos e Royalties', 'Implantação',
   'Rotinas e Inspeções', 'Supervisão da Rede', 'Página da Unidade',
 ];
 const ACOES = ['Nova ficha', 'Importar planilha', 'Lançar nota', 'Importar XML', 'Novo fornecedor', 'Novo insumo', 'Nova produção', 'Lançar o dia', 'Importar faturamento', 'Lançar despesa'];
@@ -290,7 +290,7 @@ describe('UX.9 · hub: um card por área, nunca uma ação', () => {
   it('o hub do nível 1 inclui Integração e Consultoria antes de Rede e Equipe', () => {
     const base = '/rodolfo/erp/valentins';
     const areas = modulosDoParceiro(ALCANCE_FLOWFOODS, base, TODOS_OS_MODULOS_COM_LIBERACAO).filter((m) => m.href);
-    expect(areas.map((m) => m.nome)).toEqual([...AREAS.slice(0, -1), 'Consultoria de Delivery', 'Rede e Equipe']);
+    expect(areas.map((m) => m.nome)).toEqual([...AREAS.slice(0, -1), 'Consultoria de Delivery', 'Pedidos na Cozinha (KDS)', 'Rede e Equipe']);
     // No nível 1, a área leva à rota do espelho, que redireciona para a Central de Integrações do parceiro.
     expect(areas.find((m) => m.chave === 'integracao')!.href).toBe(`${base}/integracoes`);
   });
@@ -775,7 +775,7 @@ describe('P-03 · acesso à Central de Integrações pelo menu', () => {
 
   it('decisão 539: Integração é área própria no menu principal, antes de Rede e Equipe, que não tem mais a entrada antiga', () => {
     const nav = navegacaoDoParceiro(DONO, liberado);
-    expect(nav.modulos.map((m) => m.nome)).toEqual([...AREAS.slice(0, -1), 'Consultoria de Delivery', 'Rede e Equipe']);
+    expect(nav.modulos.map((m) => m.nome)).toEqual([...AREAS.slice(0, -1), 'Consultoria de Delivery', 'Pedidos na Cozinha (KDS)', 'Rede e Equipe']);
     expect(abasDe(nav, 'rede')).not.toContain('/erp/integracoes');
     const area = nav.modulos.find((m) => m.chave === 'integracao')!;
     // A área abre direto na Central (a mesma tela de antes) e não tem ação: nada se liga, autoriza ou ativa pelo menu.

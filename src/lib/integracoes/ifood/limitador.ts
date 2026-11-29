@@ -9,7 +9,7 @@
  * Seguimos o menor número quando a documentação diverge.
  */
 
-export type Familia = 'autenticacao' | 'analytics' | 'merchant' | 'review' | 'financial' | 'catalog';
+export type Familia = 'autenticacao' | 'analytics' | 'merchant' | 'review' | 'financial' | 'catalog' | 'orders' | 'events';
 
 export const LIMITES_POR_MINUTO: Record<Familia, number> = {
   autenticacao: 100,
@@ -18,6 +18,8 @@ export const LIMITES_POR_MINUTO: Record<Familia, number> = {
   review: 2000,
   financial: 1000,
   catalog: 3000,
+  events: 6000, // Polling e ACK compartilham nesta família o menor teto das duas rotas.
+  orders: 3000, // GET /orders/{id}, tabela de rate limit do iFood Developer.
 };
 
 const FOLGA = 0.9;

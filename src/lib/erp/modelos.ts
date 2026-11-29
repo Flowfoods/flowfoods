@@ -82,6 +82,8 @@ export const MODELOS_DE_TENANT = [
   'integracaoSomasFinancial',
   'integracaoEventoIfood',
   'integracaoEventoIfoodAck',
+  'pedidoVenda',
+  'pedidoVendaItem',
   'liberacaoDeModulo',
 ] as const;
 
@@ -161,6 +163,8 @@ export const RELACOES_DE_TENANT = [
   'erpIntegracaoSomasFinancial',
   'erpIntegracaoEventosIfood',
   'erpIntegracaoEventosIfoodAck',
+  'erpPedidosVenda',
+  'erpPedidoVendaItens',
   'erpLiberacoesDeModulo',
 ] as const;
 

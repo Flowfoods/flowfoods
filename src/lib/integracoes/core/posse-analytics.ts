@@ -1,5 +1,5 @@
 /**
- * Posse global do worker Analytics neste banco: advisory lock de SESSÃO, sem transação longa.
+ * Posse de sessão por rotina neste banco, sem transação longa.
  * Exige URL PostgreSQL direta (não um pooler em modo transaction/statement). connection_limit=1 não torna um proxy
  * transacional seguro; pgbouncer=true é recusado, mas proxy oculto depende da configuração verificada no servidor.
  * Este cliente privado só consulta catálogos e a trava. Nenhum modelo de negócio é exposto ao callback.
@@ -7,9 +7,8 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 
-// Namespace estável entre versões/processos: ASCII FFAN, chave 1. Dois int4 => pg_locks.objsubid=2.
-const NAMESPACE_ANALYTICS = 0x4646414e;
-const CHAVE_ANALYTICS = 1;
+// Cada rotina tem um namespace estável. O par de int4 usa pg_locks.objsubid=2.
+const CHAVE = 1;
 type ClienteDaPosse = Pick<PrismaClient, '$queryRaw' | '$disconnect'>;
 type Sessao = { pid: number; inicio: string };
 
@@ -27,7 +26,14 @@ export class ErroDePosseAnalytics extends Error {
   }
 }
 
-function urlDaPosse(valor: string, id: string): string {
+const ANALYTICS = { namespace: 0x4646414e, aplicacao: 'flowfoods-analytics', erro: () => new ErroDePosseAnalytics() };
+const PEDIDO_IFOOD_TEST = {
+  namespace: 0x46465054, aplicacao: 'flowfoods-pedido-test',
+  erro: () => new Error('Não foi possível manter a posse exclusiva da importação de pedido iFood em TEST.'),
+};
+type Rotina = { namespace: number; aplicacao: string; erro: () => Error };
+
+function urlDaPosse(valor: string, id: string, rotina: Rotina): string {
   try {
     const url = new URL(valor);
     if (!['postgresql:', 'postgres:'].includes(url.protocol) || !url.hostname
@@ -39,11 +45,11 @@ function urlDaPosse(valor: string, id: string): string {
     url.searchParams.set('connect_timeout', '10');
     url.searchParams.set('socket_timeout', '10');
     // Vínculo consultável pelo fence SQL de publicação; não aceita nome herdado da URL.
-    url.searchParams.set('application_name', `flowfoods-analytics:${id}`);
+    url.searchParams.set('application_name', `${rotina.aplicacao}:${id}`);
     return url.toString();
   } catch {
     // Não propaga TypeError/Prisma com URL, senha ou host em mensagem/cause.
-    throw new ErroDePosseAnalytics();
+    throw rotina.erro();
   }
 }
 
@@ -57,12 +63,20 @@ function sessaoValida(s: Sessao | undefined): s is Sessao {
  * O callback precisa aguardar seus trabalhos antes de retornar. Esta prova não substitui fencing/CAS das escritas.
  */
 export async function comPosseAnalytics<T>(url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {
+  return comPosseDeSessao(ANALYTICS, url, executar);
+}
+
+export async function comPossePedidoIfoodTest<T>(url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {
+  return comPosseDeSessao(PEDIDO_IFOOD_TEST, url, executar);
+}
+
+async function comPosseDeSessao<T>(rotina: Rotina, url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {
   const id = randomUUID();
   let cliente: ClienteDaPosse;
   try {
-    cliente = new PrismaClient({ datasources: { db: { url: urlDaPosse(url, id) } }, log: [], errorFormat: 'minimal' });
+    cliente = new PrismaClient({ datasources: { db: { url: urlDaPosse(url, id, rotina) } }, log: [], errorFormat: 'minimal' });
   } catch {
-    throw new ErroDePosseAnalytics();
+    throw rotina.erro();
   }
 
   let sessao: Sessao | undefined;
@@ -75,8 +89,8 @@ export async function comPosseAnalytics<T>(url: string, executar: (posse: PosseA
       const linhas = await cliente.$queryRaw<(Sessao & { detem: boolean })[]>`
         SELECT a.pid, a.backend_start::text AS inicio,
           EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND l.database = a.datid
-            AND l.locktype = 'advisory' AND l.classid = ${NAMESPACE_ANALYTICS}::oid
-            AND l.objid = ${CHAVE_ANALYTICS}::oid AND l.objsubid = 2
+            AND l.locktype = 'advisory' AND l.classid = ${rotina.namespace}::oid
+            AND l.objid = ${CHAVE}::oid AND l.objsubid = 2
             AND l.mode = 'ExclusiveLock' AND l.granted) AS detem
         FROM pg_stat_activity a WHERE a.pid = pg_backend_pid()`;
       const atual = linhas.length === 1 ? linhas[0] : undefined;
@@ -92,19 +106,19 @@ export async function comPosseAnalytics<T>(url: string, executar: (posse: PosseA
     try {
       linhas = await cliente.$queryRaw<(Sessao & { obtida: boolean })[]>`
         SELECT a.pid, a.backend_start::text AS inicio,
-          pg_try_advisory_lock(${NAMESPACE_ANALYTICS}::int, ${CHAVE_ANALYTICS}::int) AS obtida
+          pg_try_advisory_lock(${rotina.namespace}::int, ${CHAVE}::int) AS obtida
         FROM pg_stat_activity a WHERE a.pid = pg_backend_pid()`;
     } catch {
-      throw new ErroDePosseAnalytics();
+      throw rotina.erro();
     }
     const inicial = linhas.length === 1 ? linhas[0] : undefined;
-    if (!sessaoValida(inicial) || typeof inicial.obtida !== 'boolean') throw new ErroDePosseAnalytics();
+    if (!sessaoValida(inicial) || typeof inicial.obtida !== 'boolean') throw rotina.erro();
     if (!inicial.obtida) return null;
     // Mantém a precisão original do backend_start; Date do JavaScript descartaria microssegundos.
     sessao = { pid: inicial.pid, inicio: inicial.inicio };
-    if (!await confirmar()) throw new ErroDePosseAnalytics();
+    if (!await confirmar()) throw rotina.erro();
     const resultado = await executar(Object.freeze({ id, confirmar }));
-    if (!await confirmar()) throw new ErroDePosseAnalytics();
+    if (!await confirmar()) throw rotina.erro();
     return resultado;
   } catch (erro) {
     falhou = true;
@@ -119,7 +133,7 @@ export async function comPosseAnalytics<T>(url: string, executar: (posse: PosseA
           SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_stat_activity a
             WHERE a.pid = pg_backend_pid() AND a.pid = ${sessao.pid}::int
               AND a.backend_start::text = ${sessao.inicio})
-          THEN pg_advisory_unlock(${NAMESPACE_ANALYTICS}::int, ${CHAVE_ANALYTICS}::int)
+          THEN pg_advisory_unlock(${rotina.namespace}::int, ${CHAVE}::int)
           ELSE false END AS liberada`;
         liberacaoFalhou = linhas.length !== 1 || linhas[0].liberada !== true;
       }
@@ -129,6 +143,6 @@ export async function comPosseAnalytics<T>(url: string, executar: (posse: PosseA
       try { await cliente.$disconnect(); } catch { liberacaoFalhou = true; }
     }
     // Preserva o erro do callback; um problema de cleanup nunca converte falha em sucesso ou ecoa erro do banco.
-    if (liberacaoFalhou && !falhou) throw new ErroDePosseAnalytics();
+    if (liberacaoFalhou && !falhou) throw rotina.erro();
   }
 }
