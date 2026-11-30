@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Page } from '@playwright/test';
+import { rotuloDaNota } from '@/lib/erp/compra-campos';
 import { abrir, recusadaNoServidor } from './apoio';
 import { identidades, limparCompra, prepararCompra } from './compras-recebimento-apoio';
 
@@ -29,13 +30,14 @@ async function acionar(page: Page, papel: 'button' | 'link', nome: string) {
   else await controle.click();
 }
 
-async function entregar(page: Page, referencia: string, quantidade: number) {
+async function entregar(page: Page, referencia: string, quantidade: number, notaId: string) {
+  await page.getByRole('combobox', { name: 'Nota fiscal da entrega', exact: true }).selectOption(notaId);
   await page.getByLabel('Referência da entrega').fill(referencia);
   await page.getByLabel('Quantidade recebida 1', { exact: true }).fill(String(quantidade));
   await acionar(page, 'button', 'Registrar recebimento');
 }
 
-test('duas entregas de três preservam o efeito de cada conferência e os dois saldos pendentes do pedido', async ({ page, browser, baseURL }) => {
+test('duas notas do mesmo pedido custeiam as próprias entregas e o reenvio conserva o estoque', async ({ page, browser, baseURL }) => {
   for (const url of [process.env.DATABASE_URL, baseURL]) {
     if (!url || !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('A prova exige ERP e banco locais.');
   }
@@ -80,46 +82,74 @@ test('duas entregas de três preservam o efeito de cada conferência e os dois s
       expect(await lerEstoque()).toEqual(semEntrada);
     });
 
-    await test.step('Lançar e conferir a nota de oito pelo pedido', async () => {
-      await acionar(page, 'link', 'Lançar nota deste pedido');
-      await expect(page).toHaveURL(url => url.pathname === '/erp/compras/nova' && url.searchParams.get('pedido') === pedidoId, { timeout: 15_000 });
-      await expect(page.locator('[name="lojaId"]').first()).toHaveValue(loja.id);
-      await expect(page.locator('[name="fornecedorId"]').first()).toHaveValue(fornecedor.id);
-      await page.getByLabel('Número da nota', { exact: true }).fill('1008');
-      await page.getByLabel('Insumo do item 1', { exact: true }).selectOption(insumo.id);
-      await page.locator('[name="item_quantidade"]').fill('8');
-      await page.getByLabel('Valor do item (R$)', { exact: true }).fill('16,00');
-      await page.getByLabel('Total da nota', { exact: true }).fill('16,00');
-      await acionar(page, 'button', 'Conferir o impacto');
-      await expect(page.getByRole('button', { name: 'Conferir de novo', exact: true })).toBeVisible();
-      expect(await lerEstoque()).toEqual(semEntrada);
-      await acionar(page, 'button', 'Lançar nota');
-      await expect(page).toHaveURL(url => url.pathname !== '/erp/compras/nova', { timeout: 15_000 });
-      await abrir(page, caminho);
-      await verificarQuantidade(page, 'Faturada', 8);
-      expect(await cliente.notaEntrada.findMany({ where: { pedidoCompraId: pedidoId }, select: { lojaId: true, fornecedorId: true,
-        itens: { select: { insumoId: true, quantidadeMilesimos: true } } } })).toEqual([
-        { lojaId: loja.id, fornecedorId: fornecedor.id, itens: [{ insumoId: insumo.id, quantidadeMilesimos: 8000 }] },
-      ]);
-      expect(await lerEstoque()).toEqual(semEntrada);
-    });
+    // O mesmo rótulo abreviado (7501-1) tem duas identidades: número e série precisam continuar separados na tela.
+    const notas = [
+      { numero: '7501', serie: '1', unidades: 3, valor: '6,00', centavos: 600, faturadasNoPedido: 3, valorDaEntrega: 600 },
+      { numero: '7501-1', serie: '', unidades: 5, valor: '15,00', centavos: 1500, faturadasNoPedido: 8, valorDaEntrega: 900 },
+    ];
+    const painelFiscal = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Notas da compra', exact: true }) });
+    const selecionarNota = page.getByRole('combobox', { name: 'Nota fiscal da entrega', exact: true });
+    for (const nota of notas) {
+      await test.step(`Lançar a nota ${rotuloDaNota(nota)} do pedido sem movimentar o estoque`, async () => {
+        await acionar(page, 'link', 'Lançar nota deste pedido');
+        await expect(page).toHaveURL(url => url.pathname === '/erp/compras/nova' && url.searchParams.get('pedido') === pedidoId, { timeout: 15_000 });
+        await expect(page.locator('[name="lojaId"]').first()).toHaveValue(loja.id);
+        await expect(page.locator('[name="fornecedorId"]').first()).toHaveValue(fornecedor.id);
+        await page.getByLabel('Número da nota', { exact: true }).fill(nota.numero);
+        await page.getByLabel(/^Série/).fill(nota.serie);
+        await page.getByLabel('Insumo do item 1', { exact: true }).selectOption(insumo.id);
+        await page.locator('[name="item_quantidade"]').fill(String(nota.unidades));
+        await page.getByLabel('Valor do item (R$)', { exact: true }).fill(nota.valor);
+        await page.getByLabel('Total da nota', { exact: true }).fill(nota.valor);
+        await acionar(page, 'button', 'Conferir o impacto');
+        await expect(page.getByRole('button', { name: 'Conferir de novo', exact: true })).toBeVisible();
+        expect(await lerEstoque()).toEqual(semEntrada);
+        await acionar(page, 'button', 'Lançar nota');
+        await expect(page).toHaveURL(url => url.pathname !== '/erp/compras/nova', { timeout: 15_000 });
+        await abrir(page, caminho);
+        await verificarQuantidade(page, 'Faturada', nota.faturadasNoPedido);
+        expect(await lerEstoque()).toEqual(semEntrada);
+        if (nota === notas[0]) {
+          const opcao = selecionarNota.getByRole('option', { name: rotuloDaNota(nota), exact: true });
+          await expect(opcao).toHaveJSProperty('selected', true);
+        }
+      });
+    }
+    const fiscais = await cliente.notaEntrada.findMany({ where: { pedidoCompraId: pedidoId, status: 'LANCADA' }, orderBy: { numero: 'asc' },
+      select: { id: true, numero: true, serie: true, lojaId: true, fornecedorId: true, totalCentavos: true,
+        itens: { select: { insumoId: true, quantidadeMilesimos: true } } } });
+    expect(fiscais).toHaveLength(2);
+    await expect(selecionarNota).toHaveValue('');
+    await expect(selecionarNota.getByRole('option', { name: 'Sem nota fiscal nesta entrega', exact: true })).toHaveCount(1);
+    for (const [i, fiscal] of fiscais.entries()) {
+      const nota = notas[i];
+      expect(fiscal).toMatchObject({ numero: nota.numero, serie: nota.serie, lojaId: loja.id, fornecedorId: fornecedor.id,
+        totalCentavos: nota.centavos, itens: [{ insumoId: insumo.id, quantidadeMilesimos: nota.unidades * 1000 }] });
+      const rotulo = rotuloDaNota(nota);
+      await expect(painelFiscal.getByRole('link', { name: rotulo, exact: true })).toHaveAttribute('href', `/erp/compras/${fiscal.id}`);
+      await expect(selecionarNota.getByRole('option', { name: rotulo, exact: true })).toHaveAttribute('value', fiscal.id);
+    }
 
     const primeiraEntrega = await test.step('Receber a primeira entrega e reenviar a mesma referência', async () => {
-      await entregar(page, 'REM-1', 3);
+      await entregar(page, 'REM-A', 3, fiscais[0].id);
       await verificarQuantidade(page, 'Recebida', 3);
       const primeiraEntrega = await lerEstoque();
       expect(primeiraEntrega.saldo).toBe(3000);
       expect(primeiraEntrega.movimentos).toHaveLength(1);
-      await entregar(page, 'REM-1', 3);
+      await entregar(page, 'REM-A', 3, fiscais[0].id);
       await expect(page.getByText('Entrega já registrada. O estoque foi preservado.')).toBeVisible();
       await abrir(page, caminho);
       await verificarQuantidade(page, 'Recebida', 3);
+      expect(await lerEstoque()).toEqual(primeiraEntrega);
+      // A segunda nota ainda tem 5 livres: a recusa decorre da troca de documento na mesma referência.
+      await entregar(page, 'REM-A', 3, fiscais[1].id);
+      await expect(page.getByText(/referência.*(diferente|outro|outra|conflito)/i)).toBeVisible();
       expect(await lerEstoque()).toEqual(primeiraEntrega);
       return primeiraEntrega;
     });
 
     await test.step('Receber a segunda entrega e conferir as referências, valores e pendências', async () => {
-      await entregar(page, 'REM-2', 3);
+      await entregar(page, 'REM-B', 3, fiscais[1].id);
       await verificarQuantidade(page, 'Recebida', 6);
       await verificarQuantidade(page, 'Sem confirmação', 2);
       await verificarQuantidade(page, 'Confirmada por receber', 2);
@@ -128,18 +158,27 @@ test('duas entregas de três preservam o efeito de cada conferência e os dois s
       expect(duasEntregas.saldo).toBe(6000);
       expect(duasEntregas.movimentos).toHaveLength(2);
       expect(duasEntregas.movimentos[0]).toEqual(primeiraEntrega.movimentos[0]);
+      await entregar(page, 'REM-B', 3, fiscais[1].id);
+      await expect(page.getByText('Entrega já registrada. O estoque foi preservado.')).toBeVisible();
+      expect(await lerEstoque()).toEqual(duasEntregas);
       const linha = await cliente.pedidoCompraItem.findFirstOrThrow({ where: { pedidoId, insumoId: insumo.id } });
       const recebimentos = await cliente.recebimentoCompra.findMany({ where: { pedidoId }, orderBy: { referencia: 'asc' },
-        select: { referencia: true, itens: { select: { id: true, pedidoItemId: true, quantidadeMilesimos: true } } } });
-      expect(recebimentos.map(r => r.referencia)).toEqual(['REM-1', 'REM-2']);
+        select: { referencia: true, notaEntradaId: true, itens: { select: { id: true, pedidoItemId: true, custoNotaId: true, quantidadeMilesimos: true } } } });
+      expect(recebimentos.map(r => r.referencia)).toEqual(['REM-A', 'REM-B']);
       for (const [i, r] of recebimentos.entries()) {
+        const rotulo = rotuloDaNota(notas[i]);
+        const blocoFiscal = painelFiscal.getByRole('listitem').filter({ has: page.getByRole('link', { name: rotulo, exact: true }) });
+        await expect(blocoFiscal).toContainText(`${notas[i].unidades} un faturadas · 3 un recebidas nesta nota`);
+        const entrega = page.getByText(r.referencia, { exact: true }).locator('..');
+        await expect(entrega.getByRole('link', { name: rotulo, exact: true })).toHaveAttribute('href', `/erp/compras/${fiscais[i].id}`);
+        expect(r.notaEntradaId).toBe(fiscais[i].id);
         expect(r.itens).toHaveLength(1);
-        expect(r.itens[0]).toMatchObject({ pedidoItemId: linha.id, quantidadeMilesimos: 3000 });
+        expect(r.itens[0]).toMatchObject({ pedidoItemId: linha.id, custoNotaId: fiscais[i].id, quantidadeMilesimos: 3000 });
         expect(duasEntregas.movimentos[i]).toMatchObject({ recebimentoCompraItemId: r.itens[0].id, notaId: null,
-          tipo: 'ENTRADA_COMPRA', quantidadeMilesimos: 3000, valorCentavos: 600,
+          tipo: 'ENTRADA_COMPRA', quantidadeMilesimos: 3000, valorCentavos: notas[i].valorDaEntrega,
           saldoAntesMilesimos: 3000 * i, saldoDepoisMilesimos: 3000 * (i + 1) });
       }
-      await entregar(page, 'REM-1', 4);
+      await entregar(page, 'REM-A', 4, fiscais[0].id);
       await expect(page.getByText(/referência.*(diferente|outro|outra|conflito)/i)).toBeVisible();
       await abrir(page, caminho);
       await verificarQuantidade(page, 'Recebida', 6);

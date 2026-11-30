@@ -1154,6 +1154,8 @@ model RecebimentoCompra {
   lojaId          String
   pedidoId        String
   pedido          PedidoCompra @relation(fields: [parceiroId, lojaId, pedidoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict)
+  notaEntradaId   String?
+  notaEntrada     NotaEntrada? @relation(fields: [parceiroId, lojaId, pedidoId, notaEntradaId], references: [parceiroId, lojaId, pedidoCompraId, id], onDelete: Restrict, onUpdate: Restrict, map: "RecebimentoCompra_nota_entrada_fkey")
   referencia      String
   recebidoEm      DateTime
   autorNome       String
@@ -1218,6 +1220,7 @@ model NotaEntrada {
   motivoCancelamento     String?
 
   itens          NotaEntradaItem[]
+  recebimentosCompra RecebimentoCompra[]
   custosDeRecebimentos RecebimentoCompraItem[]
   // 1.6: entradas e estornos no estoque da loja (só com o estoque aberto).
   movimentos     MovimentoEstoque[]

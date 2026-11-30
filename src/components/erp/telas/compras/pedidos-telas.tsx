@@ -6,7 +6,7 @@ import { CAMPO, Campo } from '@/components/erp/ui/campos';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Voltar } from '@/components/erp/telas/cadastro/partes';
-import { numeroDaNota } from '@/lib/erp/compra-campos';
+import { rotuloDaNota } from '@/lib/erp/compra-campos';
 import { listarPedidosDeCompra, MAX_ITENS_DO_PEDIDO, obterPedidoDeCompra, opcoesDoPedido } from '@/lib/erp/compras-pedidos';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { COR } from '@/lib/erp/modulos';
@@ -20,6 +20,12 @@ const PARA_CAMPO = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3, us
 type TelaBase = { ctx: ContextoDoParceiro; base: string };
 type Pedido = NonNullable<Awaited<ReturnType<typeof obterPedidoDeCompra>>>;
 type Item = Pedido['itens'][number];
+type Nota = Pedido['notas'][number];
+
+function identificarNota(nota: Pick<Nota, 'id' | 'numero' | 'serie'>) {
+  const rotulo = rotuloDaNota(nota);
+  return nota.numero ? rotulo : `${rotulo} · ${nota.id.slice(-8)}`;
+}
 
 export async function TelaPedidosDeCompra({ ctx, base, pagina: param, lojaId }: TelaBase & { pagina: unknown; lojaId?: string }) {
   const pagina = typeof param === 'string' && /^[1-9][0-9]{0,6}$/.test(param) ? Number(param) : 1;
@@ -78,7 +84,7 @@ function Quantidades({ item }: { item: Item }) {
       </div>)}
     </dl>
     {item.faturada !== null && item.faturada !== item.recebida && <p className="mt-3 text-sm text-suave">
-      {formatarQuantidade(Math.abs(item.faturada - item.recebida), unidade)} {item.faturada > item.recebida ? 'faturadas por receber' : 'recebidas a mais que a nota'}.
+      {formatarQuantidade(Math.abs(item.faturada - item.recebida), unidade)} {item.faturada > item.recebida ? 'faturadas por receber' : 'recebidas acima do total faturado'}.
     </p>}
   </Painel>;
 }
@@ -98,28 +104,49 @@ function EntradasDeQuantidade({ itens, recebimento = false }: { itens: Item[]; r
   </div>;
 }
 
+function NotasDoPedido({ notas, id, base, altera, temSaldoFiscal }: {
+  notas: Nota[]; id: string; base: string; altera: boolean; temSaldoFiscal: boolean;
+}) {
+  return <Painel titulo="Notas da compra">
+    {notas.length === 0 ? <p className="text-sm text-suave">Nenhuma nota vinculada.</p> : <ul className="divide-y divide-linha">
+      {notas.map(nota => <li key={nota.id} className="space-y-2 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`${base}/${nota.id}`} className={LINK_DE_TEXTO}>{identificarNota(nota)}</Link>
+          {nota.status === 'CANCELADA' && <Selo tom="alerta">Cancelada</Selo>}
+        </div>
+        <ul className="space-y-1 text-sm text-suave">
+          {nota.itens.map(item => {
+            const unidade = item.unidade as Unidade;
+            return <li key={item.id}>{item.nome} · {formatarQuantidade(item.faturada, unidade)} faturadas
+              {' · '}{formatarQuantidade(item.recebida, unidade)} recebidas nesta nota
+              {nota.status === 'LANCADA' && item.recebida > item.faturada && <span className="text-atencao"> · Quantidade acima da nota</span>}
+            </li>;
+          })}
+        </ul>
+      </li>)}
+    </ul>}
+    {altera && <div className="mt-3 flex flex-wrap gap-3">
+      {temSaldoFiscal && <Link href={`${base}/nova?pedido=${id}`} className={classeDeBotao('secundario')}>Lançar nota deste pedido</Link>}
+      <Link href={`${base}/recebidas`} className={classeDeBotao('secundario')}>Abrir notas recebidas por XML</Link>
+    </div>}
+  </Painel>;
+}
+
 export async function TelaPedidoDeCompra({ ctx, base, id, confirmar, receber, estornar }: TelaBase & {
   id: string; confirmar: AcaoDoPedido; receber: AcaoDoPedido; estornar: AcaoDoPedido;
 }) {
   const pedido = await obterPedidoDeCompra(ctx.cliente, ctx.alcance, id);
   if (!pedido) notFound();
   const altera = ctx.podeEscrever && pedido.podeAlterar;
+  const notasAtivas = pedido.notas.filter(n => n.status === 'LANCADA');
+  const temSaldoFiscal = pedido.itens.some(i => (i.faturada ?? 0) < i.quantidadePedidaMilesimos);
   return <div className="space-y-5">
     <Voltar href={`${base}/pedidos`}>Voltar para os pedidos</Voltar>
     <PageHeader icone="compras" cor={COR.compras} titulo="Pedido de compra"
       subtitulo={`${pedido.loja.nome} · ${pedido.fornecedorNomeSnapshot} · ${DATA_HORA.format(pedido.criadoEm)} · Pedido ${pedido.id.slice(-8)}`} />
     {ctx.bloqueio && <Aviso titulo="Acesso de leitura">{ctx.bloqueio}</Aviso>}
     {pedido.itens.map(item => <Quantidades key={item.id} item={item} />)}
-    <Painel titulo="Nota da compra">
-      {pedido.ultimaCancelada && <p className="mb-3 text-sm text-atencao">
-        <Link href={`${base}/${pedido.ultimaCancelada.id}`} className={LINK_DE_TEXTO}>Nota {numeroDaNota(pedido.ultimaCancelada)} cancelada</Link>. Confira o novo documento fiscal e as entregas registradas.
-      </p>}
-      {pedido.nota ? <Link href={`${base}/${pedido.nota.id}`} className={LINK_DE_TEXTO}>Abrir nota {numeroDaNota(pedido.nota)}</Link>
-        : altera ? <div className="flex flex-wrap gap-3">
-          <Link href={`${base}/nova?pedido=${pedido.id}`} className={classeDeBotao('secundario')}>Lançar nota deste pedido</Link>
-          <Link href={`${base}/recebidas`} className={classeDeBotao('secundario')}>Abrir notas recebidas por XML</Link>
-        </div> : <p className="text-sm text-suave">Nota pendente.</p>}
-    </Painel>
+    <NotasDoPedido notas={pedido.notas} id={pedido.id} base={base} altera={altera} temSaldoFiscal={temSaldoFiscal} />
     {altera && <div className="grid items-start gap-4 lg:grid-cols-2">
       <Painel titulo="Confirmação do fornecedor">
         <FormDoPedido acao={confirmar} botao="Salvar confirmação">
@@ -132,6 +159,14 @@ export async function TelaPedidoDeCompra({ ctx, base, id, confirmar, receber, es
           <Campo id="referencia-entrega" rotulo="Referência da entrega" ajuda="Use o protocolo desta entrega. Ao reenviar a conferência, use o mesmo protocolo.">
             <input id="referencia-entrega" name="referencia" className={CAMPO} maxLength={80} required />
           </Campo>
+          {notasAtivas.length === 0 ? <input type="hidden" name="nota" value="sem-nota" />
+            : <Campo id="nota-da-entrega" rotulo="Nota fiscal da entrega" ajuda="Use a nota que cobre os itens desta entrega.">
+              <select id="nota-da-entrega" name="nota" className={CAMPO} required defaultValue={notasAtivas.length === 1 ? notasAtivas[0].id : ''}>
+                <option value="" disabled>Escolha a nota</option>
+                {notasAtivas.map(nota => <option key={nota.id} value={nota.id}>{identificarNota(nota)}</option>)}
+                <option value="sem-nota">Sem nota fiscal nesta entrega</option>
+              </select>
+            </Campo>}
           <EntradasDeQuantidade itens={pedido.itens} recebimento />
         </FormDoPedido>
       </Painel>
@@ -141,12 +176,14 @@ export async function TelaPedidoDeCompra({ ctx, base, id, confirmar, receber, es
         {pedido.recebimentos.map(r => <li key={r.id} className="space-y-2 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold">{r.referencia}</span><span className="text-sm text-suave">{DATA_HORA.format(r.recebidoEm)}</span>
+            {r.notaEntrada && <Link href={`${base}/${r.notaEntrada.id}`} className={LINK_DE_TEXTO}>{identificarNota(r.notaEntrada)}</Link>}
             {r.estornadoEm && <Selo tom="alerta">Estornada</Selo>}
           </div>
           <ul className="space-y-1 text-sm">
             {r.itens.map(ri => {
               const item = pedido.itens.find(i => i.id === ri.pedidoItemId)!;
               return <li key={ri.pedidoItemId}>{item.insumoNomeSnapshot} · {formatarQuantidade(ri.quantidadeMilesimos, item.unidadeSnapshot as Unidade)}
+                {!r.notaEntrada && ri.custoNota && <> · <Link href={`${base}/${ri.custoNota.id}`} className={LINK_DE_TEXTO}>{identificarNota(ri.custoNota)}</Link></>}
                 {ri.movimentos.some(m => m.valorMetodo === 'SEM_CUSTO') && <span className="text-suave"> · Custo pendente na entrada</span>}
               </li>;
             })}

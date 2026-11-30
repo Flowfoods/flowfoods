@@ -2,7 +2,7 @@
 
 import { exigirParceiro, exigirPermissao, pode, visaoDaRequisicao } from '@/lib/erp/contexto';
 import { dadosDoFormularioDeNota } from '@/lib/erp/compras';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { pedidoDeCompraParaNota } from '@/lib/erp/compras-pedidos';
 import { rotuloDaVisao } from '@/lib/erp/visao';
 import { avisoDePeriodos } from '@/lib/erp/periodo-aviso';
@@ -22,7 +22,6 @@ export default async function ParceiroLancarNotaPage(
   const base = `/rodolfo/erp/${ctx.parceiro.slug}`;
   const pedido = searchParams?.pedido === undefined ? null : await pedidoDeCompraParaNota(ctx.cliente, ctx.alcance, searchParams.pedido);
   if (searchParams?.pedido !== undefined && !pedido?.loja.ativa) notFound();
-  if (pedido?.notas[0]) redirect(`${base}/compras/${pedido.notas[0].id}`);
   const [opcoes, { visao }] = await Promise.all([
     dadosDoFormularioDeNota(ctx.cliente, ctx.alcance, pedido ? { fornecedorId: pedido.fornecedorId } : undefined),
     visaoDaRequisicao(ctx),
