@@ -17,8 +17,8 @@ describe.skipIf(!url)('Pedidos de compra · integridade do recebimento e da nota
   const linha = (pedidoId: string, quantidadePedidaMilesimos = 1000) => a.pedidoCompraItem.create({ data: {
     parceiroId: a.parceiroId, lojaId, pedidoId, insumoId, insumoNomeSnapshot: 'Caixa sintética', unidadeSnapshot: 'UN', quantidadePedidaMilesimos,
   } });
-  const receber = (pedidoId: string, referencia: string = randomUUID()) => a.recebimentoCompra.create({ data: {
-    parceiroId: a.parceiroId, lojaId, pedidoId, referencia, autorNome, recebidoEm: new Date(),
+  const receber = (pedidoId: string, referencia: string = randomUUID(), notaEntradaId?: string) => a.recebimentoCompra.create({ data: {
+    parceiroId: a.parceiroId, lojaId, pedidoId, referencia, autorNome, recebidoEm: new Date(), notaEntradaId,
   } });
   const itemRecebido = (pedidoId: string, recebimentoId: string, pedidoItemId: string, insumo = insumoId) =>
     a.recebimentoCompraItem.create({ data: { parceiroId: a.parceiroId, lojaId, pedidoId, recebimentoId, pedidoItemId, insumoId: insumo, quantidadeMilesimos: 600 } });
@@ -76,13 +76,18 @@ describe.skipIf(!url)('Pedidos de compra · integridade do recebimento e da nota
     await expect(a.recebimentoCompra.update({ where: { id: r.id }, data: { motivoEstorno: 'Sobrescrever' } })).rejects.toThrow();
   });
 
-  it('preserva a nota cancelada, limita uma lançada e impede lançar físico via nota ou item da nota vinculada', async () => {
+  it('admite várias notas distintas do pedido, preserva a cancelada e impede lançar físico pela nota vinculada', async () => {
     const p = await pedido();
     await expect(lancarNota(p.id, null)).rejects.toThrow();
     await expect(lancarNota(p.id, outroFornecedor)).rejects.toThrow();
     await expect(lancarNota(p.id, fornecedorId, outraLoja)).rejects.toThrow();
     const n = await lancarNota(p.id);
-    await expect(lancarNota(p.id)).rejects.toThrow();
+    const segunda = await lancarNota(p.id);
+    expect(await a.notaEntrada.count({ where: { pedidoCompraId: p.id, status: 'LANCADA' } })).toBe(2);
+    const identidadeFiscal = { numero: '7401', serie: '1', chaveAcesso: '7'.repeat(44) };
+    await a.notaEntrada.update({ where: { id: n.id }, data: identidadeFiscal });
+    await expect(a.notaEntrada.update({ where: { id: segunda.id }, data: { chaveAcesso: identidadeFiscal.chaveAcesso } })).rejects.toMatchObject({ code: 'P2002' });
+    await expect(a.notaEntrada.update({ where: { id: segunda.id }, data: { numero: '7401', serie: '1' } })).rejects.toMatchObject({ code: 'P2002' });
     const ni = await a.notaEntradaItem.create({ data: { parceiroId: a.parceiroId, notaId: n.id, insumoId, descricaoNota: 'Caixas',
       embalagensMilesimos: 1000, conteudoMilesimos: 600, quantidadeMilesimos: 600, valorTotalCentavos: 100 } });
     await expect(gravar(movimento({ notaId: n.id }))).rejects.toThrow(/nota_compra_estoque_pelo_recebimento/);
@@ -95,6 +100,54 @@ describe.skipIf(!url)('Pedidos de compra · integridade do recebimento e da nota
     const antiga = await lancarNota(null);
     await expect(a.notaEntrada.update({ where: { id: antiga.id }, data: { pedidoCompraId: p.id } })).rejects.toThrow();
     expect(await gravar(movimento({ notaId: antiga.id, valorCentavos: 100, semCusto: false }))).toHaveLength(1);
+  });
+
+  it('aloca a entrega à nota da própria loja, parceiro e pedido e mantém a escolha durante o estorno', async () => {
+    const p = await pedido(), outroPedido = await pedido();
+    const primeira = await lancarNota(p.id), segunda = await lancarNota(p.id);
+    const deOutroPedido = await lancarNota(outroPedido.id), avulsa = await lancarNota(null);
+    const lojaB = await b.loja.create({ data: { parceiroId: b.parceiroId, nome: 'Loja sintética B', slug: randomUUID() } });
+    const fornecedorB = await b.fornecedor.create({ data: { parceiroId: b.parceiroId, nome: 'Distribuidora sintética B' } });
+    const pedidoB = await b.pedidoCompra.create({ data: {
+      parceiroId: b.parceiroId, lojaId: lojaB.id, fornecedorId: fornecedorB.id,
+      fornecedorNomeSnapshot: fornecedorB.nome, autorNome, chaveEnvio: randomUUID(),
+    } });
+    const deOutroParceiro = await b.notaEntrada.create({ data: {
+      parceiroId: b.parceiroId, lojaId: lojaB.id, fornecedorId: fornecedorB.id, pedidoCompraId: pedidoB.id,
+      entradaEm: new Date(), lancadaEm: new Date(), totalCentavos: 245, status: 'LANCADA',
+    } });
+    for (const nota of [deOutroPedido, avulsa, deOutroParceiro]) {
+      await expect(receber(p.id, randomUUID(), nota.id)).rejects.toMatchObject({ code: 'P2003' });
+    }
+    const entrega = await receber(p.id, 'PRIMEIRA ENTREGA', primeira.id);
+    await receber(p.id, 'SEGUNDA ENTREGA', segunda.id);
+    await expect(a.recebimentoCompra.update({ where: { id: entrega.id }, data: { notaEntradaId: segunda.id } })).rejects.toThrow();
+    await expect(a.recebimentoCompra.update({ where: { id: entrega.id }, data: { notaEntradaId: null } })).rejects.toThrow();
+    const estornada = await a.recebimentoCompra.update({ where: { id: entrega.id }, data: {
+      estornadoEm: new Date(), estornadoPorNome: autorNome, motivoEstorno: 'Devolução da primeira entrega',
+    }, select: { notaEntrada: { select: { id: true } }, motivoEstorno: true } });
+    expect(estornada).toEqual({ notaEntrada: { id: primeira.id }, motivoEstorno: 'Devolução da primeira entrega' });
+    expect(await a.notaEntrada.findFirstOrThrow({ where: { id: segunda.id }, select: {
+      recebimentosCompra: { select: { referencia: true } },
+    } })).toEqual({ recebimentosCompra: [{ referencia: 'SEGUNDA ENTREGA' }] });
+  });
+
+  it('exige que o custo de cada item venha da nota escolhida no recebimento, inclusive havendo outra nota do pedido', async () => {
+    const p = await pedido(), item = await linha(p.id);
+    const notaA = await lancarNota(p.id), notaB = await lancarNota(p.id);
+    const recebimento = await receber(p.id, 'PARCIAL COM NOTA A', notaA.id);
+    const inserir = (custoNotaId?: string) => a.recebimentoCompraItem.create({ data: {
+      parceiroId: a.parceiroId, lojaId, pedidoId: p.id, recebimentoId: recebimento.id, pedidoItemId: item.id,
+      insumoId, quantidadeMilesimos: 600,
+      ...(custoNotaId && { custoNotaId, custoBaseQuantidadeMilesimos: 1000, custoBaseCentavos: 25 }),
+    } });
+    await expect(inserir(notaB.id)).rejects.toThrow(/recebimento_custo_deve_usar_nota_da_entrega/);
+    await expect(inserir()).rejects.toThrow(/recebimento_custo_deve_usar_nota_da_entrega/);
+    const gravado = await inserir(notaA.id);
+    expect(gravado.custoNotaId).toBe(notaA.id);
+    await expect(a.recebimentoCompraItem.update({ where: { id: gravado.id }, data: { custoNotaId: notaB.id } })).rejects.toThrow();
+    await expect(a.recebimentoCompraItem.update({ where: { id: gravado.id }, data: { quantidadeMilesimos: 200 } })).rejects.toThrow();
+    await expect(a.recebimentoCompraItem.delete({ where: { id: gravado.id } })).rejects.toThrow();
   });
 
   it('mantém uma entrada por linha efetiva e exige o mesmo documento, quantidade e valor no estorno', async () => {
@@ -146,6 +199,12 @@ describe.skipIf(!url)('Pedidos de compra · integridade do recebimento e da nota
     await expect(criar({ custoNotaId: n.id, custoBaseQuantidadeMilesimos: 0, custoBaseCentavos: 1 })).rejects.toThrow();
     await expect(criar({ custoNotaId: n.id, custoBaseQuantidadeMilesimos: 1000, custoBaseCentavos: -1 })).rejects.toThrow();
     await expect(criar({ custoNotaId: outra.id, custoBaseQuantidadeMilesimos: 1000, custoBaseCentavos: 10 })).rejects.toThrow();
-    expect(await criar({ custoNotaId: n.id, custoBaseQuantidadeMilesimos: 1000, custoBaseCentavos: 0 })).toMatchObject({ custoNotaId: n.id, custoBaseCentavos: 0 });
+    await criar({ custoNotaId: n.id, custoBaseQuantidadeMilesimos: 1000, custoBaseCentavos: 0 });
+    const posterior = await lancarNota(p.id);
+    await expect(a.recebimentoCompra.update({ where: { id: r.id }, data: { notaEntradaId: posterior.id } })).rejects.toThrow();
+    const legado = await a.recebimentoCompra.findFirstOrThrow({ where: { id: r.id }, select: {
+      notaEntradaId: true, itens: { select: { custoNotaId: true, custoBaseQuantidadeMilesimos: true, custoBaseCentavos: true } },
+    } });
+    expect(legado).toEqual({ notaEntradaId: null, itens: [{ custoNotaId: n.id, custoBaseQuantidadeMilesimos: 1000, custoBaseCentavos: 0 }] });
   });
 });
