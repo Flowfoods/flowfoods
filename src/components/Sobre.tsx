@@ -12,14 +12,21 @@ const FOTOS = [
 ];
 
 // Encontro de novembro/2026 do Fórum de Restaurantes do iFood (data e nome
-// conferidos na placa de conselheiro). Fotos de câmera, 1200x800 e sem metadados,
-// sem etiqueta de carrossel: entram inteiras em 3:2. Das duas fotos quase iguais
-// do credenciamento, só a mais nítida.
+// conferidos na placa de conselheiro). Fotos de câmera escolhidas pelo Rodolfo,
+// 1200x800 e sem metadados, todas em 3:2 (as duas da placa recortadas para isso).
+// A primeira é a do grupo: ocupa um bloco 2x2 no desktop e a largura toda no celular.
 const FOTOS_ENCONTRO = [
-  { src: '/images/galeria/foto-8.jpg', alt: 'Participantes do encontro acompanhando a apresentação em sala' },
+  {
+    src: '/images/galeria/foto-8.jpg',
+    alt: 'Grupo do encontro do Fórum de Restaurantes em frente ao logo do iFood, com Rodolfo na segunda fileira',
+  },
+  { src: '/images/galeria/foto-10.jpg', alt: 'Rodolfo falando durante o encontro, em sala' },
   { src: '/images/galeria/foto-9.jpg', alt: 'Rodolfo, com a camiseta da FlowFoods, conversando no credenciamento' },
-  { src: '/images/galeria/foto-10.jpg', alt: 'Participantes chegando ao credenciamento do encontro' },
-  { src: '/images/galeria/foto-11.jpg', alt: 'Sala do iFood com a marca nos telões, preparada para o encontro' },
+  { src: '/images/galeria/foto-11.jpg', alt: 'Rodolfo mostrando a placa de Conselheiro do Fórum de Restaurantes do iFood' },
+  {
+    src: '/images/galeria/foto-12.jpg',
+    alt: 'Placa de Conselheiro do Fórum de Restaurantes do iFood, encontro de novembro de 2026',
+  },
 ];
 
 /** Quem conduz. Credenciais que se conferem, sem adjetivo. */
@@ -71,8 +78,11 @@ export default function Sobre() {
 
       <div className="mt-12 border-t border-ink/10 pt-8">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {FOTOS_ENCONTRO.map((f) => (
-            <figure key={f.src} className="overflow-hidden border border-ink/10 bg-surface p-1.5">
+          {FOTOS_ENCONTRO.map((f, i) => (
+            <figure
+              key={f.src}
+              className={`overflow-hidden border border-ink/10 bg-surface p-1.5 ${i === 0 ? 'col-span-2 lg:row-span-2' : ''}`}
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={f.src}
@@ -80,7 +90,7 @@ export default function Sobre() {
                 width={1200}
                 height={800}
                 loading="lazy"
-                className="aspect-[3/2] w-full object-cover"
+                className={`aspect-[3/2] w-full object-cover ${i === 0 ? 'lg:aspect-auto lg:h-full' : ''}`}
               />
             </figure>
           ))}
