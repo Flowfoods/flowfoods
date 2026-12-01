@@ -2,16 +2,16 @@
 
 import { FormularioComAcao } from '@/components/erp/ui/formulario-com-acao';
 
-import { useEffect, useActionState } from 'react';
+import { useEffect, useActionState, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import { limparRascunhos } from '@/components/erp/telas/cadastro/rascunho';
 import { CampoDeSenha } from '@/components/erp/ui/campo-senha';
 import { acaoEntrar, type EstadoEntrar } from './actions';
 import { EntrarComRosto } from './rosto';
 
-const ROTULO = 'mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-suave';
+const ROTULO = 'block text-[15px] font-semibold text-texto';
 const CAMPO =
-  'w-full rounded-[7px] border border-linha-forte bg-campo px-3.5 py-3 text-[15px] text-texto outline-none transition placeholder:text-suave focus:border-texto/50 aria-[invalid=true]:border-erro';
+  'min-h-[52px] w-full rounded-campo border border-linha-forte bg-campo px-4 py-3 text-[16px] text-texto outline-none transition placeholder:text-suave focus:border-texto/50 aria-[invalid=true]:border-erro';
 
 function Botao() {
   const { pending } = useFormStatus();
@@ -19,67 +19,101 @@ function Botao() {
     <button
       type="submit"
       disabled={pending}
-      className="w-full rounded-[7px] bg-acao px-4 py-3 text-[15px] font-semibold text-white transition hover:bg-acao-hover disabled:cursor-wait disabled:opacity-60"
+      aria-busy={pending || undefined}
+      className="min-h-[52px] w-full rounded-botao bg-acao px-4 py-3 text-[18px] font-semibold text-sobre-acao transition hover:bg-acao-hover disabled:cursor-wait disabled:opacity-70"
     >
       {pending ? 'Entrando…' : 'Entrar'}
     </button>
   );
 }
 
-export function FormEntrar({ aviso, rosto }: { aviso: string | null; rosto: boolean }) {
+/**
+ * Formulário da porta única. `retorno` é a página pedida antes de entrar (já validada no servidor; a action valida de
+ * novo). "Manter conectado" vai no envio e decide se o cookie sobrevive ao fechar o navegador; nada é guardado no
+ * navegador além do cookie da sessão, e a senha nunca.
+ */
+export function FormEntrar({ aviso, rosto, retorno = '' }: { aviso: string | null; rosto: boolean; retorno?: string }) {
   const [estado, enviar] = useActionState<EstadoEntrar, FormData>(acaoEntrar, null);
+  // Depois de um erro (também no envio sem JS), a caixa volta como a pessoa deixou.
+  const [manter, setManter] = useState(estado?.manter ?? false);
   // Quem chega à tela de entrar não herda o que a pessoa anterior deixou preenchido neste aparelho.
   useEffect(() => limparRascunhos(), []);
   return (
-    <div className="space-y-5">
+    <div>
       {aviso && !estado && (
-        <p role="status" className="flex items-start gap-2.5 text-[13px] text-texto">
-          <span aria-hidden className="mt-[7px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-success" />
+        <p role="status" className="mb-5 flex items-start gap-2.5 text-[14px] text-texto">
+          <span aria-hidden className="mt-[7px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-ok" />
           {aviso}
         </p>
       )}
-      <FormularioComAcao action={enviar} className="space-y-4" noValidate>
-        <div>
-          <label htmlFor="email" className={ROTULO}>
-            E-mail
-          </label>
+      <FormularioComAcao action={enviar} noValidate>
+        <input type="hidden" name="retorno" value={retorno} />
+        <div className="space-y-6">
+          <div className="space-y-2.5">
+            <label htmlFor="email" className={ROTULO}>
+              E-mail
+            </label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              required
+              inputMode="email"
+              autoComplete="username webauthn"
+              defaultValue={estado?.email ?? ''}
+              key={estado?.vez ?? 0}
+              placeholder="seu@email.com"
+              className={CAMPO}
+              aria-invalid={!!estado}
+              aria-describedby={estado ? 'entrar-erro' : undefined}
+            />
+          </div>
+          <div className="space-y-2.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <label htmlFor="senha" className={ROTULO}>
+                Senha
+              </label>
+              <a
+                href="#esqueci-a-senha"
+                className="-my-1 inline-block py-1 text-[15px] font-semibold text-acento underline-offset-4 hover:underline"
+              >
+                Esqueceu a senha?
+              </a>
+            </div>
+            <CampoDeSenha
+              id="senha"
+              name="senha"
+              required
+              autoComplete="current-password"
+              placeholder="Sua senha"
+              className={CAMPO}
+              aria-invalid={!!estado}
+              aria-describedby={estado ? 'entrar-erro' : undefined}
+            />
+          </div>
+        </div>
+        {/* Alvo de 44 px na linha toda da caixa, como no print: a caixa a 12 px do campo e o botão logo abaixo. */}
+        <label className="mt-3 flex min-h-11 w-fit cursor-pointer items-center gap-3 text-[15px] text-texto">
           <input
-            id="email"
-            name="email"
-            type="email"
-            required
-            inputMode="email"
-            autoComplete="username webauthn"
-            defaultValue={estado?.email ?? ''}
-            key={estado?.vez ?? 0}
-            placeholder="voce@restaurante.com.br"
-            className={CAMPO}
-            aria-invalid={!!estado}
-            aria-describedby={estado ? 'entrar-erro' : undefined}
+            type="checkbox"
+            name="manter"
+            value="1"
+            checked={manter}
+            onChange={(e) => setManter(e.target.checked)}
+            className="h-5 w-5 shrink-0 cursor-pointer rounded-[5px] border-linha-forte accent-[rgb(var(--ff-acao))]"
           />
-        </div>
-        <div>
-          <label htmlFor="senha" className={ROTULO}>
-            Senha
-          </label>
-          <CampoDeSenha
-            id="senha"
-            name="senha"
-            required
-            autoComplete="current-password"
-            className={CAMPO}
-            aria-invalid={!!estado}
-            aria-describedby={estado ? 'entrar-erro' : undefined}
-          />
-        </div>
+          Manter conectado
+        </label>
         {estado && (
-          <p id="entrar-erro" role="alert" className="text-[13px] text-erro">
+          <p id="entrar-erro" role="alert" className="mt-3 text-[14px] text-erro">
             {estado.erro}
           </p>
         )}
-        <Botao />
+        <div className="mt-[18px]">
+          <Botao />
+        </div>
       </FormularioComAcao>
-      {rosto && <EntrarComRosto />}
+      {rosto && <EntrarComRosto manter={manter} retorno={retorno} className="mt-3" />}
     </div>
   );
 }

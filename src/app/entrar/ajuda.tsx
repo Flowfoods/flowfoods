@@ -7,13 +7,14 @@ import { HORA_MS, VALIDADE_DO_LINK_MS } from '@/lib/erp/acesso';
  * equipe do parceiro no ERP (`gerarNovoLink`); a pessoa define a senha por ele
  * e volta a /entrar?senha=criada. Não há envio automático por e-mail, e o
  * texto não promete. O pedido sai pelo mesmo WhatsApp de `AjudaDeAcesso`.
+ * No login unificado, abre pelo link "Esqueceu a senha?" do próprio cartão.
  */
 export function EsqueciASenha({ className = '' }: { className?: string }) {
   const horas = VALIDADE_DO_LINK_MS / HORA_MS;
   return (
     <div className={className}>
-      <h3 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-suave">Esqueci minha senha</h3>
-      <p className="mt-1.5 text-[13px] leading-relaxed text-suave">
+      <h2 className="text-[15px] font-semibold text-texto">Esqueci minha senha</h2>
+      <p className="mt-1.5 text-[14px] leading-relaxed text-suave">
         A troca de senha é assistida: a FlowFoods ou quem administra a equipe da sua empresa no ERP gera um link
         novo para você definir outra senha. Não há envio automático por e-mail. O link vale por {horas} horas e
         funciona uma vez só.
@@ -25,8 +26,7 @@ export function EsqueciASenha({ className = '' }: { className?: string }) {
 
 /**
  * Saída para quem não consegue entrar: WhatsApp da FlowFoods, em todas as
- * larguras. Cores por token: no /entrar (fora do shell) caem no tema escuro;
- * em Seu acesso (dentro do shell) seguem o tema escolhido.
+ * larguras. Cores por token: seguem o tema escolhido no /entrar e em Seu acesso.
  */
 export function AjudaDeAcesso({ className = '' }: { className?: string }) {
   return (

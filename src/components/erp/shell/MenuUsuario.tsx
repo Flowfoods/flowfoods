@@ -131,7 +131,7 @@ export function MenuUsuario({
                 disabled={saindo}
                 onClick={() => {
                   limparRascunhos();
-                  iniciarSaida(() => signOut({ callbackUrl: '/rodolfo/login' }));
+                  iniciarSaida(() => signOut({ callbackUrl: '/entrar?saiu=1' }));
                 }}
                 className="ff-transicao flex min-h-11 w-full items-center gap-2 rounded-[8px] px-3 text-left text-[14px] hover:bg-texto/5"
               >

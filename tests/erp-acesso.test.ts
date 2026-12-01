@@ -215,8 +215,8 @@ describe('ERP 0.3 · sessões separadas (middleware) e portal travado', () => {
     expect(r.status).toBeGreaterThanOrEqual(300);
     expect(r.status).toBeLessThan(400);
     expect(r.headers.get('x-middleware-next')).toBeNull();
-    // O next-auth manda para o login dele (/api/auth/signin → /rodolfo/login).
-    expect(['/api/auth/signin', '/rodolfo/login']).toContain(destino(r));
+    // Login unificado: o next-auth manda direto para a porta única, que só abre o /rodolfo com a conta da administração.
+    expect(destino(r)).toBe('/entrar');
   });
 
   it.each(['rede-sintetica/financial/fontes', 'apps/app-sintetico/financial/conferir'])(

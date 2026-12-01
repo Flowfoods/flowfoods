@@ -1,0 +1,73 @@
+/**
+ * Sessão da administração (`/rodolfo`) aberta pela porta única do `/entrar`.
+ *
+ * É a MESMA sessão de sempre: o JWT do next-auth, no cookie dele, que o middleware (`getToken`) e as páginas
+ * (`getServerSession`) já leem. Aqui só muda quem a abre: a action do `/entrar`, no servidor, depois de
+ * `conferirAdministracao`. Não toca no cookie do ERP (`ff_erp`): as duas sessões continuam separadas.
+ *
+ * "Manter conectado": marcado, o cookie dura o mesmo que o JWT (7 dias, como antes); sem marcar, é cookie de sessão do
+ * navegador (sai quando o navegador fecha). O teto de 7 dias do JWT vale nos dois casos.
+ */
+
+import { cookies } from 'next/headers';
+import { getServerSession } from 'next-auth';
+import { encode } from 'next-auth/jwt';
+import { authOptions, NOME_DA_ADMINISTRACAO, VALIDADE_DA_SESSAO_ADMINISTRATIVA_S, type ContaAdministrativa } from './auth';
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * A sessão da administração deste aparelho, com o e-mail da conta (para a porta única não misturar a sessão de uma
+ * pessoa com a de outra). Só leitura: o next-auth, no App Router, não regrava o cookie aqui.
+ */
+export async function sessaoAdministrativaDaRequisicao(): Promise<ContaAdministrativa | null> {
+  const s = await getServerSession(authOptions);
+  const u = s?.user as { id?: string; email?: string | null } | undefined;
+  return u?.id ? { id: u.id, email: (u.email ?? '').trim().toLowerCase() } : null;
+}
+
+/** A mesma regra do next-auth (`getToken` e `defaultCookies`): https no NEXTAUTH_URL → cookie `__Secure-`. */
+export function sessaoAdministrativaSegura(env: Env = process.env): boolean {
+  return env.NEXTAUTH_URL ? env.NEXTAUTH_URL.startsWith('https://') : !!env.VERCEL;
+}
+
+export function nomeDoCookieAdministrativo(env: Env = process.env): string {
+  return `${sessaoAdministrativaSegura(env) ? '__Secure-' : ''}next-auth.session-token`;
+}
+
+function segredo(env: Env = process.env): string {
+  const s = env.NEXTAUTH_SECRET ?? env.AUTH_SECRET;
+  // Sem segredo o next-auth também não lê a sessão: falha alta, nunca um token assinado com valor vazio.
+  if (!s) throw new Error('NEXTAUTH_SECRET ausente: a sessão da administração não pode ser aberta.');
+  return s;
+}
+
+/** O conteúdo que o next-auth gravaria para esta conta (o `jwt` de `authOptions` acrescenta o `uid`). */
+export async function tokenDaAdministracao(conta: ContaAdministrativa, env: Env = process.env): Promise<string> {
+  return encode({
+    secret: segredo(env),
+    maxAge: VALIDADE_DA_SESSAO_ADMINISTRATIVA_S,
+    token: { name: NOME_DA_ADMINISTRACAO, email: conta.email, sub: conta.id, uid: conta.id },
+  });
+}
+
+export async function gravarSessaoAdministrativa(conta: ContaAdministrativa, persistente: boolean, agora = new Date()): Promise<void> {
+  const token = await tokenDaAdministracao(conta);
+  (await cookies()).set(nomeDoCookieAdministrativo(), token, {
+    httpOnly: true,
+    secure: sessaoAdministrativaSegura(),
+    sameSite: 'lax',
+    path: '/',
+    ...(persistente ? { expires: new Date(agora.getTime() + VALIDADE_DA_SESSAO_ADMINISTRATIVA_S * 1000) } : {}),
+  });
+}
+
+/** Sair: apaga o cookie da administração (e os pedaços `.0`, `.1`… que o next-auth usa quando o token é grande). */
+export async function apagarSessaoAdministrativa(): Promise<void> {
+  const jar = await cookies();
+  const nome = nomeDoCookieAdministrativo();
+  for (const c of jar.getAll()) {
+    if (c.name !== nome && !c.name.startsWith(`${nome}.`)) continue;
+    jar.set(c.name, '', { httpOnly: true, secure: sessaoAdministrativaSegura(), sameSite: 'lax', path: '/', maxAge: 0 });
+  }
+}

@@ -1,0 +1,76 @@
+/*
+ * Porta única (/entrar, login unificado): referência visual v3 aprovada para implementação. Fundo creme, cartão claro,
+ * bordas discretas, marca centralizada. Cores, raios e letras vêm dos tokens do ERP (`.ff-app`), nos dois temas; aqui só
+ * a composição. A assinatura repete o recorte da imagem oficial do cabeçalho do shell, em tamanho de capa.
+ */
+
+.ff-entrada-coluna {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 552px;
+  min-height: calc(100dvh - 3px);
+  margin: 0 auto;
+  padding: 40px 16px 48px;
+}
+@media (min-width: 640px) {
+  .ff-entrada-coluna { padding: 56px 16px 56px; }
+}
+
+.ff-entrada-cabecalho { display: flex; flex-direction: column; align-items: center; gap: 22px; margin-bottom: 28px; text-align: center; }
+
+/*
+ * FlowFoods a 56 px de altura no computador e no tablet (42 no celular), BARNEY OS centralizado logo abaixo.
+ * O recorte é o do cabeçalho do shell (`shell/cabecalho-identidade.css`, decisão 535), com os MESMOS números: "Flow" nas
+ * colunas 228–851 e linhas 290–513 da imagem oficial de 1080 × 1080; "Foods" nas colunas 160–919 e linhas 551–773. Cada
+ * palavra é uma janela do tamanho dela sobre a imagem inteira, na escala `--ff-logo-escala` (altura em px ÷ 227).
+ * `tests/entrada-unificada.test.ts` compara os números com os do shell.
+ */
+.ff-entrada-assinatura { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.ff-entrada-logo { --ff-logo-escala: calc(56 / 227); display: flex; align-items: flex-end; gap: calc(14px * var(--ff-logo-escala)); }
+.ff-entrada-palavra { position: relative; display: block; flex: none; height: calc(227px * var(--ff-logo-escala)); overflow: hidden; }
+.ff-entrada-palavra img { position: absolute; width: calc(1080px * var(--ff-logo-escala)); max-width: none; height: auto; }
+.ff-entrada-flow { width: calc(628px * var(--ff-logo-escala)); }
+.ff-entrada-flow img { left: calc(-226px * var(--ff-logo-escala)); top: calc(-289px * var(--ff-logo-escala)); }
+.ff-entrada-foods { width: calc(764px * var(--ff-logo-escala)); }
+.ff-entrada-foods img { left: calc(-158px * var(--ff-logo-escala)); top: calc(-549px * var(--ff-logo-escala)); }
+.ff-entrada-palavra .ff-entrada-escuro { display: none; }
+.ff-app[data-tema='escuro'] .ff-entrada-claro { display: none; }
+.ff-app[data-tema='escuro'] .ff-entrada-escuro { display: block; }
+@media (prefers-color-scheme: dark) {
+  .ff-app[data-tema='sistema'] .ff-entrada-claro { display: none; }
+  .ff-app[data-tema='sistema'] .ff-entrada-escuro { display: block; }
+}
+/* BARNEY OS como no shell (`.ff-barney-os`), em tamanho de capa: "OS" na cápsula do vermelho da ação. */
+.ff-entrada-os { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 19px; font-weight: 700; letter-spacing: .3em; line-height: 1; }
+.ff-entrada-os span { font-size: 17px; line-height: 1; letter-spacing: .06em; padding: 6px 7px; background: rgb(var(--ff-acao)); color: rgb(var(--ff-sobre-acao)); border-radius: 6px; }
+@media (max-width: 479px) {
+  .ff-entrada-logo { --ff-logo-escala: calc(42 / 227); }
+  .ff-entrada-os { font-size: 15px; }
+  .ff-entrada-os span { font-size: 14px; padding: 5px 6px; border-radius: 5px; }
+}
+
+.ff-entrada-cartao {
+  width: 100%;
+  border: 1px solid var(--ff-linha);
+  border-radius: var(--ff-raio-cartao);
+  background: rgb(var(--ff-painel));
+  box-shadow: 0 1px 2px rgb(40 48 38 / 0.04), 0 10px 30px rgb(40 48 38 / 0.06);
+  padding: 28px 22px 30px;
+}
+@media (min-width: 480px) {
+  .ff-entrada-cartao { padding: 36px 42px 38px; }
+}
+.ff-app[data-tema='escuro'] .ff-entrada-cartao { box-shadow: 0 10px 30px rgb(0 0 0 / 0.28); }
+@media (prefers-color-scheme: dark) {
+  .ff-app[data-tema='sistema'] .ff-entrada-cartao { box-shadow: 0 10px 30px rgb(0 0 0 / 0.28); }
+}
+
+/*
+ * "Esqueceu a senha?" abre a explicação da troca assistida NO PRÓPRIO cartão (decisão 515: nenhuma rota nova de senha),
+ * sem depender de JS: o link aponta para `#esqueci-a-senha` e o bloco só aparece quando é o alvo do endereço.
+ */
+.ff-entrada-esqueci { display: none; }
+.ff-entrada-esqueci:target { display: block; }

@@ -1,94 +1,78 @@
 /**
  * Autenticação do `/rodolfo`.
  *
- * Um usuário, role ADMIN, credenciais. A senha nunca é escrita em lugar nenhum:
- * o Rodolfo define em `/rodolfo/setup?token=...`, e o token só existe no env do
- * Dokploy e é invalidado no uso.
+ * Um usuário, role ADMIN. A senha nunca é escrita em lugar nenhum: o Rodolfo
+ * define em `/rodolfo/setup?token=...`, e o token só existe no env do Dokploy e
+ * é invalidado no uso.
+ *
+ * Login unificado: a ÚNICA entrada é a porta única do `/entrar`
+ * (`entrarPelaPortaUnica`, com `conferirAdministracao` daqui, o limite de
+ * tentativas do banco por e-mail e por IP e o orçamento próprio da
+ * administração). A sessão continua sendo o JWT do next-auth, aberto no
+ * servidor por `src/lib/rodolfo/sessao.ts`; o next-auth aqui só LÊ a sessão
+ * (middleware, `getServerSession`). O provedor de credenciais dele, com o limite
+ * em memória, saiu: seria uma segunda porta, com limite próprio, para a mesma
+ * senha.
  */
 
 import type { NextAuthOptions } from 'next-auth';
-import CredentialsProvider from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 
-/** Janela e teto de tentativas de login por e-mail. */
-const LOGIN_JANELA_MS = 15 * 60 * 1000;
-const LOGIN_MAX_TENTATIVAS = 5;
+/** Vida da sessão da administração (JWT do next-auth). */
+export const VALIDADE_DA_SESSAO_ADMINISTRATIVA_S = 7 * 24 * 60 * 60;
 
 /**
- * Rate limit em memória.
- *
- * Suficiente para um portal de um usuário só: com uma instância, o mapa É o
- * estado. Se um dia o `web` rodar com réplicas, isto precisa ir para o Redis —
- * senão cada réplica conta separado e o teto efetivo multiplica.
+ * Nome que a sessão da administração mostra e grava como autor no histórico (`exigirNivel1`). É só rótulo: quem concede o
+ * acesso é a conta `ADMIN` conferida abaixo.
  */
-const tentativas = new Map<string, { n: number; desde: number }>();
+export const NOME_DA_ADMINISTRACAO = 'Rodolfo';
 
-function excedeuTentativas(email: string): boolean {
-  const agora = Date.now();
-  const atual = tentativas.get(email);
-
-  if (!atual || agora - atual.desde > LOGIN_JANELA_MS) {
-    tentativas.set(email, { n: 1, desde: agora });
-    return false;
-  }
-
-  atual.n += 1;
-  return atual.n > LOGIN_MAX_TENTATIVAS;
+/** A conta do nível 1 cuja senha conferiu. Só id e e-mail: o resto se lê do banco quando preciso. */
+export interface ContaAdministrativa {
+  id: string;
+  email: string;
 }
 
-function limparTentativas(email: string): void {
-  tentativas.delete(email);
+/**
+ * Hash de mentira no MESMO custo do hash real (12, `setup/actions.ts`): sem conta, o bcrypt leva o mesmo tempo, e o tempo de
+ * resposta não diz se o e-mail é da administração.
+ */
+let hashDeMentira: Promise<string> | null = null;
+function hashParaComparar(hash: string | null | undefined): Promise<string> {
+  if (hash) return Promise.resolve(hash);
+  hashDeMentira ??= bcrypt.hash('flowfoods-administracao-nao-e-senha', 12);
+  return hashDeMentira;
+}
+
+/**
+ * Confere e-mail e senha da conta da administração. Compara SEMPRE (com ou sem conta). Só conta `ADMIN` com senha definida
+ * passa: o nome, o e-mail digitado ou o que vier do navegador não concedem nada. Falha registrada no `AuditLog` quando a
+ * tentativa é contra uma conta da administração que existe; as demais já ficam no registro de entradas do `/entrar`, e o
+ * log da administração não recebe o e-mail de cada pessoa dos parceiros que entra.
+ */
+export async function conferirAdministracao(email: string, senha: string): Promise<ContaAdministrativa | null> {
+  const user = await prisma.user.findUnique({ where: { email } });
+  const ok = await bcrypt.compare(senha, await hashParaComparar(user?.senhaHash));
+  if (user && user.senhaHash && ok && user.role === 'ADMIN') return { id: user.id, email: user.email };
+  if (user) await prisma.auditLog.create({ data: { evento: 'login_falhou', dados: { email } } });
+  return null;
+}
+
+/** A sessão da administração foi aberta: último login e auditoria, juntos. */
+export async function registrarEntradaAdministrativa(conta: ContaAdministrativa): Promise<void> {
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: conta.id }, data: { ultimoLogin: new Date() } }),
+    prisma.auditLog.create({ data: { userId: conta.id, evento: 'login_ok', dados: { email: conta.email } } }),
+  ]);
 }
 
 export const authOptions: NextAuthOptions = {
-  session: { strategy: 'jwt', maxAge: 7 * 24 * 60 * 60 },
-  pages: { signIn: '/rodolfo/login' },
-  providers: [
-    CredentialsProvider({
-      name: 'credentials',
-      credentials: {
-        email: { label: 'E-mail', type: 'email' },
-        senha: { label: 'Senha', type: 'password' },
-      },
-      async authorize(credentials) {
-        const email = credentials?.email?.trim().toLowerCase();
-        const senha = credentials?.senha;
-        if (!email || !senha) return null;
-
-        if (excedeuTentativas(email)) {
-          await prisma.auditLog.create({
-            data: { evento: 'login_bloqueado_rate_limit', dados: { email } },
-          });
-          return null;
-        }
-
-        const user = await prisma.user.findUnique({ where: { email } });
-
-        // Compara sempre, mesmo sem usuário: sem isso o tempo de resposta
-        // denuncia quais e-mails existem.
-        const hash = user?.senhaHash ?? '$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinv';
-        const ok = await bcrypt.compare(senha, hash);
-
-        if (!user || !user.senhaHash || !ok) {
-          await prisma.auditLog.create({
-            data: { evento: 'login_falhou', dados: { email } },
-          });
-          return null;
-        }
-
-        limparTentativas(email);
-        await prisma.$transaction([
-          prisma.user.update({ where: { id: user.id }, data: { ultimoLogin: new Date() } }),
-          prisma.auditLog.create({
-            data: { userId: user.id, evento: 'login_ok', dados: { email } },
-          }),
-        ]);
-
-        return { id: user.id, email: user.email, name: 'Rodolfo' };
-      },
-    }),
-  ],
+  session: { strategy: 'jwt', maxAge: VALIDADE_DA_SESSAO_ADMINISTRATIVA_S },
+  // Login unificado: quem está sem sessão vai para a porta única.
+  pages: { signIn: '/entrar' },
+  // Nenhum provedor: a sessão nasce só pela porta única (`gravarSessaoAdministrativa`).
+  providers: [],
   callbacks: {
     async jwt({ token, user }) {
       if (user) token.uid = user.id;

@@ -1,7 +1,7 @@
 // avoid-ai-design-ignore-file: CP3 — a seta está em comentário de código (exemplo de conversão), não em botão nem link.
 import { NextResponse, type NextRequest } from 'next/server';
 import type { NextFetchEvent } from 'next/server';
-import comSessao from 'next-auth/middleware';
+import { withAuth } from 'next-auth/middleware';
 import { COOKIE_DO_ERP, COOKIE_DO_ERP_SEGURO } from '@/lib/erp/sessao-cookie';
 import { formularioFinancialPedeHtml } from '@/lib/integracoes/core/fontes-financial-navegacao';
 
@@ -28,6 +28,11 @@ import { formularioFinancialPedeHtml } from '@/lib/integracoes/core/fontes-finan
  * /entrar aqui mesmo; com ele, a página valida no banco (token, validade,
  * acesso ativo). As duas sessões não se cruzam: o next-auth do /rodolfo não
  * olha o cookie do ERP, e o /erp não aceita o JWT do next-auth.
+ *
+ * Login unificado: quem chega sem sessão a /erp… ou /rodolfo… vai para a porta
+ * única (/entrar) levando a página pedida (`retorno` ou o `callbackUrl` do
+ * next-auth). O /entrar valida o retorno e só o usa no ambiente que a conta
+ * conferida tem; /rodolfo/login virou só um encaminhamento para lá.
  */
 
 const PAGINA_EM_CONFIGURACAO = `<!doctype html>
@@ -50,6 +55,20 @@ const PAGINA_EM_CONFIGURACAO = `<!doctype html>
 </main></body></html>`;
 
 const SEM_SESSAO = new Set(['/rodolfo/login', '/rodolfo/setup']);
+
+/** Sem sessão no /rodolfo: o next-auth manda direto para a porta única, com o `callbackUrl` da página pedida. */
+const comSessao = withAuth({ pages: { signIn: '/entrar' } });
+
+/**
+ * /erp… sem o cookie do ERP: /entrar, levando a página pedida. Também o /erp puro: com a sessão da administração aberta,
+ * é o retorno que faz a porta única mostrar o formulário (para entrar no ERP) em vez de voltar ao /rodolfo.
+ */
+function entradaDoErp(req: NextRequest): URL {
+  const url = new URL('/entrar', req.url);
+  const { pathname, search } = req.nextUrl;
+  url.searchParams.set('retorno', `${pathname}${search}`);
+  return url;
+}
 
 export default async function middleware(req: NextRequest, event: NextFetchEvent) {
   // Lido a cada request (não no escopo do módulo): em self-host o middleware
@@ -77,11 +96,11 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
   if (pathname === '/erp' || pathname.startsWith('/erp/')) {
     const temSessao = req.cookies.get(COOKIE_DO_ERP)?.value || req.cookies.get(COOKIE_DO_ERP_SEGURO)?.value;
     if (temSessao) return NextResponse.next();
-    return NextResponse.redirect(new URL('/entrar', req.url));
+    return NextResponse.redirect(entradaDoErp(req));
   }
 
-  // O default do next-auth/middleware também funciona chamado à mão — é o
-  // mesmo objeto, só que decidimos NÓS quando ele entra.
+  // O middleware do next-auth também funciona chamado à mão — decidimos NÓS
+  // quando ele entra.
   const acesso = await (comSessao as unknown as (r: NextRequest, e: NextFetchEvent) => Promise<Response | undefined>)(req, event);
   // O redirecionamento padrão 307 reenviaria os arquivos ao login se a sessão vencesse com o formulário aberto.
   const envioDeFontes = /^\/rodolfo\/integracoes\/(?:[^/]+\/financial\/fontes|apps\/[^/]+\/financial\/conferir)\/?$/.test(pathname);
