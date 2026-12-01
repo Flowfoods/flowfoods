@@ -128,9 +128,11 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await admin.reload();
     await expect(admin.getByText('Nenhum pedido recebido para esta origem.')).toBeVisible();
     const pedidoId = randomUUID(), eventoId = randomUUID(), agora = new Date().toISOString();
-    await gravarLoteEventsIfood(cliente, alvo, { status: 200, dados: [{ id: eventoId, orderId: pedidoId,
+    const origemPedido = { lojaId: alvo.lojaId, conexaoId: alvo.conexaoId, appId: alvo.appId,
+      merchantId: alvo.merchantId, ambiente: alvo.ambiente };
+    await gravarLoteEventsIfood(cliente, origemPedido, { status: 200, dados: [{ id: eventoId, orderId: pedidoId,
       merchantId: alvo.merchantId, code: 'PLC', fullCode: 'PLACED', createdAt: agora }] });
-    const recebido = await gravarPedidoVendaIfood(cliente, { ...alvo, pedidoId, eventoId }, {
+    const recebido = await gravarPedidoVendaIfood(cliente, { ...origemPedido, pedidoId, eventoId }, {
       id: pedidoId, merchant: { id: alvo.merchantId }, category: 'FOOD', isTest: true, displayId: '4512',
       orderType: 'DELIVERY', orderTiming: 'IMMEDIATE', createdAt: agora, total: { subTotal: 20, orderAmount: 20 },
       items: [itemId, randomUUID()].map((id, index) => ({ id, index, uniqueId: randomUUID(), name: 'Linha sintética', quantity: 1 })),
