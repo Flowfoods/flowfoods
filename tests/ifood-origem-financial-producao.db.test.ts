@@ -2,8 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
+import { ALCANCE_FLOWFOODS, type Alcance } from '@/lib/erp/permissoes';
 import { doParceiro } from '@/lib/erp/tenant';
 import { mudarModulo } from '@/lib/integracoes/core/conexoes';
+import { listarEvidenciasEventosFinancial, registrarEvidenciaEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
+import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import { conferirFinancialProducao } from '@/lib/integracoes/ifood/leitura-financial-producao';
 import { buscarOrigemFinancialProducao } from '@/lib/integracoes/ifood/origem-financial-producao';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
@@ -45,23 +49,29 @@ describe.skipIf(!url)('origem da leitura Financial no PostgreSQL descartável', 
     }
   }, 60_000);
 
-  async function criarOrigem(appId: string, estado: 'SOLICITADO' | 'AUTORIZADO') {
+  async function criarLoja() {
     const parceiro = await db.parceiroFlow.create({ data: { nome: autor, slug: randomUUID(), status: 'ATIVO' } });
     const parceiroId = parceiro.id;
     parceiros.push(parceiroId);
     const cliente = doParceiro(parceiroId, db);
     expect(await mudarLiberacao(cliente, 'integracao', true, autor)).toMatchObject({ ok: true });
     const loja = await cliente.loja.create({ data: { parceiroId, nome: 'Loja sintética', slug: randomUUID() } });
+    return { parceiroId, cliente, lojaId: loja.id };
+  }
+
+  async function criarOrigem(appId: string, estado: 'SOLICITADO' | 'AUTORIZADO', local?: Awaited<ReturnType<typeof criarLoja>>, nomeMarca?: string) {
+    const { parceiroId, cliente, lojaId } = local ?? await criarLoja();
+    const marca = nomeMarca ? await cliente.marca.create({ data: { parceiroId, nome: nomeMarca } }) : null;
     const merchantId = randomUUID();
     const conexao = await cliente.integracaoConexao.create({ data: {
-      parceiroId, lojaId: loja.id, provedor: 'IFOOD', ambiente: 'PRODUCAO', idExterno: merchantId,
+      parceiroId, lojaId, marcaId: marca?.id, provedor: 'IFOOD', ambiente: 'PRODUCAO', idExterno: merchantId,
       nomeExterno: 'Loja externa sintética', criadoPorNome: autor,
     } });
     const alvo = { parceiroId, conexaoId: conexao.id };
     const modulo = await cliente.integracaoConexaoModulo.create({ data: {
       ...alvo, appId, modulo: 'FINANCIAL', estado, autorizadoEm: estado === 'AUTORIZADO' ? new Date() : null, criadoPorNome: autor,
     } });
-    return { alvo, cliente, merchantId, lojaId: loja.id, moduloId: modulo.id };
+    return { alvo, cliente, merchantId, lojaId, marcaId: marca?.id ?? null, moduloId: modulo.id };
   }
 
   it('resolve a loja e o app do vínculo autorizado, e isola a conexão de outro parceiro também autorizado', async () => {
@@ -86,4 +96,97 @@ describe.skipIf(!url)('origem da leitura Financial no PostgreSQL descartável', 
     const a = await criarOrigem(appComSegredoIncorreto, 'AUTORIZADO');
     await expect(buscarOrigemFinancialProducao(a.alvo, db)).resolves.toBeNull();
   });
+
+  async function lerNoWorker(a: Awaited<ReturnType<typeof criarOrigem>>, moeda: string | null = 'BRL') {
+    const entrada = { ...a.alvo, competencia: '2024-02' };
+    const json = (dados: unknown) => ({ status: 200, cabecalhos: {}, corpo: JSON.stringify(dados) });
+    const origem = await buscarOrigemFinancialProducao(entrada, db);
+    if (!origem) throw new Error('Falta o vínculo sintético do teste.');
+    const resultado = await conferirFinancialProducao(entrada, {
+      env: { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
+        IFOOD_FIN_CLIENT_SECRET: 'exemplo-local', INTEGRACAO_CHAVE_CIFRAGEM: 'a'.repeat(64) },
+      armazem: armazemEmMemoria(), origem: ent => buscarOrigemFinancialProducao(ent, db),
+      registrar: (ent, orig, recibo) => registrarEvidenciaEventosFinancial(ent, orig, recibo, db),
+      transporte: async pedido => {
+        const { pathname } = new URL(pedido.url);
+        if (pathname === '/authentication/v1.0/oauth/token') return json({ accessToken: 'token-ficticio', expiresIn: 3600 });
+        if (pathname === '/merchant/v1.0/merchants/' + a.merchantId) return json({ id: a.merchantId.toUpperCase() });
+        expect(pathname).toBe('/financial/v3.0/merchants/' + a.merchantId + '/financial-events');
+        return json({ page: 1, size: 100, hasNextPage: false, merchantId: a.merchantId, beginDate: '2024-02-01', endDate: '2024-02-29',
+          financialEvents: [{ hasTransferImpact: true, product: 'IFOOD', competence: '2024-02',
+            amount: { value: '-3.05', ...(moeda && { currency: moeda }) }, receiver: { merchantId: a.merchantId },
+            settlement: { expectedDate: '2024-03-05' }, reference: { id: 'referencia-privada-sintetica' } }] });
+      },
+    });
+    expect(resultado).toMatchObject({ codigo: 0, recibo: { estado: 'EVENTOS_OBSERVADOS', registroERP: 'CONFIRMADO' } });
+    if (!('registroERP' in resultado.recibo)) throw new Error('O recibo sintético não foi gravado.');
+    const { registroERP, ...recibo } = resultado.recibo;
+    expect(registroERP).toBe('CONFIRMADO');
+    return { entrada, origem, recibo };
+  }
+
+  it('grava a leitura do worker, reenvia com concorrência e mostra por marca só a última observação visível', async () => {
+    const local = await criarLoja(), outro = await criarLoja();
+    const a = await criarOrigem(appFinanceiro, 'AUTORIZADO', local, 'Marca A');
+    const b = await criarOrigem(appFinanceiro, 'AUTORIZADO', local, 'Marca B');
+    const resultado = await lerNoWorker(a);
+    await lerNoWorker(b, null);
+    const gravar = (recibo: unknown) => registrarEvidenciaEventosFinancial(resultado.entrada, resultado.origem, recibo, db);
+    const listar = (alcance: Alcance = ALCANCE_FLOWFOODS, competencia = '2024-02', cliente = a.cliente) =>
+      listarEvidenciasEventosFinancial(cliente, alcance, { lojaId: local.lojaId, ambiente: 'PRODUCAO', competencia });
+    expect(await Promise.all([gravar(resultado.recibo), gravar(resultado.recibo)])).toEqual(['repetida', 'repetida']);
+    const anterior = { ...resultado.recibo, observadoEm: '2024-03-01T07:00:00.000Z', impactoCentavos: '0' };
+    expect((await Promise.all([gravar(anterior), gravar(anterior)])).sort()).toEqual(['gravada', 'repetida']);
+    expect(await local.cliente.integracaoEvidenciaEventosFinancial.count()).toBe(3);
+    const linhas = await listar();
+    expect(linhas).toHaveLength(2);
+    expect(linhas).toEqual(expect.arrayContaining([
+      expect.objectContaining({ conexaoId: a.alvo.conexaoId, nomeMarca: 'Marca A', marcaId: a.marcaId, impactoCentavos: '-305', paginas: 1, eventos: 1, pendencias: [] }),
+      expect.objectContaining({ conexaoId: b.alvo.conexaoId, nomeMarca: 'Marca B', marcaId: b.marcaId, impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] }),
+    ]));
+    expect(JSON.stringify(linhas)).not.toMatch(/token-ficticio|referencia-privada|merchantId|clientId|appId|reciboSha256/);
+    expect(await listar(ALCANCE_FLOWFOODS, '2024-01')).toEqual([]);
+    expect(await listar(ALCANCE_FLOWFOODS, '2024-02', outro.cliente)).toEqual([]);
+    expect(await listar({ ...ALCANCE_FLOWFOODS, nivel: 'LOJA', lojas: [outro.lojaId] })).toEqual([]);
+    expect(await listar({ nivel: 'REDE', lojas: 'todas', permissoes: new Set(['integracao.ver']) })).toEqual([]);
+    expect(await listarEvidenciasEventosFinancial(local.cliente, ALCANCE_FLOWFOODS, { lojaId: local.lojaId, ambiente: 'TEST', competencia: '2024-02' })).toEqual([]);
+    expect(await local.cliente.integracaoReciboFinancial.count()).toBe(0);
+    expect(await local.cliente.faturamentoLancamento.count()).toBe(0);
+    if (perfil.rls) {
+      const distintas = await outro.cliente.sql<{ n: bigint }>`SELECT count(*) AS n FROM "IntegracaoEvidenciaEventosFinancial" WHERE "parceiroId"=${local.parceiroId}`;
+      expect(distintas[0].n).toBe(0n);
+    }
+  }, 30_000);
+
+  it('recusa recibo inconclusivo, vínculo trocado e reenvio com acesso revogado, até em inserção direta pelo tenant', async () => {
+    const a = await criarOrigem(appFinanceiro, 'AUTORIZADO');
+    const { entrada, origem, recibo } = await lerNoWorker(a);
+    const gravar = (r: unknown) => registrarEvidenciaEventosFinancial(entrada, origem, r, db);
+    expect(await gravar({ ...recibo, estado: 'INCONCLUSIVA' })).toBe('recusada');
+    expect(await gravar({ ...recibo, inicio: '2024-02-02' })).toBe('recusada');
+    expect(await gravar({ ...recibo, paginas: 101 })).toBe('recusada');
+    expect(await gravar({ ...recibo, paginas: 2, eventos: 201 })).toBe('recusada');
+    expect(await gravar({ ...recibo, privado: 'conteudo-sintetico' })).toBe('recusada');
+    expect(await gravar({ ...recibo, impactoCentavos: '0', pendencias: ['MOEDA_NAO_COMPROVADA'] })).toBe('recusada');
+    expect(await gravar({ ...recibo, pendencias: ['SEM_EVENTOS'], impactoCentavos: null })).toBe('recusada');
+    expect(await registrarEvidenciaEventosFinancial(entrada, { ...origem, revisaoApp: origem.revisaoApp - 1 }, recibo, db)).toBe('recusada');
+    const linha = await a.cliente.integracaoEvidenciaEventosFinancial.findFirstOrThrow();
+    await expect(a.cliente.integracaoEvidenciaEventosFinancial.update({ where: { id: linha.id }, data: { eventos: 10 } })).rejects.toThrow();
+    await expect(a.cliente.integracaoEvidenciaEventosFinancial.delete({ where: { id: linha.id } })).rejects.toThrow();
+    // A ativação já tem a linha do módulo e precisará da conexão. A gravação
+    // concorrente deve ceder antes de bloquear o gerente ou criar nova evidência.
+    await a.cliente.transacao(async tx => {
+      await tx.sql`SELECT id FROM "IntegracaoConexaoModulo" WHERE "parceiroId"=${entrada.parceiroId} AND id=${origem.moduloId} FOR UPDATE`;
+      await expect(gravar(recibo)).rejects.toThrow(/erp_financial_origem_ocupada/);
+      await tx.integracaoConexaoModulo.update({ where: { id: origem.moduloId }, data: {
+        estado: 'ATIVO', ativadoEm: new Date(), ativadoPorNome: autor,
+      } });
+    });
+    expect(await gravar(recibo)).toBe('recusada'); // A revisão anterior não pode mais ser regravada.
+    expect(await mudarLiberacao(a.cliente, 'integracao', false, autor)).toMatchObject({ ok: true });
+    expect(await gravar(recibo)).toBe('recusada');
+    await expect(a.cliente.integracaoEvidenciaEventosFinancial.createMany({ data: linha, skipDuplicates: true })).rejects.toThrow(/erp_financial_origem_alterada/);
+    expect(await listarEvidenciasEventosFinancial(a.cliente, ALCANCE_FLOWFOODS,
+      { lojaId: a.lojaId, ambiente: 'PRODUCAO', competencia: entrada.competencia })).toEqual([]);
+  }, 30_000);
 });

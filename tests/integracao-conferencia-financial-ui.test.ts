@@ -11,6 +11,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 const loja = { id: 'loja-consulta', nome: 'Unidade selecionada' };
 const consulta: Extract<ResultadoConferenciaFinancial, { ok: true }> = {
   ok: true, loja, lojas: [loja], competencia: '2026-06', ambiente: 'TEST', fonteMensal: 'SEM_DADOS',
+  evidenciasEventos: [],
   recibos: { total: 0, pagina: 1, paginas: 0, itens: [] },
   conexoes: [{ id: 'conexao', nome: 'Vínculo cadastrado', estado: 'ATIVA', estadoFinancial: 'ATIVO' }],
 };
@@ -29,6 +30,32 @@ describe('tela de conferência Financial · fontes e navegação', () => {
       'Nenhum pacote Financial recebido para esta loja e competência']) expect(tela).toContain(texto);
     expect(tela).not.toMatch(/R\$|data:application\/gzip|Baixar CSV/);
     expect(tela).not.toContain('Recibos de fontes');
+    expect(tela).not.toContain('Leituras da API Financial Events');
+  });
+
+  it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('mostra as leituras por marca no mês da loja em %s', async central => {
+    const evidencia = { id: 'leitura-1', conexaoId: 'conexao-1', marcaId: 'marca-1', nomeMarca: 'Marca um', nomeConexao: 'Vínculo um',
+      observadoEm: new Date('2026-07-02T01:20:00Z'), paginas: 2, eventos: 12, impactoCentavos: '-1005', pendencias: [] };
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [evidencia,
+      { ...evidencia, id: 'leitura-2', conexaoId: 'conexao-2', marcaId: null, nomeMarca: null, nomeConexao: 'Vínculo dois',
+        impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] }] });
+    const tela = await html({ loja: loja.id, competencia: '2026-06' }, central);
+    const secao = tela.match(/<section id="leituras-api".*?<\/section>/s)?.[0] ?? '';
+    for (const texto of ['Leituras da API Financial Events', 'Unidade selecionada · junho de 2026 · Produção', 'Marca um', 'Vínculo um', 'Vínculo dois',
+      '01/07/2026, 22:20', 'Páginas lidas', 'Eventos observados', 'Soma com impacto no repasse', '−R$ 10,05', 'Indisponível',
+      'A fonte não confirmou a moeda dos valores.', 'A cobertura do mês continua pendente']) expect(secao).toContain(texto);
+    expect(secao).not.toMatch(/MOEDA_NAO_COMPROVADA|R\$ 0,00|Recibos de fontes/);
+    expect(tela).toContain('Nenhum pacote Financial recebido para esta loja e competência');
+  });
+
+  it('mantém a ausência de leitura distinta de um impacto observado de zero', async () => {
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO' });
+    const tela = await html({ loja: loja.id, competencia: '2026-06' });
+    expect(tela).toContain('Nenhuma leitura da API disponível para esta loja e competência.');
+    expect(tela).not.toContain('R$');
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [{ id: 'leitura', conexaoId: 'c1', marcaId: null,
+      nomeMarca: null, nomeConexao: 'Vínculo sintético', observadoEm: new Date(), paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
+    expect(await html({ loja: loja.id, competencia: '2026-06' })).toContain('R$ 0,00');
   });
 
   it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('preserva o recorte no retorno e restringe os valores à loja fictícia em %s', async central => {

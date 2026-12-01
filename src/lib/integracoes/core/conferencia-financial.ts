@@ -6,6 +6,7 @@ import { diaDoPainelValido } from '../ifood/painel-campos';
 import type { AmbienteDeIntegracao } from './campos';
 import type { EstadoDoModulo } from './estados';
 import { listarRecibosFontesFinancial } from './fontes-financial';
+import { listarEvidenciasEventosFinancial } from './evidencias-eventos-financial';
 
 type Loja = { id: string; nome: string };
 type Conexao = { id: string; nome: string; estado: 'ATIVA' | 'DESLIGADA'; estadoFinancial: EstadoDoModulo | null; merchantDoModelo?: string };
@@ -21,6 +22,7 @@ export type ResultadoConferenciaFinancial =
     ambiente: AmbienteDeIntegracao;
     conexoes: Conexao[];
     fonteMensal: 'SEM_DADOS' | 'RECEBIDA_PARA_CONFERENCIA';
+    evidenciasEventos: Awaited<ReturnType<typeof listarEvidenciasEventosFinancial>>;
     recibos: Awaited<ReturnType<typeof listarRecibosFontesFinancial>>;
   };
 
@@ -79,7 +81,7 @@ export async function lerConferenciaFinancial(
       });
       const loja = lojaId === undefined ? lojas[0] ?? null : lojas.find(l => l.id === lojaId) ?? null;
       if (lojaId !== undefined && !loja) return lojaIndisponivel();
-      if (!loja) return { ok: true, lojas, loja: null, competencia, ambiente, conexoes: [], fonteMensal: 'SEM_DADOS',
+      if (!loja) return { ok: true, lojas, loja: null, competencia, ambiente, conexoes: [], evidenciasEventos: [], fonteMensal: 'SEM_DADOS',
         recibos: { total: 0, pagina: 1, paginas: 0, itens: [] } };
       if (!podeVerConferenciaFinancial(alcance, loja.id)) return lojaIndisponivel();
 
@@ -100,7 +102,10 @@ export async function lerConferenciaFinancial(
       }));
       const recibos = await listarRecibosFontesFinancial(tx, alcance,
         { lojaId: loja.id, ambiente, competencia, ...(reciboId && { reciboId }) }, Number(pagina));
-      return { ok: true, lojas, loja, competencia, ambiente, conexoes, recibos,
+      const evidenciasEventos = ambiente === 'PRODUCAO'
+        ? await listarEvidenciasEventosFinancial(tx, alcance, { lojaId: loja.id, competencia, ambiente })
+        : [];
+      return { ok: true, lojas, loja, competencia, ambiente, conexoes, recibos, evidenciasEventos,
         fonteMensal: recibos.total ? 'RECEBIDA_PARA_CONFERENCIA' : 'SEM_DADOS' };
     }, { repetivel: true, relatorio: {} });
   } catch (erro) {

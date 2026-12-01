@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { armazemDoBanco } from '../core/armazem-token';
+import { registrarEvidenciaEventosFinancial } from '../core/evidencias-eventos-financial';
 import { exigirConfiguracao } from '../core/cofre';
 import { lerIdDaLojaIfood } from '../core/campos';
 import { ServicoDeToken, type ArmazemDeToken } from './auth';
@@ -20,7 +21,7 @@ const parametros = z.strictObject({ parceiroId: id, conexaoId: id,
 type Entrada = z.infer<typeof parametros>;
 type Origem = NonNullable<Awaited<ReturnType<typeof buscarOrigemFinancialProducao>>>;
 type Dependencias = { origem: (entrada: Entrada) => Promise<Origem | null>; armazem: ArmazemDeToken;
-  transporte: Transporte; env: Readonly<Record<string, string | undefined>> };
+  registrar: typeof registrarEvidenciaEventosFinancial; transporte: Transporte; env: Readonly<Record<string, string | undefined>> };
 const detalheDaLoja = z.object({ id: z.guid() });
 
 function mesmaOrigem(a: Origem, b: Origem | null) {
@@ -29,9 +30,10 @@ function mesmaOrigem(a: Origem, b: Origem | null) {
     && a.app.id === b.app.id && a.app.clientId === b.app.clientId && a.app.nomeDoSegredo === b.app.nomeDoSegredo;
 }
 
-/** Comando individual no worker. Apenas o token usa a persistência existente. */
+/** Consulta uma marca e registra a evidência agregada que o ERP pode exibir. */
 export async function conferirFinancialProducao(entrada: Entrada, d: Dependencias = {
-  origem: buscarOrigemFinancialProducao, armazem: armazemDoBanco, transporte: transporteFetch, env: process.env,
+  origem: buscarOrigemFinancialProducao, registrar: registrarEvidenciaEventosFinancial,
+  armazem: armazemDoBanco, transporte: transporteFetch, env: process.env,
 }) {
   const fonte = 'FINANCIAL_EVENTS_V3' as const;
   const coberturaMensal = 'NAO_COMPROVADA' as const;
@@ -98,12 +100,20 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
     const leituraConfirmada = eventos.eventos.length > 0 && !motivos.has('COMPETENCIA_EVENTO_INCOMPATIVEL');
     const origemSha256 = createHash('sha256').update(JSON.stringify([entrada.parceiroId, entrada.conexaoId,
       origem.app.id, origem.merchantId])).digest('hex');
-    return { codigo: leituraConfirmada ? 0 as const : 1 as const, recibo: {
+    const recibo = {
       fonte, coberturaMensal, estado: leituraConfirmada ? 'EVENTOS_OBSERVADOS' : 'INCONCLUSIVA', origemSha256,
       competencia: entrada.competencia, inicio, fim: consulta.fim,
       observadoEm: new Date().toISOString(), paginacao: 'CONCLUIDA', paginas: eventos.paginasLidas,
       eventos: eventos.eventos.length, impactoCentavos: somaDisponivel ? soma.toString() : null, pendencias,
-    } };
+    };
+    if (!leituraConfirmada) return { codigo: 1 as const, recibo };
+    try {
+      const registro = await d.registrar(entrada, origem, recibo);
+      if (registro === 'recusada') return recusar(1, 'registro-erp-recusado');
+      return { codigo: 0 as const, recibo: { ...recibo, registroERP: 'CONFIRMADO' as const } };
+    } catch {
+      return recusar(1, 'registro-erp-nao-confirmado');
+    }
   } catch (erro) {
     if (bloqueio) return recusar(1, bloqueio);
     if (fase === 'autorizacao') return recusar(2, 'origem-ou-configuracao-indisponivel');

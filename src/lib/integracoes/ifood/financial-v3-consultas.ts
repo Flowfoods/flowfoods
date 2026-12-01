@@ -16,6 +16,7 @@ export type ConsultaAntecipacoesV3 = Intervalo & { readonly filtro: 'APURACAO' |
 const base = 'https://merchant-api.ifood.com.br/financial/v3.0/merchants/';
 const tamanho = 100; // Tamanho padrão da referência v3 para Events.
 const limiteDePaginas = 100; // Limite local por execução.
+export { tamanho as TAMANHO_PAGINA_EVENTOS_FINANCIAL, limiteDePaginas as MAX_PAGINAS_FINANCIAL };
 const limiteDeItensDeVendas = 10_000; // Vendas, lançamentos e meios de pagamento retidos por consulta.
 
 export class ErroConsultaFinancialV3 extends Error {
