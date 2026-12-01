@@ -77,6 +77,8 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await expect(page.getByText(/nenhum produto interno com ficha de prato/i)).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Produto interno e ficha' })).toHaveCount(0);
     const detalhe = page.url();
+    const conferencia = page.getByRole('heading', { name: 'Conferência com pedido da cozinha' });
+    await expect(conferencia).toHaveCount(0);
     const ficha = await cliente.fichaTecnica.create({ data: { parceiroId, nome: fichaNome, tipo: 'PRATO', rendimentoMilesimos: 1000, unidadeRendimento: 'UN' } });
     const produto = await cliente.produtoVenda.create({ data: { parceiroId, fichaId: ficha.id, nome: produtoNome, codigoExterno: 'SKU-1' } });
     await page.reload();
@@ -120,6 +122,11 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await admin.getByRole('button', { name: 'Ver ofertas' }).click();
     await admin.getByRole('link', { name: new RegExp(ofertaNome) }).click();
     await expect(admin.getByRole('heading', { name: ofertaNome, exact: true })).toBeVisible();
+    await db.liberacaoDeModulo.create({ data: { parceiroId, modulo: 'pedidos-na-cozinha', liberado: true, mudadoPorNome: 'Prova de Fichas' } });
+    await admin.reload();
+    await expect(admin.getByText('Nenhum pedido recebido para esta origem.')).toBeVisible();
+    await page.goto(detalhe);
+    await expect(conferencia).toHaveCount(0);
     await cliente.produtoVenda.update({ where: { id: produto.id }, data: { ativo: false } });
     await admin.reload();
     await expect(admin.getByText(/o produto vinculado deixou de ser elegível/i)).toBeVisible();

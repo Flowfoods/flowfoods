@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
@@ -197,6 +197,41 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       codigo: 0, situacao: 'registrada', vendabilidade: 'nao-confirmada', observadoEm: depois,
     });
     expect(await consultar(alvo).registrar()).toMatchObject({ codigo: 1, situacao: 'anterior' });
+  });
+
+  it('revisa o principal da leitura oficial, preservando a identidade e o vínculo manual da oferta', async () => {
+    const a = await parceiro(), alvo = await origem(a);
+    expect(await consultar(alvo).registrar()).toMatchObject({ situacao: 'registrada' });
+    const oferta = await a.ofertaCatalogFicha.findFirstOrThrow();
+    const hashLegado = createHash('sha256').update(JSON.stringify([
+      'grupo', 'cat', sku, null, 'AVAILABLE', 'AVAILABLE', 'AVAILABLE', 'AVAILABLE', 'presente', 25,
+    ])).digest('hex');
+    expect(oferta).toMatchObject({ produtoPrincipalIfoodId: null, revisaoOferta: 1, conteudoSha256: hashLegado });
+
+    const interno = await produto(a, alvo.marcaId, sku);
+    expect(await escolherProdutoOferta(a, ALCANCE_FLOWFOODS, { lojaId: alvo.lojaId, ofertaId: oferta.id,
+      revisaoOferta: 1, revisaoVinculo: 0, produtoId: interno.id }, { nome, usuarioId: randomUUID() })).toEqual({ situacao: 'vinculado' });
+    const estado = () => a.ofertaCatalogFicha.findUniqueOrThrow({ where: { id: oferta.id } });
+    const principal = randomUUID(), substituto = randomUUID();
+    const t1 = '2026-11-29T12:05:00.000Z', t2 = '2026-11-29T12:10:00.000Z', t3 = '2026-11-29T12:15:00.000Z';
+    expect(await consultar(alvo, { quando: t1, produtoPrincipal: principal }).registrar()).toMatchObject({ situacao: 'registrada' });
+    expect(await consultar(alvo, { quando: t1, produtoPrincipal: principal }).registrar()).toMatchObject({ situacao: 'repetida' });
+    const primeira = await estado();
+    expect(primeira).toMatchObject({ produtoPrincipalIfoodId: principal, revisaoOferta: 2 });
+    expect(primeira.conteudoSha256).not.toBe(hashLegado);
+    expect(await consultar(alvo, { quando: t2, produtoPrincipal: substituto }).registrar()).toMatchObject({ situacao: 'registrada' });
+    expect(await consultar(alvo, { quando: t3, statusUltimo: 503 }).registrar()).toEqual({ codigo: 1, motivo: 'leitura-inconclusiva' });
+    const segunda = await estado();
+    expect(segunda).toMatchObject({ produtoPrincipalIfoodId: substituto, revisaoOferta: 3, observadoEm: new Date(t2) });
+    expect(segunda.conteudoSha256).not.toBe(primeira.conteudoSha256);
+
+    expect(await consultar(alvo, { quando: t3 }).registrar()).toMatchObject({ situacao: 'registrada' });
+    expect(await consultar(alvo, { quando: t3 }).registrar()).toMatchObject({ situacao: 'repetida' });
+    expect(await consultar(alvo, { quando: t2, produtoPrincipal: substituto }).registrar()).toMatchObject({ situacao: 'anterior' });
+    expect(await estado()).toMatchObject({ produtoPrincipalIfoodId: null, produtoId: interno.id, fichaId: interno.fichaId,
+      revisaoOferta: 4, revisaoVinculo: 1, observadoEm: new Date(t3), identidade: oferta.identidade,
+      consultaSha256: oferta.consultaSha256, conteudoSha256: hashLegado });
+    expect(await a.ofertaCatalogFicha.count()).toBe(1);
   });
 
   it('compara o preço do vínculo escolhido mesmo quando outro produto tem o código do catálogo', async () => {

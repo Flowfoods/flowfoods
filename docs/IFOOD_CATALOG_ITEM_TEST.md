@@ -45,3 +45,9 @@ npm run integracao:registrar-oferta-ficha-test -- --parceiro <id> --conexao <id>
 ```
 
 Após conferir as cinco respostas do provedor e revalidar a conexão, o ERP pode mostrar a oferta em Fichas. Uma leitura completa registra também uma mudança de disponibilidade. Uma leitura interrompida preserva a observação anterior. O recibo indica quando o worker leu a oferta e a impressão da consulta. A pessoa autorizada escolhe o produto e a ficha na loja correspondente.
+
+### Conferir a oferta com um pedido recebido
+
+No detalhe da oferta, abra **Conferência com pedido da cozinha**, escolha o pedido e clique em **Comparar pedido**. O ERP usa a observação do catálogo e o detalhe FOOD já recebido no KDS para contar as linhas cujo identificador de produto coincide com o do item, do contexto ou do produto principal da oferta. A conferência exibe a revisão do pedido, a revisão da oferta e a data da observação. Os pedidos disponíveis pertencem à mesma origem TEST. A pessoa precisa ter acesso a Fichas e ao KDS naquela loja, e o parceiro precisa ter a consulta da cozinha liberada.
+
+As observações anteriores ao registro do produto principal podem conferir o item e o contexto. A tela indica quando o ID do produto principal está ausente. A próxima captura completa pelo worker pode preencher esse dado. O vínculo com a ficha do prato continua sendo uma escolha da equipe de Fichas.

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
+import { conferirItensDaOferta } from '@/lib/erp/conferencia-oferta-itens';
 import { consultarOfertaFichaTest, type DependenciasLeituraOferta } from './consultar-oferta-ficha-test';
 import { mesmaOrigemOferta } from './oferta-ficha';
 import { comOrigemMerchantTest } from './origem-merchant-test';
@@ -36,13 +37,10 @@ export async function executarConferenciaProdutoPedidoTest(args: readonly string
 
   const { itens, detalheSha256, revisao } = pedido.detalhe;
   const idProduto = oferta.produtoPrincipal?.id ?? null;
-  const contar = (id: string) => itens.filter(linha => linha.produtoExternoId === id).length;
   const conferenciaSha256 = createHash('sha256').update(JSON.stringify([parceiroId, origem.conexaoId, origem.marcaId,
     oferta.consultaSha256, oferta.itemContextoId, idProduto, pedidoExternoId, detalheSha256])).digest('hex');
-  const recibo = { observadoEm: oferta.observadoEm, conferenciaSha256, revisaoPedido: revisao, linhasDoPedido: itens.length,
-    linhasComItem: itens.length ? contar(oferta.itemId) : null,
-    linhasComContexto: itens.length ? contar(oferta.itemContextoId) : null,
-    linhasComProdutoPrincipal: itens.length && idProduto ? contar(idProduto) : null };
+  const recibo = { observadoEm: oferta.observadoEm, conferenciaSha256, revisaoPedido: revisao,
+    ...conferirItensDaOferta(itens, { ...oferta, produtoPrincipalIfoodId: idProduto }) };
   if (!itens.length) return { codigo: 1, motivo: 'pedido-sem-linhas', ...recibo };
   if (!idProduto) return { codigo: 1, motivo: 'produto-principal-indisponivel', ...recibo };
   return { codigo: 0, situacao: 'comparacao-concluida', ...recibo };
