@@ -1,6 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import type { ReactNode } from 'react';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
+import { lerConferenciaOfertaPedido } from '@/lib/erp/conferencia-oferta-pedido';
+import { ErroDeRelatorio } from '@/lib/erp/tenant';
 import { pode, visaoDaRequisicao } from '@/lib/erp/contexto';
 import { lerOfertaFicha, listarLojasOfertasFicha, listarOfertasFicha, type DetalheOfertaFicha, type ResumoOfertaFicha } from '@/lib/erp/ofertas-catalog-fichas';
 import { COR } from '@/lib/erp/modulos';
@@ -11,9 +14,10 @@ import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Aviso, Painel } from '@/components/erp/ui/superficies';
 import type { RespostaDeAcao } from '@/components/erp/ui/botoes';
 import { EditorDeVinculo } from './editor';
+import { ConferenciaComPedido } from './conferencia-pedido';
 import type { RevisaoDaEscolha } from './executar';
 
-export type FiltrosOfertas = { loja?: string | string[]; oferta?: string | string[] };
+export type FiltrosOfertas = { loja?: string | string[]; oferta?: string | string[]; pedido?: string | string[] };
 type Salvar = (revisao: RevisaoDaEscolha, produtoId: string | null) => Promise<RespostaDeAcao>;
 const data = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 
@@ -25,8 +29,25 @@ function ficha(base: string, produto: NonNullable<ResumoOfertaFicha['produtoVinc
   return <Link className={LINK_DE_TEXTO} href={`${base}/${encodeURIComponent(produto.fichaId)}`}>{produto.nome} · {produto.fichaNome}</Link>;
 }
 
-function Detalhe({ oferta, base, editar, salvar }: {
+async function painelDaConferencia(ctx: ContextoDoParceiro, rota: string, lojaId: string, ofertaId: string, pedidoId?: string) {
+  try {
+    const leitura = await lerConferenciaOfertaPedido(ctx.cliente, ctx.alcance, lojaId, ofertaId, pedidoId);
+    if (leitura) return <ConferenciaComPedido leitura={leitura} rota={rota} lojaId={lojaId} ofertaId={ofertaId} />;
+    if (pedidoId) notFound();
+    return null;
+  } catch (e) {
+    if (!(e instanceof ErroDeRelatorio)) throw e;
+    const busca = new URLSearchParams({ loja: lojaId, oferta: ofertaId });
+    if (pedidoId) busca.set('pedido', pedidoId);
+    return <Aviso titulo="Não foi possível consultar os pedidos agora.">
+      <a className={LINK_DE_TEXTO} href={`${rota}?${busca}`}>Tentar a conferência novamente</a>
+    </Aviso>;
+  }
+}
+
+function Detalhe({ oferta, base, editar, salvar, conferencia }: {
   oferta: DetalheOfertaFicha; base: string; editar: boolean; salvar: (produto: string | null) => Promise<RespostaDeAcao>;
+  conferencia: ReactNode;
 }) {
   const atual = oferta.produtoVinculado;
   return <>
@@ -51,6 +72,7 @@ function Detalhe({ oferta, base, editar, salvar }: {
           atual={atual ? `${atual.nome} · ${atual.fichaNome}` : null} salvar={salvar} />}
       </div>
     </Painel>
+    {conferencia}
     <Painel titulo="Histórico do vínculo">
       {oferta.historico.length ? <ol className="divide-y divide-linha text-sm">
         {oferta.historico.map((h, i) => <li className="space-y-1 py-2" key={i}>
@@ -65,7 +87,8 @@ function Detalhe({ oferta, base, editar, salvar }: {
 export async function PaginaOfertasIfood({ ctx, filtros, base, salvar }: {
   ctx: ContextoDoParceiro; filtros: FiltrosOfertas; base: string; salvar: Salvar;
 }) {
-  if (Array.isArray(filtros.loja) || Array.isArray(filtros.oferta) || !ctx.parceiro.homologacaoDeIntegracao) notFound();
+  if (Array.isArray(filtros.loja) || Array.isArray(filtros.oferta) || Array.isArray(filtros.pedido) || !ctx.parceiro.homologacaoDeIntegracao) notFound();
+  if (filtros.pedido !== undefined && (!filtros.oferta || !filtros.pedido)) notFound();
   const [lojas, { visao }] = await Promise.all([listarLojasOfertasFicha(ctx.cliente, ctx.alcance), visaoDaRequisicao(ctx)]);
   if (!lojas.length) notFound();
   const loja = filtros.loja !== undefined ? lojas.find(l => l.id === filtros.loja)
@@ -75,6 +98,7 @@ export async function PaginaOfertasIfood({ ctx, filtros, base, salvar }: {
   const urlLoja = loja ? `${rota}?${new URLSearchParams({ loja: loja.id })}` : rota;
   const detalhe = loja && filtros.oferta ? await lerOfertaFicha(ctx.cliente, ctx.alcance, loja.id, filtros.oferta) : null;
   if (filtros.oferta !== undefined && !detalhe) notFound();
+  const conferencia = loja && detalhe ? await painelDaConferencia(ctx, rota, loja.id, detalhe.id, filtros.pedido) : null;
   const ofertas = loja && !detalhe ? await listarOfertasFicha(ctx.cliente, ctx.alcance, loja.id) : [];
   return <div className="space-y-5">
     <Voltar href={detalhe ? urlLoja : base}>{detalhe ? 'Voltar às ofertas da loja' : 'Voltar para fichas técnicas'}</Voltar>
@@ -86,7 +110,7 @@ export async function PaginaOfertasIfood({ ctx, filtros, base, salvar }: {
       </select></Campo>
       <button type="submit" className={classeDeBotao('secundario')}>Ver ofertas</button>
     </form>}
-    {loja && (detalhe ? <Detalhe oferta={detalhe} base={base} editar={ctx.podeEscrever && pode(ctx.alcance, 'fichas.editar', { lojaId: loja.id })}
+    {loja && (detalhe ? <Detalhe oferta={detalhe} base={base} conferencia={conferencia} editar={ctx.podeEscrever && pode(ctx.alcance, 'fichas.editar', { lojaId: loja.id })}
       salvar={salvar.bind(null, { lojaId: loja.id, ofertaId: detalhe.id, revisaoOferta: detalhe.revisaoOferta, revisaoVinculo: detalhe.revisaoVinculo })} />
       : ofertas.length ? <Painel titulo="Ofertas observadas">
         <ul className="divide-y divide-linha">{ofertas.map(o => <li key={o.id}>
