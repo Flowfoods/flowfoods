@@ -104,6 +104,8 @@ export interface OpcoesDoServicoDeToken {
   armazem: ArmazemDeToken;
   transporte: Transporte;
   limitador: Limitador;
+  /** Quando a leitura depende de um grant recente, tokens anteriores a ele não mostram o acesso atual. */
+  emitidoDesde?: number;
   env?: Readonly<Record<string, string | undefined>>;
   relogio?: () => number;
   dormir?: (ms: number) => Promise<void>;
@@ -129,7 +131,8 @@ export class ServicoDeToken {
   }
 
   private valido(emitidoEm: number, expiraEm: number): boolean {
-    return expiraEm - margemDeRenovacao(emitidoEm, expiraEm) > this.relogio();
+    return (this.o.emitidoDesde === undefined || emitidoEm >= this.o.emitidoDesde)
+      && expiraEm - margemDeRenovacao(emitidoEm, expiraEm) > this.relogio();
   }
 
   /** O token válido do app: da memória, do armazém ou um novo (coordenado). */

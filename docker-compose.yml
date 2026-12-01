@@ -189,6 +189,7 @@ services:
       IFOOD_API_BASE: ${IFOOD_API_BASE:-https://merchant-api.ifood.com.br}
       IFOOD_TEST_CLIENT_SECRET: ${IFOOD_TEST_CLIENT_SECRET:-}
       IFOOD_BI_CLIENT_SECRET: ${IFOOD_BI_CLIENT_SECRET:-}
+      IFOOD_FIN_CLIENT_SECRET: ${IFOOD_FIN_CLIENT_SECRET:-}
     volumes:
       - segredos:/segredos:ro
     # Sem porta e sem domínio: o worker não atende requisição nenhuma.
