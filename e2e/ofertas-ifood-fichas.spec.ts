@@ -4,7 +4,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { hash } from 'bcryptjs';
 import { doParceiro } from '@/lib/erp/tenant';
 import { ligarConexao } from '@/lib/integracoes/core/conexoes';
+import { gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
 import { registrarObservacaoOfertaFicha } from '@/lib/integracoes/ifood/oferta-ficha';
+import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
 import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
 import { abrir, dados } from './apoio';
 
@@ -125,6 +127,20 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await db.liberacaoDeModulo.create({ data: { parceiroId, modulo: 'pedidos-na-cozinha', liberado: true, mudadoPorNome: 'Prova de Fichas' } });
     await admin.reload();
     await expect(admin.getByText('Nenhum pedido recebido para esta origem.')).toBeVisible();
+    const pedidoId = randomUUID(), eventoId = randomUUID(), agora = new Date().toISOString();
+    await gravarLoteEventsIfood(cliente, alvo, { status: 200, dados: [{ id: eventoId, orderId: pedidoId,
+      merchantId: alvo.merchantId, code: 'PLC', fullCode: 'PLACED', createdAt: agora }] });
+    const recebido = await gravarPedidoVendaIfood(cliente, { ...alvo, pedidoId, eventoId }, {
+      id: pedidoId, merchant: { id: alvo.merchantId }, category: 'FOOD', isTest: true, displayId: '4512',
+      orderType: 'DELIVERY', orderTiming: 'IMMEDIATE', createdAt: agora, total: { subTotal: 20, orderAmount: 20 },
+      items: [itemId, randomUUID()].map((id, index) => ({ id, index, uniqueId: randomUUID(), name: 'Linha sintética', quantity: 1 })),
+    });
+    await admin.reload();
+    await admin.getByRole('combobox', { name: 'Pedido recebido' }).selectOption(recebido.pedidoId);
+    await admin.getByRole('button', { name: 'Comparar pedido' }).click();
+    const comparacao = admin.getByRole('region', { name: 'Resultado da comparação' });
+    await expect(comparacao.getByRole('heading', { name: 'Pedido 4512 · revisão 1' })).toBeVisible();
+    await expect(comparacao.locator('dd')).toHaveText(['2', '1', '0', 'ID ausente na leitura da oferta']);
     await page.goto(detalhe);
     await expect(conferencia).toHaveCount(0);
     await cliente.produtoVenda.update({ where: { id: produto.id }, data: { ativo: false } });
