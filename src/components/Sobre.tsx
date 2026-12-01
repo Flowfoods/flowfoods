@@ -11,6 +11,17 @@ const FOTOS = [
   { src: '/images/galeria/foto-2.jpg', alt: 'Equipe de cozinha treinada em campo' },
 ];
 
+// Encontro de novembro/2026 do Fórum de Restaurantes do iFood (data e nome
+// conferidos na placa de conselheiro). Fotos de câmera, 1200x800 e sem metadados,
+// sem etiqueta de carrossel: entram inteiras em 3:2. Das duas fotos quase iguais
+// do credenciamento, só a mais nítida.
+const FOTOS_ENCONTRO = [
+  { src: '/images/galeria/foto-8.jpg', alt: 'Participantes do encontro acompanhando a apresentação em sala' },
+  { src: '/images/galeria/foto-9.jpg', alt: 'Rodolfo, com a camiseta da FlowFoods, conversando no credenciamento' },
+  { src: '/images/galeria/foto-10.jpg', alt: 'Participantes chegando ao credenciamento do encontro' },
+  { src: '/images/galeria/foto-11.jpg', alt: 'Sala do iFood com a marca nos telões, preparada para o encontro' },
+];
+
 /** Quem conduz. Credenciais que se conferem, sem adjetivo. */
 export default function Sobre() {
   return (
@@ -56,6 +67,27 @@ export default function Sobre() {
             Fórum de Restaurantes do iFood · Workshops · Operação
           </p>
         </div>
+      </div>
+
+      <div className="mt-12 border-t border-ink/10 pt-8">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {FOTOS_ENCONTRO.map((f) => (
+            <figure key={f.src} className="overflow-hidden border border-ink/10 bg-surface p-1.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={f.src}
+                alt={f.alt}
+                width={1200}
+                height={800}
+                loading="lazy"
+                className="aspect-[3/2] w-full object-cover"
+              />
+            </figure>
+          ))}
+        </div>
+        <p className="mt-3 text-[11px] uppercase tracking-[0.16em] text-ink-5">
+          Fórum de Restaurantes do iFood · Encontro de novembro de 2026
+        </p>
       </div>
     </Secao>
   );
