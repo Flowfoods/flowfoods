@@ -171,6 +171,21 @@ describe('conferência Catalog TEST de um item', () => {
 });
 
 describe('observação interna para vincular a oferta de Catalog', () => {
+  it('entrega o produto principal apenas na observação interna', async () => {
+    const produto = { id: 'aa00bb00-ca11-4120-a101-000000000008', name: 'Produto da origem', externalCode: 'SKU-PRODUTO' };
+    const agora = () => Date.UTC(2026, 10, 29, 13);
+    const aoConferirOferta = vi.fn(async (_oferta: ObservacaoOfertaCatalogTest) => {});
+    const comProduto = montar({ agora, aoConferirOferta, respostas: {
+      [FLAT]: json({ item: { ...item, productId: produto.id }, products: [produto] }),
+    } });
+    const recibo = await comProduto.executar();
+    expect(aoConferirOferta).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      produtoPrincipal: { id: produto.id, nome: produto.name, codigoExterno: produto.externalCode },
+      codigoExterno: contexto.externalCode,
+    }));
+    expect(recibo).toEqual(await montar({ agora }).executar());
+  });
+
   it('entrega somente a projeção da origem confirmada e mantém o recibo sanitizado', async () => {
     const aoConferirOferta = vi.fn(async (_oferta: ObservacaoOfertaCatalogTest) => {});
     const agora = Date.UTC(2026, 10, 29, 13);
