@@ -8,6 +8,16 @@ O comando confirma a loja com o mesmo token usado nas leituras de Catalog. Confe
 
 A saída 0 confirma a presença do item entre os vendáveis com estados disponíveis coerentes. O recibo informa o preço observado nesse contexto e conserva preço ausente como nulo. A saída 1 identifica uma conferência inconclusiva, inclusive ausência na lista, resposta incompleta ou divergência. A saída 2 informa recusa dos argumentos, do ambiente ou do cadastro antes das consultas. A confirmação vale para o instante das leituras em TEST.
 
+## Comparar o produto do catálogo com um pedido já importado
+
+No terminal do worker TEST, informe os IDs internos do parceiro, da conexão e do app, o UUID base do item do catálogo e o UUID externo completo do pedido iFood. O número curto exibido na cozinha serve apenas para localizar o pedido. Acrescente `--catalogo` se a loja tiver mais de um catálogo `DEFAULT` elegível.
+
+```sh
+npm run --silent integracao:conferir-produto-pedido-test -- --parceiro "$PARCEIRO_ID" --conexao "$CONEXAO_ID" --app "$APP_ID" --item "$ITEM_UUID" --pedido "$PEDIDO_UUID"
+```
+
+O worker consulta a oferta no Catalog e compara seus identificadores com as linhas já importadas desse pedido. O recibo identifica a revisão do pedido e mostra quantas linhas coincidem com o produto principal, o item e o item de contexto. A saída `0` confirma que a comparação foi concluída. Uma contagem zero significa que nenhuma linha coincidiu com aquele identificador. Com o pedido sem linhas, as três contagens de coincidência ficam nulas. Quando apenas o produto principal está ausente no catálogo, as contagens do item e do contexto continuam disponíveis. A conferência preserva o estado do pedido no PDV e no KDS.
+
 ## Prévia de correspondência com Ficha Técnica
 
 No worker TEST, selecione a conexão do cadastro interno e o identificador base do item.
