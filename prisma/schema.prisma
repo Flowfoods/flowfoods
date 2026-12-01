@@ -631,6 +631,7 @@ model ParceiroFlow {
   erpIntegracaoFaturamentoDias IntegracaoFaturamentoDia[]
   erpIntegracaoFaturamentoFontes IntegracaoFaturamentoFonte[]
   erpIntegracaoRecibosFinancial IntegracaoReciboFinancial[]
+  erpEvidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
   erpIntegracaoSomasFinancial IntegracaoSomasFinancial[]
   erpIntegracaoEventosIfood    IntegracaoEventoIfood[]
   erpIntegracaoEventosIfoodAck IntegracaoEventoIfoodAck[]
@@ -738,6 +739,7 @@ model Loja {
   faturamentos         FaturamentoLancamento[]
   integracaoFaturamentoDias IntegracaoFaturamentoDia[]
   recibosFinancial     IntegracaoReciboFinancial[]
+  evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
   despesas             Despesa[]
   fotografiasDoDre     DreFotografiaLinha[]
   categoriasNaLoja     CategoriaNaLoja[]
@@ -766,6 +768,7 @@ model Marca {
   produtos             ProdutoVenda[]
   faturamentos         FaturamentoLancamento[]
   fontesFaturamento IntegracaoFaturamentoFonte[]
+  evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
   // INT-1.1: a loja do iFood é de uma marca (decisão 5 do plano da integração).
   conexoesDeIntegracao IntegracaoConexao[]
 
@@ -3267,6 +3270,7 @@ model IntegracaoConexao {
   fontesFaturamento IntegracaoFaturamentoFonte[]
   recibosFinancial IntegracaoReciboFinancial[]
   recortesConsultoria LiberacaoDeModulo[]
+  evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
   fontesAdicionaisConsultoria ConsultoriaFonteAdicional[]
   eventosIfood IntegracaoEventoIfood[]
   pedidosVenda PedidoVenda[]
@@ -3340,6 +3344,7 @@ model IntegracaoConexaoModulo {
   execucoes IntegracaoExecucao[]
   fontesFaturamento IntegracaoFaturamentoFonte[]
   recibosFinancial IntegracaoReciboFinancial[]
+  evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, conexaoId, modulo])
@@ -3609,6 +3614,35 @@ model IntegracaoReciboFinancial {
   @@unique([parceiroId, id], map: "IFRecibo_tenant_key")
   @@unique([parceiroId, conexaoId, competencia, pacoteSha256], map: "IFRecibo_pacote_key")
   @@index([parceiroId, lojaId, ambiente, competencia, recebidoEm(sort: Desc), id(sort: Desc)], map: "IFRecibo_loja_mes_idx")
+}
+
+// Observação agregada de Financial Events v3 em produção, sem cobertura mensal ou conciliação.
+model IntegracaoEvidenciaEventosFinancial {
+  id              String @id @default(cuid())
+  parceiroId      String
+  lojaId          String
+  marcaId         String?
+  conexaoId       String
+  moduloId        String
+  appId           String
+  revisaoApp      DateTime
+  revisaoModulo   DateTime
+  origemSha256    String
+  competencia     String
+  observadoEm     DateTime @db.Timestamptz(3)
+  paginas         Int
+  eventos         Int
+  impactoCentavos String?
+  pendencias      String[]
+  reciboSha256    String
+  parceiro ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, map: "IFE_parceiro_fk")
+  loja     Loja @relation(fields: [parceiroId, lojaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFE_loja_fk")
+  marca    Marca? @relation(fields: [parceiroId, marcaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFE_marca_fk")
+  conexao  IntegracaoConexao @relation(fields: [parceiroId, lojaId, conexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFE_conexao_fk")
+  modulo   IntegracaoConexaoModulo @relation(fields: [parceiroId, moduloId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFE_modulo_fk")
+
+  @@unique([parceiroId, conexaoId, competencia, reciboSha256], map: "IFE_recibo_key")
+  @@index([parceiroId, lojaId, competencia, conexaoId, marcaId, observadoEm(sort: Desc), id(sort: Desc)], map: "IFE_loja_mes_idx")
 }
 
 // Complemento opcional dos recibos antigos, calculado somente ao apresentar as fontes.

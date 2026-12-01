@@ -3,7 +3,9 @@ import type { Alcance, Permissao } from '@/lib/erp/permissoes';
 import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { lerConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
 import { listarRecibosFontesFinancial } from '@/lib/integracoes/core/fontes-financial';
+import { listarEvidenciasEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
 
+vi.mock('@/lib/integracoes/core/evidencias-eventos-financial', () => ({ listarEvidenciasEventosFinancial: vi.fn(async () => []) }));
 vi.mock('@/lib/integracoes/core/fontes-financial', () => ({
   listarRecibosFontesFinancial: vi.fn(async () => ({ total: 0, pagina: 1, paginas: 0, itens: [] })),
 }));
@@ -104,8 +106,20 @@ describe('conferência mensal Financial · leitura por loja', () => {
     expect(resultado).toEqual({
       ok: true, lojas: [m.loja], loja: m.loja, competencia: '2026-02', ambiente: 'PRODUCAO',
       conexoes: [{ id: 'c1', nome: 'Vínculo sintético', estado: 'ATIVA', estadoFinancial: 'ATIVO' }], fonteMensal: 'SEM_DADOS',
-      recibos: { total: 0, pagina: 1, paginas: 0, itens: [] },
+      recibos: { total: 0, pagina: 1, paginas: 0, itens: [] }, evidenciasEventos: [],
     });
+  });
+
+  it('consulta as leituras da API no alcance e competência da loja, sem marcar o pacote mensal como recebido', async () => {
+    const m = clienteDeTeste();
+    const alcance = acesso();
+    const leitura = { id: 'leitura-api', conexaoId: 'c1', marcaId: null, nomeMarca: null, nomeConexao: 'Conexão da loja',
+      observadoEm: new Date('2026-03-01T02:00:00Z'), paginas: 2, eventos: 3, impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] };
+    vi.mocked(listarEvidenciasEventosFinancial).mockResolvedValueOnce([leitura]);
+    expect(await lerConferenciaFinancial(m.cliente, alcance, contexto, { lojaId: m.loja.id, competencia: '2026-02' }))
+      .toMatchObject({ evidenciasEventos: [leitura], fonteMensal: 'SEM_DADOS' });
+    expect(listarEvidenciasEventosFinancial).toHaveBeenLastCalledWith(expect.anything(), alcance,
+      { lojaId: m.loja.id, competencia: '2026-02', ambiente: 'PRODUCAO' });
   });
 
   it('reserva o merchant do modelo para a central e lê a página dos recibos no mesmo recorte', async () => {

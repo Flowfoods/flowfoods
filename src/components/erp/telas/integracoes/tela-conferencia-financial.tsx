@@ -13,6 +13,7 @@ import { Aviso, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { ExemploDeConferencia } from './exemplo-conferencia-financial';
 import { EnvioFontesFinancial, type ConexaoParaEnvio } from './envio-fontes-financial';
 import { RecibosFontesFinancial } from './recibos-fontes-financial';
+import { LeiturasEventosFinancial } from './leituras-eventos-financial';
 import { formatarCompetenciaFinancial } from './medidas-conferencia-financial';
 
 type Consulta = Extract<ResultadoConferenciaFinancial, { ok: true }>;
@@ -61,7 +62,8 @@ function ConsultaDaLoja({ consulta, base }: { consulta: Consulta; base: string }
         <button type="submit" className={classeDeBotao('primario')}>Consultar</button>
       </form>
     </Painel>
-    <Painel titulo="Fontes da competência" subtitulo={`${loja.nome} · ${formatarCompetenciaFinancial(competencia)} · ${rotuloAmbiente}`}
+    {ambiente === 'PRODUCAO' && <LeiturasEventosFinancial loja={loja} competencia={competencia} evidenciasEventos={consulta.evidenciasEventos} />}
+    <Painel titulo="Pacotes mensais de arquivos" subtitulo={`${loja.nome} · ${formatarCompetenciaFinancial(competencia)} · ${rotuloAmbiente}`}
       acessorio={<Selo>{consulta.fonteMensal === 'SEM_DADOS' ? 'Sem dados' : 'Recebido para conferência'}</Selo>}>
       <p className="text-sm text-texto">{consulta.fonteMensal === 'SEM_DADOS'
         ? 'Nenhum pacote Financial recebido para esta loja e competência.'

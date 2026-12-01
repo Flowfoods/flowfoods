@@ -21,7 +21,7 @@ const ORDEM_DE_LIMPEZA = [
   'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
   'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
   'ReviewPoliticaVersao', 'ReviewPolitica',
-  'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial',
+  'IntegracaoEvidenciaEventosFinancial', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial',
   'HistoricoAlteracao', 'IntegracaoFaturamentoFonte', 'IntegracaoFaturamentoDia', 'EtiquetaImpressao', 'Etiqueta', 'AberturaDeLote', 'LoteDeInsumo', 'MovimentoEstoque', 'SaldoEstoque', 'ContagemRetratoItem', 'ContagemItem', 'Contagem',
   'RecebimentoCompraItem', 'RecebimentoCompra', 'ListaProducaoItem', 'ListaProducao', 'OrdemProducao', 'RequisicaoItem', 'Requisicao', 'DocumentoFiscalItem', 'DocumentoFiscal', 'VinculoItemFornecedor', 'NotaEntradaItem', 'NotaEntrada', 'ProdutoEmbalagem',
   'PedidoCompraItem', 'PedidoCompra',
@@ -32,6 +32,7 @@ const ORDEM_DE_LIMPEZA = [
 
 /** Tabelas com gatilho que recusa o DELETE (a limpeza desliga só na transação dela). */
 const SEM_GATILHO_NA_LIMPEZA = [
+  'IntegracaoEvidenciaEventosFinancial',
   'PedidoCompra', 'PedidoCompraItem', 'RecebimentoCompra', 'RecebimentoCompraItem',
   'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao', 'ReviewPoliticaVersao', 'ReviewPolitica', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial', 'IntegracaoFaturamentoFonte', 'IntegracaoFaturamentoDia', 'FaturamentoLancamento', 'KpiIfoodDia', 'IntegracaoSnapshot', 'IntegracaoPagamentoSnapshot', 'IntegracaoDistribuicaoSnapshot', 'IntegracaoPayload', 'DreFotografia', 'DreFotografiaLinha', 'ListaProducaoItem', 'CategoriaInsumo', 'ContagemRetratoItem', 'MetaCmvConjunto', 'MetaCmvCategoria', 'Etiqueta', 'EtiquetaImpressao', 'AberturaDeLote'];
 

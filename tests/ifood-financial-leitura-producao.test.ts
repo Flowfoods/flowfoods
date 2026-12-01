@@ -30,8 +30,9 @@ function cenario(lerPagina: (n: number) => RespostaHttp = n => resposta(pagina(n
     if (url.pathname !== '/financial/v3.0/merchants/' + merchant + '/financial-events') throw new Error('Rota inesperada.');
     return lerPagina(Number(url.searchParams.get('page')));
   };
-  const d = { env, armazem: armazemEmMemoria(), origem: buscar, transporte };
-  return { d, buscar, requisicoes, executar: () => conferirFinancialProducao(entrada, d) };
+  const registrar = vi.fn<() => Promise<'gravada' | 'repetida' | 'recusada'>>(async () => 'gravada');
+  const d = { env, armazem: armazemEmMemoria(), origem: buscar, transporte, registrar };
+  return { d, buscar, registrar, requisicoes, executar: () => conferirFinancialProducao(entrada, d) };
 }
 
 describe('Financial Events em produção com transporte inteiramente sintético', () => {
@@ -39,7 +40,10 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     const c = cenario(n => resposta(pagina(n, [n === 1 ? evento : { ...evento, amount: { value: '0.08', currency: 'BRL' } }], n === 1)));
     const r = await c.executar();
     expect(r).toMatchObject({ codigo: 0, recibo: { competencia: '2024-02', fim: '2024-02-29', paginas: 2, eventos: 2,
-      impactoCentavos: '-297', coberturaMensal: 'NAO_COMPROVADA', pendencias: [] } });
+      impactoCentavos: '-297', coberturaMensal: 'NAO_COMPROVADA', pendencias: [], registroERP: 'CONFIRMADO' } });
+    expect(c.registrar).toHaveBeenCalledWith(entrada, origem, expect.objectContaining({
+      fonte: 'FINANCIAL_EVENTS_V3', estado: 'EVENTOS_OBSERVADOS', impactoCentavos: '-297', eventos: 2,
+    }));
     expect(c.requisicoes.map(p => p.metodo)).toEqual(['POST', 'GET', 'GET', 'GET']);
     for (const p of c.requisicoes.slice(1)) {
       expect(p.cabecalhos.Authorization).toBe('Bearer token-da-fixture');
@@ -49,6 +53,14 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     for (const privado of [merchant, evento.reference.id, origem.app.clientId, env.IFOOD_FIN_CLIENT_SECRET, 'token-da-fixture']) {
       expect(JSON.stringify(r)).not.toContain(privado);
     }
+  });
+
+  it('exige confirmação do ERP, inclusive em reenvio e mudança de autorização durante o registro', async () => {
+    const c = cenario();
+    c.registrar.mockResolvedValueOnce('repetida').mockResolvedValueOnce('recusada').mockRejectedValueOnce(new Error('fixture'));
+    expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { registroERP: 'CONFIRMADO' } });
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'registro-erp-recusado', impactoCentavos: null } });
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'registro-erp-nao-confirmado', impactoCentavos: null } });
   });
 
   it('impede a chamada sem origem autorizada, configuração, competência ou ambiente do worker', async () => {
@@ -92,6 +104,7 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     expect(await c.executar()).toMatchObject({ codigo, recibo: {
       estado: codigo === 0 ? 'EVENTOS_OBSERVADOS' : 'INCONCLUSIVA', impactoCentavos: null, pendencias: [pendencia],
     } });
+    expect(c.registrar).toHaveBeenCalledTimes(codigo === 0 ? 1 : 0);
   });
 
   it.each([204, 403, 429, 503])('interrompe no HTTP %i da segunda página sem devolver subtotal', async status => {
