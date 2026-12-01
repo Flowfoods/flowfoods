@@ -26,6 +26,7 @@
     "integracao:conferir": "tsx scripts/integracao-conferir.ts",
     "integracao:ler-test": "tsx scripts/integracao-ler-test.ts",
     "integracao:conferir-review-test": "tsx scripts/integracao-conferir-review-test.ts",
+    "integracao:conferir-financial-producao": "tsx scripts/integracao-conferir-financial-producao.ts",
     "integracao:conferir-catalog-item-test": "tsx scripts/integracao-conferir-catalog-item-test.ts",
     "integracao:prever-vinculo-catalog-ficha-test": "tsx scripts/integracao-prever-vinculo-catalog-ficha-test.ts",
     "integracao:registrar-oferta-ficha-test": "tsx scripts/integracao-registrar-oferta-ficha-test.ts",

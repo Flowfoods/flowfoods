@@ -50,7 +50,8 @@ function corpo200(resposta: RespostaHttp): string {
 }
 
 /** Uma sequência de páginas de uma consulta. Fechamento da competência depende de evidência própria. */
-export async function consultarEventosFinancialV3(entrada: Intervalo, transportar: Transporte) {
+export async function consultarEventosFinancialV3(entrada: Intervalo, transportar: Transporte,
+  conferirFonte?: Parameters<typeof lerPaginaEventosV3>[2]) {
   const consulta = conferirIntervalo(entrada);
   const diasInclusivos = (Date.parse(consulta.fim) - Date.parse(consulta.inicio)) / 86_400_000 + 1;
   if (diasInclusivos > 33) throw new ErroConsultaFinancialV3('CONSULTA_INVALIDA');
@@ -62,7 +63,7 @@ export async function consultarEventosFinancialV3(entrada: Intervalo, transporta
   for (let page = 1; page <= limiteDePaginas; page++) {
     url.searchParams.set('page', String(page));
     const pagina = lerPaginaEventosV3(corpo200(await chamar(transportar, url)),
-      { page, size: tamanho, merchantId: consulta.merchantId }, undefined, 'RESPOSTA_IFOOD');
+      { page, size: tamanho, merchantId: consulta.merchantId }, conferirFonte, 'RESPOSTA_IFOOD');
     if (pagina.hasNextPage && !pagina.eventos.length) {
       throw new ErroConsultaFinancialV3('PAGINACAO');
     }
