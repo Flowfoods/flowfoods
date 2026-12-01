@@ -1228,7 +1228,8 @@ export async function definirSenhaPeloLink(
 // ===================================================================== entrar
 
 export type ResultadoDeEntrada =
-  | { ok: true; token: string; expiraEm: Date; escolher: boolean }
+  /** `email`: a conta que entrou (o rosto devolve, para a porta única não precisar reler a sessão). */
+  | { ok: true; token: string; expiraEm: Date; escolher: boolean; email?: string }
   | { ok: false; erro: string; bloqueado: boolean };
 
 /** Hash de mentira: compara mesmo sem usuário, para o tempo não denunciar quem existe. */
@@ -1460,7 +1461,9 @@ export async function entrarPelaPortaUnica<T>(
   }
 
   if (!erp && !administracao) {
-    await concluirTentativa(db, reserva, { ok: false, motivo, usuarioId: usuario?.id });
+    // Orçamento da administração esgotado: a tentativa fica marcada (o ataque em curso aparece na auditoria de entradas).
+    const limitada = entrada.administracao && !reservada.administracao ? ';ADMINISTRACAO_LIMITADA' : '';
+    await concluirTentativa(db, reserva, { ok: false, motivo: `${motivo}${limitada}`, usuarioId: usuario?.id });
     return { ok: false, erro: ERRO_DE_ENTRADA, bloqueado: false };
   }
   await concluirTentativa(db, reserva, {
@@ -1597,7 +1600,7 @@ export async function entrarComRosto(
   });
   if (!sessao.ok) return falha(sessao.motivo, passkey.usuarioId, passkey.usuario.email);
   await concluirTentativa(db, reserva, { ok: true, motivo: 'OK', usuarioId: passkey.usuarioId, email: passkey.usuario.email });
-  return { ok: true, token: sessao.token, expiraEm: sessao.expiraEm, escolher: sessao.escolher };
+  return { ok: true, token: sessao.token, expiraEm: sessao.expiraEm, escolher: sessao.escolher, email: passkey.usuario.email };
 }
 
 /**

@@ -263,6 +263,18 @@ describe('Actions aguardam a sessão antes do efeito ou confirmação', () => {
     await expect(acaoEscolherParceiro(escolha)).rejects.toThrow(/^REDIRECT:\/erp$/);
   });
 
+  it('rosto: a conta devolvida pela entrada decide o aparelho, sem reler a sessão', async () => {
+    m.entrarComRosto.mockResolvedValue({ ok: true, token: 'novo-token', expiraEm, escolher: false, email: 'pessoa@example.test' });
+    m.sessaoAdministrativaDaRequisicao.mockResolvedValue({ id: 'admin', email: 'pessoa@example.test' });
+    await acaoEntrarComRosto(respostaRosto);
+    expect(m.validarSessao).not.toHaveBeenCalled();
+    expect(m.encerrarSessao).toHaveBeenCalledWith('token-atual');
+    expect(m.apagarSessaoAdministrativa).not.toHaveBeenCalled();
+    m.sessaoAdministrativaDaRequisicao.mockResolvedValue({ id: 'admin', email: 'outra@example.test' });
+    await acaoEntrarComRosto(respostaRosto);
+    expect(m.apagarSessaoAdministrativa).toHaveBeenCalledOnce();
+  });
+
   it('rosto: "manter conectado" e retorno do formulário valem igual', async () => {
     m.entrarComRosto.mockResolvedValue({ ok: true, token: 'novo-token', expiraEm, escolher: false });
     expect(await acaoEntrarComRosto(respostaRosto, { manter: true, retorno: '/erp/estoque' })).toEqual({ ok: true, destino: '/erp/estoque' });

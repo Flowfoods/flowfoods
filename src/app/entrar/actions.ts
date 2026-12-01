@@ -96,7 +96,7 @@ export async function acaoEntrarComRosto(
   if (!resposta || typeof resposta !== 'object') return { ok: false, erro: ERRO_DE_ROSTO };
   const r = await entrarComRosto(resposta, await ipAtual());
   if (!r.ok) return { ok: false, erro: r.erro };
-  const quem = (await validarSessao(r.token))?.usuario.email ?? '';
+  const quem = r.email ?? '';
   await prepararAparelho(quem, { erp: true, administracao: false });
   await gravarCookieDeSessao(r.token, r.expiraEm, opcoes.manter === true);
   const retorno = lerRetorno(opcoes.retorno, await origemDoSite());

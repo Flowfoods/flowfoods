@@ -150,6 +150,7 @@ describe.skipIf(!URL_TESTE)('login unificado · porta única (Postgres real)', {
     conferir.mockClear();
     expect(await entrar(e, SENHA_ADM)).toEqual({ ok: false, erro: ERRO_DE_ENTRADA, bloqueado: false });
     expect(conferir).not.toHaveBeenCalled();
+    expect((await tentativas(e)).at(-1)?.motivo).toBe('SENHA_ERRADA;ADMINISTRACAO_LIMITADA');
     // O ERP do mesmo e-mail continua com o limite dele (o último acerto dele zerou a contagem).
     expect(await entrar(e, SENHA_ERP)).toMatchObject({ ok: true, administracao: null });
     // Passada a janela, a administração volta a conferir.
