@@ -9,6 +9,9 @@ import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { executarConferenciaCatalogItemTest } from '@/lib/integracoes/ifood/conferencia-catalog-item-test';
+import { executarConferenciaProdutoPedidoTest } from '@/lib/integracoes/ifood/conferencia-produto-pedido-test';
+import { gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
+import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
 import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-catalog-ficha-test';
 import { executarRegistroOfertaFichaTest } from '@/lib/integracoes/ifood/registrar-oferta-ficha-test';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
@@ -62,7 +65,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     const vinculo = await tx.integracaoConexaoModulo.create({ data: { parceiroId, conexaoId: conexao.id, appId,
       modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: nome } });
     expect(await mudarModulo(tx, vinculo.id, 'ativar', nome)).toMatchObject({ ok: true });
-    return { parceiroId, merchant, conexaoId: conexao.id, marcaId: marca?.id ?? null, vinculoId: vinculo.id };
+    return { parceiroId, merchant, lojaId: loja.id, conexaoId: conexao.id, marcaId: marca?.id ?? null, vinculoId: vinculo.id };
   }
   async function produto(tx: ClienteDoParceiro, marcaId: string | null, codigoExterno: string,
     opcoes: { ativo?: boolean; fichaAtiva?: boolean; canalAtivo?: boolean; manual?: number | null } = {}) {
@@ -79,7 +82,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   }
   function consultar(alvo: Awaited<ReturnType<typeof origem>>, opcoes: { codigo?: string | null; preco?: number | null;
     naListagem?: boolean; statusItem?: 'AVAILABLE' | 'UNAVAILABLE';
-    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string } = {}) {
+    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string; produtoPrincipal?: string } = {}) {
     const caminhos: string[] = [];
     const item = opcoes.item ?? itemId;
     const codigo = opcoes.codigo === undefined ? sku : opcoes.codigo;
@@ -93,8 +96,12 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       expect(pedido.metodo).toBe('GET');
       if (caminho === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
       if (caminho === base + '/catalogs') return json([{ catalogId: 'menu', groupId: 'grupo', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 }]);
-      if (caminho === base + '/items/' + item + '/flat') return json({ id: item, categoryId: 'cat', status: opcoes.statusItem ?? 'AVAILABLE',
-        contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: itemContexto, externalCode: codigo, status: 'AVAILABLE' }] });
+      if (caminho === base + '/items/' + item + '/flat') {
+        const oferta = { id: item, categoryId: 'cat', status: opcoes.statusItem ?? 'AVAILABLE',
+          contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: itemContexto, externalCode: codigo, status: 'AVAILABLE' }] };
+        return json(opcoes.produtoPrincipal ? { item: { ...oferta, productId: opcoes.produtoPrincipal },
+          products: [{ id: opcoes.produtoPrincipal, name: 'Prato', externalCode: 'produto-catalogo' }] } : oferta);
+      }
       if (caminho === base + '/catalogs/menu/categories') return json([{ id: 'cat', name: 'Categoria', index: 0, status: 'AVAILABLE' }]);
       expect(caminho).toBe(base + '/catalogs/grupo/sellableItems');
       await opcoes.noUltimo?.();
@@ -105,6 +112,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     const deps = { env, transporte, armazem: armazemEmMemoria(), agora: () => Date.parse(opcoes.quando ?? observadoEm),
       buscarApp: (id: string) => db.integracaoApp.findUnique({ where: { id } }) };
     return { caminhos, executar: () => executarPreviaCatalogFichaTest(args, deps, db),
+      compararPedido: (pedido: string, extra: string[] = []) => executarConferenciaProdutoPedidoTest([...args, '--pedido', pedido, ...extra], deps, db),
       registrar: () => executarRegistroOfertaFichaTest(args, deps, db),
       conferencia: () => executarConferenciaCatalogItemTest(['--app-id', appId, '--loja', alvo.merchant, '--item', item], deps) };
   }
@@ -124,6 +132,54 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     await produto(a, alvo.marcaId, sku.toLowerCase());
     expect(await consultar(alvo).executar()).toMatchObject({ situacao: 'sem-candidato', candidatos: 0, produtosElegiveis: 1 });
     expect(await consultar(outra).executar()).toMatchObject({ situacao: 'candidato-unico-sem-vinculo', candidatos: 1, porMarca: { daMarca: 1, semMarca: 0 }, produtosElegiveis: 1 });
+  });
+
+  async function importarPedido(cliente: ClienteDoParceiro, alvo: Awaited<ReturnType<typeof origem>>, produtos: string[]) {
+    const pedidoId = randomUUID(), eventoId = randomUUID();
+    const fonte = { lojaId: alvo.lojaId, conexaoId: alvo.conexaoId, ambiente: 'TEST', merchantId: alvo.merchant, appId };
+    await gravarLoteEventsIfood(cliente, fonte, { status: 200, dados: [{ id: eventoId, orderId: pedidoId, merchantId: alvo.merchant,
+      code: 'PLC', fullCode: 'PLACED', category: 'FOOD', createdAt: observadoEm }] });
+    await gravarPedidoVendaIfood(cliente, { ...fonte, eventoId, pedidoId }, {
+      id: pedidoId, merchant: { id: alvo.merchant }, category: 'FOOD', isTest: true, displayId: '4321',
+      orderType: 'DELIVERY', orderTiming: 'IMMEDIATE', createdAt: observadoEm, total: { subTotal: 10, orderAmount: 10 },
+      items: produtos.map((id, index) => ({ id, uniqueId: randomUUID(), name: 'Prato', index, quantity: 2 })),
+    });
+    return pedidoId;
+  }
+
+  it('compara o produto principal, o item e o contexto com linhas persistidas, sem consultar Orders nem criar vínculos', async () => {
+    const parceiroTeste = await parceiro(), alvo = await origem(parceiroTeste), principal = randomUUID();
+    const pedido = await importarPedido(parceiroTeste, alvo, [principal, itemId, principal, itemContexto]);
+    const leitura = consultar(alvo, { produtoPrincipal: principal });
+    const recibo = await leitura.compararPedido(pedido.toUpperCase());
+    expect(recibo).toMatchObject({ codigo: 0, situacao: 'comparacao-concluida', revisaoPedido: 1, linhasDoPedido: 4,
+      linhasComProdutoPrincipal: 2, linhasComItem: 1, linhasComContexto: 1, conferenciaSha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(leitura.caminhos).toHaveLength(6);
+    expect(leitura.caminhos.some(c => c.startsWith('/order/'))).toBe(false);
+    for (const privado of [pedido, alvo.merchant, alvo.conexaoId, principal, itemId, itemContexto, 'Prato', sku]) {
+      expect(JSON.stringify(recibo)).not.toContain(privado);
+    }
+    expect(await parceiroTeste.ofertaCatalogFicha.count()).toBe(0);
+    expect(await parceiroTeste.pedidoVendaItem.count()).toBe(4);
+    expect(await consultar(alvo, { produtoPrincipal: randomUUID() }).compararPedido(pedido)).toMatchObject({ codigo: 0, linhasComProdutoPrincipal: 0 });
+    expect(await consultar(alvo).compararPedido(pedido)).toMatchObject({ codigo: 1, motivo: 'produto-principal-indisponivel',
+      linhasComProdutoPrincipal: null, linhasComItem: 1, linhasComContexto: 1 });
+  });
+
+  it('preserva ausência e isolamento por origem, e rejeita número de exibição e argumento duplicado', async () => {
+    const parceiroTeste = await parceiro(), alvo = await origem(parceiroTeste), outra = await origem(parceiroTeste);
+    const principal = randomUUID(), vazio = await importarPedido(parceiroTeste, alvo, []);
+    const leitura = consultar(alvo, { produtoPrincipal: principal });
+    expect(await leitura.compararPedido('4321')).toEqual({ codigo: 2, motivo: 'argumentos-invalidos' });
+    expect(await leitura.compararPedido(vazio, ['--pedido', vazio])).toEqual({ codigo: 2, motivo: 'argumentos-invalidos' });
+    expect(leitura.caminhos).toHaveLength(0);
+    expect(await leitura.compararPedido(vazio)).toMatchObject({ codigo: 1, motivo: 'pedido-sem-linhas', linhasDoPedido: 0,
+      linhasComProdutoPrincipal: null, linhasComContexto: null, linhasComItem: null });
+    for (const origemErrada of [outra, await origem(await parceiro())]) {
+      expect(await consultar(origemErrada).compararPedido(vazio)).toEqual({ codigo: 1, motivo: 'pedido-indisponivel' });
+    }
+    const revogada = consultar(alvo, { noUltimo: async () => { await mudarModulo(parceiroTeste, alvo.vinculoId, 'pausar', nome); } });
+    expect(await revogada.compararPedido(vazio)).toEqual({ codigo: 2, motivo: 'origem-indisponivel' });
   });
 
   it('a captura explícita registra disponibilidade e reexecução, com um recibo sem identificadores privados', async () => {

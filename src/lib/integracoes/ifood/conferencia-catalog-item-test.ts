@@ -4,7 +4,7 @@ import { ehAppIfoodDeTeste, type appPorId } from '../core/apps';
 import { segredoCombinaComAmbiente } from '../core/campos';
 import { ErroDeCofre, exigirConfiguracao, integracaoIfoodAtiva } from '../core/cofre';
 import { ErroDeAutenticacao, ServicoDeToken, type ArmazemDeToken } from './auth';
-import { conferirItemFlat, conferirPresencaVendavel, statusCatalog } from './catalog-item';
+import { conferirItemFlat, conferirPresencaVendavel, statusCatalog, type ProdutoPrincipalCatalog } from './catalog-item';
 import {
   chamadaDaListagemCatalog, chamadaDaListagemCategoriasCatalog, conferirCategoriaDoItem,
   conferirGrupoCatalog, ErroContratoCatalog, segmentoCatalog,
@@ -47,6 +47,7 @@ export interface ObservacaoOfertaCatalogTest {
   itemContextoId: string;
   categoriaId: string;
   nome?: string | null;
+  produtoPrincipal?: ProdutoPrincipalCatalog | null;
   codigoExterno: string | null;
   statusCatalogo: Status;
   statusCategoria: Status;
@@ -189,6 +190,7 @@ export async function executarConferenciaCatalogItemTest(args: readonly string[]
     await d.aoConferirOferta?.({
       ambiente: 'TEST', appId, merchantId, catalogoId: selecionado.catalogId, grupoId: selecionado.groupId,
       itemId, contexto: 'DEFAULT', itemContextoId: item.contexto.itemContextId, categoriaId: item.categoryId, nome: item.nome,
+      ...(item.produtoPrincipal && { produtoPrincipal: item.produtoPrincipal }),
       codigoExterno: venda.listagem === 'presente' ? venda.codigoExterno : item.contexto.externalCode ?? null,
       statusCatalogo: selecionado.status, statusCategoria, statusItem: item.status, statusContexto: item.contexto.status,
       listagem: venda.listagem, preco: venda.listagem === 'presente' ? venda.preco : null,
