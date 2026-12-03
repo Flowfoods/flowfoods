@@ -16,6 +16,7 @@ export interface ParecerDoApp {
   validacaoEm: string | null;
   liberacaoEm: string | null;
   referencia: string;
+  dataUnica: boolean;
 }
 
 function diaValido(x: string, hoje: string): boolean {
@@ -23,17 +24,21 @@ function diaValido(x: string, hoje: string): boolean {
     && Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0, 10) === x;
 }
 
-export function lerParecer(entrada: Record<string, unknown>, hoje: string):
+export function lerParecer(entrada: Record<string, unknown>, hoje: string, categoria?: string):
   { ok: true; dados: ParecerDoApp } | { ok: false; erros: Record<string, string> } {
   const erros: Record<string, string> = {};
   const estado = entrada.estado as EstadoDoParecer;
   if (!ESTADOS_DO_PARECER.includes(estado)) erros.estado = 'Escolha a situação informada pelo iFood.';
   const validacaoEm = typeof entrada.validacaoEm === 'string' ? entrada.validacaoEm.trim() : '';
   const liberacaoEm = typeof entrada.liberacaoEm === 'string' ? entrada.liberacaoEm.trim() : '';
+  const dataUnica = entrada.dataUnica === 'sim';
+  if (entrada.dataUnica != null && entrada.dataUnica !== '' && !dataUnica) erros.dataUnica = 'Escolha uma modalidade válida para a data.';
+  if (dataUnica && (categoria !== 'FINANCAS' || estado !== 'HOMOLOGADO')) erros.dataUnica = 'A data única exige um parecer homologado do app Finanças.';
+  if (dataUnica && validacaoEm) erros.validacaoEm = 'A data única indica que o iFood não registra uma aprovação técnica separada.';
   if (validacaoEm && !diaValido(validacaoEm, hoje)) erros.validacaoEm = 'Informe uma data válida, até hoje.';
   if (liberacaoEm && !diaValido(liberacaoEm, hoje)) erros.liberacaoEm = 'Informe uma data válida, até hoje.';
   if (estado === 'HOMOLOGADO') {
-    if (!validacaoEm) erros.validacaoEm = 'Informe quando a validação técnica foi aprovada.';
+    if (!dataUnica && !validacaoEm) erros.validacaoEm = 'Informe quando a validação técnica foi aprovada.';
     if (!liberacaoEm) erros.liberacaoEm = 'Informe quando o iFood liberou o app.';
     if (validacaoEm && liberacaoEm && liberacaoEm < validacaoEm) erros.liberacaoEm = 'A liberação não pode ser anterior à validação técnica.';
   } else if (liberacaoEm) erros.liberacaoEm = 'A data de liberação pertence apenas ao parecer Homologado. O histórico anterior permanece guardado.';
@@ -44,7 +49,10 @@ export function lerParecer(entrada: Record<string, unknown>, hoje: string):
     if (referencia.length > 300 || url.protocol !== 'https:' || url.hostname !== 'developer.ifood.com.br'
       || url.port || url.username || url.password || url.search || url.hash
       || !/^\/(pt-BR|en-US)\/developer\/[a-zA-Z0-9/_-]+$/.test(url.pathname)) throw new Error();
+    if (dataUnica && !/^\/(pt-BR|en-US)\/developer\/tickets\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(url.pathname)) {
+      erros.referencia = 'Informe a página do chamado em que o iFood confirmou a data única deste aplicativo.';
+    }
   } catch { erros.referencia = 'Use o endereço HTTPS da página no iFood Developer, sem parâmetros ou fragmentos. Não cole segredo nem o link temporário do PDF.'; }
   if (entrada.conferido !== 'sim') erros.conferido = 'Confira o parecer no iFood antes de registrar.';
-  return Object.keys(erros).length ? { ok: false, erros } : { ok: true, dados: { estado, validacaoEm: validacaoEm || null, liberacaoEm: liberacaoEm || null, referencia } };
+  return Object.keys(erros).length ? { ok: false, erros } : { ok: true, dados: { estado, validacaoEm: validacaoEm || null, liberacaoEm: liberacaoEm || null, referencia, dataUnica } };
 }

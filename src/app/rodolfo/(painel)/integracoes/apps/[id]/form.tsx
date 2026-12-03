@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useRef } from 'react';
+import { useActionState, useEffect, useRef, useState } from 'react';
 import { FormularioComAcao } from '@/components/erp/ui/formulario-com-acao';
 import { BotaoEnviar } from '@/components/erp/ui/botoes';
 import { CAMPO, ROTULO, MARCAR, Erro, Resultado, type EstadoForm } from '@/components/erp/ui/campos';
@@ -8,8 +8,10 @@ import { ESTADOS_DO_PARECER, type EstadoDoParecer } from '@/lib/integracoes/core
 import { ROTULO_DA_HOMOLOGACAO } from '../../rotulos';
 import { acaoRegistrarParecer } from '../../actions';
 
-export function FormParecer({ appId, versao, estadoAtual, referencia }: { appId: string; versao: string; estadoAtual: EstadoDoParecer; referencia: string }) {
+export function FormParecer({ appId, versao, estadoAtual, referencia, financas }: { appId: string; versao: string; estadoAtual: EstadoDoParecer; referencia: string; financas: boolean }) {
   const [estado, enviar] = useActionState<EstadoForm, FormData>(acaoRegistrarParecer.bind(null, appId, versao), null);
+  const [situacao, setSituacao] = useState(estadoAtual);
+  const [dataUnica, setDataUnica] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (estado?.vez && !estado.ok) (form.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? form.current?.querySelector<HTMLElement>('[data-resposta]'))?.focus();
@@ -18,19 +20,31 @@ export function FormParecer({ appId, versao, estadoAtual, referencia }: { appId:
   return <FormularioComAcao ref={form} action={enviar} noValidate className="space-y-4">
     <div>
       <label className={ROTULO} htmlFor="parecer-estado">Situação no iFood</label>
-      <select className={CAMPO} id="parecer-estado" name="estado" defaultValue={estadoAtual} aria-invalid={!!erro('estado')} aria-describedby="parecer-estado-erro">
+      <select className={CAMPO} id="parecer-estado" name="estado" value={situacao} onChange={e => {
+        setSituacao(e.target.value as EstadoDoParecer);
+        setDataUnica(false);
+      }} aria-invalid={!!erro('estado')} aria-describedby="parecer-estado-erro">
         {ESTADOS_DO_PARECER.map(e => <option key={e} value={e}>{ROTULO_DA_HOMOLOGACAO[e]}</option>)}
       </select>
       <Erro id="parecer-estado-erro" texto={erro('estado')} />
     </div>
+    {financas && situacao === 'HOMOLOGADO' && <div>
+      <label className="flex items-start gap-2 text-sm" htmlFor="parecer-data-unica">
+        <input id="parecer-data-unica" className={MARCAR} type="checkbox" name="dataUnica" value="sim" checked={dataUnica}
+          onChange={e => setDataUnica(e.target.checked)} aria-invalid={!!erro('dataUnica')} aria-describedby="parecer-data-unica-erro" />
+        O suporte confirmou em chamado que o iFood registra somente a data de conclusão da homologação deste app.
+      </label>
+      <Erro id="parecer-data-unica-erro" texto={erro('dataUnica')} />
+    </div>}
     <div className="grid gap-4 sm:grid-cols-2">
-      {([{ nome: 'validacaoEm', rotulo: 'Validação técnica aprovada em' }, { nome: 'liberacaoEm', rotulo: 'App liberado pelo iFood em' }] as const).map(c => <div key={c.nome}>
+      {([{ nome: 'validacaoEm', rotulo: 'Validação técnica aprovada em' }, { nome: 'liberacaoEm', rotulo: dataUnica ? 'Data oficial da conclusão e liberação' : 'App liberado pelo iFood em' }] as const)
+        .filter(c => c.nome !== 'validacaoEm' || !dataUnica).map(c => <div key={c.nome}>
         <label className={ROTULO} htmlFor={`parecer-${c.nome}`}>{c.rotulo}</label>
         <input className={`${CAMPO} min-w-0`} type="date" id={`parecer-${c.nome}`} name={c.nome} aria-invalid={!!erro(c.nome)} aria-describedby={`parecer-${c.nome}-erro`} />
         <Erro id={`parecer-${c.nome}-erro`} texto={erro(c.nome)} />
       </div>)}
     </div>
-    <p className="text-sm text-suave">Use as datas de Brasília. Aprovação técnica e liberação do aplicativo são etapas diferentes. Informe a liberação somente quando o iFood mostrar Homologado.</p>
+    <p className="text-sm text-suave">{dataUnica ? 'Informe a data oficial e o endereço do chamado que documenta a conclusão. A data técnica individual ficará sem registro.' : 'Use as datas de Brasília. Aprovação técnica e liberação do aplicativo são etapas diferentes. Informe a liberação somente quando o iFood mostrar Homologado.'}</p>
     <div>
       <label className={ROTULO} htmlFor="parecer-referencia">Página consultada no iFood Developer</label>
       <input className={CAMPO} type="url" id="parecer-referencia" name="referencia" defaultValue={referencia} maxLength={300} aria-invalid={!!erro('referencia')} aria-describedby="parecer-referencia-ajuda parecer-referencia-erro" />
