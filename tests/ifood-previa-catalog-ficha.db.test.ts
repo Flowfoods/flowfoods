@@ -14,6 +14,8 @@ import { gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
 import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
 import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-catalog-ficha-test';
 import { executarRegistroOfertaFichaTest } from '@/lib/integracoes/ifood/registrar-oferta-ficha-test';
+import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker-releitura-catalog-test';
+import { lerReleituraOfertaCatalogTest, solicitarReleituraOfertaCatalogTest } from '@/lib/integracoes/core/releitura-oferta-catalog-test';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
 import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
@@ -82,7 +84,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   }
   function consultar(alvo: Awaited<ReturnType<typeof origem>>, opcoes: { codigo?: string | null; preco?: number | null;
     naListagem?: boolean; statusItem?: 'AVAILABLE' | 'UNAVAILABLE';
-    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string; produtoPrincipal?: string } = {}) {
+    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string; produtoPrincipal?: string;
+    contextoId?: string; respostaIncompleta?: boolean } = {}) {
     const caminhos: string[] = [];
     const item = opcoes.item ?? itemId;
     const codigo = opcoes.codigo === undefined ? sku : opcoes.codigo;
@@ -98,20 +101,21 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       if (caminho === base + '/catalogs') return json([{ catalogId: 'menu', groupId: 'grupo', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 }]);
       if (caminho === base + '/items/' + item + '/flat') {
         const oferta = { id: item, categoryId: 'cat', status: opcoes.statusItem ?? 'AVAILABLE',
-          contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: itemContexto, externalCode: codigo, status: 'AVAILABLE' }] };
+          contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: opcoes.contextoId ?? itemContexto, externalCode: codigo, status: 'AVAILABLE' }] };
         return json(opcoes.produtoPrincipal ? { item: { ...oferta, productId: opcoes.produtoPrincipal },
           products: [{ id: opcoes.produtoPrincipal, name: 'Prato', externalCode: 'produto-catalogo' }] } : oferta);
       }
       if (caminho === base + '/catalogs/menu/categories') return json([{ id: 'cat', name: 'Categoria', index: 0, status: 'AVAILABLE' }]);
       expect(caminho).toBe(base + '/catalogs/grupo/sellableItems');
       await opcoes.noUltimo?.();
+      if (opcoes.respostaIncompleta) return json({ paginaIncompleta: true });
       return json(opcoes.naListagem === false ? [] :
-        [{ itemId: itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
+        [{ itemId: opcoes.contextoId ?? itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
     };
     const args = ['--parceiro', opcoes.parceiro ?? alvo.parceiroId, '--conexao', alvo.conexaoId, '--app', appId, '--item', item];
     const deps = { env, transporte, armazem: armazemEmMemoria(), agora: () => Date.parse(opcoes.quando ?? observadoEm),
       buscarApp: (id: string) => db.integracaoApp.findUnique({ where: { id } }) };
-    return { caminhos, executar: () => executarPreviaCatalogFichaTest(args, deps, db),
+    return { caminhos, deps, executar: () => executarPreviaCatalogFichaTest(args, deps, db),
       compararPedido: (pedido: string, extra: string[] = []) => executarConferenciaProdutoPedidoTest([...args, '--pedido', pedido, ...extra], deps, db),
       registrar: () => executarRegistroOfertaFichaTest(args, deps, db),
       conferencia: () => executarConferenciaCatalogItemTest(['--app-id', appId, '--loja', alvo.merchant, '--item', item], deps) };
@@ -146,6 +150,100 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     });
     return pedidoId;
   }
+
+  async function prepararReleitura() {
+    const cliente = await parceiro(), alvo = await origem(cliente);
+    await consultar(alvo).registrar();
+    const oferta = await cliente.ofertaCatalogFicha.findFirstOrThrow();
+    const cadastro = await db.parceiroFlow.findFirstOrThrow({ where: { id: cliente.parceiroId } });
+    const ctx = { cliente, parceiro: cadastro, sessao: { userId: 'admin-sintetico', autorNome: nome },
+      alcance: ALCANCE_FLOWFOODS, podeEscrever: true, bloqueio: null };
+    return { alvo, oferta, ctx, cliente };
+  }
+
+  it('consolida dois cliques de nível 1 e só um worker confirma a leitura oficial sintética', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toBe('SEM_SOLICITACAO');
+    const outra = await prepararReleitura();
+    expect(await solicitarReleituraOfertaCatalogTest(outra.ctx, oferta.id)).toMatchObject({ ok: false });
+    expect(await solicitarReleituraOfertaCatalogTest({ ...ctx, podeEscrever: false }, oferta.id)).toMatchObject({ ok: false });
+    expect(await solicitarReleituraOfertaCatalogTest({ ...ctx, parceiro: { ...ctx.parceiro, homologacaoDeIntegracao: false } }, oferta.id)).toMatchObject({ ok: false });
+    const resultados = await Promise.all([solicitarReleituraOfertaCatalogTest(ctx, oferta.id), solicitarReleituraOfertaCatalogTest(ctx, oferta.id)]);
+    expect(resultados).toEqual([{ ok: true, estado: 'PENDENTE' }, { ok: true, estado: 'PENDENTE' }]);
+    expect(await cliente.releituraCatalogTest.count()).toBe(1);
+    expect(await cliente.releituraCatalogTest.findFirst()).toMatchObject({ usuarioId: 'admin-sintetico' });
+    const quando = '2026-11-30T12:05:00.000Z', principal = randomUUID();
+    const leitura = consultar(alvo, { quando, produtoPrincipal: principal });
+    await Promise.all([processarUmaReleituraCatalogTest(alvo.parceiroId, leitura.deps, db),
+      processarUmaReleituraCatalogTest(alvo.parceiroId, leitura.deps, db)]);
+    expect(leitura.caminhos).toHaveLength(6);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'VENDAVEL', tentativas: 1, concluidoEm: expect.any(Date) });
+    await expect(cliente.releituraCatalogTest.deleteMany({ where: { ofertaId: oferta.id } })).rejects.toThrow();
+    expect(await cliente.releituraCatalogTest.count({ where: { ofertaId: oferta.id } })).toBe(1);
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ produtoPrincipalIfoodId: principal, observadoEm: new Date(quando) });
+  });
+
+  it('mantém leitura incompleta e recusa de acesso distintas de uma observação de indisponibilidade', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    for (const falha of [{ statusUltimo: 429 }, { statusUltimo: 503 }, { noUltimo: async () => { throw new Error('timeout'); } }]) {
+      await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+      await processarUmaReleituraCatalogTest(alvo.parceiroId, consultar(alvo, falha).deps, db);
+      expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'FALHA' });
+      expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ vendavel: true });
+    }
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, consultar(alvo, { respostaIncompleta: true }).deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'INCONCLUSIVA' });
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ vendavel: true });
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const indisponivel = consultar(alvo, { quando: '2026-12-01T12:00:00.000Z', naListagem: false });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, indisponivel.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'INDISPONIVEL' });
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ vendavel: false });
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const revogada = consultar(alvo, { noUltimo: async () => { await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome); } });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, revogada.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toBeNull();
+    expect(await cliente.releituraCatalogTest.findFirst({ orderBy: { solicitadoEm: 'desc' } })).toMatchObject({ estado: 'FALHA' });
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ vendavel: false });
+  });
+
+  it('a substituição de contexto cria uma oferta atual e informa o alcance do recibo na histórica', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const contextoId = randomUUID();
+    const leitura = consultar(alvo, { quando: '2026-12-02T12:00:00.000Z', contextoId });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, leitura.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'INCONCLUSIVA', motivo: expect.stringContaining('substituiu') });
+    expect(await cliente.ofertaCatalogFicha.findFirst({ where: { id: oferta.id } })).toMatchObject({ atual: false });
+    const corrente = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { atual: true } });
+    expect(corrente).toMatchObject({ itemContextoId: contextoId, vendavel: true });
+    expect(await lerReleituraOfertaCatalogTest(ctx, corrente.id)).toBe('SEM_SOLICITACAO');
+    expect(await solicitarReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ ok: false });
+  });
+
+  it('recupera posse expirada, impede gravação tardia e encerra após três interrupções', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const tarefa = await cliente.releituraCatalogTest.findFirstOrThrow();
+    const expirar = async () => {
+      await cliente.releituraCatalogTest.update({ where: { id: tarefa.id }, data: { expiraEm: new Date(1) } });
+    };
+    const obsoleta = consultar(alvo, { quando: '2026-12-02T12:00:00.000Z', produtoPrincipal: randomUUID(), noUltimo: expirar });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, obsoleta.deps, db);
+    expect(await cliente.releituraCatalogTest.findFirst()).toMatchObject({ estado: 'EM_EXECUCAO', tentativas: 1 });
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ produtoPrincipalIfoodId: null });
+    const nova = consultar(alvo, { quando: '2026-12-02T12:05:00.000Z' });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, nova.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'VENDAVEL', tentativas: 2 });
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const ultima = await cliente.releituraCatalogTest.findFirstOrThrow({ where: { estado: 'PENDENTE' } });
+    await cliente.releituraCatalogTest.update({ where: { id: ultima.id },
+      data: { estado: 'EM_EXECUCAO', posse: randomUUID(), tentativas: 3, expiraEm: new Date(1) } });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, nova.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'FALHA', tentativas: 3 });
+    expect(nova.caminhos).toHaveLength(6);
+  });
 
   it('compara o produto principal, o item e o contexto com linhas persistidas, sem consultar Orders nem criar vínculos', async () => {
     const parceiroTeste = await parceiro(), alvo = await origem(parceiroTeste), principal = randomUUID();

@@ -21,7 +21,7 @@ export async function executarConferenciaProdutoPedidoTest(args: readonly string
   if (!pedidoExternoId) return { codigo: 2, motivo: 'argumentos-invalidos' };
 
   const leitura = await consultarOfertaFichaTest(argsDaOferta, d, banco);
-  if (leitura.codigo !== 0) return leitura;
+  if (leitura.codigo !== 0) return { codigo: leitura.codigo, motivo: leitura.motivo };
   const { parceiroId, origem, oferta } = leitura;
   const pedido = await comOrigemMerchantTest(parceiroId, origem.conexaoId, origem.appId, async (tx, atual) => {
     if (!atual.marcaAtiva || !mesmaOrigemOferta(atual, origem) || atual.ambiente !== oferta.ambiente) return null;

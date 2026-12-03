@@ -36,7 +36,10 @@ type Resultado = { situacao: 'registrada'|'repetida'|'anterior'; ofertaId: strin
 
 /** Atualiza a observação da oferta. A escolha humana é feita exclusivamente no ERP. */
 export async function registrarObservacaoOfertaFicha(cliente: ClienteDoParceiro, origem: OrigemMerchantTest,
-  leitura: ObservacaoOfertaCatalogTest): Promise<Resultado> {
+  leitura: ObservacaoOfertaCatalogTest, solicitacao?: {
+    confirmar: (tx: ClienteDoParceiro) => Promise<boolean>;
+    concluir: (tx: ClienteDoParceiro) => Promise<void>;
+  }): Promise<Resultado> {
   const entrada = projecao.safeParse(leitura);
   if (!entrada.success || cliente.somenteLeitura || !clienteComTransacaoPropria(cliente)) return { situacao: 'invalida' };
   const o = entrada.data;
@@ -59,6 +62,7 @@ export async function registrarObservacaoOfertaFicha(cliente: ClienteDoParceiro,
   try {
     return await cliente.transacao(async tx => {
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${'catalog-ficha:' + hash(chave)},0))::text AS trava`;
+      if (solicitacao && !await solicitacao.confirmar(tx)) return { situacao: 'origem-indisponivel' } as const;
       const origens = await origensDeOfertasFicha(tx, origem.lojaId);
       if (!origens.some(ativa => mesmaOrigemOferta(ativa, origem))) return { situacao: 'origem-indisponivel' } as const;
       const atual = await tx.ofertaCatalogFicha.findFirst({ where: { ...familia, atual: true } });
@@ -66,6 +70,7 @@ export async function registrarObservacaoOfertaFicha(cliente: ClienteDoParceiro,
       const repetida = atual?.identidade === identidade && atual.conteudoSha256 === conteudoSha256 &&
         atual.conexaoId === origem.conexaoId && atual.appId === o.appId;
       if (atual && atual.observadoEm.getTime() === observadoEm.getTime()) {
+        if (repetida) await solicitacao?.concluir(tx);
         return repetida ? { situacao: 'repetida', ofertaId: atual.id } : { situacao: 'invalida' };
       }
       if (atual && atual.identidade !== identidade) {
@@ -79,6 +84,7 @@ export async function registrarObservacaoOfertaFicha(cliente: ClienteDoParceiro,
         create: { ...familia, ...dados, identidade, itemContextoId: o.itemContextoId },
         update: { ...dados, revisaoOferta: { increment: repetida ? 0 : 1 } }, select: { id: true },
       });
+      await solicitacao?.concluir(tx);
       return { situacao: repetida ? 'repetida' : 'registrada', ofertaId: linha.id };
     });
   } catch (e) {
