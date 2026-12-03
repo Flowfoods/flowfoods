@@ -13,6 +13,24 @@ async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: 
   await page.waitForURL(url => url.pathname !== caminho);
 }
 
+const resumoDoHistorico = (page: Page) => page.locator('summary').filter({ hasText: 'Histórico de publicações' });
+
+async function conferirHistorico(page: Page, esperadas: { geracao: string; concluidos: string; gmv: string }[]) {
+  const tabela = page.getByRole('table', { name: 'Versões publicadas da marca no dia' });
+  await expect(tabela).toBeHidden();
+  await resumoDoHistorico(page).click();
+  const linhas = tabela.locator('tbody tr');
+  await expect(linhas).toHaveCount(esperadas.length);
+  for (const [indice, versao] of esperadas.entries()) {
+    const linha = linhas.nth(indice), instante = linha.locator('time');
+    const iso = await instante.getAttribute('datetime');
+    expect(iso).toBeTruthy();
+    const horaPaulista = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+    await expect(linha.getByRole('rowheader')).toHaveText(versao.geracao);
+    await expect(linha.getByRole('cell')).toHaveText([horaPaulista.format(new Date(iso!)), versao.concluidos, versao.gmv]);
+  }
+}
+
 test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na comparação', async ({ page, browser, baseURL }) => {
   for (const url of [process.env.DATABASE_URL, baseURL]) {
     if (!url || !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('A prova exige ERP e banco locais.');
@@ -49,6 +67,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(linha('iFood', 'Concluídos').getByRole('cell')).toHaveText(['Concluídos', '2', 'R$ 20,00', 'R$ 18,00']);
       await expect(linha('EMBEDDED_UBER', 'Concluídos').getByRole('cell')).toHaveText(['Concluídos', '1', 'R$ 15,75', 'R$ 14,00']);
       await expect(linha('iFood', 'Cancelados').getByRole('cell')).toHaveText(['Cancelados', '1', 'R$ 0,00', 'Sem dado']);
+      await conferirHistorico(tela, [{ geracao: '2', concluidos: '3', gmv: 'R$ 35,75' }, { geracao: '1', concluidos: '2', gmv: 'R$ 22,22' }]);
     };
     await expect(pedidosDoDia).toHaveText('4');
     await expect(seletor).toHaveCount(0);
@@ -67,14 +86,17 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     expect(await seletor.locator('option').evaluateAll(opcoes => opcoes.map(o => o.getAttribute('value')).sort())).toEqual([principal.id, segunda.id].sort());
     const trocar = async (idFonte: string) => {
       await seletor.selectOption(idFonte);
-      await page.getByRole('button', { name: 'Ver marca' }).click();
-      await page.waitForURL(url => url.searchParams.get('fonte') === idFonte);
+      await Promise.all([
+        page.waitForURL(url => url.searchParams.get('fonte') === idFonte, { waitUntil: 'domcontentloaded' }),
+        page.getByRole('button', { name: 'Ver marca' }).click(),
+      ]);
     };
     await trocar(segunda.id);
     expect(new URL(page.url()).searchParams.get('dia')).toBe(DIA);
     await expect(pedidosDoDia).toHaveText('40');
     await expect(tabelaDeCanais(page).getByRole('row')).toHaveCount(2);
     await expect(tabelaDeCanais(page).getByRole('cell')).toHaveText(['Concluídos', '40', 'R$ 400,00', 'R$ 400,00']);
+    await conferirHistorico(page, [{ geracao: '1', concluidos: '40', gmv: 'R$ 400,00' }]);
 
     const periodo = page.getByRole('form', { name: 'Comparar períodos' });
     await periodo.getByLabel('De', { exact: true }).fill('2026-10-18');
@@ -84,6 +106,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     const linha = tabela.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Pedidos', exact: true }) });
     await expect(linha.getByRole('cell')).toHaveText(['70', '30']);
     await expect(tabelaDeCanais(page)).toHaveCount(0);
+    await expect(resumoDoHistorico(page)).toHaveCount(0);
     await trocar(principal.id);
     const filtros = new URL(page.url()).searchParams;
     expect([filtros.get('inicio'), filtros.get('fim'), filtros.get('loja')]).toEqual(['2026-10-18', DIA, loja.id]);
@@ -96,9 +119,13 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await verDia(DIA_VAZIO);
     await expect(page.getByText('O iFood confirmou zero pedidos para esta marca no dia.')).toBeVisible();
     await expect(tabelaDeCanais(page)).toHaveCount(0);
+    await conferirHistorico(page, [{ geracao: '1', concluidos: '0', gmv: 'R$ 0,00' }]);
     await verDia('2026-10-14');
     await expect(page.getByText('A distribuição desta marca por canal e situação está indisponível para o dia.')).toBeVisible();
     await expect(tabelaDeCanais(page)).toHaveCount(0);
+    await resumoDoHistorico(page).click();
+    await expect(page.getByText('Nenhuma publicação registrada para esta marca no dia.')).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Versões publicadas da marca no dia' })).toHaveCount(0);
 
     for (const [lojaId, fonteId] of [[loja.id, restrita.id], [vizinha.id, principal.id], [vizinha.id, externa.id]]) {
       await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-18', fim: DIA, loja: lojaId, fonte: fonteId })}`);
@@ -108,6 +135,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await page.goto(`${rota}?${new URLSearchParams({ dia: DIA, loja: lojaId, fonte: fonteId })}`);
       await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
       await expect(tabelaDeCanais(page)).toHaveCount(0);
+      await expect(resumoDoHistorico(page)).toHaveCount(0);
     }
   } finally {
     await contexto.close();

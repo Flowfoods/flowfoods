@@ -15,6 +15,14 @@ export const DIA_VAZIO = '2026-10-15';
 const AUTOR = 'QA local de Consultoria';
 const appDeTeste = 'a6e97da2-6ef7-4775-a5ab-5bc2fc48cec3';
 
+function grupo(salesChannel: string, orderStatus: string, count: number, gmv: number, semEntrega: number | null) {
+  return {
+    groupByKey: { value: { orderStatus, salesChannel, category: 'FOOD', deliveredBy: 'IFOOD_DELIVERY' }, count },
+    gmv: { sum: gmv }, gmvWithoutDelivery: { sum: semEntrega }, netDeliveryFee: { sum: 0 },
+    paymentTotalValue: { sum: gmv }, benefitByTypePartnerTotalValue: { sum: 0 }, refundedTotalValue: { sum: 0 },
+  };
+}
+
 export async function prepararMarcas(db: PrismaClient, slug: string, email: string, senha: string) {
   const p = await db.parceiroFlow.create({ data: { slug, nome: 'Parceiro sintético de Consultoria', status: 'ATIVO' } });
   const tx = doParceiro(p.id, db);
@@ -46,26 +54,25 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
   const publicado = await comPosseAnalytics(process.env.DATABASE_URL!, async posse => {
     await registrarDonoAnalytics(posse);
     const repositorio = criarRepositorioAnalytics(tx, posse, () => true);
+    async function publicar(moduloId: string, dia: string, grupos: ReturnType<typeof grupo>[], revisao = false) {
+      await agendarJanela(tx, { moduloId, dia, ciclo: revisao ? '2026-10-21' : '2026-10-20',
+        tipo: revisao ? 'REVISAO' : 'D1', fuso: 'America/Sao_Paulo', unidade: 'REAL' });
+      const tarefa = await repositorio.adquirir();
+      if (!tarefa || tarefa.moduloId !== moduloId || tarefa.identidade.dia !== dia) throw new Error('Janela sintética de outra origem ou dia.');
+      await repositorio.salvarPagina(tarefa, { pagina: 1, http: 200, requestId: 'consulta-sintetica',
+        corpoOriginal: JSON.stringify({ data: grupos, currentPage: 1, size: grupos.length, totalItems: grupos.length, totalPages: grupos.length ? 1 : 0 }) });
+      expect(await repositorio.publicar(tarefa)).toBe(grupos.length ? 'publicada' : 'vazia');
+    }
     for (const [fonte, multiplicador] of [[principal, 1], [segunda, 10]] as const) {
       for (const [indice, dia] of ['2026-10-16', '2026-10-17', '2026-10-18', DIA, DIA_VAZIO].entries()) {
         const pedidos = (indice + 1) * multiplicador;
-        await agendarJanela(tx, { moduloId: fonte.moduloId, dia, ciclo: '2026-10-20', tipo: 'D1', fuso: 'America/Sao_Paulo', unidade: 'REAL' });
-        const tarefa = await repositorio.adquirir();
-        if (!tarefa || tarefa.moduloId !== fonte.moduloId) throw new Error('Janela sintética de outra origem.');
-        const grupo = (salesChannel: string, orderStatus: string, count: number, gmv: number, semEntrega: number | null) => ({
-          groupByKey: { value: { orderStatus, salesChannel, category: 'FOOD', deliveredBy: 'IFOOD_DELIVERY' }, count },
-          gmv: { sum: gmv }, gmvWithoutDelivery: { sum: semEntrega }, netDeliveryFee: { sum: 0 },
-          paymentTotalValue: { sum: gmv }, benefitByTypePartnerTotalValue: { sum: 0 }, refundedTotalValue: { sum: 0 },
-        });
-        let grupos = [grupo('IFOOD', 'CONCLUDED', pedidos, 10 * pedidos, 10 * pedidos)];
-        if (dia === DIA_VAZIO) grupos = [];
-        if (dia === DIA && fonte === principal) grupos = [
-          grupo('IFOOD', 'CONCLUDED', 2, 20, 18), grupo('EMBEDDED_UBER', 'CONCLUDED', 1, 15.75, 14),
-          grupo('IFOOD', 'CANCELLED', 1, 0, null),
-        ];
-        await repositorio.salvarPagina(tarefa, { pagina: 1, http: 200, requestId: 'consulta-sintetica',
-          corpoOriginal: JSON.stringify({ data: grupos, currentPage: 1, size: grupos.length, totalItems: grupos.length, totalPages: grupos.length ? 1 : 0 }) });
-        expect(await repositorio.publicar(tarefa)).toBe(dia === DIA_VAZIO ? 'vazia' : 'publicada');
+        if (dia === DIA && fonte === principal) {
+          await publicar(fonte.moduloId, dia, [grupo('IFOOD', 'CONCLUDED', 2, 22.22, 19)]);
+          await publicar(fonte.moduloId, dia, [grupo('IFOOD', 'CONCLUDED', 2, 20, 18),
+            grupo('EMBEDDED_UBER', 'CONCLUDED', 1, 15.75, 14), grupo('IFOOD', 'CANCELLED', 1, 0, null)], true);
+        } else {
+          await publicar(fonte.moduloId, dia, dia === DIA_VAZIO ? [] : [grupo('IFOOD', 'CONCLUDED', pedidos, 10 * pedidos, 10 * pedidos)]);
+        }
       }
     }
     return true;
