@@ -9,7 +9,7 @@ A Central do nível 1 registra a situação conferida no provedor, com datas, re
 
 TEST, Avaliações, Finanças apenas com Merchant, módulos repetidos e combinações fora da categoria são recusados. A mesma elegibilidade controla o link da Central, a página direta e a gravação. O título mostra a categoria e os módulos do cadastro.
 
-O formulário conserva a distinção entre aprovação técnica e liberação pelo iFood. Homologado exige as duas datas e conferência explícita; datas desconhecidas não podem ser inventadas. A referência aceita somente uma página HTTPS do Developer sem parâmetros, fragmentos ou credenciais. Relatórios e capturas permanecem fora do repositório.
+O parecer Homologado registra as datas de validação técnica e liberação informadas pelo iFood e exige conferência explícita. Quando o suporte documenta somente a conclusão do aplicativo de Finanças, o responsável pode escolher a modalidade de data única, registrar a data da liberação e citar o chamado individual no Developer. O recibo guarda essa modalidade e deixa a data técnica individual ausente. A referência aceita somente HTTPS do Developer sem parâmetros, fragmentos ou credenciais. Relatórios e capturas permanecem fora do repositório.
 
 Estado e auditoria são gravados na mesma transação. A versão, o Client ID, a categoria e os módulos originais, inclusive sua ordem, precisam continuar iguais no momento da escrita. Uma edição concorrente devolve conflito; falha da auditoria reverte o estado.
 
