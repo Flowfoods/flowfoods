@@ -65,7 +65,7 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
         ];
         await repositorio.salvarPagina(tarefa, { pagina: 1, http: 200, requestId: 'consulta-sintetica',
           corpoOriginal: JSON.stringify({ data: grupos, currentPage: 1, size: grupos.length, totalItems: grupos.length, totalPages: grupos.length ? 1 : 0 }) });
-        expect(await repositorio.publicar(tarefa)).toBe('publicada');
+        expect(await repositorio.publicar(tarefa)).toBe(dia === DIA_VAZIO ? 'vazia' : 'publicada');
       }
     }
     return true;
