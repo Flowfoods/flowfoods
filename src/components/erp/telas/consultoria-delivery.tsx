@@ -12,6 +12,7 @@ import type { ResultadoConsultoriaDelivery, VisaoGeralConsultoria } from '@/lib/
 import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type IndicadoresAnalytics, type MedidaAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import type { ReactNode } from 'react';
 import { CompararPeriodos } from './consultoria-periodos';
+import { PedidosPorCanalESituacao } from './consultoria-canal-situacao';
 
 const ESTADOS = {
   disponivel: { rotulo: 'Disponível', tom: 'ok' },
@@ -109,6 +110,7 @@ function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultor
           Última leitura anterior em {diaAnalytics(visaoGeral.ultimaLeituraAnterior.dia)}, publicada em {instanteAnalytics(visaoGeral.ultimaLeituraAnterior.publicadaEm)}.
         </p>}
         {visaoGeral.indicadores && <IndicadoresDoDia indicadores={visaoGeral.indicadores} />}
+        <PedidosPorCanalESituacao recorte={visaoGeral.canalSituacao} />
       </div>
     </Painel>
   );

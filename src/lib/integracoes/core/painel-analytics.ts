@@ -7,7 +7,7 @@ import {
   type CoberturaDaFonteAnalytics, type ContextoServidorDoPainelAnalytics, type EntradaDoPainelAnalytics,
   type ResultadoDoPainelAnalytics,
 } from '../ifood/painel-campos';
-import { RecorteGrandeDoPainel, resumirPainelAnalytics, type LinhaAgregadaDoPainelAnalytics } from '../ifood/painel-resumo';
+import { conferirCanalSituacao, RecorteGrandeDoPainel, resumirPainelAnalytics, type LinhaAgregadaDoPainelAnalytics } from '../ifood/painel-resumo';
 import { lerPagamentosDoPainel } from './painel-pagamentos';
 import { lerComplementaresDoPainel } from './painel-complementares';
 
@@ -22,6 +22,7 @@ type VersaoLida = {
 /** Contexto vem do ctx.parceiro autenticado; URL só fornece filtros. As duas permissões são obrigatórias. */
 export async function lerPainelAnalytics(
   cliente: ClienteDoParceiro, alcance: Alcance, contexto: ContextoServidorDoPainelAnalytics, entrada: EntradaDoPainelAnalytics = {},
+  detalhe?: 'canal-situacao',
 ): Promise<ResultadoDoPainelAnalytics> {
   if (!contexto || contexto.parceiroId !== cliente.parceiroId || typeof contexto.homologacaoDeIntegracao !== 'boolean') return recusar('contexto-invalido', 'Não foi possível conferir o contexto deste parceiro.');
   const autorizado = (lojaId?: string) => !recusa(alcance, 'integracao.ver', lojaId ? { lojaId } : undefined) && !recusa(alcance, 'faturamento.ver', lojaId ? { lojaId } : undefined);
@@ -136,6 +137,8 @@ export async function lerPainelAnalytics(
       return { ok: true, lojas, filtros, ambiente, painel: {
         loja, ambiente, periodo: { inicio: filtros.inicio, fim: filtros.fim, fuso: FUSO_DO_PAINEL, ateOntem: ontem }, fontes, cobertura,
         pagamentos, complementares,
+        ...(detalhe === 'canal-situacao' && dias.length === 1 && filtros.merchants.length === 1 && selecionadas.length === 1
+          ? { canalSituacao: conferirCanalSituacao(linhas, dias[0], coberturaDias[0].fontes[0].estado) } : {}),
         resumo: resumirPainelAnalytics(linhas, cobertura.completa, selecionadas.length > 0),
         serie: coberturaDias.map(d => ({ dia: d.dia, completo: d.completo, indicadores: resumirPainelAnalytics(linhasPorDia.get(d.dia) ?? [], d.completo, selecionadas.length > 0).indicadores })),
       } };

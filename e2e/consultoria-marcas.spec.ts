@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Page } from '@playwright/test';
-import { DIA, limparMarcas, prepararMarcas } from './consultoria-marcas-apoio';
+import { DIA, DIA_VAZIO, limparMarcas, prepararMarcas } from './consultoria-marcas-apoio';
 
 const rota = '/erp/consultoria-delivery';
 
@@ -39,8 +39,22 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await page.goto(`${rota}?dia=${DIA}`);
     const seletor = page.getByRole('combobox', { name: 'Marca para consultar' });
     const pedidosDoDia = page.locator('dt', { hasText: /^Pedidos$/ }).locator('..').locator('dd');
+    const tabelaDeCanais = (tela: Page) => tela.getByRole('table', { name: 'Pedidos por canal e situação' });
+    const conferirPrincipal = async (tela: Page) => {
+      const tabela = tabelaDeCanais(tela);
+      const linha = (canal: string, situacao: string) => tabela.getByRole('row')
+        .filter({ has: tela.getByRole('rowheader', { name: canal, exact: true }) })
+        .filter({ has: tela.getByRole('cell', { name: situacao, exact: true }) });
+      await expect(tabela.getByRole('row')).toHaveCount(4);
+      await expect(linha('iFood', 'Concluídos').getByRole('cell')).toHaveText(['Concluídos', '2', 'R$ 20,00', 'R$ 18,00']);
+      await expect(linha('EMBEDDED_UBER', 'Concluídos').getByRole('cell')).toHaveText(['Concluídos', '1', 'R$ 15,75', 'R$ 14,00']);
+      await expect(linha('iFood', 'Cancelados').getByRole('cell')).toHaveText(['Cancelados', '1', 'R$ 0,00', 'Sem dado']);
+    };
     await expect(pedidosDoDia).toHaveText('4');
     await expect(seletor).toHaveCount(0);
+    await conferirPrincipal(page);
+    await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
+    await conferirPrincipal(admin);
 
     const liberacoes = admin.getByRole('group', { name: 'Outras marcas da mesma loja' });
     await expect(liberacoes.getByRole('checkbox', { name: new RegExp(externa.nome) })).toHaveCount(0);
@@ -59,6 +73,8 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await trocar(segunda.id);
     expect(new URL(page.url()).searchParams.get('dia')).toBe(DIA);
     await expect(pedidosDoDia).toHaveText('40');
+    await expect(tabelaDeCanais(page).getByRole('row')).toHaveCount(2);
+    await expect(tabelaDeCanais(page).getByRole('cell')).toHaveText(['Concluídos', '40', 'R$ 400,00', 'R$ 400,00']);
 
     const periodo = page.getByRole('form', { name: 'Comparar períodos' });
     await periodo.getByLabel('De', { exact: true }).fill('2026-10-18');
@@ -67,6 +83,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     const tabela = page.getByRole('table', { name: 'Indicadores dos dois períodos da mesma origem' });
     const linha = tabela.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Pedidos', exact: true }) });
     await expect(linha.getByRole('cell')).toHaveText(['70', '30']);
+    await expect(tabelaDeCanais(page)).toHaveCount(0);
     await trocar(principal.id);
     const filtros = new URL(page.url()).searchParams;
     expect([filtros.get('inicio'), filtros.get('fim'), filtros.get('loja')]).toEqual(['2026-10-18', DIA, loja.id]);
@@ -75,11 +92,22 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(pedidosDoDia).toHaveText('4');
     await expect(seletor).toHaveValue(principal.id);
 
+    const verDia = (dia: string) => page.goto(`${rota}?${new URLSearchParams({ dia, loja: loja.id, fonte: principal.id })}`);
+    await verDia(DIA_VAZIO);
+    await expect(page.getByText('O iFood confirmou zero pedidos para esta marca no dia.')).toBeVisible();
+    await expect(tabelaDeCanais(page)).toHaveCount(0);
+    await verDia('2026-10-14');
+    await expect(page.getByText('A distribuição desta marca por canal e situação está indisponível para o dia.')).toBeVisible();
+    await expect(tabelaDeCanais(page)).toHaveCount(0);
+
     for (const [lojaId, fonteId] of [[loja.id, restrita.id], [vizinha.id, principal.id], [vizinha.id, externa.id]]) {
       await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-18', fim: DIA, loja: lojaId, fonte: fonteId })}`);
       await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
       await expect(tabela).toHaveCount(0);
       await expect(seletor).toHaveCount(0);
+      await page.goto(`${rota}?${new URLSearchParams({ dia: DIA, loja: lojaId, fonte: fonteId })}`);
+      await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
+      await expect(tabelaDeCanais(page)).toHaveCount(0);
     }
   } finally {
     await contexto.close();

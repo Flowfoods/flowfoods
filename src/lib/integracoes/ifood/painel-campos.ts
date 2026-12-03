@@ -19,6 +19,16 @@ export interface IndicadoresAnalytics {
   taxaCancelamento: MedidaAnalytics<FracaoAnalytics>;
 }
 export interface ParcelaAnalytics { valor: string | null; pedidos: InteiroDecimalAnalytics }
+export interface LinhaCanalSituacaoAnalytics {
+  canal: string | null;
+  situacao: string | null;
+  pedidos: InteiroDecimalAnalytics;
+  gmv: InteiroDecimalAnalytics | null;
+  gmvSemEntrega: InteiroDecimalAnalytics | null;
+}
+export type ConferenciaCanalSituacaoAnalytics =
+  | { estado: 'disponivel'; linhas: LinhaCanalSituacaoAnalytics[] }
+  | { estado: 'vazio-oficial' | 'recorte-grande' };
 export interface ResumoDoPainelAnalytics {
   indicadores: IndicadoresAnalytics;
   distribuicoes: {
@@ -58,6 +68,7 @@ export interface PainelAnalytics {
   pagamentos: PagamentosDoPainelAnalytics;
   complementares: ComplementaresDoPainelAnalytics;
   resumo: ResumoDoPainelAnalytics;
+  canalSituacao?: ConferenciaCanalSituacaoAnalytics | null;
   serie: Array<{ dia: string; completo: boolean; indicadores: IndicadoresAnalytics }>;
 }
 export interface ContextoServidorDoPainelAnalytics { parceiroId: string; homologacaoDeIntegracao: boolean }

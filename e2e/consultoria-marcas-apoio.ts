@@ -11,6 +11,7 @@ import { agendarJanela, criarRepositorioAnalytics } from '@/lib/integracoes/ifoo
 import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
 
 export const DIA = '2026-10-19';
+export const DIA_VAZIO = '2026-10-15';
 const AUTOR = 'QA local de Consultoria';
 const appDeTeste = 'a6e97da2-6ef7-4775-a5ab-5bc2fc48cec3';
 
@@ -46,16 +47,24 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
     await registrarDonoAnalytics(posse);
     const repositorio = criarRepositorioAnalytics(tx, posse, () => true);
     for (const [fonte, multiplicador] of [[principal, 1], [segunda, 10]] as const) {
-      for (const [indice, dia] of ['2026-10-16', '2026-10-17', '2026-10-18', DIA].entries()) {
+      for (const [indice, dia] of ['2026-10-16', '2026-10-17', '2026-10-18', DIA, DIA_VAZIO].entries()) {
         const pedidos = (indice + 1) * multiplicador;
         await agendarJanela(tx, { moduloId: fonte.moduloId, dia, ciclo: '2026-10-20', tipo: 'D1', fuso: 'America/Sao_Paulo', unidade: 'REAL' });
         const tarefa = await repositorio.adquirir();
         if (!tarefa || tarefa.moduloId !== fonte.moduloId) throw new Error('Janela sintética de outra origem.');
-        const bucket = { groupByKey: { value: { orderStatus: 'CONCLUDED', salesChannel: 'IFOOD', category: 'FOOD', deliveredBy: 'IFOOD_DELIVERY' }, count: pedidos },
-          gmv: { sum: 10 * pedidos }, gmvWithoutDelivery: { sum: 10 * pedidos }, netDeliveryFee: { sum: 0 }, paymentTotalValue: { sum: 10 * pedidos },
-          benefitByTypePartnerTotalValue: { sum: 0 }, refundedTotalValue: { sum: 0 } };
+        const grupo = (salesChannel: string, orderStatus: string, count: number, gmv: number, semEntrega: number | null) => ({
+          groupByKey: { value: { orderStatus, salesChannel, category: 'FOOD', deliveredBy: 'IFOOD_DELIVERY' }, count },
+          gmv: { sum: gmv }, gmvWithoutDelivery: { sum: semEntrega }, netDeliveryFee: { sum: 0 },
+          paymentTotalValue: { sum: gmv }, benefitByTypePartnerTotalValue: { sum: 0 }, refundedTotalValue: { sum: 0 },
+        });
+        let grupos = [grupo('IFOOD', 'CONCLUDED', pedidos, 10 * pedidos, 10 * pedidos)];
+        if (dia === DIA_VAZIO) grupos = [];
+        if (dia === DIA && fonte === principal) grupos = [
+          grupo('IFOOD', 'CONCLUDED', 2, 20, 18), grupo('EMBEDDED_UBER', 'CONCLUDED', 1, 15.75, 14),
+          grupo('IFOOD', 'CANCELLED', 1, 0, null),
+        ];
         await repositorio.salvarPagina(tarefa, { pagina: 1, http: 200, requestId: 'consulta-sintetica',
-          corpoOriginal: JSON.stringify({ data: [bucket], currentPage: 1, size: 1, totalItems: 1, totalPages: 1 }) });
+          corpoOriginal: JSON.stringify({ data: grupos, currentPage: 1, size: grupos.length, totalItems: grupos.length, totalPages: grupos.length ? 1 : 0 }) });
         expect(await repositorio.publicar(tarefa)).toBe('publicada');
       }
     }

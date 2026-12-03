@@ -127,11 +127,13 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     const padrao = await lerDia();
     expect(padrao).toMatchObject({ ok: true, fonte: { chave: principal.conexaoId }, visaoGeral: {
       indicadores: { pedidos: d('2') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
+      canalSituacao: { estado: 'disponivel', linhas: [{ canal: 'IFOOD', situacao: 'CONCLUDED', pedidos: '2', gmv: '1500', gmvSemEntrega: '1000' }] },
     } });
     if (!padrao.ok) throw new Error('Consulta da marca principal indisponível.');
     expect(padrao.fontesLiberadas.map(f => f.chave).sort()).toEqual([principal.conexaoId, segunda.conexaoId].sort());
     expect(await lerDia(segunda.conexaoId)).toMatchObject({ ok: true, fonte: { chave: segunda.conexaoId },
-      visaoGeral: { indicadores: { pedidos: d('20') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 } } });
+      visaoGeral: { indicadores: { pedidos: d('20') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
+        canalSituacao: { estado: 'disponivel', linhas: [{ canal: 'IFOOD', situacao: 'CONCLUDED', pedidos: '20', gmv: '9500', gmvSemEntrega: '9000' }] } } });
     expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), {
       fonteId: segunda.conexaoId, inicio: DIA, fim: DIA,
     })).toMatchObject({ ok: true, comparacao: { selecionado: { diasCobertos: 1, diasEsperados: 1, indicadores: { pedidos: d('20') } } } });
@@ -154,7 +156,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     try {
       expect(await consultoria(m)).toMatchObject({
         ok: true, dia: DIA, ambiente: 'TEST', visaoGeral: {
-          estado: 'atraso', publicadaEm: null, ultimaLeituraAnterior: { dia: anterior }, indicadores: null,
+          estado: 'atraso', publicadaEm: null, ultimaLeituraAnterior: { dia: anterior }, indicadores: null, canalSituacao: null,
         },
       });
       expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia: anterior })).toMatchObject({
@@ -169,7 +171,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       await publicarFinanceiro(m, lider.posse, []);
       expect(await consultoria(m)).toMatchObject({
         dia: DIA, ambiente: 'TEST', visaoGeral: {
-          estado: 'demonstracao', ultimaLeituraAnterior: null,
+          estado: 'demonstracao', ultimaLeituraAnterior: null, canalSituacao: { estado: 'vazio-oficial' },
           indicadores: { pedidos: d('0'), ticketConcluidos: { estado: 'sem-dado' } },
         },
       });
@@ -192,7 +194,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       expect(await consultoria(m)).toMatchObject({
         ok: true, dia: DIA, visaoGeral: {
           estado: 'parcial', revisaoPendente: true, publicadaEm: antes.visaoGeral.publicadaEm,
-          ultimaLeituraAnterior: null, indicadores: { gmvConcluido: d('1500'), pedidos: d('2') },
+          ultimaLeituraAnterior: null, indicadores: { gmvConcluido: d('1500'), pedidos: d('2') }, canalSituacao: null,
         },
       });
       expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { inicio: DIA, fim: DIA })).toMatchObject({
@@ -284,6 +286,13 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       ticketConcluidos: { estado: 'sem-dado', motivo: 'valor-nao-informado' }, taxaCancelamento: { valor: { numerador: '5', denominador: '10' } },
     } } } });
     expect(JSON.stringify(r)).not.toMatch(/corpoOriginal|sha256|leaseAte|execucaoId|snapshotId|appId/);
+    expect(r.ok && r.painel).not.toHaveProperty('canalSituacao');
+    await liberarRecorte(m);
+    const diario = await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia: DIA, fonteId: m.conexaoId });
+    expect(diario).toMatchObject({ visaoGeral: { canalSituacao: { estado: 'disponivel', linhas: [
+      { canal: 'IFOOD', situacao: 'CANCELLED', pedidos: '5', gmv: '2500', gmvSemEntrega: '2000' },
+      { canal: 'IFOOD', situacao: 'CONCLUDED', pedidos: '5', gmv: null, gmvSemEntrega: '1900' },
+    ] } } });
   });
   it('vazio oficial cobre zero, falta de dia não; série preserva apenas os dias completos', async () => {
     const m = await massa();

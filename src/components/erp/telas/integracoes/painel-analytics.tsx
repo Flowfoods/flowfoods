@@ -5,7 +5,7 @@ import type { MedidaAnalytics, ParcelaAnalytics, ResultadoDoPainelAnalytics } fr
 import { ontemDoPainelAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import { Aviso, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
-import { diaAnalytics, dinheiroAnalytics, percentualAnalytics, quantidadeAnalytics, ticketAnalytics } from './formato-analytics';
+import { diaAnalytics, dinheiroAnalytics, percentualAnalytics, quantidadeAnalytics, rotuloDaDimensaoAnalytics, ticketAnalytics } from './formato-analytics';
 import { FiltrosPainelAnalytics } from './painel-filtros';
 import { AUSENCIA_ANALYTICS, MedidaDoPainel } from './painel-medidas';
 import { SerieDoPainelAnalytics } from './painel-serie';
@@ -28,14 +28,7 @@ function Cartao({ titulo, detalhe, children }: { titulo: string; detalhe: string
   </div>;
 }
 
-const ROTULOS = {
-  canal: { IFOOD: 'iFood', POS: 'Ponto de venda', DIGITAL_CATALOG: 'Catálogo digital' },
-  status: { CONCLUDED: 'Concluídos', CANCELLED: 'Cancelados' },
-  logistica: { IFOOD_DELIVERY: 'Entrega iFood', MERCHANT_DELIVERY: 'Entrega da loja' },
-} satisfies Record<string, Record<string, string>>;
-
-function Distribuicao({ titulo, dimensao, medida }: { titulo: string; dimensao: keyof typeof ROTULOS; medida: MedidaAnalytics<ParcelaAnalytics[]> }) {
-  const rotulos: Readonly<Record<string, string>> = ROTULOS[dimensao];
+function Distribuicao({ titulo, dimensao, medida }: { titulo: string; dimensao: Parameters<typeof rotuloDaDimensaoAnalytics>[0]; medida: MedidaAnalytics<ParcelaAnalytics[]> }) {
   return <Painel titulo={titulo}>
     {medida.estado === 'sem-dado' ? <p className="text-[13px] leading-relaxed text-suave"><span className="font-medium">Sem dado.</span> {AUSENCIA_ANALYTICS[medida.motivo]}</p>
       : medida.valor.length === 0 ? <p className="text-[13px] text-suave">Nenhum pedido no conjunto publicado.</p>
@@ -44,7 +37,7 @@ function Distribuicao({ titulo, dimensao, medida }: { titulo: string; dimensao: 
             <caption className="sr-only">Pedidos por {titulo.toLowerCase()}, todos os status do recorte</caption>
             <thead className="border-b border-linha text-[12px] text-suave"><tr><th scope="col" className="w-[58%] pb-2 pr-3 font-medium">{titulo}</th><th scope="col" className="pb-2 text-right font-medium">Pedidos</th></tr></thead>
             <tbody className="divide-y divide-linha">{medida.valor.map((p, index) => <tr key={`${p.valor ?? 'nao-informado'}:${index}`} className="align-top text-[13px]">
-              <th scope="row" className="break-words py-3 pr-3 font-normal text-texto [overflow-wrap:anywhere]">{p.valor === null ? 'Não informado' : Object.hasOwn(rotulos, p.valor) ? rotulos[p.valor] : p.valor}</th>
+              <th scope="row" className="break-words py-3 pr-3 font-normal text-texto [overflow-wrap:anywhere]">{rotuloDaDimensaoAnalytics(dimensao, p.valor)}</th>
               <td className="py-3 text-right tabular-nums text-texto [overflow-wrap:anywhere]">{quantidadeAnalytics(p.pedidos)}</td>
             </tr>)}</tbody>
           </table>

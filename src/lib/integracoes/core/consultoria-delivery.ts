@@ -1,7 +1,7 @@
 import { recorteDaConsultoria } from '@/lib/erp/liberacao';
 import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
-import type { IndicadoresAnalytics } from '../ifood/painel-campos';
+import type { ConferenciaCanalSituacaoAnalytics, IndicadoresAnalytics } from '../ifood/painel-campos';
 import { lerPainelAnalytics } from './painel-analytics';
 import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
@@ -18,6 +18,7 @@ export interface VisaoGeralConsultoria {
   ultimaLeituraAnterior: FonteDaSituacaoAnalytics['ultimaLeituraAnterior'];
   cobertura: { fontesCobertas: number; fontesEsperadas: number } | null;
   indicadores: IndicadoresAnalytics | null;
+  canalSituacao: ConferenciaCanalSituacaoAnalytics | null;
 }
 
 export type ResultadoConsultoriaDelivery =
@@ -83,7 +84,7 @@ export async function lerConsultoriaDelivery(
       const estadoSemValores: VisaoGeralConsultoria = {
         estado: 'pausado', mensagem: fonte.acesso.explicacao, publicadaEm: fonte.versaoDisponivel?.publicadaEm ?? null,
         revisaoPendente: fonte.revisaoPendente,
-        ultimaLeituraAnterior: fonte.ultimaLeituraAnterior, cobertura: null, indicadores: null,
+        ultimaLeituraAnterior: fonte.ultimaLeituraAnterior, cobertura: null, indicadores: null, canalSituacao: null,
       };
       const indisponivel = (visaoGeral: VisaoGeralConsultoria): ResultadoConsultoriaDelivery =>
         periodos ? consultaRecusada(visaoGeral.mensagem) : { ...base, visaoGeral };
@@ -130,7 +131,7 @@ export async function lerConsultoriaDelivery(
       }
       const resultado = await lerPainelAnalytics(tx, alcance, contexto, {
         lojaId: loja.id, inicio: dia, fim: dia, merchants: conexao.idExterno,
-      });
+      }, 'canal-situacao');
       if (!resultado.ok || !resultado.painel) {
         return { ...base, visaoGeral: {
           ...estadoSemValores, estado: 'falha',
@@ -156,6 +157,7 @@ export async function lerConsultoriaDelivery(
         visaoGeral = {
           ...baseDaLeitura,
           estado: ambiente === 'TEST' ? 'demonstracao' : 'disponivel',
+          canalSituacao: resultado.painel.canalSituacao ?? null,
           mensagem: fonteDoDia?.estado === 'vazio-oficial'
             ? 'A fonte confirmou que não houve movimento no dia.'
             : 'Leitura disponível para a marca e o dia consultados.',
