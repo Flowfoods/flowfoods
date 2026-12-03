@@ -151,7 +151,10 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
       items: [itemId, produtoPrincipalId].map((id, index) => ({ id, index, uniqueId: randomUUID(), name: 'Linha sintética', quantity: 1 })),
     });
     await admin.reload();
-    await admin.getByRole('combobox', { name: 'Pedido recebido' }).selectOption(recebido.pedidoId);
+    const seletorDePedido = admin.getByRole('combobox', { name: 'Pedido recebido' });
+    await expect(seletorDePedido.locator('optgroup[label="Com linha correspondente à oferta"] option')).toHaveAttribute('value', recebido.pedidoId);
+    await expect(seletorDePedido.locator(`option[value="${recebido.pedidoId}"]`)).toHaveCount(1);
+    await seletorDePedido.selectOption(recebido.pedidoId);
     await admin.getByRole('button', { name: 'Comparar pedido' }).click();
     const comparacao = admin.getByRole('region', { name: 'Resultado da comparação' });
     await expect(comparacao.getByRole('heading', { name: 'Pedido 4512 · revisão 1' })).toBeVisible();
