@@ -14,7 +14,7 @@ function confrontoDePreco(precoCatalog: number | null, manualCentavos: number | 
 /** Uma oferta TEST íntegra e um retrato da base interna. O recibo só informa contagens e diagnóstico. */
 export async function executarPreviaCatalogFichaTest(args: readonly string[], d: DependenciasLeituraOferta, banco?: PrismaClient) {
   const leitura = await consultarOfertaFichaTest(args, d, banco);
-  if (leitura.codigo !== 0) return leitura;
+  if (leitura.codigo !== 0) return { codigo: leitura.codigo, motivo: leitura.motivo };
   if (!leitura.vendavelConfirmada) return { codigo: 1, motivo: 'vendabilidade-nao-confirmada' };
   const { parceiroId, origem: inicial, oferta } = leitura;
 

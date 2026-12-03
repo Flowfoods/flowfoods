@@ -45,9 +45,9 @@ async function painelDaConferencia(ctx: ContextoDoParceiro, rota: string, lojaId
   }
 }
 
-function Detalhe({ oferta, base, editar, salvar, conferencia }: {
+function Detalhe({ oferta, base, editar, salvar, conferencia, releitura }: {
   oferta: DetalheOfertaFicha; base: string; editar: boolean; salvar: (produto: string | null) => Promise<RespostaDeAcao>;
-  conferencia: ReactNode;
+  conferencia: ReactNode; releitura?: ReactNode;
 }) {
   const atual = oferta.produtoVinculado;
   return <>
@@ -72,6 +72,7 @@ function Detalhe({ oferta, base, editar, salvar, conferencia }: {
           atual={atual ? `${atual.nome} · ${atual.fichaNome}` : null} salvar={salvar} />}
       </div>
     </Painel>
+    {releitura}
     {conferencia}
     <Painel titulo="Histórico do vínculo">
       {oferta.historico.length ? <ol className="divide-y divide-linha text-sm">
@@ -84,8 +85,9 @@ function Detalhe({ oferta, base, editar, salvar, conferencia }: {
   </>;
 }
 
-export async function PaginaOfertasIfood({ ctx, filtros, base, salvar }: {
+export async function PaginaOfertasIfood({ ctx, filtros, base, salvar, renderReleitura }: {
   ctx: ContextoDoParceiro; filtros: FiltrosOfertas; base: string; salvar: Salvar;
+  renderReleitura?: (oferta: DetalheOfertaFicha) => ReactNode;
 }) {
   if (Array.isArray(filtros.loja) || Array.isArray(filtros.oferta) || Array.isArray(filtros.pedido) || !ctx.parceiro.homologacaoDeIntegracao) notFound();
   if (filtros.pedido !== undefined && (!filtros.oferta || !filtros.pedido)) notFound();
@@ -111,6 +113,7 @@ export async function PaginaOfertasIfood({ ctx, filtros, base, salvar }: {
       <button type="submit" className={classeDeBotao('secundario')}>Ver ofertas</button>
     </form>}
     {loja && (detalhe ? <Detalhe oferta={detalhe} base={base} conferencia={conferencia} editar={ctx.podeEscrever && pode(ctx.alcance, 'fichas.editar', { lojaId: loja.id })}
+      releitura={renderReleitura?.(detalhe)}
       salvar={salvar.bind(null, { lojaId: loja.id, ofertaId: detalhe.id, revisaoOferta: detalhe.revisaoOferta, revisaoVinculo: detalhe.revisaoVinculo })} />
       : ofertas.length ? <Painel titulo="Ofertas observadas">
         <ul className="divide-y divide-linha">{ofertas.map(o => <li key={o.id}>

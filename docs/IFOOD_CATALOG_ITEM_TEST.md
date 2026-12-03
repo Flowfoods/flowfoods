@@ -51,3 +51,11 @@ Após conferir as cinco respostas do provedor e revalidar a conexão, o ERP pode
 No detalhe da oferta, abra **Conferência com pedido da cozinha**, escolha o pedido e clique em **Comparar pedido**. O ERP usa a observação do catálogo e o detalhe FOOD já recebido no KDS para contar as linhas cujo identificador de produto coincide com o do item, do contexto ou do produto principal da oferta. A conferência exibe a revisão do pedido, a revisão da oferta e a data da observação. Os pedidos disponíveis pertencem à mesma origem TEST. A pessoa precisa ter acesso a Fichas e ao KDS naquela loja, e o parceiro precisa ter a consulta da cozinha liberada.
 
 As observações anteriores ao registro do produto principal podem conferir o item e o contexto. A tela indica quando o ID do produto principal está ausente. A próxima captura completa pelo worker pode preencher esse dado. O vínculo com a ficha do prato continua sendo uma escolha da equipe de Fichas.
+
+### Reler uma oferta pelo Barney
+
+Na área administrativa do Barney, abra **Fichas → Ofertas iFood** no parceiro de homologação e selecione a oferta atual da loja TEST. Em **Releitura do catálogo TEST**, clique em **Reler oferta no iFood TEST**. A origem vem da oferta selecionada. O worker usa o aplicativo e a conexão cadastrados para conferir a identidade da loja e consultar o catálogo.
+
+Use **Atualizar andamento** para acompanhar a solicitação. Enquanto houver uma leitura em andamento da mesma oferta, pedidos repetidos acompanham essa leitura. O recibo mostra os horários e o resultado. Uma consulta completa pode confirmar a oferta como vendável ou indisponível. Uma resposta inconclusiva ou uma falha técnica conserva a última observação confirmada.
+
+Abra a oferta atual após a conclusão e confira a revisão e o produto principal na comparação com o pedido da cozinha. Se o catálogo criar um novo contexto de venda, confira também a nova oferta. A escolha de uma ficha continua disponível na ação própria.

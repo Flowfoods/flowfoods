@@ -637,6 +637,7 @@ model ParceiroFlow {
   erpIntegracaoEventosIfoodAck IntegracaoEventoIfoodAck[]
   erpPedidosVenda              PedidoVenda[]
   erpOfertasCatalogFicha       OfertaCatalogFicha[]
+  erpReleiturasCatalogTest     ReleituraCatalogTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
 
@@ -3315,7 +3316,38 @@ model OfertaCatalogFicha {
   produto         ProdutoVenda? @relation(fields: [parceiroId, produtoId, fichaId], references: [parceiroId, id, fichaId], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([parceiroId, identidade], map: "OfertaCatalogFicha_identidade_key")
+  @@unique([parceiroId, id], map: "OfertaCatalogFicha_parceiro_id_key")
   @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
+  releituras ReleituraCatalogTest[]
+}
+
+enum EstadoReleituraCatalogTest {
+  PENDENTE
+  EM_EXECUCAO
+  VENDAVEL
+  INDISPONIVEL
+  INCONCLUSIVA
+  FALHA
+}
+
+model ReleituraCatalogTest {
+  id             String                   @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow             @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId       String
+  oferta         OfertaCatalogFicha       @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  conexaoId      String
+  consultaSha256 String
+  usuarioId      String
+  solicitadoEm   DateTime                 @default(now()) @db.Timestamptz(3)
+  estado         EstadoReleituraCatalogTest @default(PENDENTE)
+  tentativas     Int                      @default(0)
+  motivo         String?
+  posse          String?                  @db.Uuid
+  expiraEm       DateTime?                @db.Timestamptz(3)
+  concluidoEm    DateTime?                @db.Timestamptz(3)
+
+  @@index([parceiroId, ofertaId, solicitadoEm], map: "ReleituraCatalogTest_historico_idx")
 }
 
 // O estado de cada módulo (Analytics, Financial...) numa conexão, pelo app que o usa.
