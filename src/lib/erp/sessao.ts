@@ -14,13 +14,18 @@ export async function tokenDoCookie(): Promise<string | undefined> {
   return (await cookies()).get(nomeDoCookie())?.value;
 }
 
-export async function gravarCookieDeSessao(token: string, expiraEm: Date): Promise<void> {
+/**
+ * "Manter conectado" (login unificado): `persistente` = o cookie vive até a sessão vencer no banco (7 dias, como sempre
+ * foi); sem marcar, é cookie de sessão do navegador e sai quando o navegador fecha. A sessão no banco tem o mesmo teto nos
+ * dois casos, e sair, trocar a senha ou desativar o acesso continuam derrubando antes.
+ */
+export async function gravarCookieDeSessao(token: string, expiraEm: Date, persistente = true): Promise<void> {
   (await cookies()).set(nomeDoCookie(), token, {
     httpOnly: true,
     secure: sessaoSegura(),
     sameSite: 'lax',
     path: '/',
-    expires: expiraEm,
+    ...(persistente ? { expires: expiraEm } : {}),
   });
 }
 

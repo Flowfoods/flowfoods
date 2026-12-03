@@ -10,7 +10,8 @@ async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: 
   await page.locator('#email').fill(email);
   await page.locator('#senha').fill(senha);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-  await page.waitForURL(url => url.pathname !== caminho);
+  // Login unificado: /rodolfo/login encaminha para a porta única (/entrar) antes do envio; espera sair das duas.
+  await page.waitForURL(url => !['/rodolfo/login', '/entrar'].includes(url.pathname));
 }
 
 const resumoDoHistorico = (page: Page) => page.locator('summary').filter({ hasText: 'Histórico de publicações' });

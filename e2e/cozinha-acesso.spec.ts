@@ -29,11 +29,12 @@ test('Barney confirma o acesso à cozinha somente para o parceiro exibido', asyn
     });
 
     await page.goto(rota);
-    await expect(page).toHaveURL(/\/rodolfo\/login/);
+    // Login unificado: sem sessão, o /rodolfo leva à porta única com a página pedida, e volta a ela depois de entrar.
+    await expect(page).toHaveURL(/\/entrar\?callbackUrl=%2Frodolfo%2F/);
     await page.locator('#email').fill(email);
     await page.locator('#senha').fill(senha);
     await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-    await page.waitForURL(url => !url.pathname.includes('/login'));
+    await page.waitForURL(url => url.pathname !== '/entrar');
     await page.goto(rota);
     const liberar = page.getByRole('button', { name: 'Liberar consulta', exact: true });
     const bloquear = page.getByRole('button', { name: 'Bloquear consulta', exact: true });

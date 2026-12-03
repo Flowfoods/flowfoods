@@ -1228,7 +1228,8 @@ export async function definirSenhaPeloLink(
 // ===================================================================== entrar
 
 export type ResultadoDeEntrada =
-  | { ok: true; token: string; expiraEm: Date; escolher: boolean }
+  /** `email`: a conta que entrou (o rosto devolve, para a porta única não precisar reler a sessão). */
+  | { ok: true; token: string; expiraEm: Date; escolher: boolean; email?: string }
   | { ok: false; erro: string; bloqueado: boolean };
 
 /** Hash de mentira: compara mesmo sem usuário, para o tempo não denunciar quem existe. */
@@ -1277,16 +1278,46 @@ type Tentativa = { email: string | null; ip: string; metodo: 'SENHA' | 'ROSTO' }
  * da reserva, ou null se bloqueado (registrado como BLOQUEADO).
  */
 async function reservarTentativa(db: PrismaClient, t: Tentativa, agora: Date): Promise<string | null> {
+  return (await reservar(db, t, agora, false))?.id ?? null;
+}
+
+/**
+ * Acertos da conta da administração na porta única: só eles zeram o orçamento dela. Um acerto do ERP no mesmo e-mail
+ * NÃO zera (sem isso, quem tem a senha do ERP de um e-mail que também é da administração alternaria palpites da senha
+ * da administração com entradas certas no ERP, sem limite por e-mail).
+ */
+const ACERTOS_DA_ADMINISTRACAO = ['ADMINISTRACAO', 'OK_E_ADMINISTRACAO'];
+
+/** Tentativas de senha deste e-mail desde o último acerto DA ADMINISTRAÇÃO (na janela), qualquer que tenha sido o resultado no ERP. */
+async function tentativasContraAdministracao(db: Db, email: string, agora: Date) {
+  const desde = new Date(agora.getTime() - LIMITE_DE_TENTATIVAS.janelaMs);
+  const acerto = await db.tentativaEntradaErp.findFirst({
+    where: { email, motivo: { in: ACERTOS_DA_ADMINISTRACAO }, criadoEm: { gte: desde } },
+    orderBy: { criadoEm: 'desc' },
+    select: { criadoEm: true },
+  });
+  return db.tentativaEntradaErp.count({
+    where: { email, metodo: 'SENHA', motivo: { notIn: ACERTOS_DA_ADMINISTRACAO }, criadoEm: acerto ? { gt: acerto.criadoEm } : { gte: desde } },
+  });
+}
+
+/**
+ * A reserva de `reservarTentativa`; com `administracao`, diz também se a conta da administração deste e-mail ainda pode
+ * ser conferida (orçamento próprio, o mesmo teto por e-mail, contado na mesma trava).
+ */
+async function reservar(db: PrismaClient, t: Tentativa, agora: Date, administracao: boolean) {
   return db.$transaction(async (tx) => {
     if (t.email) await travar(tx, `erp-entrada:email:${t.email}`);
     await travar(tx, `erp-entrada:ip:${t.ip}`);
     const f = await contarFalhas(tx, t.email, t.ip, agora);
     const bloqueado = excedeuLimite(f.porEmail, f.porIp);
+    const administracaoLiberada =
+      administracao && !!t.email && (await tentativasContraAdministracao(tx, t.email, agora)) < LIMITE_DE_TENTATIVAS.porEmail;
     const r = await tx.tentativaEntradaErp.create({
       data: { ...t, ok: false, motivo: bloqueado ? 'BLOQUEADO' : 'EM_ANDAMENTO', criadoEm: agora },
       select: { id: true },
     });
-    return bloqueado ? null : r.id;
+    return bloqueado ? null : { id: r.id, administracao: administracaoLiberada };
   }, { maxWait: 10_000, timeout: 10_000 });
 }
 
@@ -1365,31 +1396,82 @@ export async function entrarComSenha(
   entrada: { email: unknown; senha: unknown; ip: string },
   o?: Opcoes,
 ): Promise<ResultadoDeEntrada> {
+  const r = await entrarPelaPortaUnica({ ...entrada, administracao: null }, o);
+  if (!r.ok) return r;
+  // Sem a conferência da administração, só o ERP abre: `erp` nunca é nulo aqui.
+  const erp = r.erp!;
+  return { ok: true, token: erp.token, expiraEm: erp.expiraEm, escolher: erp.escolher };
+}
+
+/**
+ * Conferência da conta da administração (o `/rodolfo`, tabela `User`) na MESMA tentativa da porta única. Mora fora daqui
+ * (`src/lib/rodolfo/auth.ts`): este módulo não toca na conta do nível 1. Recebe o e-mail já normalizado e a senha; devolve a
+ * conta quando a senha confere, ou null. Não abre sessão.
+ */
+export type ConferirAdministracao<T> = (email: string, senha: string) => Promise<T | null>;
+
+export type ResultadoDaPortaUnica<T> =
+  | { ok: true; erp: { token: string; expiraEm: Date; escolher: boolean } | null; administracao: T | null }
+  | { ok: false; erro: string; bloqueado: boolean };
+
+/**
+ * Porta única do `/entrar` (parceiros e administração): UM limite de tentativas (por e-mail e por IP, conferido e reservado
+ * ANTES de qualquer bcrypt) e UMA tentativa registrada para as duas contas. As duas senhas são SEMPRE conferidas, exista ou
+ * não a conta, para o tempo de resposta não dizer qual ambiente o e-mail tem. As contas de mesmo e-mail continuam
+ * separadas: cada uma vale só pela PRÓPRIA senha, e quem chama abre só a sessão do ambiente que conferiu.
+ *
+ * Na tentativa: `OK` (ERP), `ADMINISTRACAO` (só a conta do nível 1 conferiu; sem `usuarioId`, que é do ERP) ou
+ * `OK_E_ADMINISTRACAO`. Falha nas duas: o motivo do lado do ERP, como sempre, e a mesma mensagem para a pessoa.
+ *
+ * A conta da administração tem orçamento PRÓPRIO por e-mail (`tentativasContraAdministracao`): só um acerto dela o
+ * zera. Esgotado, ela não é conferida até a janela passar (o ERP do mesmo e-mail continua com o limite dele).
+ */
+export async function entrarPelaPortaUnica<T>(
+  entrada: { email: unknown; senha: unknown; ip: string; administracao: ConferirAdministracao<T> | null },
+  o?: Opcoes,
+): Promise<ResultadoDaPortaUnica<T>> {
   const { db, agora } = abrir(o);
   const email = normalizarEmail(entrada.email);
   const emailRegistro = email ?? (typeof entrada.email === 'string' ? entrada.email.trim().toLowerCase().slice(0, 160) : null);
-  const senha = typeof entrada.senha === 'string' ? entrada.senha : '';
+  const senha = (typeof entrada.senha === 'string' ? entrada.senha : '').slice(0, 200);
 
   // Limite conferido e tentativa reservada ANTES do bcrypt, atomicamente.
-  const reserva = await reservarTentativa(db, { email: emailRegistro || null, ip: entrada.ip, metodo: 'SENHA' }, agora);
-  if (!reserva) return { ok: false, erro: ERRO_DE_BLOQUEIO, bloqueado: true };
+  const reservada = await reservar(db, { email: emailRegistro || null, ip: entrada.ip, metodo: 'SENHA' }, agora, !!entrada.administracao);
+  if (!reservada) return { ok: false, erro: ERRO_DE_BLOQUEIO, bloqueado: true };
+  const reserva = reservada.id;
 
   const usuario = email ? await db.usuarioErp.findUnique({ where: { email } }) : null;
-  const confere = await compararSempre(senha.slice(0, 200), usuario?.senhaHash);
-  if (!usuario || !usuario.senhaHash || !confere) {
-    const motivo = !usuario ? 'SEM_USUARIO' : !usuario.senhaHash ? 'SEM_SENHA' : 'SENHA_ERRADA';
-    await concluirTentativa(db, reserva, { ok: false, motivo, usuarioId: usuario?.id });
-    return { ok: false, erro: ERRO_DE_ENTRADA, bloqueado: false };
+  const confere = await compararSempre(senha, usuario?.senhaHash);
+  // A administração usa o e-mail como o setup dela grava (minúsculo, sem espaço): sem exigir o formato do ERP. Orçamento
+  // esgotado: compara com o hash falso (o tempo não muda) e a administração não confere nesta tentativa.
+  const administracao =
+    emailRegistro && entrada.administracao
+      ? reservada.administracao
+        ? await entrada.administracao(emailRegistro, senha)
+        : await compararSempre(senha, null).then(() => null)
+      : null;
+
+  let motivo = !usuario ? 'SEM_USUARIO' : !usuario.senhaHash ? 'SEM_SENHA' : !confere ? 'SENHA_ERRADA' : 'OK';
+  let erp: { token: string; expiraEm: Date; escolher: boolean } | null = null;
+  if (usuario && motivo === 'OK') {
+    // `usuario.versaoCredencial` foi lida junto com o hash, antes do bcrypt.
+    const sessao = await abrirSessao(db, usuario.id, usuario.versaoCredencial, 'SENHA', entrada.ip, agora);
+    if (sessao.ok) erp = { token: sessao.token, expiraEm: sessao.expiraEm, escolher: sessao.escolher };
+    else motivo = sessao.motivo;
   }
 
-  // `usuario.versaoCredencial` foi lida junto com o hash, antes do bcrypt.
-  const sessao = await abrirSessao(db, usuario.id, usuario.versaoCredencial, 'SENHA', entrada.ip, agora);
-  if (!sessao.ok) {
-    await concluirTentativa(db, reserva, { ok: false, motivo: sessao.motivo, usuarioId: usuario.id });
+  if (!erp && !administracao) {
+    // Orçamento da administração esgotado: a tentativa fica marcada (o ataque em curso aparece na auditoria de entradas).
+    const limitada = entrada.administracao && !reservada.administracao ? ';ADMINISTRACAO_LIMITADA' : '';
+    await concluirTentativa(db, reserva, { ok: false, motivo: `${motivo}${limitada}`, usuarioId: usuario?.id });
     return { ok: false, erro: ERRO_DE_ENTRADA, bloqueado: false };
   }
-  await concluirTentativa(db, reserva, { ok: true, motivo: 'OK', usuarioId: usuario.id });
-  return { ok: true, token: sessao.token, expiraEm: sessao.expiraEm, escolher: sessao.escolher };
+  await concluirTentativa(db, reserva, {
+    ok: true,
+    motivo: erp ? (administracao ? 'OK_E_ADMINISTRACAO' : 'OK') : 'ADMINISTRACAO',
+    usuarioId: erp ? usuario!.id : undefined,
+  });
+  return { ok: true, erp, administracao };
 }
 
 // ====================================================================== rosto
@@ -1518,7 +1600,7 @@ export async function entrarComRosto(
   });
   if (!sessao.ok) return falha(sessao.motivo, passkey.usuarioId, passkey.usuario.email);
   await concluirTentativa(db, reserva, { ok: true, motivo: 'OK', usuarioId: passkey.usuarioId, email: passkey.usuario.email });
-  return { ok: true, token: sessao.token, expiraEm: sessao.expiraEm, escolher: sessao.escolher };
+  return { ok: true, token: sessao.token, expiraEm: sessao.expiraEm, escolher: sessao.escolher, email: passkey.usuario.email };
 }
 
 /**

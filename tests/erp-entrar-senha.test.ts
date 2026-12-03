@@ -1,7 +1,8 @@
 /**
- * Decisão 515 · mostrar e ocultar a senha (/entrar, link de senha e /rodolfo/login) e o texto honesto do
- * "Esqueci minha senha", SEM banco: o HTML que sai do servidor. O botão nunca envia o formulário, começa
- * desligado e aponta para o campo; o campo começa oculto e guarda o `autocomplete`; nenhum envio novo.
+ * Decisão 515 · mostrar e ocultar a senha (/entrar e link de senha) e o texto honesto do "Esqueci minha senha", SEM
+ * banco: o HTML que sai do servidor. O botão nunca envia o formulário, começa desligado e aponta para o campo; o campo
+ * começa oculto e guarda o `autocomplete`; nenhum envio novo. Login unificado: o /rodolfo/login virou encaminhamento
+ * para a porta única (/entrar), que tem o mesmo campo.
  */
 import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
@@ -19,9 +20,11 @@ vi.mock('@/app/entrar/actions', () => ({
   acaoOpcoesDoRosto: vi.fn(),
   acaoEntrarComRosto: vi.fn(),
 }));
-vi.mock('@/lib/erp/sessao', () => ({ sessaoDaRequisicao: async () => null }));
+vi.mock('@/lib/erp/sessao', () => ({ sessaoDaRequisicao: async () => null, origemDoSite: async () => 'https://erp.example.test' }));
+vi.mock('@/lib/rodolfo/sessao', () => ({ sessaoAdministrativaDaRequisicao: async () => null }));
 vi.mock('@/lib/erp/rosto', () => ({ configDoRosto: () => ({}), rostoPossivel: () => false }));
-vi.mock('next/navigation', () => ({ redirect: vi.fn(), useSearchParams: () => new URLSearchParams() }));
+const redirect = vi.fn();
+vi.mock('next/navigation', () => ({ redirect, useSearchParams: () => new URLSearchParams() }));
 vi.mock('next-auth/react', () => ({ signIn: vi.fn() }));
 
 const { CampoDeSenha } = await import('@/components/erp/ui/campo-senha');
@@ -106,11 +109,18 @@ describe('515 · mostrar e ocultar a senha', () => {
     expect(botoes(h)).toHaveLength(3);
   });
 
-  it('/rodolfo/login: o mesmo botão no campo de senha, e o envio continua sendo só o Entrar', () => {
-    const h = html(createElement(LoginDoRodolfo));
-    conferir(h, 'senha', 'current-password', 'Mostrar senha');
-    expect(botoes(h).filter((b) => b.includes('type="submit"'))).toHaveLength(1);
-    expect(botoes(h)).toHaveLength(2);
+  it('/rodolfo/login: encaminha para a porta única com a página pedida (só da administração e do próprio site)', async () => {
+    const ir = async (callbackUrl?: string) => {
+      redirect.mockClear();
+      await LoginDoRodolfo({ searchParams: Promise.resolve(callbackUrl === undefined ? {} : { callbackUrl }) });
+      return redirect.mock.calls[0]?.[0];
+    };
+    expect(await ir()).toBe('/entrar?retorno=%2Frodolfo');
+    expect(await ir('/rodolfo/leads?etapa=nova')).toBe('/entrar?retorno=%2Frodolfo%2Fleads%3Fetapa%3Dnova');
+    expect(await ir('https://erp.example.test/rodolfo/erp/casa')).toBe('/entrar?retorno=%2Frodolfo%2Ferp%2Fcasa');
+    for (const fora of ['javascript:alert(1)', 'https://outro.example/rodolfo', '//outro.example/rodolfo', '/erp/estoque', '/rodolfo/login']) {
+      expect(await ir(fora)).toBe('/entrar?retorno=%2Frodolfo');
+    }
   });
 });
 
