@@ -3300,6 +3300,7 @@ model OfertaCatalogFicha {
   itemId          String
   itemContextoId  String
   produtoPrincipalIfoodId String? @db.Uuid
+  nomeProdutoPrincipalIfood String? @db.VarChar(200)
   categoriaId     String
   codigoExterno   String?
   nome            String?

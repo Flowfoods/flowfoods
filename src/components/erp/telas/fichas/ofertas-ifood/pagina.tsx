@@ -22,7 +22,9 @@ type Salvar = (revisao: RevisaoDaEscolha, produtoId: string | null) => Promise<R
 const data = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 
 function nomeDaOferta(o: ResumoOfertaFicha) {
-  return o.nome?.trim() || `Item final ${o.itemId.slice(-8)}`;
+  if (o.nome?.trim()) return o.nome.trim();
+  if (o.nomeProdutoPrincipalIfood) return `Produto principal no iFood · ${o.nomeProdutoPrincipalIfood}`;
+  return `Item final ${o.itemId.slice(-8)}`;
 }
 
 function ficha(base: string, produto: NonNullable<ResumoOfertaFicha['produtoVinculado']>) {
