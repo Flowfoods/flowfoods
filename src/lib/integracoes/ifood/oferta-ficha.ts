@@ -11,7 +11,7 @@ const texto = z.string().min(1);
 const projecao = z.object({
   ambiente: z.literal('TEST'), appId: texto, merchantId: id, itemId: id, itemContextoId: id,
   catalogoId: segmentoCatalog, grupoId: segmentoCatalog, contexto: z.literal('DEFAULT'), categoriaId: texto,
-  produtoPrincipal: z.object({ id }).nullish(),
+  produtoPrincipal: z.object({ id, nome: z.string().trim().min(1).max(200).nullable().catch(null) }).nullish(),
   codigoExterno: z.string().nullable(), nome: z.string().nullish(), preco: z.number().nonnegative().nullable(),
   statusCatalogo: estado, statusCategoria: estado, statusItem: estado, statusContexto: estado,
   listagem: z.enum(['presente','ausente']), observadoEm: z.iso.datetime(), consultaSha256: z.hash('sha256'),
@@ -52,10 +52,12 @@ export async function registrarObservacaoOfertaFicha(cliente: ClienteDoParceiro,
   const chave = [familia.parceiroId,familia.lojaId,familia.marcaId,familia.ambiente,familia.merchantId,familia.catalogoId,familia.contexto,familia.itemId];
   const identidade = hash([...chave,o.itemContextoId]);
   const produtoPrincipalIfoodId = o.produtoPrincipal?.id ?? null;
+  const nomeProdutoPrincipalIfood = o.nome?.trim() ? null : o.produtoPrincipal?.nome ?? null;
   const conteudo = [o.grupoId,o.categoriaId,o.codigoExterno,o.nome ?? null,o.statusCatalogo,o.statusCategoria,
     o.statusItem,o.statusContexto,o.listagem,o.preco];
-  // Uma observação sem produto principal conserva o hash das capturas anteriores a esse campo.
+  // Campos opcionais ausentes conservam o hash das capturas anteriores.
   if (produtoPrincipalIfoodId) conteudo.push(produtoPrincipalIfoodId);
+  if (nomeProdutoPrincipalIfood) conteudo.push(nomeProdutoPrincipalIfood);
   const conteudoSha256 = hash(conteudo);
   const observadoEm = new Date(o.observadoEm);
   const vendavel = o.listagem === 'presente' && [o.statusCatalogo,o.statusCategoria,o.statusItem,o.statusContexto].every(s => s === 'AVAILABLE');
@@ -77,7 +79,8 @@ export async function registrarObservacaoOfertaFicha(cliente: ClienteDoParceiro,
         await tx.ofertaCatalogFicha.update({ where: { id: atual.id },
           data: { atual: false, revisaoOferta: { increment: 1 } } });
       }
-      const dados = { grupoId: o.grupoId, categoriaId: o.categoriaId, produtoPrincipalIfoodId, codigoExterno: o.codigoExterno, nome: o.nome ?? null,
+      const dados = { grupoId: o.grupoId, categoriaId: o.categoriaId, produtoPrincipalIfoodId, nomeProdutoPrincipalIfood,
+        codigoExterno: o.codigoExterno, nome: o.nome ?? null,
         conteudoSha256, consultaSha256: o.consultaSha256, observadoEm, vendavel, conexaoId: origem.conexaoId, appId: o.appId, atual: true };
       const linha = await tx.ofertaCatalogFicha.upsert({
         where: { parceiroId_identidade: { parceiroId: cliente.parceiroId, identidade } },

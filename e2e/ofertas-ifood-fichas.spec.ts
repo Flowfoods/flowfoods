@@ -17,6 +17,7 @@ const rota = '/erp/fichas/ofertas-ifood';
 const produtoNome = 'Produto da cozinha';
 const fichaNome = 'Ficha do prato';
 const ofertaNome = 'Oferta observada na loja';
+const rotuloDoPrincipal = 'Produto principal no iFood · Prato do catálogo';
 
 async function entrar(page: Page, email: string, senha: string, barney = false) {
   await page.goto(barney ? '/rodolfo/login' : '/entrar');
@@ -161,9 +162,9 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
       [CAMINHO_DAS_LOJAS]: [{ id: alvo.merchantId }],
       [`${catalogo}/catalogs`]: [{ catalogId: 'menu', groupId: 'grupo', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 }],
       [`${catalogo}/items/${itemId}/flat`]: {
-        item: { id: itemId, name: ofertaNome, productId: produtoPrincipalId, categoryId: 'pratos', status: 'AVAILABLE',
+        item: { id: itemId, productId: produtoPrincipalId, categoryId: 'pratos', status: 'AVAILABLE',
           contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: primeiroContexto, externalCode: 'SKU-2', status: 'AVAILABLE' }] },
-        products: [{ id: produtoPrincipalId }],
+        products: [{ id: produtoPrincipalId, name: 'Prato do catálogo' }],
       },
       [`${catalogo}/catalogs/menu/categories`]: [{ id: 'pratos', name: 'Pratos', index: 0, status: 'AVAILABLE' }],
       [`${catalogo}/catalogs/grupo/sellableItems`]: [{ itemId: primeiroContexto, categoryId: 'pratos', itemExternalCode: 'SKU-2' }],
@@ -181,11 +182,13 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await admin.getByRole('button', { name: 'Atualizar andamento' }).click();
     await expect(admin.getByText('Oferta vendável no momento da releitura.', { exact: true })).toBeVisible();
     await expect(admin.getByText('Conclusão · horário de Brasília')).toBeVisible();
+    await expect(admin.getByRole('heading', { name: rotuloDoPrincipal })).toBeVisible();
     await expect(comparacao.locator('dd')).toHaveText(['2', '1', '0', '1']);
     await page.goto(admin.url());
     await expect(page).toHaveURL(/\/rodolfo\/login/);
     await page.goto(detalhe);
     await expect(conferencia).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: rotuloDoPrincipal })).toBeVisible();
     await cliente.produtoVenda.update({ where: { id: produto.id }, data: { ativo: false } });
     await admin.reload();
     await expect(admin.getByText(/o produto vinculado deixou de ser elegível/i)).toBeVisible();
@@ -211,7 +214,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await expect(page.getByText('Histórica · substituída no catálogo')).toBeVisible();
     await expect(page.getByText('Confirmada', { exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Voltar às ofertas da loja' }).click();
-    await expect(page.getByRole('link', { name: /Oferta histórica/ })).toContainText(ofertaNome);
+    await expect(page.getByRole('link', { name: /Oferta histórica/ })).toContainText(rotuloDoPrincipal);
   } finally {
     await barney.close();
     const p = await db.parceiroFlow.findUnique({ where: { slug } });

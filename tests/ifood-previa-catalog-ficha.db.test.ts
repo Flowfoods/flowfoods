@@ -85,7 +85,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   function consultar(alvo: Awaited<ReturnType<typeof origem>>, opcoes: { codigo?: string | null; preco?: number | null;
     naListagem?: boolean; statusItem?: 'AVAILABLE' | 'UNAVAILABLE';
     statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string; produtoPrincipal?: string;
-    contextoId?: string; respostaIncompleta?: boolean } = {}) {
+    nomeItem?: string; nomePrincipal?: string | null; contextoId?: string; respostaIncompleta?: boolean } = {}) {
     const caminhos: string[] = [];
     const item = opcoes.item ?? itemId;
     const codigo = opcoes.codigo === undefined ? sku : opcoes.codigo;
@@ -100,10 +100,11 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       if (caminho === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
       if (caminho === base + '/catalogs') return json([{ catalogId: 'menu', groupId: 'grupo', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 }]);
       if (caminho === base + '/items/' + item + '/flat') {
-        const oferta = { id: item, categoryId: 'cat', status: opcoes.statusItem ?? 'AVAILABLE',
+        const oferta = { id: item, name: opcoes.nomeItem, categoryId: 'cat', status: opcoes.statusItem ?? 'AVAILABLE',
           contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: opcoes.contextoId ?? itemContexto, externalCode: codigo, status: 'AVAILABLE' }] };
         return json(opcoes.produtoPrincipal ? { item: { ...oferta, productId: opcoes.produtoPrincipal },
-          products: [{ id: opcoes.produtoPrincipal, name: 'Prato', externalCode: 'produto-catalogo' }] } : oferta);
+          products: [{ id: opcoes.produtoPrincipal, name: opcoes.nomePrincipal === undefined ? 'Prato' : opcoes.nomePrincipal,
+            externalCode: 'produto-catalogo' }] } : oferta);
       }
       if (caminho === base + '/catalogs/menu/categories') return json([{ id: 'cat', name: 'Categoria', index: 0, status: 'AVAILABLE' }]);
       expect(caminho).toBe(base + '/catalogs/grupo/sellableItems');
@@ -330,6 +331,30 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       revisaoOferta: 4, revisaoVinculo: 1, observadoEm: new Date(t3), identidade: oferta.identidade,
       consultaSha256: oferta.consultaSha256, conteudoSha256: hashLegado });
     expect(await a.ofertaCatalogFicha.count()).toBe(1);
+  });
+
+  it('identifica a oferta sem nome pelo principal confirmado e respeita a leitura mais recente', async () => {
+    const cliente = await parceiro(), alvo = await origem(cliente);
+    const produtoPrincipal = randomUUID();
+    const ler = () => cliente.ofertaCatalogFicha.findFirstOrThrow();
+    const inicial = { produtoPrincipal, nomePrincipal: null };
+    await consultar(alvo, inicial).registrar();
+    const legado = await ler();
+    expect(legado).toMatchObject({ nome: null, nomeProdutoPrincipalIfood: null, produtoPrincipalIfoodId: produtoPrincipal });
+    const comNome = { produtoPrincipal, nomePrincipal: '  Produto no catálogo  ', quando: '2026-11-29T12:01:00.000Z' };
+    expect(await consultar(alvo, comNome).registrar()).toMatchObject({ situacao: 'registrada' });
+    expect(await consultar(alvo, comNome).registrar()).toMatchObject({ situacao: 'repetida' });
+    expect(await ler()).toMatchObject({ id: legado.id, nome: null, nomeProdutoPrincipalIfood: 'Produto no catálogo',
+      codigoExterno: sku, produtoId: null, revisaoOferta: 2 });
+
+    const comNomeItem = { ...comNome, nomeItem: 'Nome do item', quando: '2026-11-29T12:02:00.000Z' };
+    await consultar(alvo, comNomeItem).registrar();
+    expect(await ler()).toMatchObject({ nome: 'Nome do item', nomeProdutoPrincipalIfood: null, revisaoOferta: 3 });
+    expect(await consultar(alvo, { ...comNomeItem, nomePrincipal: 'Outro nome', quando: '2026-11-29T12:03:00.000Z' }).registrar())
+      .toMatchObject({ situacao: 'repetida' });
+
+    await consultar(alvo, { ...inicial, quando: '2026-11-29T12:04:00.000Z' }).registrar();
+    expect(await ler()).toMatchObject({ nome: null, nomeProdutoPrincipalIfood: null, revisaoOferta: 4, conteudoSha256: legado.conteudoSha256 });
   });
 
   it('compara o preço do vínculo escolhido mesmo quando outro produto tem o código do catálogo', async () => {
