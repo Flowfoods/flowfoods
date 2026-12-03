@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Agência de Marketing | FlowFoods · Prévia</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8fafc;color:#172033;font:16px/1.5 system-ui,sans-serif}main{max-width:72rem;margin:auto;padding:clamp(1rem,4vw,3rem)}h1,h2,h3,p{margin:0 0 .65rem}h1{font-size:clamp(1.8rem,5vw,2.75rem)}h2{font-size:1.2rem}header{border-bottom:4px solid #b64323;margin-bottom:1.4rem;padding-bottom:.8rem}.notice{border-left:4px solid #b64323;background:#fff3e9;padding:.75rem}.summary{margin:1.25rem 0}article{border:1px solid #d0d8e4;border-radius:.7rem;background:white;padding:1rem;margin-bottom:1rem;min-width:0}.queue{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:1rem}.status{display:inline-block;font-weight:700;color:#793814;background:#fff3e9;padding:.2rem .55rem;border-radius:.35rem}label{display:block;margin:.55rem 0 .1rem;font-weight:600}input{max-width:100%;width:100%;font:inherit;padding:.4rem;border:1px solid #65748b;border-radius:.3rem;color:inherit;background:inherit}button{font:inherit;border:1px solid #893017;border-radius:.35rem;padding:.45rem .65rem;margin:.6rem .35rem 0 0;background:#a43819;color:white;cursor:pointer}button.secondary{color:#783018;background:#fff}button:disabled{opacity:.6;cursor:default}:focus-visible{outline:3px solid #245fc2;outline-offset:3px}small{color:#4b5970}.feedback{min-height:1.5em;font-weight:600}ul{padding-left:1.3rem;overflow-wrap:anywhere}@media(prefers-color-scheme:dark){body{background:#141a23;color:#ecf1f9}article{background:#1f2937;border-color:#536177}small{color:#c4d0e0}.notice,.status{background:#42281f;color:#ffddc8}}
+</style>
+</head>
+<body><main>
+<header><p>FlowFoods ERP</p><h1>Agência de Marketing</h1><p class="notice">Prévia offline com dados fictícios. Nada é publicado, enviado ou salvo fora desta página.</p></header>
+<section class="summary" aria-labelledby="calendario"><h2 id="calendario">Calendário e acervo</h2><p>07/12/2026 · Almoço da casa · Conteúdo orgânico</p><p><strong>Acervo:</strong> registro fictício de foto do prato para revisão, sem arquivo externo. Revisão por loja: confirmar preço, validade e correspondência com o prato antes de aprovar.</p></section>
+<section aria-labelledby="fila"><h2 id="fila">Fila de aprovação por loja</h2><p class="feedback" id="retorno" role="status"></p><div id="fila-lojas" class="queue"></div></section>
+<template id="cartao">
+<article><h3 data-field="loja"></h3><p data-field="responsavel"></p><p><span class="status" data-field="estado"></span> <small data-field="versao"></small></p>
+<form><label>Preço (R$)<input name="preco" inputmode="decimal" required maxlength="10"></label><label>Validade<input name="validade" type="date" required></label><button type="submit" class="secondary">Salvar revisão</button></form>
+<label>Motivo da reprovação<input data-field="motivo" maxlength="160"></label>
+<button type="button" data-action="aprovar">Aprovar versão</button><button type="button" data-action="reprovar" class="secondary">Reprovar</button>
+<h4>Histórico da loja</h4><ul data-field="historico"></ul></article>
+</template>
+</main>
+<script>
+'use strict';
+const exemplos = [
+  { loja:'Loja Jardim', responsavel:'Lia', preco:'32,90', validade:'2026-12-07' },
+  { loja:'Loja Praça', responsavel:'Caio', preco:'34,90', validade:'2026-12-07' },
+];
+const fila = document.querySelector('#fila-lojas');
+const mensagem = document.querySelector('#retorno');
+for (const inicial of exemplos) {
+  const cartao = document.querySelector('#cartao').content.cloneNode(true);
+  const campo = nome => cartao.querySelector('[data-field="' + nome + '"]');
+  // Guardar referências antes de transferir o fragmento para a fila.
+  const loja = campo('loja'), responsavel = campo('responsavel'), estado = campo('estado');
+  const versao = campo('versao'), motivo = campo('motivo'), historico = campo('historico');
+  const form = cartao.querySelector('form');
+  const preco = form.elements.namedItem('preco'), validade = form.elements.namedItem('validade');
+  const aprovar = cartao.querySelector('[data-action="aprovar"]');
+  const reprovar = cartao.querySelector('[data-action="reprovar"]');
+  const dados = { ...inicial, versao:1, estado:'Em revisão' };
+  const formatarDia = data => data.split('-').reverse().join('/');
+  const registro = (acao, autor) => {
+    const item = document.createElement('li');
+    item.textContent = 'v' + dados.versao + ' · ' + acao + ' · ' + autor + ' · ' +
+      new Date().toLocaleString('pt-BR') + ' · R$ ' + dados.preco + ', até ' + formatarDia(dados.validade);
+    historico.prepend(item);
+  };
+  const atualizar = () => {
+    estado.textContent = dados.estado;
+    versao.textContent = 'Versão ' + dados.versao;
+    const temEdicao = preco.value !== dados.preco || validade.value !== dados.validade;
+    aprovar.disabled = reprovar.disabled = dados.estado !== 'Em revisão' || temEdicao;
+  };
+  loja.textContent = dados.loja;
+  responsavel.textContent = 'Responsável: ' + dados.responsavel + ' · Revisar até 04/12/2026';
+  preco.value = dados.preco; validade.value = dados.validade;
+  registro('Rascunho enviado para revisão', dados.responsavel);
+  form.addEventListener('input', atualizar);
+  form.addEventListener('submit', evento => {
+    evento.preventDefault();
+    const valor = preco.value.trim().replace('.', ',');
+    if (!/^\d{1,7},\d{2}$/.test(valor) || Number(valor.replace(',', '.')) <= 0 || !validade.value) {
+      mensagem.textContent = 'Informe um preço positivo com centavos e uma validade.'; return;
+    }
+    preco.value = valor;
+    if (valor === dados.preco && validade.value === dados.validade && dados.estado !== 'Reprovada') {
+      mensagem.textContent = 'A versão não mudou.'; atualizar(); return;
+    }
+    dados.preco = valor; dados.validade = validade.value; dados.versao++; dados.estado = 'Em revisão';
+    motivo.value = '';
+    registro('Nova versão enviada para revisão', dados.responsavel);
+    atualizar(); mensagem.textContent = dados.loja + ': nova versão em revisão.';
+  });
+  aprovar.addEventListener('click', () => {
+    dados.estado = 'Aprovada'; registro('Aprovada, sem publicação', 'Revisora (demonstração)');
+    atualizar(); mensagem.textContent = dados.loja + ': versão aprovada. Nada foi publicado.';
+  });
+  reprovar.addEventListener('click', () => {
+    if (!motivo.value.trim()) { mensagem.textContent = 'Informe o motivo da reprovação.'; motivo.focus(); return; }
+    dados.estado = 'Reprovada'; registro('Reprovada: ' + motivo.value.trim(), 'Revisora (demonstração)');
+    atualizar(); mensagem.textContent = dados.loja + ': versão devolvida. Salve uma revisão para reenviar.';
+  });
+  atualizar();
+  fila.append(cartao);
+}
+</script>
+</body>
+</html>
