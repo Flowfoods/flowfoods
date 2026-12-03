@@ -97,7 +97,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       })).rejects.toMatchObject({ code: 'P2003' });
       await desligarConexao(m.cliente, m.conexaoId, inventario.autor);
       expect(await consultoria(m, m.conexaoId)).toMatchObject({
-        visaoGeral: { estado: 'pausado', publicadaEm: expect.any(String), indicadores: null },
+        visaoGeral: { estado: 'pausado', publicadaEm: expect.any(String), indicadores: null, historicoPublicacoes: null },
       });
       expect(await liberarRecorte(outraMarca)).toMatchObject({ ok: true, mudou: true });
       expect(await consultoria(m, m.conexaoId)).toMatchObject({ ok: false });
@@ -127,12 +127,14 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     const padrao = await lerDia();
     expect(padrao).toMatchObject({ ok: true, fonte: { chave: principal.conexaoId }, visaoGeral: {
       indicadores: { pedidos: d('2') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
+      historicoPublicacoes: { versoes: [{ concluidos: '2', gmvConcluido: '1500' }], temMais: false },
       canalSituacao: { estado: 'disponivel', linhas: [{ canal: 'IFOOD', situacao: 'CONCLUDED', pedidos: '2', gmv: '1500', gmvSemEntrega: '1000' }] },
     } });
     if (!padrao.ok) throw new Error('Consulta da marca principal indisponível.');
     expect(padrao.fontesLiberadas.map(f => f.chave).sort()).toEqual([principal.conexaoId, segunda.conexaoId].sort());
     expect(await lerDia(segunda.conexaoId)).toMatchObject({ ok: true, fonte: { chave: segunda.conexaoId },
       visaoGeral: { indicadores: { pedidos: d('20') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
+        historicoPublicacoes: { versoes: [{ concluidos: '20', gmvConcluido: '9500' }], temMais: false },
         canalSituacao: { estado: 'disponivel', linhas: [{ canal: 'IFOOD', situacao: 'CONCLUDED', pedidos: '20', gmv: '9500', gmvSemEntrega: '9000' }] } } });
     expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), {
       fonteId: segunda.conexaoId, inicio: DIA, fim: DIA,
@@ -157,6 +159,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       expect(await consultoria(m)).toMatchObject({
         ok: true, dia: DIA, ambiente: 'TEST', visaoGeral: {
           estado: 'atraso', publicadaEm: null, ultimaLeituraAnterior: { dia: anterior }, indicadores: null, canalSituacao: null,
+          historicoPublicacoes: { versoes: [], temMais: false },
         },
       });
       expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia: anterior })).toMatchObject({
@@ -173,6 +176,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
         dia: DIA, ambiente: 'TEST', visaoGeral: {
           estado: 'demonstracao', ultimaLeituraAnterior: null, canalSituacao: { estado: 'vazio-oficial' },
           indicadores: { pedidos: d('0'), ticketConcluidos: { estado: 'sem-dado' } },
+          historicoPublicacoes: { versoes: [{ concluidos: '0', gmvConcluido: '0' }], temMais: false },
         },
       });
     } finally {
@@ -195,6 +199,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
         ok: true, dia: DIA, visaoGeral: {
           estado: 'parcial', revisaoPendente: true, publicadaEm: antes.visaoGeral.publicadaEm,
           ultimaLeituraAnterior: null, indicadores: { gmvConcluido: d('1500'), pedidos: d('2') }, canalSituacao: null,
+          historicoPublicacoes: { versoes: [{ geracao: 1, publicadaEm: antes.visaoGeral.publicadaEm, concluidos: '2', gmvConcluido: '1500' }], temMais: false },
         },
       });
       expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { inicio: DIA, fim: DIA })).toMatchObject({
@@ -203,6 +208,45 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('Consultoria: histórico retém dez publicações reais, no-op não cria versão e os totais CONCLUDED são exatos', async () => {
+    const m = await massa();
+    await liberarRecorte(m);
+    const lerDia = () => lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia: DIA });
+    const semGmv = bucketFinanceiro(20, 4, { salesChannel: 'EMBEDDED_UBER' });
+    semGmv.gmv = { sum: null };
+    const cancelado = bucketFinanceiro(90, 3, { orderStatus: 'CANCELLED' });
+    cancelado.gmv = { sum: null };
+    const totalGrande = [
+      bucketFinanceiro(35_000_000_000_000, 2), bucketFinanceiro(35_000_000_000_000, 2, { salesChannel: 'EMBEDDED_UBER' }),
+      bucketFinanceiro(35_000_000_000_000, 1, { category: 'GROCERY' }), bucketFinanceiro(1.01, 1, { deliveredBy: 'MERCHANT' }), cancelado,
+    ];
+    const outra = await massa();
+    await publicarFinanceiro(outra, lider.posse, [bucketFinanceiro(999, 99)]);
+    expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(outra), { dia: DIA })).toMatchObject({ ok: false });
+    for (let i = 0; i < 10; i++) {
+      const dados = i === 9 ? [bucketFinanceiro(10, 2), semGmv, cancelado] : [bucketFinanceiro(10, i + 1)];
+      await publicarFinanceiro(m, lider.posse, dados, { ciclo: deslocarDiaDoPainel(DIA, i + 1) });
+    }
+    const dez = await lerDia();
+    if (!dez.ok || !dez.visaoGeral?.historicoPublicacoes) throw new Error('Histórico de dez publicações esperado.');
+    expect(dez.visaoGeral.historicoPublicacoes.temMais).toBe(false);
+    expect(dez.visaoGeral.historicoPublicacoes.versoes).toHaveLength(10);
+    const nula = dez.visaoGeral.historicoPublicacoes.versoes[0];
+    expect(nula).toEqual({ geracao: 10, publicadaEm: dez.visaoGeral.publicadaEm, concluidos: '6', gmvConcluido: null });
+    await publicarFinanceiro(m, lider.posse, totalGrande, { ciclo: deslocarDiaDoPainel(DIA, 11) });
+    const vigente = await lerDia();
+    if (!vigente.ok || !vigente.visaoGeral?.historicoPublicacoes) throw new Error('Histórico truncado esperado.');
+    const { versoes, temMais } = vigente.visaoGeral.historicoPublicacoes;
+    expect(temMais).toBe(true);
+    expect(versoes.map(v => v.geracao)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+    expect(versoes[0]).toEqual({ geracao: 11, publicadaEm: vigente.visaoGeral.publicadaEm, concluidos: '6', gmvConcluido: '10500000000002101' });
+    expect(versoes[1]).toEqual(nula);
+    expect(vigente.visaoGeral.indicadores?.gmvConcluido).toEqual(d('10500000000002101'));
+    await publicarFinanceiro(m, lider.posse, totalGrande, { ciclo: deslocarDiaDoPainel(DIA, 12) });
+    const repetida = await lerDia();
+    expect(repetida).toMatchObject({ visaoGeral: { historicoPublicacoes: vigente.visaoGeral.historicoPublicacoes } });
   });
 
   it('Consultoria: compara a mesma origem nos dois períodos, distinguindo ausência, zero e revisão publicada', async () => {

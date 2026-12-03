@@ -9,6 +9,44 @@ import { mensagemDaTentativaAnalytics, type ContextoServidorAnalytics, type Font
 
 type FonteDaConsultoria = Pick<FonteDaSituacaoAnalytics, 'chave' | 'nome' | 'marca'>;
 type LojaDaConsultoria = { id: string; nome: string };
+type VersaoPublicada = { geracao: number; publicadaEm: string; concluidos: string | null; gmvConcluido: string | null };
+type HistoricoPublicacoes = { versoes: VersaoPublicada[]; temMais: boolean };
+
+const LIMITE_VERSOES = 10;
+
+/** A mesma transação de leitura já verificou o vínculo, a identidade e a cobertura do módulo/dia. */
+async function lerHistoricoPublicacoes(tx: ClienteDoParceiro, moduloId: string, dia: string): Promise<HistoricoPublicacoes> {
+  const candidatas = await tx.integracaoSnapshot.findMany({
+    where: { situacao: 'PUBLICADO', execucao: { parceiroId: tx.parceiroId, moduloId, perfil: 'diario', dia: new Date(dia) } },
+    orderBy: { geracao: 'desc' }, take: LIMITE_VERSOES + 1,
+    select: { id: true, geracao: true, criadoEm: true, vazioOficial: true, numeroGrupos: true, pedidos: true },
+  });
+  const visiveis = candidatas.slice(0, LIMITE_VERSOES);
+  const ids = visiveis.map(v => v.id);
+  // Cada linha do snapshot é uma partição disjunta do dia. SUM(bigint) fica em numeric até a saída em texto.
+  const somas = ids.length ? await tx.sql<{
+    snapshotId: string; grupos: bigint; pedidos: string; concluidos: string; gmvConcluido: string | null;
+  }>`SELECT k."snapshotId", COUNT(*) AS grupos, SUM(k.pedidos)::text AS pedidos,
+      COALESCE(SUM(k.pedidos) FILTER (WHERE k."orderStatus" = 'CONCLUDED'), 0)::text AS concluidos,
+      CASE WHEN COUNT(*) FILTER (WHERE k."orderStatus" = 'CONCLUDED' AND k.gmv IS NULL) = 0
+        THEN COALESCE(SUM(k.gmv) FILTER (WHERE k."orderStatus" = 'CONCLUDED'), 0)::text END AS "gmvConcluido"
+    FROM "KpiIfoodDia" k WHERE k."parceiroId" = ${tx.parceiroId} AND k."snapshotId" = ANY(${ids}::text[])
+    GROUP BY k."snapshotId"` : [];
+  const porVersao = new Map(somas.map(s => [s.snapshotId, s]));
+  return {
+    temMais: candidatas.length > LIMITE_VERSOES,
+    versoes: visiveis.map(v => {
+      const soma = porVersao.get(v.id);
+      const completa = !v.vazioOficial && soma && soma.grupos === BigInt(v.numeroGrupos) && soma.pedidos === v.pedidos.toString();
+      const vazio = v.vazioOficial && !soma && v.numeroGrupos === 0 && v.pedidos === 0n;
+      return {
+        geracao: v.geracao, publicadaEm: v.criadoEm.toISOString(),
+        concluidos: completa ? soma.concluidos : vazio ? '0' : null,
+        gmvConcluido: completa ? soma.gmvConcluido : vazio ? '0' : null,
+      };
+    }),
+  };
+}
 
 export interface VisaoGeralConsultoria {
   estado: 'disponivel' | 'demonstracao' | 'parcial' | 'sem-dados' | 'atraso' | 'falha' | 'pausado';
@@ -19,6 +57,7 @@ export interface VisaoGeralConsultoria {
   cobertura: { fontesCobertas: number; fontesEsperadas: number } | null;
   indicadores: IndicadoresAnalytics | null;
   canalSituacao: ConferenciaCanalSituacaoAnalytics | null;
+  historicoPublicacoes: HistoricoPublicacoes | null;
 }
 
 export type ResultadoConsultoriaDelivery =
@@ -84,7 +123,7 @@ export async function lerConsultoriaDelivery(
       const estadoSemValores: VisaoGeralConsultoria = {
         estado: 'pausado', mensagem: fonte.acesso.explicacao, publicadaEm: fonte.versaoDisponivel?.publicadaEm ?? null,
         revisaoPendente: fonte.revisaoPendente,
-        ultimaLeituraAnterior: fonte.ultimaLeituraAnterior, cobertura: null, indicadores: null, canalSituacao: null,
+        ultimaLeituraAnterior: fonte.ultimaLeituraAnterior, cobertura: null, indicadores: null, canalSituacao: null, historicoPublicacoes: null,
       };
       const indisponivel = (visaoGeral: VisaoGeralConsultoria): ResultadoConsultoriaDelivery =>
         periodos ? consultaRecusada(visaoGeral.mensagem) : { ...base, visaoGeral };
@@ -140,12 +179,16 @@ export async function lerConsultoriaDelivery(
       }
       const { cobertura, resumo } = resultado.painel;
       const fonteDoDia = cobertura.dias[0]?.fontes[0];
+      // Uma tentativa posterior pode falhar ou aguardar revisão; só as versões já publicadas compõem o histórico.
+      const historicoPublicacoes = cobertura.completa ? await lerHistoricoPublicacoes(tx, modulo.id, dia)
+        : fonteDoDia?.estado === 'ausente' || fonteDoDia?.estado === 'versao-pendente' ? { versoes: [], temMais: false } : null;
       const baseDaLeitura = {
         ...estadoSemValores,
         publicadaEm: fonteDoDia?.publicadaEm ?? null,
         revisaoPendente: fonte.revisaoPendente || fonteDoDia?.revisaoPendente === true,
         cobertura: { fontesCobertas: cobertura.paresCobertos, fontesEsperadas: cobertura.paresEsperados },
         indicadores: cobertura.completa ? resumo.indicadores : null,
+        historicoPublicacoes,
       };
 
       let visaoGeral: VisaoGeralConsultoria;
