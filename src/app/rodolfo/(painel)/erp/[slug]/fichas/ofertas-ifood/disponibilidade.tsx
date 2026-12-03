@@ -21,7 +21,10 @@ const estadosDoCanal = new Map([
 ]);
 const nomesDasValidacoes = new Map([
   ['is-connected', 'Conexão com o iFood'],
+  ['is.connected.config', 'Conexão com o iFood'],
+  ['is.not.connected.config', 'Sem conexão com o iFood'],
   ['opening-hours', 'Horário de funcionamento'],
+  ['during.opening-hours.config', 'Dentro do horário de funcionamento'],
   ['catalog-enabled', 'Cardápio habilitado'],
   ['delivery-area', 'Área de entrega'],
   ['unavailabilities', 'Interrupções'],
