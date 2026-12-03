@@ -9,7 +9,7 @@ export type ResumoReleituraCatalogTest = {
 };
 const resumo = { estado: true, solicitadoEm: true, concluidoEm: true, tentativas: true, motivo: true } as const;
 
-function contextoElegivel(ctx: ContextoDoParceiro, ofertaId: string) {
+export function contextoElegivelParaReleituraTest(ctx: ContextoDoParceiro, ofertaId: string) {
   return ctx.alcance.nivel === 'FLOWFOODS' && ctx.parceiro.id === ctx.cliente.parceiroId &&
     ctx.parceiro.status === 'ATIVO' && ctx.parceiro.homologacaoDeIntegracao === true &&
     ctx.podeEscrever && !ctx.bloqueio && !ctx.cliente.somenteLeitura &&
@@ -28,7 +28,7 @@ export async function ofertaDaReleitura(tx: ClienteDoParceiro, ofertaId: string)
 
 export async function lerReleituraOfertaCatalogTest(ctx: ContextoDoParceiro, ofertaId: string):
 Promise<ResumoReleituraCatalogTest | 'SEM_SOLICITACAO' | null> {
-  if (!contextoElegivel(ctx, ofertaId)) return null;
+  if (!contextoElegivelParaReleituraTest(ctx, ofertaId)) return null;
   return ctx.cliente.transacao(async tx => {
     const oferta = await ofertaDaReleitura(tx, ofertaId);
     if (!oferta) return null;
@@ -44,7 +44,7 @@ type Pedido = { ok: true; estado: Estado } | { ok: false; mensagem: string };
 const indisponivel: Pedido = { ok: false, mensagem: 'A releitura exige uma oferta atual e autorizada em uma loja de homologação.' };
 
 export async function solicitarReleituraOfertaCatalogTest(ctx: ContextoDoParceiro, ofertaId: string): Promise<Pedido> {
-  if (!contextoElegivel(ctx, ofertaId)) return indisponivel;
+  if (!contextoElegivelParaReleituraTest(ctx, ofertaId)) return indisponivel;
   try {
     return await ctx.cliente.transacao(async tx => {
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${'releitura-catalog:' + tx.parceiroId + ':' + ofertaId},0))::text`;

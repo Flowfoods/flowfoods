@@ -91,6 +91,7 @@ export const MODELOS_DE_TENANT = [
   'pedidoVendaItem',
   'ofertaCatalogFicha',
   'releituraCatalogTest',
+  'releituraStatusMerchantTest',
   'liberacaoDeModulo',
   'consultoriaFonteAdicional',
 ] as const;
@@ -177,6 +178,7 @@ export const RELACOES_DE_TENANT = [
   'erpPedidoVendaItens',
   'erpOfertasCatalogFicha',
   'erpReleiturasCatalogTest',
+  'erpReleiturasStatusMerchant',
   'erpLiberacoesDeModulo',
 ] as const;
 

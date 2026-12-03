@@ -5,11 +5,13 @@ import { hash } from 'bcryptjs';
 import { doParceiro } from '@/lib/erp/tenant';
 import { ligarConexao } from '@/lib/integracoes/core/conexoes';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import type { DependenciasLeituraOferta } from '@/lib/integracoes/ifood/consultar-oferta-ficha-test';
 import { gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
 import { CAMINHO_DAS_LOJAS } from '@/lib/integracoes/ifood/leitura-test';
 import { registrarObservacaoOfertaFicha } from '@/lib/integracoes/ifood/oferta-ficha';
 import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
 import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker-releitura-catalog-test';
+import { processarUmaReleituraStatusMerchantTest } from '@/lib/integracoes/ifood/worker-releitura-status-merchant-test';
 import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
 import { abrir, dados } from './apoio';
 
@@ -84,6 +86,8 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await expect(page.getByRole('combobox', { name: 'Produto interno e ficha' })).toHaveCount(0);
     const detalhe = page.url();
     await expect(page.getByRole('heading', { name: 'Releitura do catálogo TEST' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Disponibilidade da loja TEST' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Consultar disponibilidade no iFood TEST' })).toHaveCount(0);
     const conferencia = page.getByRole('heading', { name: 'Conferência com pedido da cozinha' });
     await expect(conferencia).toHaveCount(0);
     const ficha = await cliente.fichaTecnica.create({ data: { parceiroId, nome: fichaNome, tipo: 'PRATO', rendimentoMilesimos: 1000, unidadeRendimento: 'UN' } });
@@ -130,6 +134,9 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await admin.getByRole('link', { name: new RegExp(ofertaNome) }).click();
     await expect(admin.getByRole('heading', { name: ofertaNome, exact: true })).toBeVisible();
     await expect(admin.getByText('Nenhuma releitura solicitada para esta oferta.')).toBeVisible();
+    const disponibilidade = admin.locator('#disponibilidade-loja-test');
+    const consultarStatus = disponibilidade.getByRole('button', { name: 'Consultar disponibilidade no iFood TEST' });
+    await expect(disponibilidade.getByText('Nenhuma consulta de disponibilidade solicitada para esta loja.')).toBeVisible();
     await admin.getByRole('button', { name: 'Reler oferta no iFood TEST' }).click();
     await expect(admin.getByText('Aguardando leitura pelo worker.')).toBeVisible();
     await expect(admin.getByText('Solicitação · horário de Brasília')).toBeVisible();
@@ -160,9 +167,15 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await expect(comparacao.getByRole('heading', { name: 'Pedido 4512 · revisão 1' })).toBeVisible();
     await expect(comparacao.locator('dd')).toHaveText(['2', '1', '0', 'ID ausente na leitura da oferta']);
     const catalogo = `/catalog/v2.0/merchants/${alvo.merchantId}`;
+    const statusMerchant = `/merchant/v1.0/merchants/${alvo.merchantId}/status`;
     const respostas: Record<string, unknown> = {
       '/authentication/v1.0/oauth/token': { accessToken: 'token-sintetico', expiresIn: 3600 },
       [CAMINHO_DAS_LOJAS]: [{ id: alvo.merchantId }],
+      [statusMerchant]: [
+        { operation: 'TAKEOUT', salesChannel: 'MARKETPLACE', available: true, state: 'OK', validations: [] },
+        { operation: 'delivery', salesChannel: 'ifood-app', available: false, state: 'ERROR',
+          validations: [{ code: 'is-connected', state: 'ERROR', message: { description: 'Detalhe reservado da fixture' } }] },
+      ],
       [`${catalogo}/catalogs`]: [{ catalogId: 'menu', groupId: 'grupo', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 }],
       [`${catalogo}/items/${itemId}/flat`]: {
         item: { id: itemId, productId: produtoPrincipalId, categoryId: 'pratos', status: 'AVAILABLE',
@@ -172,7 +185,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
       [`${catalogo}/catalogs/menu/categories`]: [{ id: 'pratos', name: 'Pratos', index: 0, status: 'AVAILABLE' }],
       [`${catalogo}/catalogs/grupo/sellableItems`]: [{ itemId: primeiroContexto, categoryId: 'pratos', itemExternalCode: 'SKU-2' }],
     };
-    await processarUmaReleituraCatalogTest(parceiroId, {
+    const dependencias: DependenciasLeituraOferta = {
       env: { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
         INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64), IFOOD_TEST_CLIENT_SECRET: 'fixture-local' },
       buscarApp: async id => id === app.id ? app : null, armazem: armazemEmMemoria(),
@@ -181,12 +194,26 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
         expect(Object.hasOwn(respostas, caminho)).toBe(true);
         return { status: 200, cabecalhos: {}, corpo: JSON.stringify(respostas[caminho]) };
       },
-    }, db);
+    };
+    await processarUmaReleituraCatalogTest(parceiroId, dependencias, db);
     await admin.getByRole('button', { name: 'Atualizar andamento' }).click();
     await expect(admin.getByText('Oferta vendável no momento da releitura.', { exact: true })).toBeVisible();
     await expect(admin.getByText('Conclusão · horário de Brasília')).toBeVisible();
     await expect(admin.getByRole('heading', { name: rotuloDoPrincipal })).toBeVisible();
     await expect(comparacao.locator('dd')).toHaveText(['2', '1', '0', '1']);
+    await consultarStatus.click();
+    await expect(disponibilidade.getByText('Aguardando consulta de disponibilidade.')).toBeVisible();
+    await expect(consultarStatus).toHaveCount(0);
+    await processarUmaReleituraStatusMerchantTest(parceiroId, dependencias, db);
+    await disponibilidade.getByRole('button', { name: 'Atualizar andamento' }).click();
+    await expect(disponibilidade.getByText('Loja indisponível para entrega no momento da consulta.')).toBeVisible();
+    await expect(disponibilidade.getByText('Concluída em · horário de Brasília')).toBeVisible();
+    await expect(disponibilidade.getByText('HTTP 200')).toBeVisible();
+    await expect(disponibilidade.getByText('ifood-app', { exact: true })).toBeVisible();
+    await expect(disponibilidade.getByText('Erro (ERROR)', { exact: true })).toBeVisible();
+    await expect(disponibilidade.getByRole('list', { name: 'Validações do iFood' })).toContainText('Conexão com o iFood (is-connected) · ERROR');
+    await expect(disponibilidade).not.toContainText('Detalhe reservado da fixture');
+    await expect(admin.getByText('Oferta vendável no momento da releitura.', { exact: true })).toBeVisible();
     await page.goto(admin.url());
     await expect(page).toHaveURL(/\/rodolfo\/login/);
     await page.goto(detalhe);
@@ -213,6 +240,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await admin.reload();
     await expect(admin.getByText('Oferta vendável no momento da releitura.', { exact: true })).toBeVisible();
     await expect(admin.getByRole('button', { name: 'Reler oferta no iFood TEST' })).toHaveCount(0);
+    await expect(consultarStatus).toHaveCount(0);
     await page.reload();
     await expect(page.getByText('Histórica · substituída no catálogo')).toBeVisible();
     await expect(page.getByText('Confirmada', { exact: true })).toBeVisible();

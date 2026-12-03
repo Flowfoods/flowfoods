@@ -16,6 +16,8 @@ import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-c
 import { executarRegistroOfertaFichaTest } from '@/lib/integracoes/ifood/registrar-oferta-ficha-test';
 import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker-releitura-catalog-test';
 import { lerReleituraOfertaCatalogTest, solicitarReleituraOfertaCatalogTest } from '@/lib/integracoes/core/releitura-oferta-catalog-test';
+import { lerReleituraStatusMerchantTest, solicitarReleituraStatusMerchantTest } from '@/lib/integracoes/core/releitura-status-merchant-test';
+import { processarUmaReleituraStatusMerchantTest } from '@/lib/integracoes/ifood/worker-releitura-status-merchant-test';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
 import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
@@ -161,6 +163,93 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       alcance: ALCANCE_FLOWFOODS, podeEscrever: true, bloqueio: null };
     return { alvo, oferta, ctx, cliente };
   }
+
+  function statusMerchant(alvo: Awaited<ReturnType<typeof origem>>, duranteStatus?: () => Promise<void>, aposListar?: () => Promise<void>) {
+    const caminhos: string[] = [];
+    const deps = consultar(alvo).deps;
+    const transporte: Transporte = async pedido => {
+      const caminho = new URL(pedido.url).pathname;
+      caminhos.push(caminho);
+      if (caminho.endsWith('/oauth/token')) return deps.transporte(pedido);
+      if (caminho === '/merchant/v1.0/merchants') {
+        const resposta = await deps.transporte(pedido);
+        await aposListar?.();
+        return resposta;
+      }
+      expect(caminho).toBe('/merchant/v1.0/merchants/' + alvo.merchant + '/status');
+      await duranteStatus?.();
+      return { status: 200, cabecalhos: {}, corpo: JSON.stringify([{ operation: 'delivery', salesChannel: 'ifood-app',
+        available: false, state: 'ERROR', validations: [{ code: 'is-connected', state: 'ERROR', message: 'Texto descartado' }] }]) };
+    };
+    return { caminhos, processar: () => processarUmaReleituraStatusMerchantTest(alvo.parceiroId, { ...deps, transporte }, db) };
+  }
+
+  it('compartilha um recibo Merchant entre ofertas da mesma origem e preserva o catálogo', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    const outroItem = randomUUID();
+    await consultar(alvo, { item: outroItem, contextoId: randomUUID() }).registrar();
+    const outra = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { itemId: outroItem } });
+    expect(await lerReleituraStatusMerchantTest(ctx, outra.id)).toBe('SEM_SOLICITACAO');
+    const pedidos = await Promise.all([solicitarReleituraStatusMerchantTest(ctx, oferta.id), solicitarReleituraStatusMerchantTest(ctx, outra.id)]);
+    expect(pedidos).toEqual([{ ok: true, estado: 'PENDENTE' }, { ok: true, estado: 'PENDENTE' }]);
+    expect(await cliente.releituraStatusMerchantTest.count()).toBe(1);
+    const consulta = statusMerchant(alvo);
+    await Promise.all([consulta.processar(), consulta.processar()]);
+    expect(consulta.caminhos).toEqual(['/authentication/v1.0/oauth/token', '/merchant/v1.0/merchants',
+      '/merchant/v1.0/merchants/' + alvo.merchant + '/status']);
+    const esperado = { estado: 'OBSERVADA', tentativas: 1, httpStatus: 200, canalRecebido: 'ifood-app', disponivel: false,
+      estadoCanal: 'ERROR', quantidadeValidacoes: 1, validacoes: [{ codigo: 'is-connected', estado: 'ERROR' }] };
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toMatchObject(esperado);
+    expect(await lerReleituraStatusMerchantTest(ctx, outra.id)).toMatchObject(esperado);
+    expect(await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { id: oferta.id } })).toEqual(oferta);
+    expect(await cliente.releituraCatalogTest.count()).toBe(0);
+    await expect(cliente.releituraStatusMerchantTest.deleteMany()).rejects.toThrow();
+    await expect(cliente.releituraStatusMerchantTest.updateMany({ data: { disponivel: true } })).rejects.toThrow();
+  });
+
+  it('isola a origem Merchant, recusa perfil sem escrita e descarta o retorno se o grant local mudar', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura(), outro = await prepararReleitura();
+    expect(await lerReleituraStatusMerchantTest(outro.ctx, oferta.id)).toBeNull();
+    expect(await solicitarReleituraStatusMerchantTest(outro.ctx, oferta.id)).toMatchObject({ ok: false });
+    expect(await solicitarReleituraStatusMerchantTest({ ...ctx, podeEscrever: false }, oferta.id)).toMatchObject({ ok: false });
+    await solicitarReleituraStatusMerchantTest(ctx, oferta.id);
+    const tarefa = await cliente.releituraStatusMerchantTest.findFirstOrThrow();
+    expect(await outro.cliente.releituraStatusMerchantTest.count()).toBe(0);
+    expect(await outro.cliente.releituraStatusMerchantTest.findFirst({ where: { id: tarefa.id } })).toBeNull();
+    await statusMerchant(alvo, async () => { await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome); }).processar();
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toBeNull();
+    expect(await cliente.releituraStatusMerchantTest.findFirst()).toMatchObject({ estado: 'FALHA', httpStatus: null,
+      disponivel: null, estadoCanal: null, quantidadeValidacoes: null, validacoes: [] });
+  });
+
+  it('rejeita a resposta com posse vencida e limita as retomadas da consulta Merchant', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    await solicitarReleituraStatusMerchantTest(ctx, oferta.id);
+    const tarefa = await cliente.releituraStatusMerchantTest.findFirstOrThrow();
+    await statusMerchant(alvo, async () => {
+      await cliente.releituraStatusMerchantTest.update({ where: { id: tarefa.id }, data: { expiraEm: new Date(1) } });
+    }).processar();
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toMatchObject({ estado: 'EM_EXECUCAO', tentativas: 1, disponivel: null });
+    await statusMerchant(alvo).processar();
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toMatchObject({ estado: 'OBSERVADA', tentativas: 2, disponivel: false });
+    await solicitarReleituraStatusMerchantTest(ctx, oferta.id);
+    const ultima = await cliente.releituraStatusMerchantTest.findFirstOrThrow({ where: { estado: 'PENDENTE' } });
+    await cliente.releituraStatusMerchantTest.update({ where: { id: ultima.id },
+      data: { estado: 'EM_EXECUCAO', posse: randomUUID(), tentativas: 3, expiraEm: new Date(1) } });
+    const esgotada = statusMerchant(alvo);
+    await esgotada.processar();
+    expect(esgotada.caminhos).toEqual([]);
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toMatchObject({ estado: 'FALHA', tentativas: 3, disponivel: null });
+  });
+
+  it('detém o GET de status se o grant local for pausado durante a confirmação da identidade', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    await solicitarReleituraStatusMerchantTest(ctx, oferta.id);
+    const leitura = statusMerchant(alvo, undefined, async () => { await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome); });
+    await leitura.processar();
+    expect(leitura.caminhos).toEqual(['/authentication/v1.0/oauth/token','/merchant/v1.0/merchants']);
+    expect(await cliente.releituraStatusMerchantTest.findFirst()).toMatchObject({ estado: 'FALHA', httpStatus: null, disponivel: null });
+  });
 
   it('consolida dois cliques de nível 1 e só um worker confirma a leitura oficial sintética', async () => {
     const { alvo, oferta, ctx, cliente } = await prepararReleitura();

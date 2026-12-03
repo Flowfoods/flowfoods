@@ -638,6 +638,7 @@ model ParceiroFlow {
   erpPedidosVenda              PedidoVenda[]
   erpOfertasCatalogFicha       OfertaCatalogFicha[]
   erpReleiturasCatalogTest     ReleituraCatalogTest[]
+  erpReleiturasStatusMerchant  ReleituraStatusMerchantTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
 
@@ -3320,6 +3321,7 @@ model OfertaCatalogFicha {
   @@unique([parceiroId, id], map: "OfertaCatalogFicha_parceiro_id_key")
   @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
   releituras ReleituraCatalogTest[]
+  leiturasStatusMerchant ReleituraStatusMerchantTest[]
 }
 
 enum EstadoReleituraCatalogTest {
@@ -3349,6 +3351,44 @@ model ReleituraCatalogTest {
   concluidoEm    DateTime?                @db.Timestamptz(3)
 
   @@index([parceiroId, ofertaId, solicitadoEm], map: "ReleituraCatalogTest_historico_idx")
+}
+
+enum EstadoReleituraStatusMerchantTest {
+  PENDENTE
+  EM_EXECUCAO
+  OBSERVADA
+  INCONCLUSIVA
+  FALHA
+}
+
+// O escopo do status é a origem da loja. A oferta registra de onde o operador fez a solicitação.
+model ReleituraStatusMerchantTest {
+  id                   String                        @id @default(cuid())
+  parceiroId           String
+  parceiro             ParceiroFlow                  @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId             String
+  oferta               OfertaCatalogFicha            @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  conexaoId            String
+  appId                String
+  lojaId               String
+  merchantId           String
+  marcaId              String?
+  usuarioId            String
+  solicitadoEm         DateTime                      @default(now()) @db.Timestamptz(3)
+  estado               EstadoReleituraStatusMerchantTest @default(PENDENTE)
+  tentativas           Int                           @default(0)
+  posse                String?                       @db.Uuid
+  expiraEm             DateTime?                     @db.Timestamptz(3)
+  concluidoEm          DateTime?                     @db.Timestamptz(3)
+  motivo               String?
+  httpStatus           Int?
+  canalRecebido        String?
+  disponivel           Boolean?
+  estadoCanal          String?
+  quantidadeValidacoes Int?
+  validacoes           Json                          @default("[]")
+
+  @@index([parceiroId, conexaoId, appId, solicitadoEm], map: "ReleituraStatusMerchantTest_historico_idx")
 }
 
 // O estado de cada módulo (Analytics, Financial...) numa conexão, pelo app que o usa.
