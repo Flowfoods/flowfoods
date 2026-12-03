@@ -7,20 +7,36 @@ const data = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
 });
 
+function opcoesDePedido(pedidos: ConferenciaOfertaPedido['pedidos']) {
+  return pedidos.map(pedido => <option key={pedido.id} value={pedido.id}>
+    Pedido {pedido.numero} · {data.format(pedido.criadoEm)}
+  </option>);
+}
+
 export function ConferenciaComPedido({ leitura, rota, lojaId, ofertaId }: {
   leitura: ConferenciaOfertaPedido; rota: string; lojaId: string; ofertaId: string;
 }) {
-  const { pedidos, comparacao } = leitura;
+  const { pedidos, pedidosCorrespondentes, haMaisCorrespondentes, comparacao } = leitura;
+  const idsCorrespondentes = new Set(pedidosCorrespondentes.map(pedido => pedido.id));
+  const outrosPedidos = pedidos.filter(pedido => !idsCorrespondentes.has(pedido.id));
   return <Painel titulo="Conferência com pedido da cozinha" subtitulo={`${leitura.origem} · TEST`}>
+    {pedidos.length > 0 && <p className="mb-3 text-sm">{pedidosCorrespondentes.length === 0
+      ? 'Nenhum pedido importado desta origem tem uma linha com os identificadores observados da oferta.'
+      : haMaisCorrespondentes
+        ? `A lista mostra os ${pedidosCorrespondentes.length} pedidos com correspondência mais recentes do histórico importado desta origem.`
+        : `${pedidosCorrespondentes.length} ${pedidosCorrespondentes.length === 1 ? 'pedido tem' : 'pedidos têm'} uma linha correspondente no histórico importado desta origem.`}</p>}
     {pedidos.length > 0 ? <form method="get" action={rota} className="flex flex-wrap items-end gap-3">
       <input type="hidden" name="loja" value={lojaId} />
       <input type="hidden" name="oferta" value={ofertaId} />
       <Campo rotulo="Pedido recebido" id="pedido-da-oferta">
         <select className={CAMPO} id="pedido-da-oferta" name="pedido" defaultValue={comparacao?.id ?? ''} required>
-          <option value="" disabled>Escolha entre os pedidos recentes</option>
-          {pedidos.map(pedido => <option key={pedido.id} value={pedido.id}>
-            Pedido {pedido.numero} · {data.format(pedido.criadoEm)}
-          </option>)}
+          <option value="" disabled>Escolha um pedido</option>
+          {pedidosCorrespondentes.length > 0 && <optgroup label="Com linha correspondente à oferta">
+            {opcoesDePedido(pedidosCorrespondentes)}
+          </optgroup>}
+          {outrosPedidos.length > 0 && <optgroup label="Outros pedidos para conferir">
+            {opcoesDePedido(outrosPedidos)}
+          </optgroup>}
         </select>
       </Campo>
       <button type="submit" className={classeDeBotao('secundario')}>Comparar pedido</button>

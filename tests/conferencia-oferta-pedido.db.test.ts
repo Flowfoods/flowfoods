@@ -97,11 +97,13 @@ describe.skipIf(!url)('conferência de oferta e pedido no ERP', { timeout: 90_00
     const consulta = (ofertaId: string, pedidoId?: string) => lerConferenciaOfertaPedido(c, ALCANCE_FLOWFOODS, f.lojaId, ofertaId, pedidoId);
     const cabecalho = { id, numero: '4321', criadoEm: new Date(data) };
     expect(await consulta(o.id)).toMatchObject({ origem: expect.any(String), observadoEm: new Date(data), revisaoOferta: 1,
-      pedidos: [cabecalho], pedidoIndisponivel: false, comparacao: null });
+      pedidos: [cabecalho], pedidosCorrespondentes: [cabecalho], haMaisCorrespondentes: false,
+      pedidoIndisponivel: false, comparacao: null });
     expect((await consulta(o.id, id))?.comparacao).toEqual({ ...cabecalho, revisaoPedido: 1, linhasDoPedido: 4,
       linhasComItem: 1, linhasComContexto: 1, linhasComProdutoPrincipal: 2 });
     const legado = await oferta(c, f, null);
-    expect((await consulta(legado.id, id))?.comparacao).toMatchObject({ linhasComItem: 0, linhasComContexto: 0, linhasComProdutoPrincipal: null });
+    expect(await consulta(legado.id, id)).toMatchObject({ pedidosCorrespondentes: [], haMaisCorrespondentes: false,
+      comparacao: { linhasComItem: 0, linhasComContexto: 0, linhasComProdutoPrincipal: null } });
     const outroProduto = await oferta(c, f, randomUUID());
     expect((await consulta(outroProduto.id, id))?.comparacao).toMatchObject({ linhasComProdutoPrincipal: 0 });
     const vazio = await pedido(c, f, []);
@@ -115,8 +117,8 @@ describe.skipIf(!url)('conferência de oferta e pedido no ERP', { timeout: 90_00
     const outro = await parceiro(), fOutro = await origem(outro);
     const vizinha = await origem(c), mesmaLoja = await origem(c, f.lojaId);
     const id = await pedido(c, f, []);
-    const alheios = [await pedido(outro, fOutro, []), await pedido(c, vizinha, []), await pedido(c, mesmaLoja, []),
-      await pedido(c, { ...f, appId: apps[1] }, [])];
+    const alheios = [await pedido(outro, fOutro, [o.itemId]), await pedido(c, vizinha, [o.itemId]),
+      await pedido(c, mesmaLoja, [o.itemId]), await pedido(c, { ...f, appId: apps[1] }, [o.itemId])];
     const ler = (alcance: Alcance, pedidoId = id) => lerConferenciaOfertaPedido(c, alcance, f.lojaId, o.id, pedidoId);
     expect(await ler(ALCANCE_FLOWFOODS)).toBeNull();
     await mudarLiberacao(c, 'pedidos-na-cozinha', true, nome);
@@ -127,23 +129,44 @@ describe.skipIf(!url)('conferência de oferta e pedido no ERP', { timeout: 90_00
       expect(await ler(alcance)).toBeNull();
     }
     for (const alheio of alheios) {
-      expect(await ler(permitido, alheio)).toMatchObject({ pedidos: [{ id }], pedidoIndisponivel: true, comparacao: null });
+      expect(await ler(permitido, alheio)).toMatchObject({ pedidos: [{ id }], pedidosCorrespondentes: [],
+        pedidoIndisponivel: true, comparacao: null });
     }
     expect(await lerConferenciaOfertaPedido(outro, ALCANCE_FLOWFOODS, f.lojaId, o.id, id)).toBeNull();
     await desligarConexao(c, f.conexaoId, nome);
     expect(await ler(permitido)).toBeNull();
   });
 
-  it('inclui o selecionado por ID ainda que o pedido não esteja entre os recentes', async () => {
-    const c = await parceiro(), f = await origem(c), o = await oferta(c, f, null);
+  it('encontra correspondências anteriores aos pedidos recentes e permite conferir um pedido antigo por ID', async () => {
+    const c = await parceiro(), f = await origem(c), principal = randomUUID(), o = await oferta(c, f, principal);
     await mudarLiberacao(c, 'pedidos-na-cozinha', true, nome);
-    const antigo = await pedido(c, f, [], '2026-11-27T12:00:00.000Z');
+    const antigo = await pedido(c, f, [principal, principal], '2026-11-27T12:00:00.000Z');
+    const comItem = await pedido(c, f, [o.itemId], '2026-11-27T13:00:00.000Z');
+    const comContexto = await pedido(c, f, [o.itemContextoId], '2026-11-27T14:00:00.000Z');
     for (let i = 0; i < 30; i++) await pedido(c, f, []);
     const lista = await lerConferenciaOfertaPedido(c, ALCANCE_FLOWFOODS, f.lojaId, o.id);
     expect(lista?.pedidos).toHaveLength(30);
     expect(lista?.pedidos.some(p => p.id === antigo)).toBe(false);
+    expect(lista?.pedidosCorrespondentes.map(p => p.id)).toEqual([comContexto, comItem, antigo]);
+    expect(lista?.haMaisCorrespondentes).toBe(false);
     const escolhido = await lerConferenciaOfertaPedido(c, ALCANCE_FLOWFOODS, f.lojaId, o.id, antigo);
     expect(escolhido?.pedidos.at(-1)?.id).toBe(antigo);
-    expect(escolhido?.comparacao?.id).toBe(antigo);
+    expect(escolhido?.comparacao).toMatchObject({ id: antigo, linhasDoPedido: 2, linhasComProdutoPrincipal: 2 });
+  });
+
+  it('informa o limite de pedidos com correspondência sem contar as linhas como pedidos', async () => {
+    const c = await parceiro(), f = await origem(c), o = await oferta(c, f, null);
+    await mudarLiberacao(c, 'pedidos-na-cozinha', true, nome);
+    const antigo = await pedido(c, f, [o.itemContextoId], '2026-11-27T12:00:00.000Z');
+    for (let i = 0; i < 29; i++) await pedido(c, f, [o.itemContextoId]);
+    const ler = () => lerConferenciaOfertaPedido(c, ALCANCE_FLOWFOODS, f.lojaId, o.id);
+    const completa = await ler();
+    expect(completa?.pedidosCorrespondentes).toHaveLength(30);
+    expect(completa?.haMaisCorrespondentes).toBe(false);
+    await pedido(c, f, [o.itemContextoId, o.itemContextoId]);
+    const limitada = await ler();
+    expect(limitada?.pedidosCorrespondentes).toHaveLength(30);
+    expect(limitada?.haMaisCorrespondentes).toBe(true);
+    expect(limitada?.pedidosCorrespondentes.some(p => p.id === antigo)).toBe(false);
   });
 });
