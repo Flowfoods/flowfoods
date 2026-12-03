@@ -38,9 +38,9 @@ export function FormParecer({ appId, versao, estadoAtual, referencia, financas }
     </div>}
     <div className="grid gap-4 sm:grid-cols-2">
       {([{ nome: 'validacaoEm', rotulo: 'Validação técnica aprovada em' }, { nome: 'liberacaoEm', rotulo: dataUnica ? 'Data oficial da conclusão e liberação' : 'App liberado pelo iFood em' }] as const)
-        .filter(c => c.nome !== 'validacaoEm' || !dataUnica).map(c => <div key={c.nome}>
+        .map(c => <div key={c.nome} hidden={c.nome === 'validacaoEm' && dataUnica}>
         <label className={ROTULO} htmlFor={`parecer-${c.nome}`}>{c.rotulo}</label>
-        <input className={`${CAMPO} min-w-0`} type="date" id={`parecer-${c.nome}`} name={c.nome} aria-invalid={!!erro(c.nome)} aria-describedby={`parecer-${c.nome}-erro`} />
+        <input className={`${CAMPO} min-w-0`} type="date" id={`parecer-${c.nome}`} name={c.nome} disabled={c.nome === 'validacaoEm' && dataUnica} aria-invalid={!!erro(c.nome)} aria-describedby={`parecer-${c.nome}-erro`} />
         <Erro id={`parecer-${c.nome}-erro`} texto={erro(c.nome)} />
       </div>)}
     </div>
