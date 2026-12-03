@@ -16,6 +16,7 @@ const statusSchema = z.object({
 });
 
 const codigosDeValidacao = new Set(['is-connected', 'opening-hours', 'catalog-enabled', 'delivery-area',
+  'is.connected.config', 'is.not.connected.config', 'during.opening-hours.config',
   'unavailabilities', 'radius-restriction', 'payout-blocked', 'logistics-blocked', 'terms-service-violation', 'status-availability']);
 const estadosDeValidacao = new Set(statusSchema.shape.state.options as readonly string[]);
 

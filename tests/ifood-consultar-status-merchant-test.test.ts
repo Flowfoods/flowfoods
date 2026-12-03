@@ -64,6 +64,26 @@ describe('consulta pontual de disponibilidade Merchant TEST', () => {
       disponivel: true, estadoCanal: 'OK', quantidadeValidacoes: 0, validacoes: [] });
   });
 
+  it('conserva as grafias de conexão e horário e agrupa validações desconhecidas do mesmo estado', async () => {
+    const validations = [
+      { code: 'is.connected.config', state: 'OK' },
+      { code: 'is.not.connected.config', state: 'ERROR' },
+      { code: 'during.opening-hours.config', state: 'OK' },
+      { code: 'outra.config', state: 'WARNING' },
+      { code: 'mais-uma.config', state: 'WARNING' },
+    ];
+    const { deps } = preparar({ resultado: [{ ...canal, validations }] });
+    expect(await consultarStatusMerchantTest(origem, deps)).toMatchObject({
+      estado: 'OBSERVADA', quantidadeValidacoes: 5,
+      validacoes: [
+        { codigo: 'is.connected.config', estado: 'OK' },
+        { codigo: 'is.not.connected.config', estado: 'ERROR' },
+        { codigo: 'during.opening-hours.config', estado: 'OK' },
+        { codigo: 'OUTRO', estado: 'WARNING' },
+      ],
+    });
+  });
+
   it('aceita UNAVAILABLE e as validações documentadas sobre o canal desabilitado', async () => {
     const validacao = { code: 'status-availability', state: 'UNAVAILABLE' };
     const { deps } = preparar({ resultado: [{ ...canal, available: false, state: 'UNAVAILABLE', validations: [validacao] }] });
