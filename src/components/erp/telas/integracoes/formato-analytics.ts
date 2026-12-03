@@ -2,6 +2,18 @@
 import type { FracaoAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 const INTEIRO = /^(?:0|[1-9]\d*|-[1-9]\d*)$/;
 
+const ROTULOS = {
+  canal: { IFOOD: 'iFood', POS: 'Ponto de venda', DIGITAL_CATALOG: 'Catálogo digital' },
+  status: { CONCLUDED: 'Concluídos', CANCELLED: 'Cancelados' },
+  logistica: { IFOOD_DELIVERY: 'Entrega iFood', MERCHANT_DELIVERY: 'Entrega da loja' },
+} satisfies Record<string, Record<string, string>>;
+
+export function rotuloDaDimensaoAnalytics(dimensao: keyof typeof ROTULOS, valor: string | null) {
+  if (valor === null) return 'Não informado';
+  const rotulos: Readonly<Record<string, string>> = ROTULOS[dimensao];
+  return Object.hasOwn(rotulos, valor) ? rotulos[valor] : valor;
+}
+
 function inteiro(valor: string): bigint {
   if (!INTEIRO.test(valor)) throw new RangeError('Inteiro decimal do Analytics inválido.');
   return BigInt(valor);
