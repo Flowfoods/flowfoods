@@ -10,6 +10,7 @@ import { ofertaDaReleitura } from '../core/releitura-oferta-catalog-test';
 import { consultarOfertaFichaTest, type DependenciasLeituraOferta } from './consultar-oferta-ficha-test';
 import { registrarObservacaoOfertaFicha } from './oferta-ficha';
 import { transporteFetch } from './transporte';
+import { processarUmaReleituraStatusMerchantTest } from './worker-releitura-status-merchant-test';
 
 type Tarefa = { id: string; ofertaId: string; conexaoId: string; consultaSha256: string; tentativas: number };
 type Desfecho = { estado: 'VENDAVEL' | 'INDISPONIVEL' | 'INCONCLUSIVA' | 'FALHA'; motivo: string };
@@ -100,8 +101,11 @@ export async function executarRotinaCatalogTest(signal: AbortSignal, aoFalhar: (
         const parceiro = await prisma.parceiroFlow.findFirst({ where: { id: { gt: ultimo }, status: 'ATIVO', homologacaoDeIntegracao: true },
           select: { id: true }, orderBy: { id: 'asc' } });
         ultimo = parceiro?.id ?? '';
-        if (parceiro && !signal.aborted) await processarUmaReleituraCatalogTest(parceiro.id,
-          { env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch });
+        if (parceiro && !signal.aborted) {
+          const deps = { env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch };
+          await processarUmaReleituraCatalogTest(parceiro.id, deps);
+          if (!signal.aborted) await processarUmaReleituraStatusMerchantTest(parceiro.id, deps);
+        }
       }
     } catch { aoFalhar(); }
     await esperar(5_000, undefined, { signal }).catch((erro: unknown) => { if (!signal.aborted) throw erro; });
