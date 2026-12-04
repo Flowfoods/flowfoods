@@ -8,25 +8,15 @@ import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Painel, Selo } from '@/components/erp/ui/superficies';
 import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import { COR } from '@/lib/erp/modulos';
-import { lerCasoReviewTest, type AlvoCasoReview, type PainelCasoReview } from '@/lib/integracoes/core/caso-review-test';
+import { lerCasoReviewTest, type AlvoCasoReview } from '@/lib/integracoes/core/caso-review-test';
+import { lerHistoricoCasoReviewTest, listarHistoricoCasosReviewTest } from '@/lib/integracoes/core/historico-casos-review-test';
 import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/core/caixa-review-campos';
 import { FormAbrirCaso, FormRevisarCaso } from './editorial';
+import { CasoRegistrado, ListaDeCasos } from './historico';
+import { PoliticaEditorial } from './politica-editorial';
 
 export const dynamic = 'force-dynamic';
-type Busca = Partial<Record<'loja' | 'recibo' | 'item' | 'exemplo', string | string[]>>;
-
-function PoliticaEditorial({ titulo, politica }: { titulo: string; politica: NonNullable<PainelCasoReview['politica']> }) {
-  return <details className="mt-2">
-    <summary className="cursor-pointer py-2 font-medium">{titulo} · política {politica.numero}</summary>
-    <dl className="space-y-1 text-suave">
-      <div><dt className="inline font-medium">Tom · </dt><dd className="inline">{politica.tom}</dd></div>
-      <div><dt className="inline font-medium">Assinatura · </dt><dd className="inline">{politica.assinatura || 'Sem assinatura'}</dd></div>
-      <div><dt className="inline font-medium">Limite para aprovação · </dt><dd className="inline">{politica.limiteEditorial} caracteres</dd></div>
-      {politica.restricoes.length > 0 && <div><dt className="font-medium">Restrições editoriais</dt>
-        <dd><ul className="list-inside list-disc">{politica.restricoes.map((restricao, i) => <li key={i}>{restricao}</li>)}</ul></dd></div>}
-    </dl>
-  </details>;
-}
+type Busca = Partial<Record<'loja' | 'recibo' | 'item' | 'exemplo' | 'historico' | 'caso' | 'depois', string | string[]>>;
 
 function alvoDaBusca({ loja, recibo, item, exemplo }: Busca): AlvoCasoReview | null {
   if (typeof loja !== 'string' || !loja) return null;
@@ -41,21 +31,38 @@ function alvoDaBusca({ loja, recibo, item, exemplo }: Busca): AlvoCasoReview | n
 export default async function VozDoClienteNoBarney(props: { params: Promise<{ slug: string }>; searchParams: Promise<Busca> }) {
   const { slug } = await props.params;
   const ctx = await exigirParceiro(slug);
-  const alvo = alvoDaBusca(await props.searchParams);
-  if (!alvo || !ctx.parceiro.homologacaoDeIntegracao) notFound();
-  exigirPermissao(ctx, 'integracao.ver', { lojaId: alvo.lojaId });
+  const busca = await props.searchParams;
+  const { loja, caso: casoId, historico, depois } = busca;
+  if (!ctx.parceiro.homologacaoDeIntegracao || typeof loja !== 'string' || !loja) notFound();
+  exigirPermissao(ctx, 'integracao.ver', { lojaId: loja });
+  const base = `/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}/crm-clube/voz-do-cliente`;
+  const central = `/rodolfo/integracoes/${encodeURIComponent(ctx.parceiro.slug)}/review`;
+  if (historico !== undefined || casoId !== undefined || depois !== undefined) {
+    if (busca.recibo !== undefined || busca.item !== undefined || busca.exemplo !== undefined ||
+        (depois !== undefined && (typeof depois !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(depois)))) notFound();
+    if (historico === '1' && casoId === undefined) {
+      const lista = await listarHistoricoCasosReviewTest(ctx, loja, depois);
+      if (!lista) notFound();
+      return <ListaDeCasos lista={lista} base={base} central={central} lojaId={loja} depois={depois} />;
+    }
+    if (historico !== undefined || typeof casoId !== 'string' || !casoId) notFound();
+    const registro = await lerHistoricoCasoReviewTest(ctx, loja, casoId);
+    if (!registro) notFound();
+    return <CasoRegistrado registro={registro} base={base} lojaId={loja} depois={depois} />;
+  }
+  const alvo = alvoDaBusca(busca);
+  if (!alvo) notFound();
   const painel = await lerCasoReviewTest(ctx, alvo);
   if (!painel) notFound();
   const { caso, politica, avaliacao } = painel;
   const podeEditar = ctx.podeEscrever && !ctx.bloqueio;
-  const base = `/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}/crm-clube/voz-do-cliente`;
   const selecao = new URLSearchParams({ loja: alvo.lojaId });
   const retorno = new URLSearchParams(selecao);
   if ('recibo' in alvo) {
     retorno.set('recibo', alvo.recibo);
     retorno.set('pagina', String(Math.ceil(alvo.item / TAMANHO_PAGINA_CAIXA_REVIEW)));
   }
-  const hrefRetorno = `/rodolfo/integracoes/${encodeURIComponent(ctx.parceiro.slug)}/review?${retorno}`;
+  const hrefRetorno = `${central}?${retorno}`;
   return <div className="space-y-5">
     <Voltar href={hrefRetorno + ('recibo' in alvo ? '#avaliacoes-individuais' : '')}>Voltar às avaliações da loja</Voltar>
     <PageHeader icone="crm-clube" cor={COR.clientes} titulo="Voz do Cliente" subtitulo={`CRM Clube · ${painel.lojaNome}`} />
@@ -72,6 +79,8 @@ export default async function VozDoClienteNoBarney(props: { params: Promise<{ sl
       {caso ? <div className="space-y-2 text-sm">
         <p>Responsável pelo caso · {caso.responsavel}</p>
         <p className="text-suave">Aberto em <InstanteDaIntegracao valor={caso.criadoEm.toISOString()} /></p>
+        <Link href={`${base}?${new URLSearchParams({ loja, caso: caso.id })}`} prefetch={false}
+          className={LINK_DE_TEXTO}>Ver caso no histórico</Link>
       </div> : <>
         <p className="text-sm">Esta avaliação ainda não tem caso de acompanhamento.</p>
         {podeEditar && politica && <FormAbrirCaso slug={ctx.parceiro.slug} alvo={alvo} />}

@@ -7,6 +7,7 @@ import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
 import { lerConsultaPeriodoReviewTest, solicitarConsultaPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { abrirCasoReviewTest, aprovarRascunhoCasoReviewTest, lerCasoReviewTest, salvarRascunhoCasoReviewTest } from '@/lib/integracoes/core/caso-review-test';
+import { lerHistoricoCasoReviewTest, listarHistoricoCasosReviewTest } from '@/lib/integracoes/core/historico-casos-review-test';
 import { consultarReviewFila, gravarReviewFila, listarReviewFila } from '@/lib/integracoes/ifood/review-fila';
 import { resolverReviewPolitica, versionarReviewPolitica } from '@/lib/integracoes/ifood/review-politica';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
@@ -228,6 +229,68 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       paginas: 1, httpLista: 200, httpResumo: 404, totalResumo: null, validasResumo: null, notaResumo: null
     });
     expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toMatchObject({ itens: [], total: 0, paginas: 0, pagina: 1 });
+  });
+  it('reabre o histórico por caso mesmo fora da caixa atual; mantém a origem, política e rascunho sem escrita ou transporte', async () => {
+    const q = await preparar(), vizinho = await preparar();
+    const demo = { lojaId: q.lojaId, exemplo: 1 as const }, idOficial = randomUUID();
+    await abrirCasoReviewTest(q.ctx, demo);
+    await versionarReviewPolitica(q.cliente, q.ctx.sessao, { lojaId: null, versaoEsperada: 0, motivo: 'Política de teste',
+      conteudo: { tom: 'Cordial', assinatura: 'Equipe', exemplos: [], restricoes: ['Sem promessas'], limiteEditorial: 100 } });
+    await q.solicitar(); await q.gerar([2], { camposDoItem: () => ({ id: idOficial }) });
+    const inicio = { lojaId: q.lojaId, recibo: (await q.ler())!.id, item: 1 };
+    await abrirCasoReviewTest(q.ctx, inicio);
+    await salvarRascunhoCasoReviewTest(q.ctx, inicio, { revisao: 1, texto: 'Resposta mantida no ERP.' });
+    const id = (await lerCasoReviewTest(q.ctx, inicio))!.caso!.id;
+    const ler = () => lerHistoricoCasoReviewTest(q.ctx, q.lojaId, id);
+    const historico = await listarHistoricoCasosReviewTest(q.ctx, q.lojaId);
+    expect(historico).toMatchObject({ lojaNome: nome, proximo: null, itens: [
+      { id, origem: 'IFOOD_TEST', exemplo: null, estadoRascunho: 'RASCUNHO', revisao: 2 }, { origem: 'DEMONSTRACAO', exemplo: 1 },
+    ] });
+    const demonstra = await lerHistoricoCasoReviewTest(q.ctx, q.lojaId, historico!.itens[1].id);
+    expect(demonstra).toMatchObject({ exemplo: 1, avaliacao: { nota: 2 }, reciboDaAbertura: null, alvoAtual: demo });
+    expect(await ler()).toMatchObject({ id, alvoAtual: inicio, reciboDaAbertura: { de: dia, ate: dia, concluidoEm: expect.any(Date) } });
+    await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: inicio.recibo });
+    expect(await ler()).toMatchObject({ id, alvoAtual: null });
+    await q.gerar([]);
+    const lidoDoBanco = q.chamadas.length;
+    const antigo = await ler();
+    expect(antigo).toMatchObject({ id, avaliacao: { nota: 2 }, alvoAtual: null,
+      rascunho: { texto: 'Resposta mantida no ERP.', revisao: 2, estado: 'RASCUNHO', politica: { numero: 1, restricoes: ['Sem promessas'] } } });
+    expect(antigo?.rascunho).not.toHaveProperty('fatosAtuais');
+    expect(JSON.stringify([historico, antigo])).not.toContain(idOficial);
+    expect(q.chamadas).toHaveLength(lidoDoBanco);
+    expect(await q.cliente.casoReview.count()).toBe(2);
+    expect(await q.cliente.reviewSugestaoRevisao.count()).toBe(3);
+    expect(await lerHistoricoCasoReviewTest(vizinho.ctx, vizinho.lojaId, id)).toBeNull();
+    expect(await listarHistoricoCasosReviewTest(vizinho.ctx, vizinho.lojaId, id)).toBeNull();
+    expect(await lerHistoricoCasoReviewTest(q.ctx, vizinho.lojaId, id)).toBeNull();
+    await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: (await q.ler())!.id });
+    await q.gerar([4, 5], { camposDoItem: i => i === 0 ? {} : { id: idOficial } });
+    const detalhe = await ler();
+    expect(detalhe?.alvoAtual).toMatchObject({ lojaId: q.lojaId, recibo: (await q.ler())!.id });
+    expect(detalhe?.avaliacao.nota).toBe(2);
+    expect(await lerCasoReviewTest(q.ctx, detalhe!.alvoAtual!)).toMatchObject({ caso: { id, rascunho: { fatosAtuais: false } }, avaliacao: { nota: 5 } });
+    await mudarModulo(q.cliente, q.modulo.id, 'ativar', nome);
+    await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome);
+    expect(await ler()).toBeNull();
+    expect((await listarHistoricoCasosReviewTest(q.ctx, q.lojaId))?.itens.map(c => c.exemplo)).toEqual([1]);
+    expect(await listarHistoricoCasosReviewTest(q.ctx, q.lojaId, id)).toBeNull();
+  });
+  it('pagina apenas casos criados em ordem estável e evita repetir itens se outra abertura chegar entre páginas', async () => {
+    const q = await preparar();
+    await versionarReviewPolitica(q.cliente, q.ctx.sessao, { lojaId: null, versaoEsperada: 0, motivo: 'Política de teste',
+      conteudo: { tom: 'Cordial', assinatura: '', exemplos: [], restricoes: [], limiteEditorial: 100 } });
+    await q.solicitar(); await q.gerar(Array<number>(22).fill(5));
+    const recibo = (await q.ler())!.id;
+    for (let item = 1; item <= 21; item++) await abrirCasoReviewTest(q.ctx, { lojaId: q.lojaId, recibo, item });
+    const primeira = await listarHistoricoCasosReviewTest(q.ctx, q.lojaId);
+    expect(primeira!.itens).toHaveLength(20);
+    expect(primeira!.proximo).toEqual(primeira!.itens.at(-1)!.id);
+    await abrirCasoReviewTest(q.ctx, { lojaId: q.lojaId, recibo, item: 22 });
+    const segunda = await listarHistoricoCasosReviewTest(q.ctx, q.lojaId, primeira!.proximo!);
+    expect(segunda).toMatchObject({ proximo: null }); expect(segunda!.itens).toHaveLength(1);
+    expect(primeira!.itens.map(c => c.id)).not.toContain(segunda!.itens[0].id);
+    expect(await listarHistoricoCasosReviewTest(q.ctx, q.lojaId, '')).toBeNull();
   });
   it('confere duas páginas numeradas e publica todas as avaliações uma única vez', async () => {
     const q = await preparar();

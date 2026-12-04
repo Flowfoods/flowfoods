@@ -72,7 +72,8 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await expect(campo(page)).toHaveValue(textoA);
     await expect(page.getByText('Revisão interna aprovada', { exact: true })).toBeVisible();
     await expect(abrirCaso(page)).toHaveCount(0);
-    await editar(page, 'Obrigado por avaliar. Gostaríamos de ouvir suas sugestões.', 3);
+    const textoAtualA = 'Obrigado por avaliar. Gostaríamos de ouvir suas sugestões.';
+    await editar(page, textoAtualA, 3);
     await expect(page.getByText('Revisão interna aprovada', { exact: true })).toHaveCount(0);
     await abrir(page, central);
     const novaUrlB = await examinar(origem.b);
@@ -105,7 +106,39 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await page.getByRole('link', { name: 'Exemplo A', exact: true }).click();
     await expect(campo(page)).toHaveValue(demonstracaoA);
     await expect(origem.cliente.casoReview.count()).resolves.toBe(4);
-    expect(origem.leituras).toEqual({ lista: 2, resumo: 2 });
+
+    // Um novo recibo deixa A fora da caixa atual, mas o operador ainda pode reencontrar seu caso.
+    await origem.publicar([origem.b, origem.c], novo);
+    const casoA = await origem.cliente.casoReview.findFirstOrThrow({
+      where: { lojaId: origem.loja.id, origem: 'IFOOD_TEST', avaliacaoRef: origem.a.id }, select: { id: true },
+    });
+    await abrir(page, central);
+    await page.getByRole('link', { name: 'Histórico de casos', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Histórico de casos', exact: true })).toBeVisible();
+    await page.locator('a[href*="caso=' + casoA.id + '"]').click();
+    await expect(page).toHaveURL(url => url.searchParams.get('caso') === casoA.id);
+    await expect(page.getByRole('heading', { name: 'Caso registrado', exact: true })).toBeVisible();
+    const urlHistorica = new URL(page.url());
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Caso registrado', exact: true })).toBeVisible();
+    await expect(page.getByText(textoAtualA, { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Abrir avaliação atual' })).toHaveCount(0);
+    await expect(campo(page)).toHaveCount(0);
+    await page.getByRole('link', { name: 'Voltar ao histórico' }).click();
+    await page.getByRole('listitem').filter({ hasText: 'Exemplo B' }).getByRole('link', { name: 'Abrir caso registrado' }).click();
+    await expect(page.getByText(demonstracaoB, { exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Abrir avaliação atual' }).click();
+    await expect(campo(page)).toHaveValue(demonstracaoB);
+    for (const destino of [outraLoja, outroParceiro]) {
+      const endereco = new URL(urlHistorica);
+      endereco.pathname = destino.pathname;
+      endereco.searchParams.set('loja', destino.searchParams.get('loja')!);
+      await page.goto(endereco.toString());
+      await expect(page.getByRole('heading', { name: 'Caso registrado', exact: true })).toHaveCount(0);
+      await expect(page.locator('body')).not.toContainText(textoAtualA);
+    }
+    await expect(origem.cliente.casoReview.count()).resolves.toBe(4);
+    expect(origem.leituras).toEqual({ lista: 3, resumo: 3 });
   } finally {
     await revisao.close();
     const parceiros = await db.parceiroFlow.findMany({ where: { slug: { in: [slug, slugVizinho] } }, select: { id: true } });

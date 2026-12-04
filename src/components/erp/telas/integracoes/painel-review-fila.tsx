@@ -105,6 +105,8 @@ export function PainelReviewFila({ central, parceiroNome, lojas, consulta, child
     <Voltar href={consulta ? `${central}?loja=${encodeURIComponent(consulta.lojaId)}` : central}>Voltar para Integrações</Voltar>
     <PageHeader icone="canais" cor={COR.parceiros} titulo="Avaliações do iFood TEST" subtitulo={parceiroNome} />
     {children}
+    {consulta && <Link href={`${vozDoCliente}?${new URLSearchParams({ loja: consulta.lojaId, historico: '1' })}`}
+      className={LINK_DA_FILA} prefetch={false}>Histórico de casos</Link>}
     <Aviso tom="alerta" titulo="Demonstração · dados simulados">
       As sugestões abaixo são exemplos editoriais para consulta.
       {consulta && <p><Link href={`${vozDoCliente}?${new URLSearchParams({ loja: consulta.lojaId, exemplo: '1' })}`}
