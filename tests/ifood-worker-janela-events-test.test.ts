@@ -99,7 +99,7 @@ it.each([200, 503])('reentrega confirmada mantém seu recibo mesmo se Merchant f
   expect(registrarRodadaJanelaEventsTest).toHaveBeenCalledExactlyOnceWith(expect.anything(), tarefa, {
     situacao: 'OK', novos: 0, reentregues: 1, ack: 'aceito', httpPolling: 200,
   });
-  expect(registrarRodadaJanelaEventsTest).toHaveBeenCalledBefore(amostraMerchantJanelaEventsTestVigente);
+  expect(registrarRodadaJanelaEventsTest).toHaveBeenCalledBefore(vi.mocked(amostraMerchantJanelaEventsTestVigente));
   expect(registrarAmostraMerchantJanelaEventsTest).toHaveBeenCalledTimes(statusMerchantHttp === 200 ? 1 : 0);
 });
 
