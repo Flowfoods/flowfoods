@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Voltar } from '@/components/erp/telas/cadastro/partes';
 import { InstanteDaIntegracao } from '@/components/erp/telas/integracoes/data-da-situacao';
+import { DadosDaAvaliacao } from '@/components/erp/telas/integracoes/dados-avaliacao';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Painel, Selo } from '@/components/erp/ui/superficies';
@@ -65,11 +66,7 @@ export default async function VozDoClienteNoBarney(props: { params: Promise<{ sl
           Exemplo {numero === 1 ? 'A' : 'B'}
         </Link>)}
       </nav>}
-      <dl className="grid gap-3 text-sm sm:grid-cols-3">
-        <div><dt className="text-suave">Loja</dt><dd>{painel.lojaNome}</dd></div>
-        <div><dt className="text-suave">Data em Brasília</dt><dd><InstanteDaIntegracao valor={avaliacao.criadaEm} /></dd></div>
-        <div><dt className="text-suave">Nota da avaliação</dt><dd>{avaliacao.nota == null ? 'Sem nota informada' : `${avaliacao.nota} de 5`}</dd></div>
-      </dl>
+      <DadosDaAvaliacao item={avaliacao} mostrarVersao />
     </Painel>
     <Painel titulo="Caso de acompanhamento" acessorio={caso && <Selo tom="ok">Aberto</Selo>}>
       {caso ? <div className="space-y-2 text-sm">
@@ -81,12 +78,13 @@ export default async function VozDoClienteNoBarney(props: { params: Promise<{ sl
       </>}
       {!politica && <p className="mt-2 text-sm text-suave">A abertura e a edição aguardam uma política editorial para esta loja ou parceiro.</p>}
     </Painel>
-    {caso && <Painel titulo="Revisão da resposta" acessorio={<Selo tom={caso.rascunho.estado === 'APROVADA' ? 'ok' : 'neutro'}>
-      {caso.rascunho.estado === 'APROVADA' ? 'Revisão interna aprovada' : 'Rascunho'}
+    {caso && <Painel titulo="Revisão da resposta" acessorio={<Selo tom={caso.rascunho.fatosAtuais && caso.rascunho.estado === 'APROVADA' ? 'ok' : 'neutro'}>
+      {!caso.rascunho.fatosAtuais ? 'Nova revisão necessária' : caso.rascunho.estado === 'APROVADA' ? 'Revisão interna aprovada' : 'Rascunho'}
     </Selo>}>
       <div className="space-y-1 text-sm">
         <p>Versão {caso.rascunho.revisao} · Edição por {caso.rascunho.editadoPor}</p>
-        {caso.rascunho.revisadoPor && <p>Revisão por {caso.rascunho.revisadoPor}</p>}
+        {caso.rascunho.revisadoPor && <p>{caso.rascunho.fatosAtuais ? 'Revisão por' : 'Revisão dos dados anteriores por'} {caso.rascunho.revisadoPor}</p>}
+        {!caso.rascunho.fatosAtuais && <p>A avaliação mudou desde a edição desta versão. Confira os dados de origem e salve uma nova versão antes de aprovar.</p>}
         <p className="text-suave">A resposta fica registrada no ERP. O envio ao iFood está desativado.</p>
         <PoliticaEditorial titulo="Política aplicada a este rascunho" politica={caso.rascunho.politica} />
         {podeEditar && politica && <PoliticaEditorial titulo="Política vigente para novas versões" politica={politica} />}

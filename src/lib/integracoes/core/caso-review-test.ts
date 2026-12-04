@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { pode } from '@/lib/erp/permissoes';
@@ -27,7 +27,7 @@ type Politica = ReturnType<typeof projetarPolitica>;
 export type PainelCasoReview = {
   origem: Origem; lojaNome: string; avaliacao: ItemDaCaixaReviewTest; politica: Politica | null;
   caso: { id: string; criadoEm: Date; responsavel: string; estado: 'NOVO';
-    rascunho: { texto: string; revisao: number; estado: 'RASCUNHO' | 'APROVADA'; editadoPor: string; revisadoPor: string | null; politica: Politica } } | null;
+    rascunho: { texto: string; revisao: number; estado: 'RASCUNHO' | 'APROVADA'; editadoPor: string; revisadoPor: string | null; politica: Politica; fatosAtuais: boolean } } | null;
 };
 type Resultado = { ok: true } | { ok: false; mensagem: string };
 const indisponivel: Resultado = { ok: false, mensagem: 'A avaliação está indisponível para esta loja e origem.' };
@@ -65,6 +65,11 @@ function identidade(lojaId: string, a: Selecionada) {
   return { lojaId, origem: a.origem, merchantId: a.merchantId, avaliacaoRef: a.avaliacaoRef };
 }
 
+function versaoDosFatos(a: ItemDaCaixaReviewTest) {
+  const fatos = [a.criadaEm, a.nota, a.status, a.versao, a.visibilidade, a.temRespostaDaLoja];
+  return 'review-v1:' + createHash('sha256').update(JSON.stringify(fatos)).digest('hex');
+}
+
 export async function lerCasoReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoReview): Promise<PainelCasoReview | null> {
   if (!permite(ctx, alvo)) return null;
   return ctx.cliente.transacao(async tx => {
@@ -82,7 +87,7 @@ export async function lerCasoReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoR
     if (!fila || !r) return null;
     return { ...base, caso: { id: c.id, criadoEm: c.criadoEm, responsavel: c.responsavelNome, estado: 'NOVO', rascunho: {
       texto: r.texto, revisao: r.numero, estado: fila.estado === 'APROVADA' ? 'APROVADA' : 'RASCUNHO', editadoPor: r.editorNome,
-      revisadoPor: fila.aprovacaoAtual?.aprovadorNome ?? null, politica: projetarPolitica(r.politicaSnapshot),
+      revisadoPor: fila.aprovacaoAtual?.aprovadorNome ?? null, politica: projetarPolitica(r.politicaSnapshot), fatosAtuais: r.fatosVersao === versaoDosFatos(a.avaliacao),
     } } };
   }, { repetivel: true, relatorio: {} });
 }
@@ -115,13 +120,19 @@ async function escrever(ctx: ContextoDoParceiro, alvo: AlvoCasoReview, acao: Aca
       if (!p) return { ok: false, mensagem: 'Cadastre a política editorial para a loja ou o parceiro antes de preparar o rascunho.' };
       const casoId = caso?.id ?? randomUUID();
       const editorial = { lojaId: alvo.lojaId, avaliacaoLocalId: casoId };
+      const fatosVersao = versaoDosFatos(a.avaliacao);
       if (acao.tipo === 'aprovar') {
+        const revisao = await tx.reviewSugestaoRevisao.findFirst({ where: { sugestaoId: caso!.sugestaoId, numero: acao.revisao }, select: { fatosVersao: true } });
+        if (!revisao) throw new ConflitoReviewFila();
+        if (revisao.fatosVersao !== fatosVersao) return { ok: false, mensagem: 'Os fatos da avaliação mudaram. Salve uma nova revisão antes de aprovar.' };
         await aprovarReviewFila(tx, ctx.sessao, { ...editorial, revisaoEsperada: acao.revisao, motivo: 'Revisão humana do rascunho de Voz do Cliente.' }, a.origem);
         return { ok: true };
       }
-      const texto = acao.tipo === 'salvar' ? acao.texto : ['Agradecemos a sua avaliação.', p.conteudo.assinatura].filter(Boolean).join('\n');
+      const nota = a.avaliacao.nota;
+      const agradecimento = nota === null ? 'Agradecemos a sua avaliação.' : `Agradecemos pela sua avaliação de ${nota} ${nota === 1 ? 'estrela' : 'estrelas'}.`;
+      const texto = acao.tipo === 'salvar' ? acao.texto : [agradecimento, p.conteudo.assinatura].filter(Boolean).join('\n');
       const fila = await gravarReviewFila(tx, ctx.sessao, { ...editorial, texto,
-        fatos: { versao: 'avaliacao-' + a.avaliacao.criadaEm, comentario: '' },
+        fatos: { versao: fatosVersao, comentario: '' },
         revisaoEsperada: acao.tipo === 'abrir' ? 0 : acao.revisao, visibilidade: a.avaliacao.visibilidade === 'PUBLIC' ? 'PUBLICA' : 'PRIVADA',
         motivo: acao.tipo === 'abrir' ? 'Abertura de caso e preparação de rascunho.' : 'Edição humana do rascunho de Voz do Cliente.',
       }, a.origem);

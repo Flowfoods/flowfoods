@@ -12,11 +12,11 @@ vi.mock('next/cache', () => ({ revalidatePath: api.revalidar }));
 
 const ctx = { parceiro: { slug: 'rede-local', homologacaoDeIntegracao: true }, podeEscrever: true };
 const painel = { lojaNome: 'Loja de homologação', origem: 'DEMONSTRACAO',
-  avaliacao: { criadaEm: '2026-12-01T12:00:00.000Z', nota: 3 }, caso: null,
+  avaliacao: { criadaEm: '2026-12-01T12:00:00.000Z', nota: 3, status: 'NOT_REPLIED', temRespostaDaLoja: true, visibilidade: 'PUBLIC', versao: 'V2' }, caso: null,
   politica: { numero: 2, tom: 'Cordial', assinatura: 'Equipe', limiteEditorial: 220, restricoes: ['Regra vigente'] } };
 const alvo = { lojaId: 'unidade', exemplo: 1 } as const;
 const caso = { id: 'caso-interno', criadoEm: new Date('2026-12-01T13:00:00Z'), responsavel: 'Operação de teste',
-  rascunho: { revisao: 1, texto: 'Recebemos sua avaliação.', estado: 'RASCUNHO', editadoPor: 'Operação de teste', revisadoPor: null,
+  rascunho: { revisao: 1, texto: 'Recebemos sua avaliação.', estado: 'RASCUNHO', fatosAtuais: true, editadoPor: 'Operação de teste', revisadoPor: null,
     politica: { ...painel.politica, numero: 1, restricoes: ['Regra aplicada na abertura'] } } };
 const html = async (busca: Awaited<Parameters<typeof VozDoCliente>[0]['searchParams']>) =>
   renderToStaticMarkup(await VozDoCliente({ params: Promise.resolve({ slug: ctx.parceiro.slug }), searchParams: Promise.resolve(busca) }));
@@ -33,6 +33,8 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     expect(api.ler).toHaveBeenCalledWith(ctx, alvo);
     expect(api.abrir).not.toHaveBeenCalled();
     expect(tela).toContain('Demonstração · avaliação fictícia');
+    expect(tela).toContain('Não respondida');
+    expect(tela).toContain('Com resposta');
     expect(tela).toContain('?loja=unidade&amp;exemplo=2');
     expect(tela).toContain('Abrir caso e criar rascunho');
     expect(tela).not.toContain('Aprovar revisão interna');
@@ -71,6 +73,16 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     api.contexto.mockResolvedValue({ ...ctx, parceiro: { ...ctx.parceiro, homologacaoDeIntegracao: false } });
     await expect(html({ loja: 'unidade', exemplo: '2' })).rejects.toThrow('404');
     expect(api.ler).not.toHaveBeenCalled();
+  });
+
+  it('pede nova revisão quando o recibo atual mudou os fatos usados na aprovação anterior', async () => {
+    api.ler.mockResolvedValue({ ...painel, caso: { ...caso, rascunho: { ...caso.rascunho,
+      fatosAtuais: false, estado: 'APROVADA', revisadoPor: 'Revisor de teste' } } });
+    const tela = await html({ loja: 'unidade', recibo: 'nova-leitura', item: '1' });
+    expect(tela).toContain('Nova revisão necessária');
+    expect(tela).toContain('Revisão dos dados anteriores por Revisor de teste');
+    expect(tela).toMatch(/<button(?![^>]*disabled)[^>]*>Salvar nova versão<\/button>/);
+    expect(tela).not.toMatch(/Aprovar revisão interna|Revisão interna aprovada/);
   });
 
   it('encaminha apenas a origem, a versão e o texto ao serviço autorizado pelo servidor', async () => {

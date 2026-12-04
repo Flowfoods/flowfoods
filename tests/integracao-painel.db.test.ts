@@ -153,6 +153,9 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     for (const origem of [terceira.conexaoId, [principal.conexaoId, segunda.conexaoId]]) {
       expect(await lerDia(origem)).toMatchObject({ ok: false, motivo: 'consulta' });
     }
+    await desligarConexao(terceira.cliente, terceira.conexaoId, inventario.autor);
+    await massaFinanceira(db, inventario, { cliente: principal.cliente, merchantId: terceira.merchantId });
+    expect(await lerDia(segunda.conexaoId)).toMatchObject({ ok: true, vozDoCliente: 'aguardando-publicacao' });
     expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
       ambiente: principal.ambiente, conexaoId: principal.conexaoId, conexoesAdicionais: [],
       versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,

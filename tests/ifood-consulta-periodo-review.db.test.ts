@@ -189,9 +189,19 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await q.cliente.casoReview.count({ where: { origem: 'IFOOD_TEST' } })).toBe(1);
     expect(await q.cliente.reviewSugestao.count({ where: { origem: 'IFOOD_TEST' } })).toBe(1);
     expect(await q.cliente.casoReview.findFirst({ where: { origem: 'IFOOD_TEST' } })).toMatchObject({ reciboId: a.recibo, avaliacaoRef: idExterno, id: caso.id });
+    expect(await aprovarRascunhoCasoReviewTest(q.ctx, b, { revisao: 2 })).toEqual({ ok: true });
+    await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: b.recibo });
+    await q.gerar([2], { camposDoItem: fixa });
+    const c = { ...b, recibo: (await q.ler())!.id };
+    expect(await lerCasoReviewTest(q.ctx, c)).toMatchObject({ avaliacao: { nota: 2 }, caso: {
+      id: caso.id, rascunho: { estado: 'APROVADA', revisao: 2, fatosAtuais: false },
+    } });
+    expect(await aprovarRascunhoCasoReviewTest(q.ctx, c, { revisao: 2 })).toMatchObject({ ok: false, mensagem: expect.stringMatching(/fatos da avaliação mudaram/) });
+    expect(await salvarRascunhoCasoReviewTest(q.ctx, c, { revisao: 2, texto: 'Resposta editada individualmente.' })).toEqual({ ok: true });
+    expect(await lerCasoReviewTest(q.ctx, c)).toMatchObject({ caso: { rascunho: { estado: 'RASCUNHO', revisao: 3, fatosAtuais: true } } });
     await versionarReviewPolitica(q.cliente, q.ctx.sessao, { lojaId: null, versaoEsperada: 1, motivo: 'Segunda política',
       conteudo: { tom: 'Claro', assinatura: 'Loja', exemplos: [], restricoes: ['Sem promessas'], limiteEditorial: 8 } });
-    expect(await lerCasoReviewTest(q.ctx, b)).toMatchObject({ politica: { numero: 2, restricoes: ['Sem promessas'] },
+    expect(await lerCasoReviewTest(q.ctx, c)).toMatchObject({ politica: { numero: 2, restricoes: ['Sem promessas'] },
       caso: { rascunho: { politica: { numero: 1, limiteEditorial: 100, restricoes: [] } } } });
     expect((await listarReviewFila(q.cliente, { lojaId: q.lojaId, limite: 10 })).itens).toEqual([]);
     expect(await consultarReviewFila(q.cliente, { lojaId: q.lojaId, avaliacaoLocalId: caso.id })).toBeNull();
@@ -203,8 +213,8 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect((await listarReviewFila(q.cliente, { lojaId: q.lojaId, limite: 10 })).itens.map(i => i.avaliacaoLocalId)).toEqual(['exemplo-legado']);
     expect(await mudarModulo(q.cliente, q.modulo.id, 'ativar', nome)).toMatchObject({ ok: true });
     expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
-    expect(await lerCasoReviewTest(q.ctx, b)).toBeNull();
-    expect(await aprovarRascunhoCasoReviewTest(q.ctx, b, { revisao: 2 })).toMatchObject({ ok: false });
+    expect(await lerCasoReviewTest(q.ctx, c)).toBeNull();
+    expect(await aprovarRascunhoCasoReviewTest(q.ctx, c, { revisao: 3 })).toMatchObject({ ok: false });
   });
   it('confere a página vazia numerada em 1 e mantém independente o resumo 404', async () => {
     const q = await preparar();

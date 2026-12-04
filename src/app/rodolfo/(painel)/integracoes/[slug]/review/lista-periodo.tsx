@@ -1,11 +1,9 @@
 import Link from 'next/link';
 import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
-import { InstanteDaIntegracao } from '@/components/erp/telas/integracoes/data-da-situacao';
+import { DadosDaAvaliacao } from '@/components/erp/telas/integracoes/dados-avaliacao';
 import type { CaixaDoPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
 import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/ifood/review-leitura';
 
-const statusDaAvaliacao = { CREATED: 'Criada', NOT_REPLIED: 'Não respondida', REPLIED: 'Respondida', PUBLISHED: 'Publicada' };
-const visibilidadeDaAvaliacao = { PUBLIC: 'Pública', PRIVATE: 'Privada' };
 const linkDePagina = `${LINK_DE_TEXTO} inline-flex min-h-11 items-center`;
 
 export function ListaDoPeriodo({ caixa, base, lojaId, vozDoCliente }: { caixa: CaixaDoPeriodoReviewTest | null; base: string; lojaId: string; vozDoCliente: string }) {
@@ -26,14 +24,7 @@ export function ListaDoPeriodo({ caixa, base, lojaId, vozDoCliente }: { caixa: C
     <h4 className="text-sm font-semibold">{titulo}</h4>
     <ul className="mt-2 divide-y divide-linha">
       {caixa.itens.map((item, indice) => <li key={indice} className="py-2">
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3 lg:grid-cols-5">
-          <div><dt className="text-xs text-suave">Data em Brasília</dt><dd><InstanteDaIntegracao valor={item.criadaEm} /></dd></div>
-          <div><dt className="text-xs text-suave">Nota</dt><dd>{item.nota === null ? 'Sem nota informada' : `${item.nota} de 5`}</dd></div>
-          <div><dt className="text-xs text-suave">Estado no iFood</dt><dd>{item.status ? statusDaAvaliacao[item.status] : 'Não informado'}</dd></div>
-          <div><dt className="text-xs text-suave">Visibilidade</dt><dd>{item.visibilidade ? visibilidadeDaAvaliacao[item.visibilidade] : 'Não informada'}</dd></div>
-          <div><dt className="text-xs text-suave">Resposta da loja</dt><dd>{item.temRespostaDaLoja === null
-            ? 'Sem confirmação' : item.temRespostaDaLoja ? 'Com resposta' : 'Sem resposta'}</dd></div>
-        </dl>
+        <DadosDaAvaliacao item={item} />
         <Link href={`${vozDoCliente}?${new URLSearchParams({ loja: lojaId, recibo: reciboId, item: String(posicaoInicial + indice) })}`}
           className={linkDePagina} prefetch={false}>Acompanhar na Voz do Cliente</Link>
       </li>)}

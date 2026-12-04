@@ -130,9 +130,13 @@ export async function lerConsultoriaDelivery(
         select: { idExterno: true, modulos: { where: { modulo: { in: ['ANALYTICS', 'REVIEW'] } }, select: { id: true, modulo: true, estado: true } } },
       }) : null;
       const review = conexao?.modulos.find(m => m.modulo === 'REVIEW');
+      // Uma ambiguidade em outra marca da loja não muda o vínculo de Avaliações desta fonte.
+      const origemRepetida = conexao && situacao.cobertura === 'vinculo-ambiguo' && await tx.integracaoConexao.findFirst({
+        where: { provedor: 'IFOOD', ambiente, idExterno: conexao.idExterno, id: { not: fonte.chave } }, select: { id: true },
+      });
       const base = {
         ok: true, dia, ambiente, loja: { id: loja.id, nome: loja.nome }, fonte: resumirFonte(fonte),
-        vozDoCliente: estadoVozDoCliente(!!conexao && situacao.cobertura !== 'vinculo-ambiguo', ambiente, review?.estado),
+        vozDoCliente: estadoVozDoCliente(!!conexao && !origemRepetida, ambiente, review?.estado),
         fontesLiberadas: situacao.fontes.filter(f => liberadas.has(f.chave)).map(resumirFonte),
       } as const;
 

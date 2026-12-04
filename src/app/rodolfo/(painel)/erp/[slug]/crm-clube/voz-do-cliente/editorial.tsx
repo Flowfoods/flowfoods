@@ -30,11 +30,11 @@ export function FormRevisarCaso({ slug, alvo, rascunho, limite }: Props & {
           aria-describedby="limite-rascunho" onChange={event => setTexto(event.target.value)} className={CAMPO} />
       </Campo>
       <p id="limite-rascunho" className="text-xs text-suave">Para novas versões, a política vigente prevê até {limite} caracteres para aprovação.</p>
-      <button type="submit" disabled={!alterado || !texto.trim() || editando || aprovando}
+      <button type="submit" disabled={(!alterado && rascunho.fatosAtuais) || !texto.trim() || editando || aprovando}
         className={classeDeBotao('secundario')}>Salvar nova versão</button>
       {avisoEditar && <p role="status" className="text-sm">{avisoEditar}</p>}
     </form>
-    {rascunho.estado === 'RASCUNHO' && <form action={aprovar} className="space-y-2">
+    {rascunho.estado === 'RASCUNHO' && rascunho.fatosAtuais && <form action={aprovar} className="space-y-2">
       <button type="submit" disabled={alterado || editando || aprovando}
         className={classeDeBotao('primario')}>Aprovar revisão interna</button>
       {alterado && <p className="text-sm text-suave">Salve a alteração antes de aprovar a versão.</p>}
