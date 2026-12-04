@@ -116,6 +116,8 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await page.getByRole('link', { name: 'Histórico de casos', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Histórico de casos', exact: true })).toBeVisible();
     await page.locator('a[href*="caso=' + casoA.id + '"]').click();
+    await expect(page).toHaveURL(url => url.searchParams.get('caso') === casoA.id);
+    await expect(page.getByRole('heading', { name: 'Caso registrado', exact: true })).toBeVisible();
     const urlHistorica = new URL(page.url());
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Caso registrado', exact: true })).toBeVisible();
