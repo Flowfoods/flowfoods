@@ -84,13 +84,28 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await painel.getByRole('button', { name: 'Atualizar andamento' }).click();
     await expect(painel).toContainText('Consulta concluída');
     await expect(painel).toContainText('Cobertura completa');
-    await expect(painel.getByText('Média das avaliações com nota').locator('..').locator('dd')).toHaveText('4,0');
+    await expect(painel.getByText('Média das avaliações com nota').locator('..').locator('dd')).toHaveText(['4,0', '2 avaliações com nota']);
     await expect(painel.getByText('Avaliações sem nota').locator('..').locator('dd')).toHaveText('1');
     await expect(painel.getByRole('region', { name: 'Resumo oficial dos últimos três meses' })).toContainText('4,7');
     await selecionar(outra.id);
     await expect(painel).not.toContainText('4,7');
     await selecionar(loja.id);
     await expect(painel).toContainText('Consulta concluída');
+    await pedir.click();
+    await expect(painel).toContainText('Aguardando consulta');
+    await processarUmaConsultaPeriodoReviewTest(parceiroId, {
+      ...dependencias,
+      transporte: async pedido => new URL(pedido.url).pathname === CAMINHO_DAS_LOJAS
+        ? { status: 429, cabecalhos: { 'retry-after': '3600' }, corpo: '' }
+        : dependencias.transporte(pedido),
+    }, db);
+    await painel.getByRole('button', { name: 'Atualizar andamento' }).click();
+    await expect(painel).toContainText('Confirmação da loja no iFood · HTTP 429');
+    await expect(painel).toContainText('Prazo do iFood para nova consulta');
+    await expect(pedir).toHaveCount(0);
+    await page.reload();
+    await expect(painel.getByRole('button', { name: 'Atualizar andamento' })).toBeVisible();
+    await expect(pedir).toHaveCount(0);
   } finally {
     const p = await db.parceiroFlow.findUnique({ where: { slug } });
     if (p) await limparParceiros(db, await perfilDoBanco(db), [p.id]);

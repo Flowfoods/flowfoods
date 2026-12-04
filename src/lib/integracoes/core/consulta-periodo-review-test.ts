@@ -6,7 +6,7 @@ import { diaDoPainelValido } from '../ifood/painel-campos';
 
 type Origem = Pick<ConsultaPeriodoReviewTest, 'lojaId' | 'conexaoId' | 'appId' | 'moduloId' | 'merchantId' | 'marcaId'>;
 export type ReciboPeriodoReviewTest = Pick<ConsultaPeriodoReviewTest, 'id' | 'estado' | 'solicitadoEm' | 'concluidoEm' | 'paginas' |
-  'total' | 'semNota' | 'httpLista' | 'httpResumo' | 'totalResumo' | 'validasResumo' | 'notaResumo' | 'motivo' | 'fimApi'> & {
+  'total' | 'semNota' | 'httpLista' | 'httpResumo' | 'totalResumo' | 'validasResumo' | 'notaResumo' | 'motivo' | 'fimApi' | 'retomarEm' | 'httpMerchant'> & {
     de: string; ate: string; distribuicao: number[] | null; cobertura: 'COMPLETA' | 'PARCIAL' | null;
   };
 const idInterno = /^[A-Za-z0-9_-]{1,128}$/;
@@ -30,21 +30,28 @@ export function mesmaOrigemReview(a: Origem | null, b: Origem) {
 const campos = {
   id: true, de: true, ate: true, fimApi: true, estado: true, solicitadoEm: true, concluidoEm: true,
   cobertura: true, paginas: true, total: true, distribuicao: true, semNota: true, httpLista: true, httpResumo: true,
-  totalResumo: true, validasResumo: true, notaResumo: true, motivo: true
+  totalResumo: true, validasResumo: true, notaResumo: true, motivo: true, retomarEm: true, httpMerchant: true
 } as const;
 
+async function prazoAtivoDaOrigem(tx: ClienteDoParceiro, origem: Origem) {
+  const [registro] = await tx.sql<{ prazo: Date | null }>`SELECT max("retomarEm") AS prazo FROM "ConsultaPeriodoReviewTest"
+    WHERE "parceiroId"=${tx.parceiroId} AND "appId"=${origem.appId} AND "merchantId"=${origem.merchantId}
+      AND "retomarEm">clock_timestamp()`;
+  return registro.prazo;
+}
+
 export async function lerConsultaPeriodoReviewTest(ctx: ContextoDoParceiro, lojaId: string):
-  Promise<{ origemDisponivel: boolean; recibo: ReciboPeriodoReviewTest | null } | null> {
+  Promise<{ origemDisponivel: boolean; recibo: ReciboPeriodoReviewTest | null; prazoAtivo: Date | null } | null> {
   if (!autorizado(ctx, lojaId)) return null;
   return ctx.cliente.transacao(async tx => {
     const origem = await origemDoPeriodoReview(tx, lojaId);
-    if (!origem) return { origemDisponivel: false, recibo: null };
+    if (!origem) return { origemDisponivel: false, recibo: null, prazoAtivo: null };
     const r = await tx.consultaPeriodoReviewTest.findFirst({
       where: origem, select: campos,
       orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }]
     });
     return {
-      origemDisponivel: true, recibo: r ? {
+      origemDisponivel: true, prazoAtivo: await prazoAtivoDaOrigem(tx, origem), recibo: r ? {
         ...r, de: r.de.toISOString().slice(0, 10), ate: r.ate.toISOString().slice(0, 10),
         distribuicao: r.distribuicao.length === 5 ? r.distribuicao : null, cobertura: r.cobertura as ReciboPeriodoReviewTest['cobertura']
       } : null
@@ -67,6 +74,7 @@ export async function solicitarConsultaPeriodoReviewTest(ctx: ContextoDoParceiro
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${chave},0))::text`;
       const origem = await origemDoPeriodoReview(tx, lojaId, true);
       if (!origem) return inacessivel;
+      if (await prazoAtivoDaOrigem(tx, origem)) return { ok: false, mensagem: 'Aguarde o prazo de retomada informado pelo iFood antes de consultar novamente.' };
       const ultimo = await tx.consultaPeriodoReviewTest.findFirst({ where: { lojaId }, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }] });
       if (ultimo && (ultimo.estado === 'PENDENTE' || ultimo.estado === 'EM_EXECUCAO')) {
         if (mesmaOrigemReview(origem, ultimo) && ultimo.de.toISOString().slice(0, 10) === de && ultimo.ate.toISOString().slice(0, 10) === ate) return { ok: true };

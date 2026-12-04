@@ -79,11 +79,15 @@ describe('Review no Barney · consulta de demonstração', () => {
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo });
     const tela = await html({ loja: loja.id });
     expect(tela).toContain('3,67');
+    expect(tela).toContain('3 avaliações com nota');
+    expect(tela).not.toContain('5 avaliações com nota');
     expect(tela).toContain('Resumo oficial dos últimos três meses');
     expect(tela).toContain('4,9');
     expect(tela).toContain('Distribuição das notas');
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, distribuicao: [0, 0, 0, 0, 0], semNota: 5 } });
-    expect(await html({ loja: loja.id })).toContain('Sem nota disponível');
+    const semNotas = await html({ loja: loja.id });
+    expect(semNotas).toContain('Sem nota disponível');
+    expect(semNotas).toContain('0 avaliações com nota');
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, total: 0, semNota: 0, distribuicao: [0, 0, 0, 0, 0], httpResumo: 404 } });
     const vazia = await html({ loja: loja.id });
     expect(vazia).toContain('O iFood confirmou que não há avaliações neste período.');
@@ -95,6 +99,29 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(parcial).not.toMatch(/3,67|Distribuição das notas|O iFood confirmou que não há/);
     api.periodo.mockResolvedValue({ origemDisponivel: false, recibo });
     expect(await html({ loja: loja.id })).not.toMatch(/Distribuição das notas|3,67|4,9|Solicitar consulta no iFood TEST/);
+  });
+
+  it('exibe o horário da retomada do iFood, mantém o envio bloqueado até o prazo e preserva a consulta sem prazo', async () => {
+    api.exigirParceiro.mockResolvedValue({ ...ctx, podeEscrever: true });
+    const base = { id: 'teste', de: '2026-11-26', ate: '2026-11-26', fimApi: criadoEm, solicitadoEm: new Date(criadoEm),
+      concluidoEm: new Date(criadoEm), estado: 'INDISPONIVEL', httpMerchant: 429, httpResumo: null };
+    const comPrazo = async (retomarEm: Date | null, vigente = false) => {
+      api.periodo.mockResolvedValue({ origemDisponivel: true, prazoAtivo: vigente ? retomarEm : null, recibo: { ...base, retomarEm } });
+      return html({ loja: loja.id });
+    };
+    const antes = await comPrazo(new Date('2099-06-10T15:45:57Z'), true);
+    expect(antes).toContain('Confirmação da loja no iFood · HTTP 429');
+    expect(antes).toContain('10/06/2099, 12:45:57');
+    expect(antes).toContain('Atualizar andamento');
+    expect(antes).not.toContain('Solicitar consulta no iFood TEST');
+    expect(await comPrazo(new Date('2020-06-10T15:45:57Z'))).toContain('Solicitar consulta no iFood TEST');
+    const semPrazo = await comPrazo(null);
+    expect(semPrazo).toContain('Solicitar consulta no iFood TEST');
+    expect(semPrazo).not.toContain('Prazo do iFood para nova consulta');
+    api.periodo.mockResolvedValue({ origemDisponivel: true, prazoAtivo: new Date('2099-06-10T15:45:57Z'), recibo: null });
+    const reconectada = await html({ loja: loja.id });
+    expect(reconectada).toContain('10/06/2099, 12:45:57');
+    expect(reconectada).not.toContain('Solicitar consulta no iFood TEST');
   });
 
   it('não consulta sugestão que não veio da página da loja selecionada', async () => {

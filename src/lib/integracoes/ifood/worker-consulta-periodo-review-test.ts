@@ -10,13 +10,14 @@ import { mesmaOrigemReview, origemDoPeriodoReview } from '../core/consulta-perio
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
 import { chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReviewPorPedido } from './review-leitura';
 import { transporteFetch } from './transporte';
+import { lerRetryAfter } from './respostas';
 
 type Tarefa = ConsultaPeriodoReviewTest & { posse: string; expiraEm: Date };
 type Resultado = Pick<ConsultaPeriodoReviewTest, 'estado' | 'motivo' | 'cobertura' | 'paginas' | 'total' | 'distribuicao' | 'semNota' |
-  'httpLista' | 'httpResumo' | 'totalResumo' | 'validasResumo' | 'notaResumo'>;
+  'httpLista' | 'httpResumo' | 'totalResumo' | 'validasResumo' | 'notaResumo' | 'retomarEm' | 'httpMerchant'>;
 const vazio = (): Resultado => ({
   estado: 'INCONCLUSIVA', motivo: null, cobertura: null, paginas: 0, total: null, distribuicao: [],
-  semNota: null, httpLista: null, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null
+  semNota: null, httpLista: null, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null, retomarEm: null, httpMerchant: null
 });
 const indisponivel = (): Resultado => ({ ...vazio(), estado: 'INDISPONIVEL', motivo: 'A autorização da origem TEST não foi confirmada.' });
 
@@ -47,10 +48,12 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   const resumo = '/review/v2.0/merchants/' + r.merchantId + '/summary';
   let credencial: string | undefined;
   let acessoNegado = false;
+  let limitado = false;
   const deps: DependenciasMerchantTest = {
-    ...d, transporte: async req => {
+    ...d, repetirTokenAposLimite: false, transporte: async req => {
+      const autorizada = await cliente.transacao(tx => vigente(tx, r));
       const restante = r.expiraEm.getTime() - Date.now();
-      if (signal?.aborted || restante <= 0 || !await cliente.transacao(tx => vigente(tx, r))) throw new Error('Origem indisponível.');
+      if (!autorizada || signal?.aborted || restante <= 0 || limitado) throw new Error('Origem indisponível.');
       if (req.metodo === 'GET') {
         credencial ??= req.cabecalhos.Authorization;
         if (!credencial || credencial !== req.cabecalhos.Authorization) throw new Error('Credencial da prova Merchant mudou.');
@@ -58,13 +61,25 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
       const resposta = await d.transporte({ ...req, tempoMaximoMs: Math.min(restante, req.tempoMaximoMs) });
       if (resposta.status === 401 || resposta.status === 403) acessoNegado = true;
       const caminho = new URL(req.url).pathname;
+      if (resposta.status === 429) {
+        limitado = true;
+        const prazo = lerRetryAfter(resposta.cabecalhos['retry-after'], Date.now());
+        if (prazo.tipo === 'prazo') resultado.retomarEm = new Date(prazo.prazo.naoAntesDe);
+      }
+      if (req.metodo === 'GET' && caminho === '/merchant/v1.0/merchants') resultado.httpMerchant = resposta.status;
       if (req.metodo === 'GET' && caminho === lista) resultado.httpLista = resposta.status;
       if (req.metodo === 'GET' && caminho === resumo) resultado.httpResumo = resposta.status;
       return resposta;
     }
   };
+  const falhaMerchant = (): Resultado => limitado
+    ? {
+      ...vazio(), retomarEm: resultado.retomarEm, httpMerchant: resultado.httpMerchant,
+      motivo: resultado.httpMerchant === 429 ? 'O iFood limitou a confirmação da loja (HTTP 429).' : 'O iFood limitou a autenticação (HTTP 429).',
+    }
+    : { ...indisponivel(), httpMerchant: resultado.httpMerchant };
   const acesso = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
-  if (acesso.falha) return indisponivel();
+  if (acesso.falha) return falhaMerchant();
   const ids = new Set<string>();
   const distribuicao = [0, 0, 0, 0, 0];
   let semNota = 0, total: number | null = null;
@@ -91,7 +106,7 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   if (total === null || ids.size !== total) return resultado;
   // Fixa a prova da lista antes da última chamada; o limite do resumo não causa novas requisições.
   const confirmado = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
-  if (confirmado.falha || acessoNegado) return indisponivel();
+  if (confirmado.falha || acessoNegado) return falhaMerchant();
   const oficial = await confirmado.cliente.chamar(chamadaDoResumoReview({ merchantId: r.merchantId }));
   if (acessoNegado) return indisponivel();
   let resumoConferido = false;
@@ -127,7 +142,7 @@ export async function processarUmaConsultaPeriodoReviewTest(parceiroId: string, 
     const vigenteNoRegistro = await vigente(tx, tarefa, true);
     await tx.consultaPeriodoReviewTest.updateMany({
       where: { id: tarefa.id, estado: 'EM_EXECUCAO', posse: tarefa.posse, expiraEm: { gt: new Date() } },
-      data: { ...(vigenteNoRegistro ? desfecho : indisponivel()), concluidoEm: new Date(), posse: null, expiraEm: null }
+      data: { ...(vigenteNoRegistro ? desfecho : { ...indisponivel(), retomarEm: desfecho.retomarEm }), concluidoEm: new Date(), posse: null, expiraEm: null }
     });
   });
 }

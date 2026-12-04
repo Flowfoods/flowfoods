@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { doParceiro } from '@/lib/erp/tenant';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
@@ -13,18 +13,20 @@ import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apo
 const url = process.env.ERP_DB_TESTE, dia = '2026-11-01', nome = 'QA de avaliações por período';
 const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', IFOOD_TEST_CLIENT_SECRET: 'fixture-local', INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64) };
 describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () => {
-  let db: PrismaClient, perfil: PerfilDoBanco, appId: string;
+  let db: PrismaClient, perfil: PerfilDoBanco, appId: string, outroAppId: string;
   const parceiros: string[] = [];
   beforeAll(async () => {
     if (!['localhost', '127.0.0.1'].includes(new URL(url!).hostname)) throw new Error('Use PostgreSQL de teste local.');
     db = new PrismaClient({ datasources: { db: { url } } });
     perfil = await perfilDoBanco(db);
-    appId = (await db.integracaoApp.create({
+    const criarApp = () => db.integracaoApp.create({
       data: {
         nome, provedor: 'IFOOD', ambiente: 'TEST', categoria: 'TEST',
         clientId: randomUUID(), modulos: ['MERCHANT', 'REVIEW'], nomeDoSegredo: 'IFOOD_TEST_CLIENT_SECRET', criadoPorNome: nome
       }
-    })).id;
+    });
+    appId = (await criarApp()).id;
+    outroAppId = (await criarApp()).id;
   });
   afterAll(async () => {
     if (!db) return;
@@ -32,7 +34,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       await limparParceiros(db, perfil, parceiros);
       if (appId) await db.$transaction(async tx => {
         await tx.$executeRawUnsafe('ALTER TABLE "IntegracaoApp" DISABLE TRIGGER "IntegracaoApp_nao_apaga"');
-        await tx.integracaoApp.delete({ where: { id: appId } });
+        await tx.integracaoApp.deleteMany({ where: { id: { in: [appId, outroAppId] } } });
         await tx.$executeRawUnsafe('ALTER TABLE "IntegracaoApp" ENABLE TRIGGER "IntegracaoApp_nao_apaga"');
       });
     } finally { await db.$disconnect(); }
@@ -58,8 +60,8 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const ler = async () => (await lerConsultaPeriodoReviewTest(ctx, lojaId))?.recibo;
     const chamadas: string[] = [];
     const gerar = async (notas: Array<number | null>, opcoes: {
-      resumo?: number; falhaSegunda?: boolean; duplicar?: boolean;
-      divergir?: boolean; foraDoPeriodo?: boolean; semContagem?: boolean; duranteResumo?: () => Promise<void>; remote?: boolean
+      resumo?: number; falhaSegunda?: boolean; duplicar?: boolean; limitar?: 'oauth/token' | 'merchants' | 'reviews' | 'summary'; retryAfter?: string;
+      divergir?: boolean; foraDoPeriodo?: boolean; semContagem?: boolean; duranteResumo?: () => Promise<void>; remote?: boolean; signal?: AbortSignal
     } = {}) => {
       const avaliacoes = notas.map(score => ({
         id: randomUUID(), merchantId, createdAt: dia + 'T18:00:00Z', score,
@@ -73,6 +75,11 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
         const caminho = endereco.pathname;
         chamadas.push(caminho);
         const json = (corpo: unknown, status = 200) => ({ status, cabecalhos: {}, corpo: JSON.stringify(corpo) });
+        if (opcoes.limitar && caminho.endsWith('/' + opcoes.limitar)) {
+          const cabecalhos: Record<string, string> = {};
+          if (opcoes.retryAfter !== undefined) cabecalhos['retry-after'] = opcoes.retryAfter;
+          return { status: 429, cabecalhos, corpo: '{}' };
+        }
         if (caminho.endsWith('/oauth/token')) return json({ accessToken: 'fixture-token', expiresIn: 3600 });
         expect(req.metodo).toBe('GET');
         if (caminho.endsWith('/merchants')) return json(opcoes.remote === false ? [] : [{ id: merchantId }]);
@@ -96,7 +103,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       await processarUmaConsultaPeriodoReviewTest(parceiro.id, {
         env, transporte, armazem: armazemEmMemoria(),
         buscarApp: id => db.integracaoApp.findUnique({ where: { id } })
-      }, db);
+      }, db, opcoes.signal);
     };
     return { ctx, entrada, solicitar, ler, gerar, cliente, modulo, chamadas, lojaId };
   }
@@ -136,6 +143,40 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(q.chamadas.at(-1)).toMatch(/\/summary$/);
     expect(q.chamadas.filter(c => c.endsWith('/summary'))).toHaveLength(1);
   });
+  it.each(['oauth/token', 'merchants', 'reviews', 'summary'] as const)('preserva o Retry-After de %s entre solicitações da loja', async limitar => {
+    const q = await preparar();
+    await q.solicitar();
+    await q.gerar([5], { limitar, retryAfter: '90' });
+    const recibo = (await q.ler())!;
+    expect(recibo.retomarEm!.getTime()).toBeGreaterThan(Date.now() + 70_000);
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.prazoAtivo).toEqual(recibo.retomarEm);
+    const http = { merchants: recibo.httpMerchant, reviews: recibo.httpLista, summary: recibo.httpResumo };
+    if (limitar === 'oauth/token') {
+      expect(q.chamadas).toHaveLength(1);
+      expect(recibo).toMatchObject({ motivo: expect.stringContaining('autenticação (HTTP 429)'), httpMerchant: null, httpLista: null });
+    } else expect(http[limitar]).toBe(429);
+    expect(q.chamadas.at(-1)).toMatch(new RegExp('/' + limitar + '$'));
+    expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: recibo.id })).toMatchObject({ ok: false, mensagem: expect.stringContaining('prazo') });
+    expect(await q.cliente.consultaPeriodoReviewTest.count()).toBe(1);
+  });
+  it('um limite sem prazo informado permite nova solicitação explícita após a conferência', async () => {
+    const q = await preparar();
+    await q.solicitar();
+    await q.gerar([5], { limitar: 'reviews' });
+    const recibo = (await q.ler())!;
+    expect(recibo.retomarEm).toBeNull();
+    expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: recibo.id })).toEqual({ ok: true });
+  });
+  it('não repete o token quando o iFood informa um prazo curto e libera a origem quando o prazo vence', async () => {
+    const q = await preparar();
+    await q.solicitar();
+    await q.gerar([5], { limitar: 'oauth/token', retryAfter: '0' });
+    const recibo = (await q.ler())!;
+    expect(q.chamadas).toHaveLength(1);
+    expect(recibo.retomarEm!.getTime()).toBeLessThanOrEqual(Date.now());
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.prazoAtivo).toBeNull();
+    expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: recibo.id })).toEqual({ ok: true });
+  });
   it.each(['parcial', 'id-repetido', 'outra-origem', 'nota-fora-da-escala', 'fora-do-periodo', 'sem-contagem'])('não publica números da consulta %s', async modo => {
     const q = await preparar();
     await q.solicitar(); await q.gerar(Array<number>(51).fill(modo === 'nota-fora-da-escala' ? 6 : 3),
@@ -165,7 +206,68 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
         expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
       }
     });
-    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toEqual({ origemDisponivel: false, recibo: null });
+    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toEqual({ origemDisponivel: false, recibo: null, prazoAtivo: null });
     expect(await q.cliente.consultaPeriodoReviewTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', total: null, notaResumo: null });
+  });
+  it.each(['pausar', 'erro-permissao'] as const)('interrompe a consulta enfileirada quando a própria origem Merchant recebe %s', async acao => {
+    const q = await preparar();
+    expect(await q.solicitar()).toEqual({ ok: true });
+    const merchant = await q.cliente.integracaoConexaoModulo.create({
+      data: { parceiroId: q.ctx.parceiro.id, conexaoId: q.modulo.conexaoId, appId, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: nome },
+    });
+    expect(await mudarModulo(q.cliente, merchant.id, 'ativar', nome)).toMatchObject({ ok: true });
+    expect(await mudarModulo(q.cliente, merchant.id, acao, nome, { erro: 'Permissão de teste.' })).toMatchObject({ ok: true });
+    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toMatchObject({ origemDisponivel: false });
+    await q.gerar([4]);
+    expect(q.chamadas).toEqual([]);
+    expect(await q.cliente.consultaPeriodoReviewTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', httpMerchant: null });
+    expect(await q.solicitar()).toMatchObject({ ok: false });
+  });
+  it('pausas Merchant de outra loja e de outro app na mesma conexão não bloqueiam a consulta', async () => {
+    const q = await preparar();
+    const outraLoja = await q.cliente.loja.create({ data: { parceiroId: q.ctx.parceiro.id, nome: 'Outra loja de avaliações', slug: randomUUID() } });
+    const outraConexao = await ligarConexao(q.cliente, {
+      provedor: 'IFOOD', ambiente: 'TEST', idExterno: randomUUID(), nomeExterno: nome, lojaId: outraLoja.id,
+    }, { nome });
+    if (!outraConexao.ok) throw new Error('A conexão de teste não foi criada.');
+    for (const alvo of [{ conexaoId: outraConexao.id, appId }, { conexaoId: q.modulo.conexaoId, appId: outroAppId }]) {
+      const merchant = await q.cliente.integracaoConexaoModulo.create({
+        data: { ...alvo, parceiroId: q.ctx.parceiro.id, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: nome },
+      });
+      expect(await mudarModulo(q.cliente, merchant.id, 'ativar', nome)).toMatchObject({ ok: true });
+      expect(await mudarModulo(q.cliente, merchant.id, 'pausar', nome)).toMatchObject({ ok: true });
+    }
+    expect(await q.solicitar()).toEqual({ ok: true });
+    await q.gerar([4]);
+    expect(await q.ler()).toMatchObject({ total: 1, estado: 'CONCLUIDA', httpMerchant: 200 });
+  });
+  it('observa o cancelamento que chega durante a conferência local antes da primeira chamada', async () => {
+    const q = await preparar();
+    await q.solicitar();
+    let liberar!: () => void;
+    let avisar!: (pid: number) => void;
+    const liberada = new Promise<void>(resolve => { liberar = resolve; });
+    const pronta = new Promise<number>(resolve => { avisar = resolve; });
+    const trava = db.$transaction(async tx => {
+      await tx.$executeRawUnsafe('LOCK TABLE "Loja" IN ACCESS EXCLUSIVE MODE');
+      const [sessao] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      avisar(sessao.pid);
+      await liberada;
+    }, { timeout: 10_000 });
+    const pid = await pronta;
+    const controle = new AbortController();
+    const consulta = q.gerar([5], { signal: controle.signal });
+    try {
+      await vi.waitFor(async () => {
+        const [espera] = await db.$queryRaw<Array<{ bloqueada: boolean }>>`SELECT EXISTS(
+          SELECT FROM pg_stat_activity WHERE datname=current_database() AND ${pid}::int=ANY(pg_blocking_pids(pid))) AS bloqueada`;
+        expect(espera.bloqueada).toBe(true);
+      }, { timeout: 4000 });
+      controle.abort();
+    } finally {
+      liberar();
+      await Promise.all([trava, consulta]);
+    }
+    expect(q.chamadas).toEqual([]);
   });
 });

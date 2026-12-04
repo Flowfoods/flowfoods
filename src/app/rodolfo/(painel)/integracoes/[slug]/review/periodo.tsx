@@ -11,6 +11,12 @@ const estados = {
   INCONCLUSIVA: 'Consulta inconclusiva', INDISPONIVEL: 'Consulta indisponível', FALHA: 'Falha na consulta',
 } satisfies Record<ReciboPeriodoReviewTest['estado'], string>;
 const nota = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+const horarioDeRetomada = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Sao_Paulo' });
+
+function PrazoDoIfood({ instante }: { instante: Date }) {
+  return <p className="text-sm">Prazo do iFood para nova consulta · <time dateTime={instante.toISOString()}>
+    {horarioDeRetomada.format(instante)}</time> (Brasília)</p>;
+}
 
 function ResultadoDoPeriodo({ recibo: r }: { recibo: ReciboPeriodoReviewTest }) {
   const completo = r.cobertura === 'COMPLETA' && r.total !== null;
@@ -27,12 +33,16 @@ function ResultadoDoPeriodo({ recibo: r }: { recibo: ReciboPeriodoReviewTest }) 
         {r.concluidoEm && <> · Finalizada em <InstanteDaIntegracao valor={r.concluidoEm.toISOString()} /></>}</p>
       <div className="mt-2"><Selo tom={r.estado === 'CONCLUIDA' ? 'ok' : 'neutro'}>{estados[r.estado]}</Selo></div>
       {r.cobertura && <p className="mt-2 text-sm">Cobertura {completo ? 'completa' : 'parcial'} · {r.paginas} {r.paginas === 1 ? 'página lida' : 'páginas lidas'}</p>}
+      {r.httpMerchant != null && r.httpMerchant !== 200 && <p className="mt-1 text-sm">Confirmação da loja no iFood · HTTP {r.httpMerchant}</p>}
       {r.motivo && <p className="mt-1 text-sm text-suave">{r.motivo}</p>}
     </div>
     {completo ? r.total === 0 ? <p className="text-sm">O iFood confirmou que não há avaliações neste período.</p> : <>
       <dl className="grid gap-2 text-sm sm:grid-cols-3">
         <div><dt className="text-suave">Avaliações no período</dt><dd>{r.total}</dd></div>
-        <div><dt className="text-suave">Média das avaliações com nota</dt><dd>{media === null ? 'Sem nota disponível' : nota.format(media)}</dd></div>
+        <div><dt className="text-suave">Média das avaliações com nota</dt>
+          <dd>{media === null ? 'Sem nota disponível' : nota.format(media)}</dd>
+          {distribuicao && <dd className="text-xs text-suave">{comNota} {comNota === 1 ? 'avaliação com nota' : 'avaliações com nota'}</dd>}
+        </div>
         <div><dt className="text-suave">Avaliações sem nota</dt><dd>{r.semNota ?? 'Sem dado'}</dd></div>
       </dl>
       {distribuicao && <div><h4 className="text-sm font-semibold">Distribuição das notas</h4>
@@ -59,6 +69,7 @@ export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolici
 }) {
   if (!lojas.length) return null;
   const r = leitura?.recibo;
+  const prazo = leitura?.prazoAtivo ?? r?.retomarEm;
   const aguardando = r?.estado === 'PENDENTE' || r?.estado === 'EM_EXECUCAO';
   return <Painel id="avaliacoes-periodo" titulo="Avaliações por período" subtitulo="Consulta à API do iFood em ambiente de teste · horário de Brasília">
     <div className="space-y-4">
@@ -73,7 +84,8 @@ export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolici
       </form>
       {loja && (!leitura?.origemDisponivel ? <p className="text-sm text-suave">Consulta oficial indisponível para esta loja.</p> : <>
         {r ? <ResultadoDoPeriodo recibo={r} /> : <p className="text-sm text-suave">Nenhuma consulta de avaliações registrada para esta loja.</p>}
-        {aguardando ? <form method="get" action={base}>
+        {prazo && <PrazoDoIfood instante={prazo} />}
+        {aguardando || leitura.prazoAtivo ? <form method="get" action={base}>
           <input type="hidden" name="loja" value={loja.id} />
           <button type="submit" className={classeDeBotao('secundario')}>Atualizar andamento</button>
         </form> : podeSolicitar && <FormPeriodoReviewTest key={loja.id + '/' + (r?.id ?? '')} slug={slug} lojaId={loja.id}

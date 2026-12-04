@@ -2673,6 +2673,8 @@ model ConsultaPeriodoReviewTest {
   distribuicao Int[] @default([])
   semNota      Int?
   httpLista    Int?
+  httpMerchant Int?
+  retomarEm    DateTime? @db.Timestamptz(3)
   httpResumo   Int?
   totalResumo  Int?
   validasResumo Int?
