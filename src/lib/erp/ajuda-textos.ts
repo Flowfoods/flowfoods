@@ -2073,7 +2073,7 @@ export const ENTRADAS: EntradaDeAjuda[] = [
   },
   {
     chave: 'voz-do-cliente',
-    area: 'integracao',
+    area: 'inicio',
     rotas: ['crm-clube/voz-do-cliente'],
     titulo: 'Voz do Cliente',
     versao: 1,
