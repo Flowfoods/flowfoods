@@ -3,6 +3,7 @@ import { PaginaOfertasIfood, type FiltrosOfertas } from '@/components/erp/telas/
 import { salvarEscolha } from './actions';
 import { ReleituraDoCatalogo } from './releitura';
 import { DisponibilidadeDaLoja } from './disponibilidade';
+import { JanelaDeRecepcao } from './janela-de-recepcao';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,5 +18,6 @@ export default async function OfertasNoBarney(props: {
     renderReleitura={oferta => <>
       <ReleituraDoCatalogo ctx={ctx} ofertaId={oferta.id} atual={oferta.atual} />
       <DisponibilidadeDaLoja ctx={ctx} ofertaId={oferta.id} />
+      <JanelaDeRecepcao ctx={ctx} ofertaId={oferta.id} />
     </>} />;
 }
