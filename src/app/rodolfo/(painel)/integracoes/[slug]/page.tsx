@@ -52,7 +52,7 @@ export default async function IntegracoesDoParceiroNoNivel1(
   const liberado = integracao?.liberado ?? false;
   const lojaDaConsulta = situacao.ok ? situacao.situacao?.loja.id : undefined;
   const centralHref = `/rodolfo/integracoes/${encodeURIComponent(parceiro.slug)}`;
-  const consultaDaLoja = lojaDaConsulta && lojas.some(loja => loja.id === lojaDaConsulta)
+  const consultaDaLoja = lojaDaConsulta && searchParams.loja === lojaDaConsulta && lojas.some(loja => loja.id === lojaDaConsulta)
     ? `?loja=${encodeURIComponent(lojaDaConsulta)}` : '';
   const painelHref = `${centralHref}/analytics${lojaDaConsulta ? `?loja=${encodeURIComponent(lojaDaConsulta)}` : ''}`;
   const ambiente = parceiro.homologacaoDeIntegracao ? 'TEST' : 'PRODUCAO';
@@ -75,7 +75,7 @@ export default async function IntegracoesDoParceiroNoNivel1(
         <Link href={`/rodolfo/integracoes/${encodeURIComponent(parceiro.slug)}/financial${lojaDaConsulta ? `?loja=${encodeURIComponent(lojaDaConsulta)}` : ''}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Conferir financeiro do iFood</Link>
         {parceiro.homologacaoDeIntegracao && (
           <Link href={`${centralHref}/review${consultaDaLoja}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
-            Consultar avaliações em demonstração
+            Consultar avaliações do iFood TEST
           </Link>
         )}
       </nav>}

@@ -4,13 +4,14 @@ import ReviewNoNivel1 from '@/app/rodolfo/(painel)/integracoes/[slug]/review/pag
 
 const api = vi.hoisted(() => ({
   exigirParceiro: vi.fn(), exigirPermissao: vi.fn(), leituraDoParceiro: vi.fn(),
-  moduloLiberado: vi.fn(), transacao: vi.fn(), lojas: vi.fn(), listar: vi.fn(), consultar: vi.fn(),
+  moduloLiberado: vi.fn(), transacao: vi.fn(), lojas: vi.fn(), listar: vi.fn(), consultar: vi.fn(), periodo: vi.fn(),
 }));
 vi.mock('@/lib/erp/contexto', () => ({
   exigirParceiro: api.exigirParceiro, exigirPermissao: api.exigirPermissao, leituraDoParceiro: api.leituraDoParceiro,
 }));
 vi.mock('@/lib/erp/liberacao', () => ({ moduloLiberado: api.moduloLiberado }));
 vi.mock('@/lib/integracoes/ifood/review-fila', () => ({ listarReviewFila: api.listar, consultarReviewFila: api.consultar }));
+vi.mock('@/lib/integracoes/core/consulta-periodo-review-test', () => ({ lerConsultaPeriodoReviewTest: api.periodo, solicitarConsultaPeriodoReviewTest: vi.fn() }));
 
 const ctx = { parceiro: { id: 'parceiro-teste', slug: 'sandbox', nome: 'Parceiro sintético', homologacaoDeIntegracao: true } };
 const tx = { loja: { findMany: api.lojas } };
@@ -32,6 +33,7 @@ beforeEach(() => {
   api.moduloLiberado.mockResolvedValue(true);
   api.lojas.mockResolvedValue([loja]);
   api.listar.mockResolvedValue({ itens, proximoId: null });
+  api.periodo.mockResolvedValue({ origemDisponivel: false, recibo: null });
 });
 
 describe('Review no Barney · consulta de demonstração', () => {
@@ -44,6 +46,7 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(api.exigirPermissao).toHaveBeenCalledWith(ctx, 'integracao.ver', { lojaId: loja.id });
     expect(api.listar).toHaveBeenCalledExactlyOnceWith(tx, { lojaId: loja.id, limite: 20 });
     expect(api.consultar).not.toHaveBeenCalled();
+    expect(api.periodo).not.toHaveBeenCalled();
     expect(conteudo).toContain('Demonstração · dados simulados');
     expect(conteudo).toContain('Aprovada na simulação');
     expect(conteudo).toContain('>Rascunho<');
@@ -61,11 +64,37 @@ describe('Review no Barney · consulta de demonstração', () => {
     const conteudo = await html({ loja: loja.id, estado: 'RASCUNHO', depois: 'anterior', avaliacao: 'sugestao-teste' });
     expect(api.listar).toHaveBeenCalledWith(tx, { lojaId: loja.id, estado: 'RASCUNHO', depoisId: 'anterior', limite: 20 });
     expect(api.consultar).toHaveBeenCalledExactlyOnceWith(tx, { lojaId: loja.id, avaliacaoLocalId: 'sugestao-teste' });
+    expect(api.periodo).toHaveBeenCalledExactlyOnceWith(ctx, loja.id);
     expect(conteudo).toContain('Texto sintético &lt;b&gt;literal&lt;/b&gt;');
     expect(conteudo).toContain('id="review-fila-revisao"');
     expect(conteudo).not.toMatch(/Texto histórico|Fato interno/);
     expect(conteudo).toContain(`?loja=${loja.id}&amp;estado=RASCUNHO&amp;depois=anterior`);
     expect(conteudo).toContain(`?loja=${loja.id}&amp;estado=RASCUNHO&amp;depois=seguinte`);
+  });
+
+  it('calcula a média pelas mesmas avaliações das cinco faixas e distingue a janela oficial de três meses', async () => {
+    const recibo = { id: 'solicitacao', de: '2026-10-13', ate: '2026-10-14', fimApi: '2026-10-15T02:59:59Z',
+      solicitadoEm: new Date(criadoEm), concluidoEm: new Date(criadoEm), estado: 'CONCLUIDA', cobertura: 'COMPLETA',
+      total: 5, distribuicao: [1, 0, 0, 0, 2], semNota: 2, paginas: 1, httpResumo: 200, totalResumo: 50, validasResumo: 43, notaResumo: 4.9, motivo: null };
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo });
+    const tela = await html({ loja: loja.id });
+    expect(tela).toContain('3,67');
+    expect(tela).toContain('Resumo oficial dos últimos três meses');
+    expect(tela).toContain('4,9');
+    expect(tela).toContain('Distribuição das notas');
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, distribuicao: [0, 0, 0, 0, 0], semNota: 5 } });
+    expect(await html({ loja: loja.id })).toContain('Sem nota disponível');
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, total: 0, semNota: 0, distribuicao: [0, 0, 0, 0, 0], httpResumo: 404 } });
+    const vazia = await html({ loja: loja.id });
+    expect(vazia).toContain('O iFood confirmou que não há avaliações neste período.');
+    expect(vazia).toContain('Resumo oficial indisponível');
+    expect(vazia).not.toContain('4,9');
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, estado: 'INCONCLUSIVA', cobertura: 'PARCIAL' } });
+    const parcial = await html({ loja: loja.id });
+    expect(parcial).toContain('Cobertura parcial');
+    expect(parcial).not.toMatch(/3,67|Distribuição das notas|O iFood confirmou que não há/);
+    api.periodo.mockResolvedValue({ origemDisponivel: false, recibo });
+    expect(await html({ loja: loja.id })).not.toMatch(/Distribuição das notas|3,67|4,9|Solicitar consulta no iFood TEST/);
   });
 
   it('não consulta sugestão que não veio da página da loja selecionada', async () => {
