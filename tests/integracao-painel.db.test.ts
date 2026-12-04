@@ -12,7 +12,8 @@ import { prisma } from '@/lib/db';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { resolverAlcance, type Alcance, type Permissao } from '@/lib/erp/permissoes';
 import { modulosLiberados, mudarLiberacao, recorteDaConsultoria } from '@/lib/erp/liberacao';
-import { desligarConexao } from '@/lib/integracoes/core/conexoes';
+import { registrarApp } from '@/lib/integracoes/core/apps';
+import { desligarConexao, mudarModulo, prepararModulo } from '@/lib/integracoes/core/conexoes';
 import { pausarAnalytics } from '@/lib/integracoes/core/controle-analytics';
 import { lerConsultoriaDelivery } from '@/lib/integracoes/core/consultoria-delivery';
 import { lerPainelAnalytics } from '@/lib/integracoes/core/painel-analytics';
@@ -97,6 +98,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       })).rejects.toMatchObject({ code: 'P2003' });
       await desligarConexao(m.cliente, m.conexaoId, inventario.autor);
       expect(await consultoria(m, m.conexaoId)).toMatchObject({
+        vozDoCliente: 'origem-indisponivel',
         visaoGeral: { estado: 'pausado', publicadaEm: expect.any(String), indicadores: null, historicoPublicacoes: null },
       });
       expect(await liberarRecorte(outraMarca)).toMatchObject({ ok: true, mudou: true });
@@ -123,16 +125,25 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     })).toMatchObject({ ok: true, mudou: true });
     await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 2)]);
     await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20)]);
+    // Somente a segunda marca autorizou Review; ambas têm Analytics publicado.
+    const appReview = await registrarApp({ nome: 'Avaliações de teste do portal', provedor: 'IFOOD', ambiente: 'PRODUCAO',
+      categoria: 'AVALIACOES', clientId: `qa-${randomUUID()}`, nomeDoSegredo: 'IFOOD_REVIEW_CLIENT_SECRET', modulos: ['REVIEW'] }, inventario.autor);
+    if (!appReview.ok) throw new Error('Não criou o app sintético de Avaliações.');
+    inventario.apps.push(appReview.id);
+    const review = await prepararModulo(segunda.cliente, segunda.conexaoId, appReview.id, 'REVIEW', inventario.autor);
+    if (!review.ok) throw new Error('Não preparou o módulo de Avaliações.');
+    expect(await mudarModulo(segunda.cliente, review.id, 'solicitar', inventario.autor)).toMatchObject({ ok: true });
+    expect(await mudarModulo(segunda.cliente, review.id, 'autorizar', inventario.autor)).toMatchObject({ ok: true });
     const lerDia = (fonteId?: unknown) => lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { dia: DIA, fonteId });
     const padrao = await lerDia();
-    expect(padrao).toMatchObject({ ok: true, fonte: { chave: principal.conexaoId }, visaoGeral: {
+    expect(padrao).toMatchObject({ ok: true, vozDoCliente: 'sem-vinculo', fonte: { chave: principal.conexaoId }, visaoGeral: {
       indicadores: { pedidos: d('2') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
       historicoPublicacoes: { versoes: [{ concluidos: '2', gmvConcluido: '1500' }], temMais: false },
       canalSituacao: { estado: 'disponivel', linhas: [{ canal: 'IFOOD', situacao: 'CONCLUDED', pedidos: '2', gmv: '1500', gmvSemEntrega: '1000' }] },
     } });
     if (!padrao.ok) throw new Error('Consulta da marca principal indisponível.');
     expect(padrao.fontesLiberadas.map(f => f.chave).sort()).toEqual([principal.conexaoId, segunda.conexaoId].sort());
-    expect(await lerDia(segunda.conexaoId)).toMatchObject({ ok: true, fonte: { chave: segunda.conexaoId },
+    expect(await lerDia(segunda.conexaoId)).toMatchObject({ ok: true, vozDoCliente: 'aguardando-publicacao', fonte: { chave: segunda.conexaoId },
       visaoGeral: { indicadores: { pedidos: d('20') }, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
         historicoPublicacoes: { versoes: [{ concluidos: '20', gmvConcluido: '9500' }], temMais: false },
         canalSituacao: { estado: 'disponivel', linhas: [{ canal: 'IFOOD', situacao: 'CONCLUDED', pedidos: '20', gmv: '9500', gmvSemEntrega: '9000' }] } } });
@@ -163,7 +174,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
         },
       });
       expect(await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia: anterior })).toMatchObject({
-        ok: true, dia: anterior, visaoGeral: {
+        ok: true, dia: anterior, vozDoCliente: 'homologacao', visaoGeral: {
           estado: 'demonstracao', cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
           indicadores: { pedidos: d('2') },
         },

@@ -2,12 +2,13 @@ import Link from 'next/link';
 import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { InstanteDaIntegracao } from '@/components/erp/telas/integracoes/data-da-situacao';
 import type { CaixaDoPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
+import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/ifood/review-leitura';
 
 const statusDaAvaliacao = { CREATED: 'Criada', NOT_REPLIED: 'Não respondida', REPLIED: 'Respondida', PUBLISHED: 'Publicada' };
 const visibilidadeDaAvaliacao = { PUBLIC: 'Pública', PRIVATE: 'Privada' };
 const linkDePagina = `${LINK_DE_TEXTO} inline-flex min-h-11 items-center`;
 
-export function ListaDoPeriodo({ caixa, base, lojaId }: { caixa: CaixaDoPeriodoReviewTest | null; base: string; lojaId: string }) {
+export function ListaDoPeriodo({ caixa, base, lojaId, vozDoCliente }: { caixa: CaixaDoPeriodoReviewTest | null; base: string; lojaId: string; vozDoCliente: string }) {
   const titulo = 'Avaliações individuais';
   if (!caixa) return <section aria-label={titulo}>
     <h4 className="text-sm font-semibold">{titulo}</h4>
@@ -16,6 +17,7 @@ export function ListaDoPeriodo({ caixa, base, lojaId }: { caixa: CaixaDoPeriodoR
   if (caixa.total === 0) return null;
 
   const { reciboId } = caixa;
+  const posicaoInicial = (caixa.pagina - 1) * TAMANHO_PAGINA_CAIXA_REVIEW + 1;
   function href(pagina: number) {
     const parametros = new URLSearchParams({ loja: lojaId, recibo: reciboId, pagina: String(pagina) });
     return `${base}?${parametros}#avaliacoes-individuais`;
@@ -32,6 +34,8 @@ export function ListaDoPeriodo({ caixa, base, lojaId }: { caixa: CaixaDoPeriodoR
           <div><dt className="text-xs text-suave">Resposta da loja</dt><dd>{item.temRespostaDaLoja === null
             ? 'Sem confirmação' : item.temRespostaDaLoja ? 'Com resposta' : 'Sem resposta'}</dd></div>
         </dl>
+        <Link href={`${vozDoCliente}?${new URLSearchParams({ loja: lojaId, recibo: reciboId, item: String(posicaoInicial + indice) })}`}
+          className={linkDePagina} prefetch={false}>Acompanhar na Voz do Cliente</Link>
       </li>)}
     </ul>
     {caixa.paginas > 1 && <nav aria-label="Páginas das avaliações individuais" className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">

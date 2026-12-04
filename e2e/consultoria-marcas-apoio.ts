@@ -49,6 +49,15 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
     return { id: c.id, moduloId: m.id, nome };
   }
   const principal = await origem(loja.id, 'Marca Norte'), segunda = await origem(loja.id, 'Marca Sul');
+  const idAppAvaliacoes = '00000000-0000-4000-8000-000000000085';
+  const avaliacoes = await db.integracaoApp.upsert({
+    where: { provedor_ambiente_clientId: { provedor: 'IFOOD', ambiente: 'PRODUCAO', clientId: idAppAvaliacoes } }, update: {},
+    create: { nome: 'Avaliações sintéticas da Consultoria', provedor: 'IFOOD', ambiente: 'PRODUCAO', categoria: 'AVALIACOES',
+      clientId: idAppAvaliacoes, nomeDoSegredo: 'IFOOD_REVIEW_CLIENT_SECRET', modulos: ['REVIEW'], estadoHomologacao: 'HOMOLOGADO', criadoPorNome: AUTOR },
+  });
+  const review = await prepararModulo(tx, segunda.id, avaliacoes.id, 'REVIEW', AUTOR);
+  if (!review.ok) throw new Error('A origem de avaliações da segunda marca não foi preparada.');
+  for (const acao of ['solicitar', 'autorizar'] as const) expect(await mudarModulo(tx, review.id, acao, AUTOR)).toMatchObject({ ok: true });
   const restrita = await origem(loja.id, 'Marca reservada'), externa = await origem(vizinha.id, 'Marca da loja vizinha');
   expect(await mudarLiberacao(tx, 'integracao', true, AUTOR)).toMatchObject({ ok: true });
   const publicado = await comPosseAnalytics(process.env.DATABASE_URL!, async posse => {

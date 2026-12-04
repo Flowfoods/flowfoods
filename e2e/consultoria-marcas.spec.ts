@@ -99,6 +99,15 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await page.goto(`${rota}?dia=${DIA}`);
     const seletor = page.getByRole('combobox', { name: 'Marca para consultar' });
     const pedidosDoDia = page.locator('dt', { hasText: /^Pedidos$/ }).locator('..').locator('dd');
+    const conferirVozDaMarca = async (situacao: 'Sem vínculo no ERP' | 'Aguardando publicação') => {
+      await expect(page.getByRole('heading', { name: 'Voz do Cliente', exact: true })).toBeVisible();
+      await expect(page.getByText(situacao, { exact: true })).toBeVisible();
+      await expect(page.getByText(situacao === 'Sem vínculo no ERP'
+        ? 'O módulo Avaliações do iFood ainda não tem vínculo habilitado no ERP para esta marca.'
+        : 'O vínculo de Avaliações está habilitado. A fonte ainda não tem avaliações de produção publicadas no ERP.')).toBeVisible();
+      await expect(page.getByRole('link', { name: /demonstração da Voz do Cliente|Acompanhar na Voz do Cliente/ })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Abrir caso e criar rascunho' })).toHaveCount(0);
+    };
     const tabelaDeCanais = (tela: Page) => tela.getByRole('table', { name: 'Pedidos por canal e situação' });
     const conferirPrincipal = async (tela: Page) => {
       const tabela = tabelaDeCanais(tela);
@@ -113,6 +122,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     };
     await expect(pedidosDoDia).toHaveText('4');
     await expect(seletor).toHaveCount(0);
+    await conferirVozDaMarca('Sem vínculo no ERP');
     await conferirPrincipal(page);
     await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
     await conferirPrincipal(admin);
@@ -142,6 +152,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       });
     };
     await trocar(segunda.id);
+    await conferirVozDaMarca('Aguardando publicação');
     expect(new URL(page.url()).searchParams.get('dia')).toBe(DIA);
     await expect(pedidosDoDia).toHaveText('40');
     await expect(tabelaDeCanais(page).getByRole('row')).toHaveCount(2);
@@ -193,9 +204,13 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await page.goto(`${rota}?${new URLSearchParams({ dia: DIA, loja: lojaId, fonte: fonteId })}`);
       await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
       await expect(tabelaDeCanais(page)).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: 'Voz do Cliente', exact: true })).toHaveCount(0);
       await expect(resumoDoHistorico(page)).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Imprimir ou salvar em PDF' })).toHaveCount(0);
     }
+    await page.goto('/rodolfo/erp/' + slug + '/crm-clube/voz-do-cliente?loja=' + loja.id + '&exemplo=1');
+    await expect(page).toHaveURL(/\/rodolfo\/login(?:\?|$)/);
+    await expect(page.getByLabel('Rascunho de resposta')).toHaveCount(0);
   } finally {
     await contexto.close();
     try { await limparMarcas(db, slug, email); }

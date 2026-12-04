@@ -2,7 +2,7 @@ import { TelaConsultoriaDelivery } from '@/components/erp/telas/consultoria-deli
 import { BotaoAcao } from '@/components/erp/ui/botoes';
 import { Painel } from '@/components/erp/ui/superficies';
 import { exigirParceiro } from '@/lib/erp/contexto';
-import { opcoesDeRecorteDaConsultoria, recorteDaConsultoria } from '@/lib/erp/liberacao';
+import { moduloLiberado, opcoesDeRecorteDaConsultoria, recorteDaConsultoria } from '@/lib/erp/liberacao';
 import { lerConsultoriaDelivery } from '@/lib/integracoes/core/consultoria-delivery';
 import { acaoLiberarConsultoria, acaoPausarConsultoria } from './actions';
 import { FormularioDoRecorte } from './formulario';
@@ -17,17 +17,19 @@ export default async function ConsultoriaNoBarney(props: {
   const ctx = await exigirParceiro(slug);
   const filtros = await props.searchParams;
   const teste = ctx.parceiro.homologacaoDeIntegracao;
-  const [resultado, recorte, opcoes] = await Promise.all([
+  const [resultado, recorte, opcoes, permiteDemonstracao] = await Promise.all([
     lerConsultoriaDelivery(ctx.cliente, ctx.alcance, { parceiroId: ctx.parceiro.id, homologacaoDeIntegracao: teste },
       { lojaId: filtros?.loja, fonteId: filtros?.fonte, dia: filtros?.dia, inicio: filtros?.inicio, fim: filtros?.fim }),
     recorteDaConsultoria(ctx.cliente),
     ctx.podeEscrever ? opcoesDeRecorteDaConsultoria(ctx.cliente, teste ? 'TEST' : 'PRODUCAO') : [],
+    teste && moduloLiberado(ctx.cliente, 'integracao'),
   ]);
   const liberada = recorte.liberado;
   const totalOrigens = 1 + recorte.conexoesAdicionais.length;
   const inicio = `/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}`;
   return <TelaConsultoriaDelivery
     base={`${inicio}/consultoria-delivery`} inicio={inicio} resultado={resultado} teste={teste}
+    linkDemonstracao={permiteDemonstracao ? `${inicio}/crm-clube/voz-do-cliente` : undefined}
     administracao={<Painel titulo="Acesso à prévia" subtitulo={ctx.parceiro.nome}>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
