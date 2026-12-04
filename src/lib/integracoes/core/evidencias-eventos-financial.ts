@@ -58,21 +58,40 @@ export interface EvidenciaEventosFinancial {
   observadoEm: Date; paginas: number; eventos: number; impactoCentavos: string | null; pendencias: string[];
 }
 
-/** Uma observação por origem autorizada, na transação de leitura da conferência. */
+export const LEITURAS_POR_PAGINA = 10;
+export type OrigemDeLeituraFinancial = Pick<EvidenciaEventosFinancial, 'conexaoId' | 'nomeMarca' | 'nomeConexao'>;
+
+export async function listarOrigensDeLeituraFinancial(tx: ClienteDoParceiro, alcance: Alcance, lojaId: string) {
+  if (!pode(alcance, 'integracao.ver', { lojaId }) || !pode(alcance, 'faturamento.ver', { lojaId })) return [];
+  return tx.sql<OrigemDeLeituraFinancial>`SELECT "conexaoId", "nomeMarca", "nomeConexao"
+    FROM erp_origens_evidencia_financial(${lojaId})
+    ORDER BY COALESCE("nomeMarca","nomeConexao"), "nomeConexao", "conexaoId"`;
+}
+
+/** Sem seleção, mostra a última leitura de cada origem. Com seleção, a linha extra indica a próxima página. */
 export async function listarEvidenciasEventosFinancial(tx: ClienteDoParceiro, alcance: Alcance, filtro: {
   lojaId: string; ambiente: 'TEST' | 'PRODUCAO'; competencia: string;
+  conexaoId?: string; antes?: string;
 }): Promise<EvidenciaEventosFinancial[]> {
-  const { lojaId, ambiente, competencia } = filtro;
+  const { lojaId, ambiente, competencia, conexaoId, antes } = filtro;
+  if (antes !== undefined && !conexaoId) return [];
   if (ambiente !== 'PRODUCAO' || !lojaId || !diaDoPainelValido(competencia + '-01') ||
       !pode(alcance, 'integracao.ver', { lojaId }) || !pode(alcance, 'faturamento.ver', { lojaId })) return [];
   return tx.sql<EvidenciaEventosFinancial>`SELECT e.id, e."conexaoId", e."marcaId", o."nomeConexao", o."nomeMarca",
     e."observadoEm", e.paginas, e.eventos, e."impactoCentavos", e.pendencias
     FROM erp_origens_evidencia_financial(${lojaId}) o
     CROSS JOIN LATERAL (
-      SELECT r.* FROM "IntegracaoEvidenciaEventosFinancial" r
-      WHERE r."parceiroId"=${tx.parceiroId} AND r."lojaId"=${lojaId} AND r.competencia=${competencia}
-        AND r."conexaoId"=o."conexaoId" AND r."marcaId" IS NOT DISTINCT FROM o."marcaId"
-        AND r."moduloId"=o."moduloId" AND r."appId"=o."appId" AND r."origemSha256"=o."origemSha256"
-      ORDER BY r."observadoEm" DESC, r.id DESC LIMIT 1
-    ) e ORDER BY o."nomeConexao", e."conexaoId"`;
+      WITH leituras AS NOT MATERIALIZED (
+        SELECT r.* FROM "IntegracaoEvidenciaEventosFinancial" r
+        WHERE r."parceiroId"=${tx.parceiroId} AND r."lojaId"=${lojaId} AND r.competencia=${competencia}
+          AND r."conexaoId"=o."conexaoId" AND r."marcaId" IS NOT DISTINCT FROM o."marcaId"
+          AND r."moduloId"=o."moduloId" AND r."appId"=o."appId" AND r."origemSha256"=o."origemSha256"
+      )
+      SELECT l.* FROM leituras l
+      WHERE ${antes ?? null}::text IS NULL OR (l."observadoEm",l.id) <
+        (SELECT a."observadoEm",a.id FROM leituras a WHERE a.id=${antes ?? null})
+      ORDER BY l."observadoEm" DESC, l.id DESC LIMIT ${conexaoId ? LEITURAS_POR_PAGINA + 1 : 1}
+    ) e
+    WHERE ${conexaoId ?? null}::text IS NULL OR o."conexaoId"=${conexaoId ?? null}
+    ORDER BY o."nomeConexao", e."conexaoId", e."observadoEm" DESC, e.id DESC`;
 }

@@ -78,6 +78,11 @@ export async function receberPacoteFinancial(req: Request, ctx: ContextoDoParcei
   if (loja) destino.searchParams.set('loja', loja);
   if (mes && diaDoPainelValido(mes + '-01')) destino.searchParams.set('competencia', mes);
   if (conexao) destino.searchParams.set('conexao', conexao);
+  // O POST nativo retorna ao mesmo histórico que estava aberto, inclusive no envio por outra conexão.
+  for (const chave of ['fonteLeitura', 'antesLeitura']) {
+    const valor = campoUnico(query, chave);
+    if (valor) destino.searchParams.set(chave, valor);
+  }
   if (resultado.ok) {
     const { reciboId } = await resultado.json();
     destino.searchParams.set('recibo', reciboId);

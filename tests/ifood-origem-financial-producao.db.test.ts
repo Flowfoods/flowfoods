@@ -5,6 +5,7 @@ import { mudarLiberacao } from '@/lib/erp/liberacao';
 import { ALCANCE_FLOWFOODS, type Alcance } from '@/lib/erp/permissoes';
 import { doParceiro } from '@/lib/erp/tenant';
 import { mudarModulo } from '@/lib/integracoes/core/conexoes';
+import { lerConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
 import { listarEvidenciasEventosFinancial, registrarEvidenciaEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { conferirFinancialProducao } from '@/lib/integracoes/ifood/leitura-financial-producao';
@@ -124,6 +125,44 @@ describe.skipIf(!url)('origem da leitura Financial no PostgreSQL descartável', 
     expect(registroERP).toBe('CONFIRMADO');
     return { entrada, origem, recibo };
   }
+
+  it('pagina as observações de uma origem sem misturar marcas, meses ou novas coletas', async () => {
+    const local = await criarLoja();
+    const a = await criarOrigem(appFinanceiro, 'AUTORIZADO', local, 'Primeira marca');
+    const b = await criarOrigem(appFinanceiro, 'AUTORIZADO', local, 'Segunda marca');
+    const fora = await criarOrigem(appFinanceiro, 'AUTORIZADO');
+    const { entrada, origem, recibo } = await lerNoWorker(a);
+    const contexto = { parceiroId: local.parceiroId, homologacaoDeIntegracao: false };
+    const consultar = (conexaoLeitura?: string, antesLeitura?: string, competencia = entrada.competencia) =>
+      lerConferenciaFinancial(local.cliente, ALCANCE_FLOWFOODS, contexto, { lojaId: local.lojaId, competencia, conexaoLeitura, antesLeitura });
+    // Marcas com autorização aparecem no seletor mesmo sem observação naquela competência.
+    expect(await consultar(b.alvo.conexaoId)).toMatchObject({ ok: true, evidenciasEventos: [],
+      filtroEventos: { origens: [{ conexaoId: a.alvo.conexaoId }, { conexaoId: b.alvo.conexaoId }], conexaoId: b.alvo.conexaoId } });
+    expect(await consultar(fora.alvo.conexaoId)).toMatchObject({ ok: false, motivo: 'filtro-invalido' });
+    await lerNoWorker(b);
+    for (let i = 1; i <= 11; i++) {
+      // Horário idêntico exercita o desempate pelo id da observação.
+      expect(await registrarEvidenciaEventosFinancial(entrada, origem, { ...recibo, observadoEm: '2024-04-01T00:00:00.000Z',
+        impactoCentavos: String(i) }, db)).toBe('gravada');
+    }
+    const todas = await consultar();
+    const primeira = await consultar(a.alvo.conexaoId);
+    if (!todas.ok || !primeira.ok || !primeira.filtroEventos?.proxima) throw new Error('Falta a primeira página da fixture.');
+    expect(todas.evidenciasEventos.map(e => e.conexaoId).sort()).toEqual([a.alvo.conexaoId, b.alvo.conexaoId].sort());
+    expect(primeira.evidenciasEventos).toHaveLength(10);
+    expect(primeira.evidenciasEventos.every(e => e.conexaoId === a.alvo.conexaoId)).toBe(true);
+    expect(await registrarEvidenciaEventosFinancial(entrada, origem, { ...recibo, observadoEm: new Date().toISOString(), impactoCentavos: '99' }, db)).toBe('gravada');
+    const cursor = primeira.filtroEventos.proxima;
+    const segunda = await consultar(a.alvo.conexaoId, cursor);
+    if (!segunda.ok) throw new Error('Falta a segunda página da fixture.');
+    expect(segunda.evidenciasEventos).toHaveLength(2);
+    expect(segunda.filtroEventos?.proxima).toBeNull();
+    const ids = [...primeira.evidenciasEventos, ...segunda.evidenciasEventos].map(e => e.id);
+    expect(new Set(ids).size).toBe(12);
+    expect(await consultar(b.alvo.conexaoId, cursor)).toMatchObject({ ok: true, evidenciasEventos: [] });
+    expect(await consultar(a.alvo.conexaoId, cursor, '2024-03')).toMatchObject({ ok: true, evidenciasEventos: [] });
+    expect(await consultar('desconhecida')).toEqual(await consultar(fora.alvo.conexaoId));
+  });
 
   it('grava a leitura do worker, reenvia com concorrência e mostra por marca só a última observação visível', async () => {
     const local = await criarLoja(), outro = await criarLoja();
