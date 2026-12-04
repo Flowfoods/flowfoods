@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { EstadoJanelaEventsTest, JanelaEventsTest } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
+import { moduloLiberado } from '@/lib/erp/liberacao';
+import { pode } from '@/lib/erp/permissoes';
 import { checkVioladoDe, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { mesmaOrigemOferta } from '../ifood/oferta-ficha';
 import { contextoElegivelParaReleituraTest, ofertaDaReleitura } from './releitura-oferta-catalog-test';
@@ -9,7 +11,10 @@ export type { EstadoJanelaEventsTest } from '@prisma/client';
 type Ack = 'aceito' | 'sem-lote-disponivel' | 'pendente' | 'inconclusivo';
 export type ResumoJanelaEventsTest = Pick<JanelaEventsTest, 'id' | 'estado' | 'solicitadoEm' | 'limiteEm' |
   'concluidoEm' | 'tentativas' | 'rodadasConfirmadas' | 'novos' | 'reentregues' | 'httpPolling' |
-  'disponivel' | 'estadoCanal' | 'statusMerchantEm'> & { ack: Ack | null };
+  'disponivel' | 'estadoCanal' | 'statusMerchantEm' | 'importarPedidos'> & {
+    ack: Ack | null;
+    importacoes: Awaited<ReturnType<typeof contarImportacoesDaJanela>> | null;
+  };
 export type RodadaJanelaEventsTest = Pick<JanelaEventsTest, 'id' | 'ofertaId' | 'parceiroId' | 'conexaoId' |
   'appId' | 'lojaId' | 'marcaId' | 'merchantId' | 'tentativas' | 'limiteEm'> & { posse: string; expiraEm: Date };
 export type ResultadoRodadaJanelaEventsTest = {
@@ -22,7 +27,14 @@ function origem({ lojaId, conexaoId, appId, merchantId, marcaId }: NonNullable<A
 
 const resumo = { id: true, estado: true, solicitadoEm: true, limiteEm: true, concluidoEm: true, tentativas: true,
   rodadasConfirmadas: true, novos: true, reentregues: true, ack: true, httpPolling: true,
-  disponivel: true, estadoCanal: true, statusMerchantEm: true } as const;
+  disponivel: true, estadoCanal: true, statusMerchantEm: true, importarPedidos: true } as const;
+
+async function contarImportacoesDaJanela(tx: ClienteDoParceiro, janelaId: string) {
+  const grupos = await tx.importacaoRecebimentoJanelaTest.groupBy({
+    by: ['estado'], where: { janelaId }, _count: { _all: true }, orderBy: { estado: 'asc' },
+  });
+  return grupos.map(grupo => ({ estado: grupo.estado, quantidade: grupo._count._all }));
+}
 
 export async function lerJanelaEventsTest(ctx: ContextoDoParceiro, ofertaId: string):
 Promise<ResumoJanelaEventsTest | 'SEM_SOLICITACAO' | null> {
@@ -33,7 +45,10 @@ Promise<ResumoJanelaEventsTest | 'SEM_SOLICITACAO' | null> {
     const registro = await tx.janelaEventsTest.findFirst({ where: origem(oferta),
       orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }], select: { ...resumo, expiraEm: true } });
     if (!registro) return 'SEM_SOLICITACAO';
-    const { expiraEm, ack, ...dados } = registro;
+    const { expiraEm, ack, ...campos } = registro;
+    const importacoes = pode(ctx.alcance, 'kds.ver', { lojaId: oferta.lojaId }) && await moduloLiberado(tx, 'pedidos-na-cozinha')
+      ? await contarImportacoesDaJanela(tx, registro.id) : null;
+    const dados = { ...campos, importacoes };
     // Mostra o prazo real mesmo quando o worker está desligado. A página só lê.
     if (dados.estado === 'ABERTA') {
       const [{ agora }] = await tx.sql<{ agora: Date }>`SELECT clock_timestamp() AS agora`;
@@ -70,7 +85,8 @@ export async function solicitarJanelaEventsTest(ctx: ContextoDoParceiro, ofertaI
       if (ultima?.estado === 'ABERTA') return mesmaOrigemOferta(ultima, oferta) ? { ok: true, estado: ultima.estado } : indisponivel;
       const idAtual = ultima && mesmaOrigemOferta(ultima, oferta) ? ultima.id : null;
       if (idAtual !== ultimoIdVisto) return { ok: false, mensagem: 'Atualize a página e confira o último resultado antes de abrir outra janela.' };
-      await tx.janelaEventsTest.create({ data: { ...origem(oferta), parceiroId: tx.parceiroId, ofertaId, usuarioId: ctx.sessao.userId } });
+      const importarPedidos = pode(ctx.alcance, 'kds.ver', { lojaId: oferta.lojaId }) && await moduloLiberado(tx, 'pedidos-na-cozinha');
+      await tx.janelaEventsTest.create({ data: { ...origem(oferta), parceiroId: tx.parceiroId, ofertaId, usuarioId: ctx.sessao.userId, importarPedidos } });
       return { ok: true, estado: 'ABERTA' };
     });
   } catch (erro) {

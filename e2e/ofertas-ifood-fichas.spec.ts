@@ -12,6 +12,8 @@ import { registrarObservacaoOfertaFicha } from '@/lib/integracoes/ifood/oferta-f
 import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
 import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker-releitura-catalog-test';
 import { processarUmaReleituraStatusMerchantTest } from '@/lib/integracoes/ifood/worker-releitura-status-merchant-test';
+import { processarUmaRodadaJanelaEventsTest } from '@/lib/integracoes/ifood/worker-janela-events-test';
+import { processarUmaImportacaoJanelaTest } from '@/lib/integracoes/ifood/worker-importacao-janela-test';
 import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
 import { abrir, dados } from './apoio';
 
@@ -151,8 +153,8 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     const produtoPrincipalId = randomUUID();
     const origemPedido = { lojaId: alvo.lojaId, conexaoId: alvo.conexaoId, appId: alvo.appId,
       merchantId: alvo.merchantId, ambiente: alvo.ambiente };
-    await gravarLoteEventsIfood(cliente, origemPedido, { status: 200, dados: [{ id: eventoId, orderId: pedidoId,
-      merchantId: alvo.merchantId, code: 'PLC', fullCode: 'PLACED', createdAt: agora }] });
+    const evento = { id: eventoId, orderId: pedidoId, merchantId: alvo.merchantId, code: 'PLC', fullCode: 'PLACED', createdAt: agora };
+    await gravarLoteEventsIfood(cliente, origemPedido, { status: 200, dados: [evento] });
     const recebido = await gravarPedidoVendaIfood(cliente, { ...origemPedido, pedidoId, eventoId }, {
       id: pedidoId, merchant: { id: alvo.merchantId }, category: 'FOOD', isTest: true, displayId: '4512',
       orderType: 'DELIVERY', orderTiming: 'IMMEDIATE', createdAt: agora, total: { subTotal: 20, orderAmount: 20 },
@@ -172,6 +174,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     const respostas: Record<string, unknown> = {
       '/authentication/v1.0/oauth/token': { accessToken: 'token-sintetico', expiresIn: 3600 },
       [CAMINHO_DAS_LOJAS]: [{ id: alvo.merchantId }],
+      '/events/v1.0/events:polling': [evento],
       [statusMerchant]: [
         { operation: 'TAKEOUT', salesChannel: 'MARKETPLACE', available: true, state: 'OK', validations: [] },
         { operation: 'delivery', salesChannel: 'ifood-app', available: false, state: 'ERROR',
@@ -192,6 +195,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
       buscarApp: async id => id === app.id ? app : null, armazem: armazemEmMemoria(),
       transporte: async pedido => {
         const caminho = new URL(pedido.url).pathname;
+        if (caminho === '/events/v1.0/events/acknowledgment') return { status: 202, cabecalhos: {}, corpo: '' };
         expect(Object.hasOwn(respostas, caminho)).toBe(true);
         return { status: 200, cabecalhos: {}, corpo: JSON.stringify(respostas[caminho]) };
       },
@@ -225,6 +229,20 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await admin.reload();
     await expect(janela.getByText('0 de 10')).toBeVisible();
     await expect(janela.getByRole('button', { name: 'Atualizar andamento' })).toBeVisible();
+    const importacoes = janela.getByRole('region', { name: 'Importação de pedidos da janela' });
+    await expect(importacoes.getByText('Nenhum recebimento encaminhado à importação nesta janela.')).toBeVisible();
+    await processarUmaRodadaJanelaEventsTest(parceiroId, dependencias, db);
+    await janela.getByRole('button', { name: 'Atualizar andamento' }).click();
+    await expect(janela.getByText('Janela encerrada após receber eventos.')).toBeVisible();
+    await expect(importacoes.getByText('Aguardando importação')).toBeVisible();
+    await processarUmaImportacaoJanelaTest(parceiroId, {
+      ...dependencias, env: { ...dependencias.env, DATABASE_URL: process.env.DATABASE_URL },
+    }, db);
+    await janela.getByRole('button', { name: 'Atualizar andamento' }).click();
+    await expect(importacoes.getByText('Pedido já presente na cozinha')).toBeVisible();
+    await expect(importacoes.locator('dd')).toHaveText(['1']);
+    await expect(importacoes.getByRole('link', { name: 'Conferir pedidos com esta oferta' })).toHaveAttribute('href', '#conferencia-pedido-cozinha');
+    await expect(seletorDePedido.locator(`option[value="${recebido.pedidoId}"]`)).toHaveCount(1);
     await expect(admin.getByText('Oferta vendável no momento da releitura.', { exact: true })).toBeVisible();
     await page.goto(admin.url());
     await expect(page).toHaveURL(/\/rodolfo\/login/);
