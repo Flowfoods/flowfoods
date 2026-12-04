@@ -3,14 +3,14 @@ import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { API_IFOOD_PADRAO, integracaoIfoodAtiva } from '../core/cofre';
 import { concluirImportacaoDaJanela, importacaoDaJanelaAutorizada, reservarImportacaoDaJanela,
   type DesfechoImportacao, type ReservaImportacaoTest } from '../core/importacao-recebimento-janela-test';
-import { comPossePedidoIfoodTest } from '../core/posse-analytics';
+import { comPossePedidoIfoodTest, type PosseAnalytics } from '../core/posse-analytics';
 import { importarPedidoTest } from './importar-pedido-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { gravarPedidoVendaIfood } from './pedido-venda';
 import { resolverRecebimentoPedidoTest } from './recebimento-pedido-test';
 import { lerRetryAfter } from './respostas';
 
-async function executar(cliente: ClienteDoParceiro, tarefa: ReservaImportacaoTest, d: DependenciasMerchantTest, banco?: PrismaClient):
+async function executar(cliente: ClienteDoParceiro, tarefa: ReservaImportacaoTest, posse: PosseAnalytics, d: DependenciasMerchantTest, banco?: PrismaClient):
 Promise<DesfechoImportacao | null> {
   let httpOrders: number | null = null;
   let esperaSegundos = 30;
@@ -24,8 +24,7 @@ Promise<DesfechoImportacao | null> {
   try {
     const resultado = await importarPedidoTest(['--parceiro', cliente.parceiroId, '--recebimento', tarefa.recebimentoId], {
       ...d,
-      comPosse: operacao => comPossePedidoIfoodTest(d.env.DATABASE_URL ?? '', trava =>
-        operacao(async () => await trava.confirmar() && await cliente.transacao(conferirOrigem))),
+      comPosse: operacao => operacao(async () => await posse.confirmar() && await cliente.transacao(conferirOrigem)),
       resolver: async (parceiro, id) => {
         const leitura = await resolverRecebimentoPedidoTest(parceiro, id, banco);
         if (leitura.situacao !== 'consultar') return leitura;
@@ -73,9 +72,8 @@ Promise<DesfechoImportacao | null> {
       return { estado: 'INDISPONIVEL', httpOrders };
     }
     const status = 'http' in resultado ? resultado.http : null;
-    const transitorio = resultado.motivo === 'importacao-em-andamento' || (
-      ['consulta-orders','consulta-merchant'].includes(resultado.motivo ?? '') &&
-      (status == null || (resultado.motivo === 'consulta-orders' && status === 404) || status === 408 || status === 429 || status >= 500));
+    const transitorio = ['consulta-orders','consulta-merchant'].includes(resultado.motivo ?? '') &&
+      (status == null || (resultado.motivo === 'consulta-orders' && status === 404) || status === 408 || status === 429 || status >= 500);
     if (transitorio && esperaSegundos <= 8 * 60 * 60) return { estado: 'PENDENTE', httpOrders, esperaSegundos };
   } catch {
     // Falha de contrato, confirmação ambígua ou acesso revogado termina sem armazenar o corpo da resposta.
@@ -87,8 +85,15 @@ Promise<DesfechoImportacao | null> {
 export async function processarUmaImportacaoJanelaTest(parceiroId: string, d: DependenciasMerchantTest, banco?: PrismaClient) {
   if (d.env.SERVICO_DA_INTEGRACAO !== '1' || !integracaoIfoodAtiva(d.env)) return;
   const cliente = doParceiro(parceiroId, banco);
-  const tarefa = await reservarImportacaoDaJanela(cliente);
-  if (!tarefa) return;
-  const resultado = await executar(cliente, tarefa, d, banco);
-  if (resultado) await concluirImportacaoDaJanela(cliente, tarefa, resultado);
+  const pendencias = await cliente.sql`SELECT id FROM "ImportacaoRecebimentoJanelaTest" WHERE "parceiroId"=${parceiroId}
+    AND ((estado='PENDENTE' AND "proximaEm"<=clock_timestamp()) OR (estado='EM_EXECUCAO' AND "expiraEm"<=clock_timestamp()))
+    LIMIT 1`;
+  if (!pendencias.length) return;
+  // O comando manual e os demais workers podem estar usando Orders. Só o titular consome tentativa.
+  await comPossePedidoIfoodTest(d.env.DATABASE_URL ?? '', async posse => {
+    const tarefa = await reservarImportacaoDaJanela(cliente);
+    if (!tarefa) return;
+    const resultado = await executar(cliente, tarefa, posse, d, banco);
+    if (resultado) await concluirImportacaoDaJanela(cliente, tarefa, resultado);
+  });
 }

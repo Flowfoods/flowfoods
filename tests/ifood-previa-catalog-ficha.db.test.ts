@@ -15,6 +15,7 @@ import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
 import { concluirImportacaoDaJanela, enfileirarRecebimentosDaJanela, importacaoDaJanelaAutorizada,
   reservarImportacaoDaJanela } from '@/lib/integracoes/core/importacao-recebimento-janela-test';
 import { processarUmaImportacaoJanelaTest } from '@/lib/integracoes/ifood/worker-importacao-janela-test';
+import { comPossePedidoIfoodTest } from '@/lib/integracoes/core/posse-analytics';
 import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-catalog-ficha-test';
 import { executarRegistroOfertaFichaTest } from '@/lib/integracoes/ifood/registrar-oferta-ficha-test';
 import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker-releitura-catalog-test';
@@ -298,6 +299,21 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'FALHA', tentativas: 3, httpOrders: 503 });
     expect(await cliente.integracaoEventoIfoodAck.count()).toBe(1);
     expect(await cliente.pedidoVenda.count()).toBe(0);
+  });
+
+  it('aguarda três passagens com Orders ocupado e importa na primeira tentativa após o comando manual liberar a posse', async () => {
+    const { cliente, receber, processar, evento, rotas } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    const titular = await comPossePedidoIfoodTest(url!, async () => {
+      for (let passagem = 0; passagem < 3; passagem++) await processar();
+      return true;
+    });
+    expect(titular).toBe(true);
+    expect(rotas).toEqual([]);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'PENDENTE', tentativas: 0 });
+    await processar();
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'IMPORTADO', tentativas: 1, httpOrders: 200 });
+    expect(await cliente.pedidoVenda.count()).toBe(1);
   });
 
   it('recusa o grant revogado antes de emitir qualquer requisição', async () => {
