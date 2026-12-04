@@ -112,6 +112,7 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     expect(tela).toContain('Regra aplicada na abertura');
     expect(tela).toContain('Revisão da versão por Revisor de teste');
     expect(tela).toContain('loja=unidade&amp;historico=1&amp;depois=pagina-anterior');
+    expect(tela).toContain('loja=unidade&amp;caso=caso-interno&amp;versoes=1&amp;depois=pagina-anterior');
     expect(tela).not.toMatch(/<textarea|Abrir avaliação atual|Aprovar revisão interna|Abrir caso e criar rascunho/);
     api.lerHistorico.mockResolvedValue({ ...registro, alvoAtual: { lojaId: 'unidade', recibo: 'recibo-confirmado', item: 42 } });
     expect(await html(busca)).toContain('loja=unidade&amp;recibo=recibo-confirmado&amp;item=42');
@@ -124,14 +125,65 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     expect(api.aprovar).not.toHaveBeenCalled();
   });
 
+  it('consulta o texto, autoria, política e revisão de cada versão e mantém o retorno ao caso', async () => {
+    const v1 = { revisao: 1, texto: 'Texto original.', editadoPor: 'Autor inicial', criadoEm: new Date('2026-12-01T11:00:00Z'),
+      politica: caso.rascunho.politica, aprovacao: { revisadoPor: 'Revisora anterior', aprovadaEm: new Date('2026-12-01T12:00:00Z') } };
+    const v2 = { revisao: 2, texto: 'Texto atualizado.', editadoPor: 'Autor atual', criadoEm: new Date('2026-12-02T13:00:00Z'),
+      politica: painel.politica, aprovacao: null };
+    api.lerHistorico.mockResolvedValue({ ...caso, lojaNome: painel.lojaNome, origem: 'DEMONSTRACAO', exemplo: 1,
+      versoes: { itens: [v2, v1], proximaAntesDe: null } });
+    const tela = await html({ loja: 'unidade', caso: caso.id, versoes: '1', depois: 'cursor-dos-casos' });
+    expect(api.lerHistorico).toHaveBeenCalledExactlyOnceWith(ctx, 'unidade', caso.id, {});
+    expect(tela).toContain('Histórico de versões do rascunho');
+    expect(tela).toContain('Exemplo A · demonstração');
+    expect(tela).toContain('loja=unidade&amp;caso=caso-interno&amp;depois=cursor-dos-casos');
+    const [, atual, anterior] = tela.split(/<h3[^>]*>/);
+    expect(atual).toContain('Versão 2');
+    expect(atual).toContain('Texto atualizado.');
+    expect(atual).toContain('Edição por Autor atual');
+    expect(atual).toContain('2026-12-02T13:00:00.000Z');
+    expect(atual).toContain('Regra vigente');
+    expect(atual).toContain('Rascunho');
+    expect(atual).not.toMatch(/Revisora anterior|Revisão interna registrada|Regra aplicada na abertura/);
+    expect(anterior).toContain('Versão 1');
+    expect(anterior).toContain('Texto original.');
+    expect(anterior).toContain('Edição por Autor inicial');
+    expect(anterior).toContain('Revisão interna registrada');
+    expect(anterior).toContain('Revisão por Revisora anterior');
+    expect(anterior).toContain('2026-12-01T12:00:00.000Z');
+    expect(anterior).toContain('Regra aplicada na abertura');
+    expect(tela).not.toMatch(/<textarea|<form|Versões anteriores|Versões mais recentes/);
+    expect(api.aprovar).not.toHaveBeenCalled();
+    expect(api.salvar).not.toHaveBeenCalled();
+  });
+
+  it('preserva o caso e os cursores independentes ao paginar versões em modo leitura', async () => {
+    api.contexto.mockResolvedValue({ ...ctx, podeEscrever: false });
+    api.lerHistorico.mockResolvedValue({ ...caso, lojaNome: painel.lojaNome, origem: 'IFOOD_TEST',
+      versoes: { itens: [{ revisao: 12, texto: 'Texto registrado.', editadoPor: 'Autor', criadoEm: caso.criadoEm,
+        politica: painel.politica, aprovacao: null }], proximaAntesDe: 12 } });
+    const tela = await html({ loja: 'unidade', caso: caso.id, versoes: '1', antesDe: '22', depois: 'cursor-dos-casos' });
+    expect(api.lerHistorico).toHaveBeenCalledExactlyOnceWith({ ...ctx, podeEscrever: false }, 'unidade', caso.id, { antesDe: 22 });
+    expect(tela).toContain('Avaliação oficial TEST');
+    expect(tela).toContain('loja=unidade&amp;caso=caso-interno&amp;versoes=1&amp;antesDe=12&amp;depois=cursor-dos-casos');
+    expect(tela).toContain('loja=unidade&amp;caso=caso-interno&amp;versoes=1&amp;depois=cursor-dos-casos');
+    expect(tela).toContain('loja=unidade&amp;caso=caso-interno&amp;depois=cursor-dos-casos');
+    api.lerHistorico.mockResolvedValue(null);
+    await expect(html({ loja: 'unidade', caso: caso.id, versoes: '1' })).rejects.toThrow('404');
+  });
+
   it('exige a modalidade exclusiva e contexto de homologação para consultar o histórico', async () => {
     for (const selecao of [{ historico: '1', recibo: 'recibo', item: '1' }, { caso: 'um', historico: '1' },
-      { caso: 'um', exemplo: '2' }, { historico: '1', depois: ['um', 'dois'] }, { depois: 'caso' }]) {
+      { caso: 'um', exemplo: '2' }, { historico: '1', depois: ['um', 'dois'] }, { depois: 'caso' },
+      { versoes: '1' }, { versoes: '1', historico: '1' }, { versoes: '1', caso: 'um', recibo: 'recibo', item: '1' },
+      { caso: 'um', versoes: ['1', '1'] }, { caso: 'um', antesDe: '3' }, { caso: 'um', versoes: '1', antesDe: ['2', '3'] },
+      ...['0', '1', '-1', '1.5', '01', '2147483648'].map(antesDe => ({ caso: 'um', versoes: '1', antesDe }))]) {
       await expect(html({ loja: 'unidade', ...selecao })).rejects.toThrow('404');
     }
     api.contexto.mockResolvedValue({ ...ctx, parceiro: { ...ctx.parceiro, homologacaoDeIntegracao: false } });
     await expect(html({ loja: 'unidade', historico: '1' })).rejects.toThrow('404');
     await expect(html({ loja: 'unidade', caso: 'caso' })).rejects.toThrow('404');
+    await expect(html({ loja: 'unidade', caso: 'caso', versoes: '1' })).rejects.toThrow('404');
     expect(api.listarHistorico).not.toHaveBeenCalled();
     expect(api.lerHistorico).not.toHaveBeenCalled();
   });

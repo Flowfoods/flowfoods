@@ -12,11 +12,11 @@ import { lerCasoReviewTest, type AlvoCasoReview } from '@/lib/integracoes/core/c
 import { lerHistoricoCasoReviewTest, listarHistoricoCasosReviewTest } from '@/lib/integracoes/core/historico-casos-review-test';
 import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/core/caixa-review-campos';
 import { FormAbrirCaso, FormRevisarCaso } from './editorial';
-import { CasoRegistrado, ListaDeCasos } from './historico';
+import { CasoRegistrado, ListaDeCasos, VersoesDoRascunho } from './historico';
 import { PoliticaEditorial } from './politica-editorial';
 
 export const dynamic = 'force-dynamic';
-type Busca = Partial<Record<'loja' | 'recibo' | 'item' | 'exemplo' | 'historico' | 'caso' | 'depois', string | string[]>>;
+type Busca = Partial<Record<'loja' | 'recibo' | 'item' | 'exemplo' | 'historico' | 'caso' | 'depois' | 'versoes' | 'antesDe', string | string[]>>;
 
 function alvoDaBusca({ loja, recibo, item, exemplo }: Busca): AlvoCasoReview | null {
   if (typeof loja !== 'string' || !loja) return null;
@@ -32,20 +32,27 @@ export default async function VozDoClienteNoBarney(props: { params: Promise<{ sl
   const { slug } = await props.params;
   const ctx = await exigirParceiro(slug);
   const busca = await props.searchParams;
-  const { loja, caso: casoId, historico, depois } = busca;
+  const { loja, caso: casoId, historico, depois, versoes, antesDe } = busca;
   if (!ctx.parceiro.homologacaoDeIntegracao || typeof loja !== 'string' || !loja) notFound();
   exigirPermissao(ctx, 'integracao.ver', { lojaId: loja });
   const base = `/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}/crm-clube/voz-do-cliente`;
   const central = `/rodolfo/integracoes/${encodeURIComponent(ctx.parceiro.slug)}/review`;
-  if (historico !== undefined || casoId !== undefined || depois !== undefined) {
+  if (historico !== undefined || casoId !== undefined || depois !== undefined || versoes !== undefined || antesDe !== undefined) {
     if (busca.recibo !== undefined || busca.item !== undefined || busca.exemplo !== undefined ||
         (depois !== undefined && (typeof depois !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(depois)))) notFound();
-    if (historico === '1' && casoId === undefined) {
+    if (historico === '1' && casoId === undefined && versoes === undefined && antesDe === undefined) {
       const lista = await listarHistoricoCasosReviewTest(ctx, loja, depois);
       if (!lista) notFound();
       return <ListaDeCasos lista={lista} base={base} central={central} lojaId={loja} depois={depois} />;
     }
     if (historico !== undefined || typeof casoId !== 'string' || !casoId) notFound();
+    if (versoes !== undefined || antesDe !== undefined) {
+      if (versoes !== '1' || (antesDe !== undefined && (typeof antesDe !== 'string' ||
+          !/^[1-9]\d{0,9}$/.test(antesDe) || Number(antesDe) <= 1 || Number(antesDe) > 2147483647))) notFound();
+      const registro = await lerHistoricoCasoReviewTest(ctx, loja, casoId, antesDe ? { antesDe: Number(antesDe) } : {});
+      if (!registro?.versoes) notFound();
+      return <VersoesDoRascunho registro={registro} pagina={registro.versoes} base={base} lojaId={loja} depois={depois} anteriores={antesDe !== undefined} />;
+    }
     const registro = await lerHistoricoCasoReviewTest(ctx, loja, casoId);
     if (!registro) notFound();
     return <CasoRegistrado registro={registro} base={base} lojaId={loja} depois={depois} />;
