@@ -10,6 +10,7 @@ import { ofertaDaReleitura } from '../core/releitura-oferta-catalog-test';
 import { consultarOfertaFichaTest, type DependenciasLeituraOferta } from './consultar-oferta-ficha-test';
 import { registrarObservacaoOfertaFicha } from './oferta-ficha';
 import { transporteFetch } from './transporte';
+import { processarUmaRodadaJanelaEventsTest } from './worker-janela-events-test';
 import { processarUmaReleituraStatusMerchantTest } from './worker-releitura-status-merchant-test';
 
 type Tarefa = { id: string; ofertaId: string; conexaoId: string; consultaSha256: string; tentativas: number };
@@ -105,6 +106,7 @@ export async function executarRotinaCatalogTest(signal: AbortSignal, aoFalhar: (
           const deps = { env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch };
           await processarUmaReleituraCatalogTest(parceiro.id, deps);
           if (!signal.aborted) await processarUmaReleituraStatusMerchantTest(parceiro.id, deps);
+          if (!signal.aborted) await processarUmaRodadaJanelaEventsTest(parceiro.id, deps);
         }
       }
     } catch { aoFalhar(); }

@@ -88,6 +88,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await expect(page.getByRole('heading', { name: 'Releitura do catálogo TEST' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Disponibilidade da loja TEST' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Consultar disponibilidade no iFood TEST' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Recepção de pedidos TEST' })).toHaveCount(0);
     const conferencia = page.getByRole('heading', { name: 'Conferência com pedido da cozinha' });
     await expect(conferencia).toHaveCount(0);
     const ficha = await cliente.fichaTecnica.create({ data: { parceiroId, nome: fichaNome, tipo: 'PRATO', rendimentoMilesimos: 1000, unidadeRendimento: 'UN' } });
@@ -213,6 +214,17 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await expect(disponibilidade.getByText('Erro (ERROR)', { exact: true })).toBeVisible();
     await expect(disponibilidade.getByRole('list', { name: 'Validações do iFood' })).toContainText('Conexão com o iFood (is-connected) · ERROR');
     await expect(disponibilidade).not.toContainText('Detalhe reservado da fixture');
+    const janela = admin.locator('#janela-recepcao-test');
+    const abrirJanela = janela.getByRole('button', { name: 'Abrir janela de recepção TEST' });
+    await expect(abrirJanela).toBeDisabled();
+    await janela.getByRole('checkbox', { name: /único receptor/ }).check();
+    await abrirJanela.click();
+    await expect(janela.getByText('Janela aberta para recepção.')).toBeVisible();
+    await expect(abrirJanela).toHaveCount(0);
+    await expect(janela.getByText('Eventos novos')).toHaveCount(0);
+    await admin.reload();
+    await expect(janela.getByText('0 de 10')).toBeVisible();
+    await expect(janela.getByRole('button', { name: 'Atualizar andamento' })).toBeVisible();
     await expect(admin.getByText('Oferta vendável no momento da releitura.', { exact: true })).toBeVisible();
     await page.goto(admin.url());
     await expect(page).toHaveURL(/\/rodolfo\/login/);

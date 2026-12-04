@@ -639,6 +639,7 @@ model ParceiroFlow {
   erpOfertasCatalogFicha       OfertaCatalogFicha[]
   erpReleiturasCatalogTest     ReleituraCatalogTest[]
   erpReleiturasStatusMerchant  ReleituraStatusMerchantTest[]
+  erpJanelasEventsTest         JanelaEventsTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
 
@@ -3322,6 +3323,7 @@ model OfertaCatalogFicha {
   @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
   releituras ReleituraCatalogTest[]
   leiturasStatusMerchant ReleituraStatusMerchantTest[]
+  janelasEventsTest      JanelaEventsTest[]
 }
 
 enum EstadoReleituraCatalogTest {
@@ -3389,6 +3391,48 @@ model ReleituraStatusMerchantTest {
   validacoes           Json                          @default("[]")
 
   @@index([parceiroId, conexaoId, appId, solicitadoEm], map: "ReleituraStatusMerchantTest_historico_idx")
+}
+
+enum EstadoJanelaEventsTest {
+  ABERTA
+  COM_EVENTOS
+  SEM_EVENTOS
+  EXPIRADA
+  FALHA
+}
+
+model JanelaEventsTest {
+  id                String              @id @default(cuid())
+  parceiroId        String
+  parceiro          ParceiroFlow        @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId          String
+  oferta            OfertaCatalogFicha  @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  conexaoId         String
+  appId             String
+  lojaId            String
+  merchantId        String
+  marcaId           String?
+  usuarioId         String
+  estado            EstadoJanelaEventsTest @default(ABERTA)
+  solicitadoEm      DateTime            @default(now()) @db.Timestamptz(3)
+  limiteEm          DateTime            @default(dbgenerated("(CURRENT_TIMESTAMP + '5 minutes'::interval)")) @db.Timestamptz(3)
+  concluidoEm       DateTime?           @db.Timestamptz(3)
+  proximaEm         DateTime            @default(now()) @db.Timestamptz(3)
+  posse             String?             @db.Uuid
+  expiraEm          DateTime?           @db.Timestamptz(3)
+  tentativas        Int                 @default(0)
+  rodadasConfirmadas Int                @default(0)
+  posseAmostra      String?             @db.Uuid
+  amostraAte        DateTime?           @db.Timestamptz(3)
+  novos             Int                 @default(0)
+  reentregues       Int                 @default(0)
+  httpPolling       Int?
+  ack               String?
+  disponivel        Boolean?
+  estadoCanal       String?
+  statusMerchantEm  DateTime?           @db.Timestamptz(3)
+
+  @@index([parceiroId, conexaoId, appId, solicitadoEm], map: "JanelaEventsTest_historico_idx")
 }
 
 // O estado de cada módulo (Analytics, Financial...) numa conexão, pelo app que o usa.

@@ -18,6 +18,9 @@ import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker
 import { lerReleituraOfertaCatalogTest, solicitarReleituraOfertaCatalogTest } from '@/lib/integracoes/core/releitura-oferta-catalog-test';
 import { lerReleituraStatusMerchantTest, solicitarReleituraStatusMerchantTest } from '@/lib/integracoes/core/releitura-status-merchant-test';
 import { processarUmaReleituraStatusMerchantTest } from '@/lib/integracoes/ifood/worker-releitura-status-merchant-test';
+import { amostraMerchantJanelaEventsTestVigente, lerJanelaEventsTest, registrarAmostraMerchantJanelaEventsTest,
+  registrarRodadaJanelaEventsTest, reservarRodadaJanelaEventsTest,
+  rodadaJanelaEventsTestVigente, solicitarJanelaEventsTest } from '@/lib/integracoes/core/janela-events-test';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
 import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
@@ -163,6 +166,113 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       alcance: ALCANCE_FLOWFOODS, podeEscrever: true, bloqueio: null };
     return { alvo, oferta, ctx, cliente };
   }
+
+  // Relógio de fixtures restrito ao banco de teste local, sob o dono das migrations.
+  // Os gatilhos e a RLS estão ativos em todas as chamadas das APIs sob teste.
+  async function simularTempoJanela(id: string, situacao: 'rodada-devida' | 'posse-expirada' | 'janela-expirada') {
+    await db.$transaction(async tx => {
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" NO FORCE ROW LEVEL SECURITY`;
+      await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" DISABLE TRIGGER "JanelaEventsTest_confere"`;
+      if (situacao === 'rodada-devida') {
+        await tx.$executeRaw`UPDATE "JanelaEventsTest" SET "proximaEm"="solicitadoEm" WHERE id=${id}`;
+      } else if (situacao === 'posse-expirada') {
+        await tx.$executeRaw`UPDATE "JanelaEventsTest" SET "expiraEm"="solicitadoEm" WHERE id=${id}`;
+      } else {
+        await tx.$executeRaw`UPDATE "JanelaEventsTest" SET "solicitadoEm"="solicitadoEm"-interval '6 minutes',
+          "limiteEm"="limiteEm"-interval '6 minutes',"proximaEm"="proximaEm"-interval '6 minutes' WHERE id=${id}`;
+      }
+      await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" ENABLE TRIGGER "JanelaEventsTest_confere"`;
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" FORCE ROW LEVEL SECURITY`;
+    });
+  }
+
+  const semEventos = { situacao: 'OK', novos: 0, reentregues: 0, httpPolling: 204, ack: 'sem-lote-disponivel' } as const;
+
+  it('janela Events TEST compartilha a origem entre ofertas, reserva uma rodada e recusa reenvio tardio do formulário', async () => {
+    const { cliente, oferta, alvo, ctx } = await prepararReleitura();
+    const item = randomUUID();
+    await consultar(alvo, { item, contextoId: randomUUID() }).registrar();
+    const outra = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { itemId: item } });
+    expect(await lerJanelaEventsTest(ctx, outra.id)).toBe('SEM_SOLICITACAO');
+    const pedidos = await Promise.all([solicitarJanelaEventsTest(ctx, outra.id, null), solicitarJanelaEventsTest(ctx, oferta.id, null)]);
+    expect(pedidos).toEqual([{ ok: true, estado: 'ABERTA' }, { ok: true, estado: 'ABERTA' }]);
+    expect(await cliente.janelaEventsTest.count()).toBe(1);
+    const reservas = await Promise.all([reservarRodadaJanelaEventsTest(cliente), reservarRodadaJanelaEventsTest(cliente)]);
+    expect(reservas.filter(Boolean)).toHaveLength(1);
+    const rodada = reservas.find(r => r !== null)!;
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(true);
+    const amostra = { disponivel: false, estadoCanal: 'ERROR' };
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada,
+      { situacao: 'OK', novos: 1, reentregues: 0, httpPolling: 200, ack: 'aceito' })).toBe(true);
+    expect(await lerJanelaEventsTest(ctx, outra.id)).toMatchObject({ estado: 'COM_EVENTOS', disponivel: null, ack: 'aceito' });
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(false);
+    expect(await amostraMerchantJanelaEventsTestVigente(cliente, rodada)).toBe(true);
+    expect(await registrarAmostraMerchantJanelaEventsTest(cliente, { ...rodada, posse: randomUUID() }, amostra)).toBe(false);
+    expect(await registrarAmostraMerchantJanelaEventsTest(cliente, rodada, amostra)).toBe(true);
+    expect(await registrarAmostraMerchantJanelaEventsTest(cliente, rodada, { disponivel: true, estadoCanal: 'OK' })).toBe(false);
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(false);
+    expect(await lerJanelaEventsTest(ctx, outra.id)).toMatchObject({ id: rodada.id, estado: 'COM_EVENTOS', tentativas: 1,
+      rodadasConfirmadas: 1, httpPolling: 200, novos: 1, reentregues: 0, ack: 'aceito', ...amostra, statusMerchantEm: expect.any(Date) });
+    expect(await solicitarJanelaEventsTest(ctx, oferta.id, null)).toMatchObject({ ok: false });
+    expect(await solicitarJanelaEventsTest(ctx, outra.id, rodada.id)).toEqual({ ok: true, estado: 'ABERTA' });
+    expect(await cliente.janelaEventsTest.count()).toBe(2);
+  });
+
+  it('janela Events TEST só encerra sem eventos após dez rodadas confirmadas com intervalo mínimo', async () => {
+    const { ctx, oferta, cliente } = await prepararReleitura();
+    await solicitarJanelaEventsTest(ctx, oferta.id, null);
+    const janela = await cliente.janelaEventsTest.findFirstOrThrow();
+    expect(janela.limiteEm.getTime() - janela.solicitadoEm.getTime()).toBe(300000);
+    for (let numero = 1; numero <= 10; numero++) {
+      const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+      expect(rodada.tentativas).toBe(numero);
+      expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(true);
+      if (numero === 2) expect(await registrarAmostraMerchantJanelaEventsTest(cliente, rodada, { disponivel: true, estadoCanal: 'OK' })).toBe(true);
+      expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+      if (numero < 10) {
+        const [intervalo] = await cliente.sql<{ aguardar: boolean }>`SELECT "proximaEm">clock_timestamp()+interval '25 seconds' AS aguardar
+          FROM "JanelaEventsTest" WHERE "parceiroId"=${cliente.parceiroId} AND id=${janela.id}`;
+        expect(intervalo.aguardar).toBe(true);
+        await simularTempoJanela(janela.id, 'rodada-devida');
+      }
+    }
+    expect(await lerJanelaEventsTest(ctx, oferta.id)).toMatchObject({ estado: 'SEM_EVENTOS', rodadasConfirmadas: 10,
+      tentativas: 10, disponivel: true, estadoCanal: 'OK', httpPolling: 204, novos: 0, reentregues: 0 });
+  });
+
+  it('janela Events TEST expira sem declarar polling e não atribui recibo de uma posse encerrada', async () => {
+    const { ctx, oferta, cliente } = await prepararReleitura();
+    await solicitarJanelaEventsTest(ctx, oferta.id, null);
+    const anterior = await cliente.janelaEventsTest.findFirstOrThrow();
+    await simularTempoJanela(anterior.id, 'janela-expirada');
+    expect(await lerJanelaEventsTest(ctx, oferta.id)).toMatchObject({ estado: 'EXPIRADA', tentativas: 0, rodadasConfirmadas: 0, httpPolling: null, ack: null });
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await solicitarJanelaEventsTest(ctx, oferta.id, anterior.id)).toEqual({ ok: true, estado: 'ABERTA' });
+    const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(await registrarRodadaJanelaEventsTest(cliente, { ...rodada, posse: randomUUID() }, semEventos)).toBe(false);
+    await simularTempoJanela(rodada.id, 'posse-expirada');
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(false);
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(false);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await lerJanelaEventsTest(ctx, oferta.id)).toMatchObject({ estado: 'FALHA', tentativas: 1, rodadasConfirmadas: 0, ack: null });
+  });
+
+  it('janela Events TEST isola parceiros e recusa escopo revogado antes de adquirir ou publicar', async () => {
+    const { ctx, oferta, alvo, cliente } = await prepararReleitura(), outro = await prepararReleitura();
+    expect(await solicitarJanelaEventsTest({ ...ctx, podeEscrever: false }, oferta.id, null)).toMatchObject({ ok: false });
+    expect(await solicitarJanelaEventsTest(outro.ctx, oferta.id, null)).toMatchObject({ ok: false });
+    await solicitarJanelaEventsTest(ctx, oferta.id, null);
+    const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(await reservarRodadaJanelaEventsTest(outro.cliente)).toBeNull();
+    expect(await lerJanelaEventsTest(outro.ctx, oferta.id)).toBeNull();
+    expect(await rodadaJanelaEventsTestVigente(outro.cliente, rodada)).toBe(false);
+    if (perfil.rls) expect(await outro.cliente.sql`SELECT id FROM "JanelaEventsTest" WHERE id=${rodada.id}`).toEqual([]);
+    await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome);
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(false);
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(true);
+    expect(await cliente.janelaEventsTest.findFirst()).toMatchObject({ estado: 'FALHA', rodadasConfirmadas: 0 });
+    await expect(cliente.janelaEventsTest.deleteMany()).rejects.toThrow();
+  });
 
   function statusMerchant(alvo: Awaited<ReturnType<typeof origem>>, duranteStatus?: () => Promise<void>, aposListar?: () => Promise<void>) {
     const caminhos: string[] = [];
