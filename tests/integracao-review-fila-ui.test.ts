@@ -92,6 +92,7 @@ describe('Review no Barney · consulta de demonstração', () => {
     const vazia = await html({ loja: loja.id });
     expect(vazia).toContain('O iFood confirmou que não há avaliações neste período.');
     expect(vazia).toContain('Resumo oficial indisponível');
+    expect(vazia).toContain('Consulta do resumo · HTTP 404');
     expect(vazia).not.toMatch(/4,9|Solicite uma nova consulta do período|Avaliações individuais/);
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, estado: 'INCONCLUSIVA', cobertura: 'PARCIAL' } });
     const parcial = await html({ loja: loja.id });
@@ -99,6 +100,27 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(parcial).not.toMatch(/3,67|Distribuição das notas|O iFood confirmou que não há/);
     api.periodo.mockResolvedValue({ origemDisponivel: false, recibo });
     expect(await html({ loja: loja.id })).not.toMatch(/Distribuição das notas|3,67|4,9|Solicitar consulta no iFood TEST/);
+  });
+
+  it('distingue o retorno HTTP de uma página validada e de uma etapa sem consulta', async () => {
+    const recibo = { id: 'consulta-inconclusiva', de: '2026-11-27', ate: '2026-11-27', fimApi: criadoEm,
+      solicitadoEm: new Date(criadoEm), concluidoEm: new Date(criadoEm), estado: 'INCONCLUSIVA', cobertura: 'PARCIAL',
+      paginas: 0, total: null, httpMerchant: 200, httpLista: 200, httpResumo: null, motivo: 'A paginação não confirmou o total informado.' };
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo });
+    const parcial = await html({ loja: loja.id });
+    expect(parcial).toContain('Confirmação da loja no iFood · HTTP 200');
+    expect(parcial).toContain('Listagem de avaliações · HTTP 200');
+    expect(parcial).toContain('0 páginas validadas');
+    expect(parcial).toContain(recibo.motivo);
+    expect(parcial).toContain('Resumo não consultado');
+    expect(parcial).not.toMatch(/O iFood confirmou que não há|Distribuição das notas|Avaliações individuais/);
+
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, estado: 'FALHA',
+      cobertura: null, httpMerchant: null, httpLista: null, motivo: null } });
+    const legado = await html({ loja: loja.id });
+    expect(legado).toContain('Listagem de avaliações · Sem resposta HTTP registrada');
+    expect(legado).toContain('Sem resposta HTTP registrada para o resumo');
+    expect(legado).not.toMatch(/HTTP 200|Resumo não consultado|O iFood confirmou que não há/);
   });
 
   it('mostra fatos individuais do recibo, preserva a origem na paginação e omite campos livres', async () => {

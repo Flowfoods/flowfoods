@@ -3,7 +3,7 @@ import { armazemEmMemoria, ServicoDeToken, type AppParaToken } from '@/lib/integ
 import { criarClienteIfood } from '@/lib/integracoes/ifood/http';
 import { Limitador } from '@/lib/integracoes/ifood/limitador';
 import {
-  chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
+  acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
   conferirDetalheReview, conferirPaginaReview, conferirResumoReview,
 } from '@/lib/integracoes/ifood/review-leitura';
 import type { PedidoHttp, Transporte } from '@/lib/integracoes/ifood/transporte';
@@ -59,6 +59,19 @@ describe('Review v2 · solicitações de leitura', () => {
 });
 
 describe('Review v2 · conferência da listagem', () => {
+  it.each([{ paginas: [1, 2, 3] }, { paginas: [0, 50, 100] }])('aceita uma sequência estável $paginas', ({ paginas }) => {
+    const conferir = acompanharPaginacaoReview(50);
+    paginas.forEach((informada, i) => conferir(i + 1, informada));
+  });
+
+  it.each([
+    { paginas: [2] }, { paginas: [1, 1] }, { paginas: [1, 3] }, { paginas: [1, 50] },
+    { paginas: [0, 2] }, { paginas: [0, 0] }, { paginas: [0, 100] },
+  ])('recusa a sequência incompatível $paginas', ({ paginas }) => {
+    const conferir = acompanharPaginacaoReview(50);
+    expect(() => paginas.forEach((informada, i) => conferir(i + 1, informada))).toThrow(expect.objectContaining({ codigo: 'PAGINACAO' }));
+  });
+
   it('preserva página solicitada e offset informado e aceita a última página com o tamanho efetivo', () => {
     const r = conferirPaginaReview({ ...periodo, pagina: 2 }, pagina([avaliacao()], { page: 10, size: 1, total: 11, pageCount: 2 }));
     expect(r).toMatchObject({ estado: 'observada', merchantIdSolicitado: loja, paginaSolicitada: 2, paginaInformada: 10, tamanhoInformado: 1, total: 11, paginas: 2 });

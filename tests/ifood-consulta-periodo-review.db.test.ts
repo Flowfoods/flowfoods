@@ -63,6 +63,8 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       resumo?: number; falhaSegunda?: boolean; duplicar?: boolean; limitar?: 'oauth/token' | 'merchants' | 'reviews' | 'summary'; retryAfter?: string;
       divergir?: boolean; foraDoPeriodo?: boolean; semContagem?: boolean; duranteResumo?: () => Promise<void>; remote?: boolean; signal?: AbortSignal
       camposDoItem?: (indice: number) => Record<string, unknown>;
+      paginaInformada?: (pagina: number) => number;
+      respostaDaLista?: { status: number; corpo: string };
     } = {}) => {
       const avaliacoes = notas.map((score, indice) => ({
         id: randomUUID(), merchantId, createdAt: dia + 'T18:00:00Z', score,
@@ -91,9 +93,10 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
           expect(endereco.searchParams.get('dateFrom')).toBe(dia + 'T03:00:00.000Z');
           expect(endereco.searchParams.get('dateTo')).toBe('2026-11-02T02:59:59.999999999Z');
           const n = Number(endereco.searchParams.get('page')), inicio = (n - 1) * 50;
+          if (opcoes.respostaDaLista) return { ...opcoes.respostaDaLista, cabecalhos: {} };
           if (opcoes.falhaSegunda && n === 2) return json({}, 503);
           return json({
-            reviews: avaliacoes.slice(inicio, inicio + 50), page: inicio, size: 50,
+            reviews: avaliacoes.slice(inicio, inicio + 50), page: opcoes.paginaInformada?.(n) ?? inicio, size: 50,
             ...(!opcoes.semContagem && { total: avaliacoes.length, pageCount: Math.ceil(avaliacoes.length / 50) })
           });
         }
@@ -125,14 +128,62 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await q.solicitar()).toMatchObject({ ok: false });
     expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: resultado!.id })).toEqual({ ok: true });
   });
-  it('distingue período completo vazio do resumo indisponível', async () => {
+  it('confere a página vazia numerada em 1 e mantém independente o resumo 404', async () => {
     const q = await preparar();
-    await q.solicitar(); await q.gerar([], { resumo: 404 });
+    await q.solicitar();
+    await q.gerar([], { resumo: 404, respostaDaLista: {
+      status: 200, corpo: JSON.stringify({ page: 1, size: 10, total: 0, pageCount: 0, reviews: [] })
+    } });
     expect(await q.ler()).toMatchObject({
       estado: 'CONCLUIDA', cobertura: 'COMPLETA', total: 0, distribuicao: [0, 0, 0, 0, 0], semNota: 0,
       paginas: 1, httpLista: 200, httpResumo: 404, totalResumo: null, validasResumo: null, notaResumo: null
     });
     expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toMatchObject({ itens: [], total: 0, paginas: 0, pagina: 1 });
+  });
+  it('confere duas páginas numeradas e publica todas as avaliações uma única vez', async () => {
+    const q = await preparar();
+    await q.solicitar();
+    await q.gerar([...Array<number>(50).fill(4), 5], { paginaInformada: n => n });
+    expect(await q.ler()).toMatchObject({
+      estado: 'CONCLUIDA', cobertura: 'COMPLETA', total: 51, paginas: 2, distribuicao: [0, 0, 0, 50, 1]
+    });
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa?.total).toBe(51);
+    expect(q.chamadas.filter(c => c.endsWith('/reviews'))).toHaveLength(2);
+  });
+  it('interrompe a listagem se o formato mudar e registra apenas as páginas confirmadas', async () => {
+    const q = await preparar();
+    await q.solicitar();
+    await q.gerar(Array<number>(51).fill(4), { paginaInformada: n => n === 1 ? 1 : 50 });
+    expect(await q.ler()).toMatchObject({
+      estado: 'INCONCLUSIVA', cobertura: 'PARCIAL', total: null, paginas: 1, httpLista: 200, httpResumo: null,
+      motivo: 'A numeração retornada não corresponde à sequência solicitada.'
+    });
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toBeNull();
+    expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
+  });
+  it.each([
+    { status: 200, corpo: '{"page":1,"size":10,"reviews":[]}', motivo: /não informou o total/ },
+    { status: 200, corpo: '{}', motivo: /fora do formato esperado/ },
+    { status: 200, corpo: 'corpo-ficticio-invalido', motivo: /corpo da listagem não pôde ser interpretado/ },
+    { status: 400, corpo: '{}', motivo: /não confirmou a listagem/ },
+  ])('guarda o HTTP $status e a causa de uma lista sem cobertura ($motivo)', async ({ status, corpo, motivo }) => {
+    const q = await preparar();
+    await q.solicitar(); await q.gerar([], { respostaDaLista: { status, corpo } });
+    expect(await q.ler()).toMatchObject({
+      estado: 'INCONCLUSIVA', cobertura: 'PARCIAL', total: null, paginas: 0, httpLista: status, httpResumo: null, motivo: expect.stringMatching(motivo),
+    });
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toBeNull();
+    expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
+  });
+  it.each(['lista', 'resumo'])('preserva somente o HTTP quando a autorização falha em %s', async etapa => {
+    const q = await preparar();
+    await q.solicitar();
+    await q.gerar([5], etapa === 'lista' ? { respostaDaLista: { status: 403, corpo: '{}' } } : { resumo: 403 });
+    expect(await q.ler()).toMatchObject({
+      estado: 'INDISPONIVEL', cobertura: null, total: null, paginas: 0, semNota: null, distribuicao: null,
+      httpMerchant: 200, httpLista: etapa === 'lista' ? 403 : 200, httpResumo: etapa === 'lista' ? null : 403,
+    });
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toBeNull();
   });
   it('um resumo 429 preserva as estrelas da lista e encerra a rede na resposta limitada', async () => {
     const q = await preparar();

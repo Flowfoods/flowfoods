@@ -158,6 +158,18 @@ export function itemDoReciboReviewTest(a: ReturnType<typeof projetarAvaliacao>) 
 
 type EstadoPaginaReview = 'observada' | 'contagem-incompleta' | 'vazia' | 'fora-das-paginas';
 
+/** O primeiro retorno distingue a página numerada de 1 do deslocamento em itens iniciado em 0. */
+export function acompanharPaginacaoReview(tamanho: number) {
+  let proxima = 1;
+  let formato: 'pagina' | 'offset' | undefined;
+  return (solicitada: number, informada: number) => {
+    formato ??= informada === 0 ? 'offset' : 'pagina';
+    const esperada = formato === 'pagina' ? solicitada : (solicitada - 1) * tamanho;
+    exigir(solicitada === proxima && informada === esperada, 'PAGINACAO', 'A numeração retornada não corresponde à sequência solicitada.');
+    proxima++;
+  };
+}
+
 function conferirContagem(consulta: z.infer<typeof listagemSchema>, dados: z.infer<typeof paginaSchema>): EstadoPaginaReview {
   const { reviews, size, total, pageCount } = dados;
   const quantidade = reviews.length;
@@ -177,7 +189,7 @@ function conferirContagem(consulta: z.infer<typeof listagemSchema>, dados: z.inf
   return 'observada';
 }
 
-/** Confere uma página da consulta por criação. O offset retornado fica separado da página pedida. */
+/** Preserva o campo page do provedor para conferir sua sequência separadamente da página solicitada. */
 export function conferirPaginaReview(entrada: unknown, resposta: unknown) {
   const consulta = lerParametrosDaListagem(entrada);
   const resultado = paginaSchema.safeParse(resposta);

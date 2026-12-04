@@ -8,7 +8,7 @@ import { armazemDoBanco } from '../core/armazem-token';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { mesmaOrigemReview, origemDoPeriodoReview } from '../core/consulta-periodo-review-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
-import { chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReviewPorPedido, itemDoReciboReviewTest } from './review-leitura';
+import { acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReviewPorPedido, ErroContratoReview, itemDoReciboReviewTest } from './review-leitura';
 import { transporteFetch } from './transporte';
 import { lerRetryAfter } from './respostas';
 
@@ -21,7 +21,9 @@ const vazio = (): Resultado => ({
   estado: 'INCONCLUSIVA', motivo: null, cobertura: null, paginas: 0, total: null, distribuicao: [],
   semNota: null, httpLista: null, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null, retomarEm: null, httpMerchant: null
 });
-const indisponivel = (): Resultado => ({ ...vazio(), estado: 'INDISPONIVEL', motivo: 'A autorização da origem TEST não foi confirmada.' });
+const indisponivel = ({ httpMerchant, httpLista, httpResumo, retomarEm }: Resultado): Resultado => ({
+  ...vazio(), httpMerchant, httpLista, httpResumo, retomarEm, estado: 'INDISPONIVEL', motivo: 'A autorização da origem TEST não foi confirmada.'
+});
 
 async function reservar(cliente: ClienteDoParceiro): Promise<Tarefa | null> {
   return cliente.transacao(async tx => {
@@ -76,28 +78,41 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   };
   const falhaMerchant = (): Resultado => limitado
     ? {
-      ...vazio(), retomarEm: resultado.retomarEm, httpMerchant: resultado.httpMerchant,
+      ...vazio(), retomarEm: resultado.retomarEm, httpMerchant: resultado.httpMerchant, httpLista: resultado.httpLista,
       motivo: resultado.httpMerchant === 429 ? 'O iFood limitou a confirmação da loja (HTTP 429).' : 'O iFood limitou a autenticação (HTTP 429).',
     }
-    : { ...indisponivel(), httpMerchant: resultado.httpMerchant };
+    : indisponivel(resultado);
   const acesso = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
   if (acesso.falha) return falhaMerchant();
   const itens = new Map<string, ReturnType<typeof itemDoReciboReviewTest>>();
   const distribuicao = [0, 0, 0, 0, 0];
   let semNota = 0, total: number | null = null;
   resultado.cobertura = 'PARCIAL';
-  resultado.motivo = 'A listagem não confirmou todas as páginas do período.';
+  const parcial = (motivo: string) => ({ ...resultado, motivo });
+  const tamanho = 50;
+  const conferirNumeracao = acompanharPaginacaoReview(tamanho);
   for (let pagina = 1; pagina <= 20; pagina++) {
-    const parametros = { merchantId: r.merchantId, de: r.inicioApi, ate: r.fimApi, tamanho: 50, ordem: 'ASC' as const, pagina };
+    const parametros = { merchantId: r.merchantId, de: r.inicioApi, ate: r.fimApi, tamanho, ordem: 'ASC' as const, pagina };
     const resposta = await acesso.cliente.chamar(chamadaDaListagemReview(parametros));
-    if (!resposta.ok || resposta.status !== 200) return acessoNegado ? indisponivel() : resultado;
+    if (!resposta.ok || resposta.status !== 200) {
+      if (acessoNegado) return indisponivel(resultado);
+      if (resposta.status === null) return parcial('A consulta não confirmou uma resposta HTTP da listagem.');
+      if (resposta.status === 200) return parcial('O corpo da listagem não pôde ser interpretado.');
+      return parcial('O iFood não confirmou a listagem com HTTP 200.');
+    }
     let recebida;
-    try { recebida = conferirPaginaReviewDaLoja(parametros, resposta.dados); } catch { return resultado; }
-    if (recebida.paginaInformada !== (pagina - 1) * 50 || recebida.total === null || recebida.paginas === null ||
-      (total !== null && recebida.total !== total)) return resultado;
+    try {
+      recebida = conferirPaginaReviewDaLoja(parametros, resposta.dados);
+      conferirNumeracao(pagina, recebida.paginaInformada);
+    } catch (erro) {
+      if (!(erro instanceof ErroContratoReview)) throw erro;
+      return parcial(erro.message);
+    }
+    if (recebida.total === null || recebida.paginas === null) return parcial('A listagem não informou o total de avaliações ou o número de páginas.');
+    if (total !== null && recebida.total !== total) return parcial('O total de avaliações mudou entre as páginas.');
     total = recebida.total;
     for (const item of recebida.avaliacoes) {
-      if (itens.has(item.id)) return resultado;
+      if (itens.has(item.id)) return parcial('A listagem repetiu uma avaliação entre páginas.');
       itens.set(item.id, itemDoReciboReviewTest(item));
       if (item.nota === null) semNota++;
       else distribuicao[item.nota - 1]++;
@@ -105,12 +120,12 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
     resultado.paginas++;
     if (pagina >= recebida.paginas) break;
   }
-  if (total === null || itens.size !== total) return resultado;
+  if (total === null || itens.size !== total) return parcial('As páginas conferidas não cobriram o total de avaliações informado.');
   // Fixa a prova da lista antes da última chamada; o limite do resumo não causa novas requisições.
   const confirmado = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
   if (confirmado.falha || acessoNegado) return falhaMerchant();
   const oficial = await confirmado.cliente.chamar(chamadaDoResumoReview({ merchantId: r.merchantId }));
-  if (acessoNegado) return indisponivel();
+  if (acessoNegado) return indisponivel(resultado);
   let resumoConferido = false;
   if (oficial.ok && oficial.status === 200) {
     try {
@@ -145,7 +160,7 @@ export async function processarUmaConsultaPeriodoReviewTest(parceiroId: string, 
     const vigenteNoRegistro = await vigente(tx, tarefa, true);
     await tx.consultaPeriodoReviewTest.updateMany({
       where: { id: tarefa.id, estado: 'EM_EXECUCAO', posse: tarefa.posse, expiraEm: { gt: new Date() } },
-      data: { ...(vigenteNoRegistro ? desfecho : { ...indisponivel(), retomarEm: desfecho.retomarEm }), concluidoEm: new Date(), posse: null, expiraEm: null }
+      data: { ...(vigenteNoRegistro ? desfecho : indisponivel(desfecho)), concluidoEm: new Date(), posse: null, expiraEm: null }
     });
   });
 }

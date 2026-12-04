@@ -362,8 +362,8 @@ describe('conferência da avaliação de um pedido específico', () => {
   const detalhe = { ...REVISAO, orderId: PEDIDO, merchant: { id: LOJA } };
   const sha256 = (id: string) => createHash('sha256').update(id).digest('hex');
 
-  function pagina(reviews: unknown[], total = reviews.length, itensAnteriores = 0) {
-    return json({ page: itensAnteriores, size: tamanho, total, pageCount: Math.ceil(total / tamanho), reviews });
+  function pagina(reviews: unknown[], total = reviews.length, paginaInformada = 0) {
+    return json({ page: paginaInformada, size: tamanho, total, pageCount: Math.ceil(total / tamanho), reviews });
   }
 
   function avaliacoesDeOutrosPedidos(primeira: number) {
@@ -373,10 +373,11 @@ describe('conferência da avaliação de um pedido específico', () => {
     });
   }
 
-  it('localiza o alvo na segunda página e só abre o detalhe associado ao seu pedido', async () => {
+  it.each([{ primeira: 0, segunda: tamanho }, { primeira: 1, segunda: 2 }])(
+    'localiza o alvo e só abre o detalhe do pedido com páginas $primeira e $segunda', async ({ primeira, segunda }) => {
     const m = montar({
       listarPagina: consulta => consulta.get('page') === '1'
-        ? pagina(avaliacoesDeOutrosPedidos(1), 52) : pagina([outro, alvo], 52, tamanho),
+        ? pagina(avaliacoesDeOutrosPedidos(1), 52, primeira) : pagina([outro, alvo], 52, segunda),
       respostas: { [DETALHE]: json(detalhe) },
     });
     const r = await m.executar(argumentos);
@@ -406,6 +407,16 @@ describe('conferência da avaliação de um pedido específico', () => {
       'pessoa@example.invalid', SEGREDO, TOKEN, 'Resposta sintética privada']) {
       expect(registro.toLowerCase()).not.toContain(privado.toLowerCase());
     }
+  });
+
+  it('confirma a ausência no pedido com a resposta vazia numerada a partir de um', async () => {
+    const m = montar({ respostas: { [LISTA]: json({ page: 1, size: 10, total: 0, pageCount: 0, reviews: [] }) } });
+    const r = await m.executar(argumentos);
+    expect(r).toMatchObject({ evidencia: {
+      pedido: { paginasConferidas: 1, cobertura: 'completa', localizacao: 'ausente' },
+      passos: { detalhe: { http: null } },
+    } });
+    expect(m.caminhos().filter(c => c.startsWith(LISTA + '/'))).toEqual([]);
   });
 
   it('protege os UUIDs também quando o provedor os devolve nos cabeçalhos de correlação', async () => {

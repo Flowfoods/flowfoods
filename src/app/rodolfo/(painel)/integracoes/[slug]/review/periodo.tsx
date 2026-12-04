@@ -19,6 +19,16 @@ function PrazoDoIfood({ instante }: { instante: Date }) {
     {horarioDeRetomada.format(instante)}</time> (Brasília)</p>;
 }
 
+function retornoHttp(codigo: number | null) {
+  return codigo == null ? 'Sem resposta HTTP registrada' : `HTTP ${codigo}`;
+}
+
+function resumoIndisponivel(recibo: ReciboPeriodoReviewTest) {
+  if (recibo.httpResumo != null) return 'Resumo oficial indisponível nesta consulta.';
+  if (recibo.cobertura === 'PARCIAL') return 'Resumo não consultado. A listagem do período ficou incompleta.';
+  return 'Sem resposta HTTP registrada para o resumo.';
+}
+
 function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId }: {
   recibo: ReciboPeriodoReviewTest; caixa: CaixaDoPeriodoReviewTest | null; base: string; lojaId: string;
 }) {
@@ -35,8 +45,11 @@ function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId }: {
       <p className="mt-1 text-sm text-suave">Solicitada em <InstanteDaIntegracao valor={r.solicitadoEm.toISOString()} />
         {r.concluidoEm && <> · Finalizada em <InstanteDaIntegracao valor={r.concluidoEm.toISOString()} /></>}</p>
       <div className="mt-2"><Selo tom={r.estado === 'CONCLUIDA' ? 'ok' : 'neutro'}>{estados[r.estado]}</Selo></div>
-      {r.cobertura && <p className="mt-2 text-sm">Cobertura {completo ? 'completa' : 'parcial'} · {r.paginas} {r.paginas === 1 ? 'página lida' : 'páginas lidas'}</p>}
-      {r.httpMerchant != null && r.httpMerchant !== 200 && <p className="mt-1 text-sm">Confirmação da loja no iFood · HTTP {r.httpMerchant}</p>}
+      {r.cobertura && <p className="mt-2 text-sm">Cobertura {completo ? 'completa' : 'parcial'} · {r.paginas} {r.paginas === 1 ? 'página validada' : 'páginas validadas'}</p>}
+      {r.concluidoEm && !completo && <div className="mt-2 space-y-1 text-sm">
+        <p>Confirmação da loja no iFood · {retornoHttp(r.httpMerchant)}</p>
+        <p>Listagem de avaliações · {retornoHttp(r.httpLista)}</p>
+      </div>}
       {r.motivo && <p className="mt-1 text-sm text-suave">{r.motivo}</p>}
     </div>
     {completo ? r.total === 0 ? <p className="text-sm">O iFood confirmou que não há avaliações neste período.</p> : <>
@@ -53,17 +66,18 @@ function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId }: {
           <div key={i}><dt className="text-suave">{i + 1} {i === 0 ? 'estrela' : 'estrelas'}</dt><dd>{quantidade}</dd></div>)}</dl>
       </div>}
     </> : <p className="text-sm text-suave">{r.concluidoEm
-      ? 'As páginas recebidas foram insuficientes para calcular a contagem e a média do período.'
+      ? 'A contagem e a média do período dependem da validação de todas as páginas da lista.'
       : 'A contagem e a média do período aguardam uma leitura completa.'}</p>}
     {completo && r.total !== 0 &&
       <ListaDoPeriodo caixa={caixa?.reciboId === r.id ? caixa : null} base={base} lojaId={lojaId} />}
     {r.concluidoEm && <section aria-label="Resumo oficial dos últimos três meses" className="border-t border-linha pt-3">
       <h3 className="text-sm font-semibold">Resumo oficial dos últimos três meses</h3>
+      {r.httpResumo != null && (!temResumo || !completo) && <p className="mt-1 text-sm">Consulta do resumo · {retornoHttp(r.httpResumo)}</p>}
       {temResumo ? <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-3">
         <div><dt className="text-suave">Avaliações no resumo</dt><dd>{r.totalResumo ?? 'Sem dado'}</dd></div>
         <div><dt className="text-suave">Avaliações válidas</dt><dd>{r.validasResumo ?? 'Sem dado'}</dd></div>
         <div><dt className="text-suave">Nota oficial</dt><dd>{r.notaResumo === null ? 'Sem dado' : nota.format(r.notaResumo)}</dd></div>
-      </dl> : <p className="mt-1 text-sm text-suave">Resumo oficial indisponível nesta consulta.</p>}
+      </dl> : <p className="mt-1 text-sm text-suave">{resumoIndisponivel(r)}</p>}
     </section>}
   </div>;
 }
