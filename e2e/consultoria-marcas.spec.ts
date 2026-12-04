@@ -1,24 +1,60 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DIA, DIA_VAZIO, limparMarcas, prepararMarcas } from './consultoria-marcas-apoio';
 
 const rota = '/erp/consultoria-delivery';
 
+async function acionar(controle: Locator) {
+  await controle.scrollIntoViewIfNeeded();
+  await expect(controle).toBeInViewport({ ratio: 1 });
+  if (test.info().project.use.hasTouch) await controle.tap();
+  else await controle.click();
+}
+
 async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: string, senha: string) {
-  await page.goto(caminho);
-  await page.locator('#email').fill(email);
-  await page.locator('#senha').fill(senha);
-  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-  await page.waitForURL(url => url.pathname !== caminho);
+  await test.step(`Entrar pelo formulário de ${caminho}`, async () => {
+    await page.goto(caminho);
+    const usuario = page.locator('#email'), campoSenha = page.locator('#senha');
+    await usuario.fill(email);
+    await campoSenha.fill(senha);
+    await expect(usuario).toHaveValue(email);
+    await acionar(page.getByRole('button', { name: 'Entrar', exact: true }));
+    const destino = caminho === '/entrar' ? '/erp' : '/rodolfo';
+    await expect(page).toHaveURL(url => url.pathname === destino, { timeout: 12_000 });
+  });
 }
 
 const resumoDoHistorico = (page: Page) => page.locator('summary').filter({ hasText: 'Histórico de publicações' });
 
+async function conferirPapel(page: Page, arquivo: string, esperados: string[], ausentes: string[]) {
+  const imprimir = page.getByRole('button', { name: 'Imprimir ou salvar em PDF' });
+  await expect(imprimir).toBeVisible();
+  await page.evaluate(() => {
+    const imprimirNativo = window.print;
+    window.print = () => { document.body.dataset.impressaoSolicitada = 'sim'; window.print = imprimirNativo; };
+  });
+  await acionar(imprimir);
+  await expect(page.locator('body')).toHaveAttribute('data-impressao-solicitada', 'sim');
+  await page.emulateMedia({ media: 'print' });
+  try {
+    const texto = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+    for (const campo of esperados) expect(texto).toContain(campo);
+    for (const campo of ausentes) expect(texto).not.toContain(campo);
+    expect(texto).not.toMatch(/Acesso à prévia|Atualizar recorte|Comparar períodos|Produtos × CMV|Histórico de publicações|Imprimir ou salvar|Marca reservada|Marca da loja vizinha/);
+    await expect(imprimir).toBeHidden();
+    const pdf = await page.pdf({ path: test.info().outputPath(arquivo), preferCSSPageSize: true });
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.toString('latin1').trimEnd()).toMatch(/%%EOF$/);
+  } finally {
+    await page.emulateMedia({ media: 'screen' });
+  }
+}
+
 async function conferirHistorico(page: Page, esperadas: { geracao: string; concluidos: string; gmv: string }[]) {
   const tabela = page.getByRole('table', { name: 'Versões publicadas da marca no dia' });
   await expect(tabela).toBeHidden();
-  await resumoDoHistorico(page).click();
+  await acionar(resumoDoHistorico(page));
   const linhas = tabela.locator('tbody tr');
   await expect(linhas).toHaveCount(esperadas.length);
   for (const [indice, versao] of esperadas.entries()) {
@@ -39,18 +75,24 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
   const db = new PrismaClient();
   const { isMobile, hasTouch } = test.info().project.use;
   const contexto = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile, hasTouch });
+  // Uma ação que não avançou aponta o controle e a página antes de consumir o tempo da jornada inteira.
+  for (const navegador of [page.context(), contexto]) {
+    navegador.setDefaultTimeout(12_000);
+    navegador.setDefaultNavigationTimeout(15_000);
+  }
   const where = { id: 'IFOOD_ANALYTICS' };
   const controle = await db.integracaoControle.findUniqueOrThrow({ where,
     select: { pausada: true, donoAtual: true, bloqueadaAte: true, proximaChamadaEm: true } });
   try {
     await db.integracaoControle.update({ where, data: { pausada: false, bloqueadaAte: null, proximaChamadaEm: null } });
-    const { loja, vizinha, principal, segunda, restrita, externa } = await prepararMarcas(db, slug, email, senha);
+    const { loja, vizinha, principal, segunda, restrita, externa } = await test.step('Preparar as lojas, marcas e leituras locais',
+      () => prepararMarcas(db, slug, email, senha));
     const admin = await contexto.newPage();
     await entrar(admin, '/rodolfo/login', email, senha);
     await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery`);
     const recorte = admin.getByRole('combobox', { name: 'Loja e origem Analytics' });
     await recorte.selectOption(principal.id);
-    await admin.getByRole('button', { name: 'Liberar prévia' }).click();
+    await acionar(admin.getByRole('button', { name: 'Liberar prévia' }));
     await expect(admin.getByText('Liberada para a origem selecionada')).toBeVisible();
 
     await entrar(page, '/entrar', email, senha);
@@ -74,22 +116,30 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await conferirPrincipal(page);
     await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
     await conferirPrincipal(admin);
+    if (test.info().project.name === 'desktop') {
+      await conferirPapel(admin, 'barney-diario.pdf', ['Consultoria de Delivery', 'Marca Norte', '19/10/2026',
+        'America/Sao_Paulo', '1/1 fontes com leitura no dia', 'R$ 35,75', 'EMBEDDED_UBER', 'Sem dado'], ['Marca Sul', 'R$ 400,00']);
+    }
 
     const liberacoes = admin.getByRole('group', { name: 'Outras marcas da mesma loja' });
     await expect(liberacoes.getByRole('checkbox', { name: new RegExp(externa.nome) })).toHaveCount(0);
-    await liberacoes.getByRole('checkbox', { name: new RegExp(segunda.nome) }).check();
-    await admin.getByRole('button', { name: 'Atualizar recorte' }).click();
+    const outraMarca = liberacoes.getByRole('checkbox', { name: new RegExp(segunda.nome) });
+    await expect(outraMarca).not.toBeChecked();
+    await acionar(outraMarca);
+    await expect(outraMarca).toBeChecked();
+    await acionar(admin.getByRole('button', { name: 'Atualizar recorte' }));
     await expect(admin.getByText('Liberada para 2 origens da mesma loja')).toBeVisible();
     await page.reload();
     await expect(seletor).toHaveValue(principal.id);
     await expect(seletor.getByRole('option')).toHaveCount(2);
     expect(await seletor.locator('option').evaluateAll(opcoes => opcoes.map(o => o.getAttribute('value')).sort())).toEqual([principal.id, segunda.id].sort());
     const trocar = async (idFonte: string) => {
-      await seletor.selectOption(idFonte);
-      await Promise.all([
-        page.waitForURL(url => url.searchParams.get('fonte') === idFonte, { waitUntil: 'domcontentloaded' }),
-        page.getByRole('button', { name: 'Ver marca' }).click(),
-      ]);
+      await test.step('Confirmar a marca consultada na URL e no seletor', async () => {
+        await seletor.selectOption(idFonte);
+        await acionar(page.getByRole('button', { name: 'Ver marca' }));
+        await expect(page).toHaveURL(url => url.pathname === rota && url.searchParams.get('fonte') === idFonte);
+        await expect(seletor).toHaveValue(idFonte);
+      });
     };
     await trocar(segunda.id);
     expect(new URL(page.url()).searchParams.get('dia')).toBe(DIA);
@@ -97,11 +147,15 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(tabelaDeCanais(page).getByRole('row')).toHaveCount(2);
     await expect(tabelaDeCanais(page).getByRole('cell')).toHaveText(['Concluídos', '40', 'R$ 400,00', 'R$ 400,00']);
     await conferirHistorico(page, [{ geracao: '1', concluidos: '40', gmv: 'R$ 400,00' }]);
+    if (test.info().project.name === 'desktop') {
+      await conferirPapel(page, 'erp-diario.pdf', ['Consultoria de Delivery', 'Marca Sul', 'Loja de teste',
+        '19/10/2026', '1/1 fontes com leitura no dia', 'R$ 400,00', 'Concluídos 40', 'Cancelados 0'], ['Marca Norte', 'R$ 35,75']);
+    }
 
     const periodo = page.getByRole('form', { name: 'Comparar períodos' });
     await periodo.getByLabel('De', { exact: true }).fill('2026-10-18');
     await periodo.getByLabel('Até', { exact: true }).fill(DIA);
-    await periodo.getByRole('button', { name: 'Comparar períodos' }).click();
+    await acionar(periodo.getByRole('button', { name: 'Comparar períodos' }));
     const tabela = page.getByRole('table', { name: 'Indicadores dos dois períodos da mesma origem' });
     const linha = tabela.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Pedidos', exact: true }) });
     await expect(linha.getByRole('cell')).toHaveText(['70', '30']);
@@ -111,7 +165,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     const filtros = new URL(page.url()).searchParams;
     expect([filtros.get('inicio'), filtros.get('fim'), filtros.get('loja')]).toEqual(['2026-10-18', DIA, loja.id]);
     await expect(linha.getByRole('cell')).toHaveText(['7', '3']);
-    await page.getByRole('link', { name: 'Consultar o último dia do período' }).click();
+    await acionar(page.getByRole('link', { name: 'Consultar o último dia do período' }));
     await expect(pedidosDoDia).toHaveText('4');
     await expect(seletor).toHaveValue(principal.id);
 
@@ -123,8 +177,12 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await verDia('2026-10-14');
     await expect(page.getByText('A distribuição desta marca por canal e situação está indisponível para o dia.')).toBeVisible();
     await expect(tabelaDeCanais(page)).toHaveCount(0);
-    await resumoDoHistorico(page).click();
+    await acionar(resumoDoHistorico(page));
     await expect(page.getByText('Nenhuma publicação registrada para esta marca no dia.')).toBeVisible();
+    if (test.info().project.name === 'desktop') {
+      await conferirPapel(page, 'erp-sem-leitura.pdf', ['Marca Norte', '14/10/2026', 'Sem publicação confirmada',
+        '0/1 fontes com leitura no dia', 'indisponível para o dia'], ['R$ 0,00', 'R$ 35,75', 'Marca Sul']);
+    }
     await expect(page.getByRole('table', { name: 'Versões publicadas da marca no dia' })).toHaveCount(0);
 
     for (const [lojaId, fonteId] of [[loja.id, restrita.id], [vizinha.id, principal.id], [vizinha.id, externa.id]]) {
@@ -136,6 +194,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
       await expect(tabelaDeCanais(page)).toHaveCount(0);
       await expect(resumoDoHistorico(page)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Imprimir ou salvar em PDF' })).toHaveCount(0);
     }
   } finally {
     await contexto.close();

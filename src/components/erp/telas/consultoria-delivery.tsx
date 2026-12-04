@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 import { CompararPeriodos } from './consultoria-periodos';
 import { PedidosPorCanalESituacao } from './consultoria-canal-situacao';
 import { HistoricoDePublicacoes } from './consultoria-historico-publicacoes';
+import { BotaoImprimir } from './compras/botao-imprimir';
 
 const ESTADOS = {
   disponivel: { rotulo: 'Disponível', tom: 'ok' },
@@ -56,13 +57,19 @@ function Informacao({ rotulo, children }: { rotulo: string; children: ReactNode 
   return <div className="min-w-0"><dt className="text-sm text-suave">{rotulo}</dt><dd className="break-words font-medium text-texto">{children}</dd></div>;
 }
 
-function SelecaoDaMarca({ resultado, base }: { resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }>; base: string }) {
+type ConsultaLiberada = Extract<ResultadoConsultoriaDelivery, { ok: true }>;
+
+function opcoesDaMarca(fontes: ConsultaLiberada['fontesLiberadas']) {
+  return rotularOrigensDaConsultoria(fontes.map(f => ({
+    id: f.chave, rotulo: f.marca && f.marca !== f.nome ? `${f.marca} · ${f.nome}` : f.nome,
+  })));
+}
+
+function SelecaoDaMarca({ resultado, base }: { resultado: ConsultaLiberada; base: string }) {
   const { loja, fonte, fontesLiberadas, dia, comparacao } = resultado;
   if (fontesLiberadas.length < 2) return null;
   const intervalo = comparacao?.selecionado;
-  const opcoes = rotularOrigensDaConsultoria(fontesLiberadas.map(f => ({
-    id: f.chave, rotulo: f.marca && f.marca !== f.nome ? `${f.marca} · ${f.nome}` : f.nome,
-  })));
+  const opcoes = opcoesDaMarca(fontesLiberadas);
   return <form action={base} method="get" className="flex flex-wrap items-end gap-3" aria-label="Consultar outra marca">
     <input type="hidden" name="loja" value={loja.id} />
     {intervalo ? <>
@@ -81,40 +88,55 @@ function SelecaoDaMarca({ resultado, base }: { resultado: Extract<ResultadoConsu
 function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultoriaDelivery, { visaoGeral: VisaoGeralConsultoria }>; base: string }) {
   const { dia, loja, fonte, visaoGeral, ambiente } = resultado;
   const estado = ESTADOS[visaoGeral.estado];
+  const rotuloDaMarca = opcoesDaMarca(resultado.fontesLiberadas).find(opcao => opcao.id === fonte.chave)?.rotulo;
   return (
-    <Painel titulo="Visão geral" acessorio={<Selo tom={estado.tom}>{estado.rotulo}</Selo>}>
-      <div className="space-y-5">
-        <form key={dia} action={base} method="get" className="flex flex-wrap items-end gap-3" aria-label="Consultar dia da Visão geral">
-          <input type="hidden" name="loja" value={loja.id} />
-          <input type="hidden" name="fonte" value={fonte.chave} />
-          <Campo id="consultoria-dia" rotulo="Consultar dia">
-            <input id="consultoria-dia" name="dia" type="date" required max={ontemDoPainelAnalytics()} defaultValue={dia} className={CAMPO} />
-          </Campo>
-          <button type="submit" className={classeDeBotao('secundario')}>Consultar</button>
-        </form>
-        <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
-          <Informacao rotulo="Loja">{loja.nome}</Informacao>
-          <Informacao rotulo="Marca">{fonte.marca ?? fonte.nome}</Informacao>
-          <Informacao rotulo="Dia fechado">{diaAnalytics(dia)}</Informacao>
-          <Informacao rotulo="Fuso">{FUSO_DO_PAINEL}</Informacao>
-          <Informacao rotulo="Canal e fonte">iFood · Analytics{ambiente === 'TEST' ? ' · TEST' : ''}</Informacao>
-          <Informacao rotulo="Última publicação do dia">{visaoGeral.publicadaEm ? instanteAnalytics(visaoGeral.publicadaEm) : 'Sem publicação confirmada'}</Informacao>
-          <Informacao rotulo="Cobertura">{visaoGeral.cobertura
-            ? `${visaoGeral.cobertura.fontesCobertas}/${visaoGeral.cobertura.fontesEsperadas} fontes com leitura no dia`
-            : 'Sem cobertura confirmada'}</Informacao>
-        </dl>
-        <p className="text-sm leading-relaxed text-suave">{visaoGeral.mensagem}</p>
-        {visaoGeral.revisaoPendente && visaoGeral.indicadores && <p className="text-sm text-suave">
-          Os indicadores abaixo são da última publicação confirmada deste dia.
-        </p>}
-        {visaoGeral.ultimaLeituraAnterior && <p className="text-sm text-suave">
-          Última leitura anterior em {diaAnalytics(visaoGeral.ultimaLeituraAnterior.dia)}, publicada em {instanteAnalytics(visaoGeral.ultimaLeituraAnterior.publicadaEm)}.
-        </p>}
-        {visaoGeral.indicadores && <IndicadoresDoDia indicadores={visaoGeral.indicadores} />}
-        <PedidosPorCanalESituacao recorte={visaoGeral.canalSituacao} />
-        <HistoricoDePublicacoes key={`${fonte.chave}-${dia}`} historico={visaoGeral.historicoPublicacoes} />
-      </div>
-    </Painel>
+    <section id="consultoria-relatorio-diario" aria-label="Relatório diário da Consultoria de Delivery">
+      <style>{`@media print {
+        @page { size: A4 portrait; margin: 14mm; }
+        /* Imprime o mesmo painel exibido e retira os demais ramos, inclusive a administração externa do Barney. */
+        :has(#consultoria-relatorio-diario) > :not(#consultoria-relatorio-diario, :has(#consultoria-relatorio-diario)) { display: none !important; }
+        #consultoria-relatorio-diario { margin: 0 !important; }
+        #consultoria-relatorio-diario [role="region"] { max-height: none; overflow: visible; }
+        #consultoria-relatorio-diario table { min-width: 0; }
+      }`}</style>
+      <h1 className="mb-3 hidden text-xl font-semibold print:block">Consultoria de Delivery</h1>
+      <Painel titulo="Visão geral" acessorio={<Selo tom={estado.tom}>{estado.rotulo}</Selo>}>
+        <div className="space-y-5">
+          <div className="ff-nao-imprime flex flex-wrap items-end justify-between gap-3">
+            <form key={dia} action={base} method="get" className="flex flex-wrap items-end gap-3" aria-label="Consultar dia da Visão geral">
+              <input type="hidden" name="loja" value={loja.id} />
+              <input type="hidden" name="fonte" value={fonte.chave} />
+              <Campo id="consultoria-dia" rotulo="Consultar dia">
+                <input id="consultoria-dia" name="dia" type="date" required max={ontemDoPainelAnalytics()} defaultValue={dia} className={CAMPO} />
+              </Campo>
+              <button type="submit" className={classeDeBotao('secundario')}>Consultar</button>
+            </form>
+            <BotaoImprimir />
+          </div>
+          <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
+            <Informacao rotulo="Loja">{loja.nome}</Informacao>
+            <Informacao rotulo="Marca">{rotuloDaMarca ?? fonte.marca ?? fonte.nome}</Informacao>
+            <Informacao rotulo="Dia fechado">{diaAnalytics(dia)}</Informacao>
+            <Informacao rotulo="Fuso">{FUSO_DO_PAINEL}</Informacao>
+            <Informacao rotulo="Canal e fonte">iFood · Analytics{ambiente === 'TEST' ? ' · TEST' : ''} · todos os canais</Informacao>
+            <Informacao rotulo="Última publicação do dia">{visaoGeral.publicadaEm ? instanteAnalytics(visaoGeral.publicadaEm) : 'Sem publicação confirmada'}</Informacao>
+            <Informacao rotulo="Cobertura">{visaoGeral.cobertura
+              ? `${visaoGeral.cobertura.fontesCobertas}/${visaoGeral.cobertura.fontesEsperadas} fontes com leitura no dia`
+              : 'Sem cobertura confirmada'}</Informacao>
+          </dl>
+          <p className="text-sm leading-relaxed text-suave">{visaoGeral.mensagem}</p>
+          {visaoGeral.revisaoPendente && visaoGeral.indicadores && <p className="text-sm text-suave">
+            Os indicadores abaixo são da última publicação confirmada deste dia.
+          </p>}
+          {visaoGeral.ultimaLeituraAnterior && <p className="text-sm text-suave">
+            Última leitura anterior em {diaAnalytics(visaoGeral.ultimaLeituraAnterior.dia)}, publicada em {instanteAnalytics(visaoGeral.ultimaLeituraAnterior.publicadaEm)}.
+          </p>}
+          {visaoGeral.indicadores && <IndicadoresDoDia indicadores={visaoGeral.indicadores} />}
+          <PedidosPorCanalESituacao recorte={visaoGeral.canalSituacao} />
+          <div className="ff-nao-imprime"><HistoricoDePublicacoes key={`${fonte.chave}-${dia}`} historico={visaoGeral.historicoPublicacoes} /></div>
+        </div>
+      </Painel>
+    </section>
   );
 }
 
