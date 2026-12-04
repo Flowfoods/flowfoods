@@ -59,6 +59,11 @@ export interface CoberturaDoPainelAnalytics {
   dias: DiaDeCoberturaAnalytics[];
 }
 export interface FonteDoPainelAnalytics { chave: string; nome: string; marca: string | null; selecionada: boolean; ambigua: boolean; ativa: boolean }
+export interface VendasDaFonteAnalytics {
+  concluidos: string;
+  gmvConcluido: string | null;
+  cancelados: string;
+}
 export interface PainelAnalytics {
   loja: { id: string; nome: string };
   ambiente: 'TEST' | 'PRODUCAO';
@@ -68,6 +73,8 @@ export interface PainelAnalytics {
   pagamentos: PagamentosDoPainelAnalytics;
   complementares: ComplementaresDoPainelAnalytics;
   resumo: ResumoDoPainelAnalytics;
+  /** Leitura diária por merchant autorizado. Fontes sem publicação utilizável não têm valores. */
+  vendasPorFonte?: Record<string, VendasDaFonteAnalytics>;
   canalSituacao?: ConferenciaCanalSituacaoAnalytics | null;
   serie: Array<{ dia: string; completo: boolean; indicadores: IndicadoresAnalytics }>;
 }

@@ -20,7 +20,7 @@ export default async function ErpPainelAnalyticsPage(props: {
   const filtro = (await props.searchParams) ?? {};
   const resultado = await lerPainelAnalytics(ctx.cliente, ctx.alcance,
     { parceiroId: ctx.parceiro.id, homologacaoDeIntegracao: ctx.parceiro.homologacaoDeIntegracao },
-    { lojaId: filtro.loja, inicio: filtro.inicio, fim: filtro.fim, merchants: filtro.merchant });
+    { lojaId: filtro.loja, inicio: filtro.inicio, fim: filtro.fim, merchants: filtro.merchant }, 'fontes-do-dia');
   return <div className="space-y-6">
     <Voltar href="/erp/integracoes">Voltar para Integrações</Voltar>
     <PageHeader icone="canais" cor={COR.integracao} titulo="Painel iFood" subtitulo="Números de venda por loja e período" />

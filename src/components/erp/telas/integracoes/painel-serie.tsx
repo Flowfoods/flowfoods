@@ -1,22 +1,13 @@
 'use client';
 
 import { Fragment, useRef, useState } from 'react';
-import type { DiaDeCoberturaAnalytics, EstadoCoberturaAnalytics, IndicadoresAnalytics, PainelAnalytics } from '@/lib/integracoes/ifood/painel-campos';
+import type { DiaDeCoberturaAnalytics, IndicadoresAnalytics, PainelAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
-import { Selo, type Tom } from '@/components/erp/ui/superficies';
-import { diaAnalytics, dinheiroAnalytics, instanteAnalytics, percentualAnalytics, quantidadeAnalytics, ticketAnalytics } from './formato-analytics';
+import { Selo } from '@/components/erp/ui/superficies';
+import { APRESENTACAO_DA_COBERTURA, diaAnalytics, dinheiroAnalytics, instanteAnalytics, percentualAnalytics, quantidadeAnalytics, rotulosDasFontes, ticketAnalytics } from './formato-analytics';
 import { MedidaDoPainel } from './painel-medidas';
 
-const COBERTURA: Record<EstadoCoberturaAnalytics, { texto: string; tom: Tom }> = {
-  publicado: { texto: 'Leitura publicada', tom: 'ok' },
-  'vazio-oficial': { texto: 'Vazio oficial publicado', tom: 'ok' },
-  ausente: { texto: 'Sem leitura publicada', tom: 'neutro' },
-  'vinculo-ambiguo': { texto: 'Vínculo a conferir', tom: 'alerta' },
-  'identidade-incompativel': { texto: 'Identidade da leitura a conferir', tom: 'alerta' },
-  'versao-pendente': { texto: 'Revisão ainda não publicada', tom: 'alerta' },
-};
-
-function DetalhesDoDia({ cobertura, fontes, indicadores }: { cobertura?: DiaDeCoberturaAnalytics; fontes: PainelAnalytics['fontes']; indicadores: IndicadoresAnalytics }) {
+function DetalhesDoDia({ cobertura, fontes, rotulos, indicadores }: { cobertura?: DiaDeCoberturaAnalytics; fontes: PainelAnalytics['fontes']; rotulos: Map<string, string>; indicadores: IndicadoresAnalytics }) {
   return <details className="min-w-0">
     <summary className="min-h-11 cursor-pointer py-3 text-[13px] font-medium text-texto">Detalhes dos indicadores e da cobertura</summary>
     <div className="space-y-4 pb-4 pt-3">
@@ -29,9 +20,9 @@ function DetalhesDoDia({ cobertura, fontes, indicadores }: { cobertura?: DiaDeCo
       </dl>
       {cobertura?.fontes.length ? <ul className="space-y-3 border-t border-linha pt-3">
         {cobertura.fontes.map(f => {
-          const fonte = fontes.find(s => s.chave === f.chave), estado = COBERTURA[f.estado];
+          const fonte = fontes.find(s => s.chave === f.chave), estado = APRESENTACAO_DA_COBERTURA[f.estado];
           return <li key={f.chave} className="min-w-0 space-y-1.5 text-[12px] text-suave">
-            <p className="break-words font-medium text-texto">{fonte?.nome ?? 'Fonte da loja'}{fonte?.marca ? ` · ${fonte.marca}` : ''}{fonte && !fonte.ativa ? ' · vínculo desligado' : ''}</p>
+            <p className="break-words font-medium text-texto">{rotulos.get(f.chave) ?? 'Fonte da loja'}{fonte && !fonte.ativa ? ' · vínculo desligado' : ''}</p>
             <Selo tom={estado.tom}><span className="whitespace-normal">{estado.texto}</span></Selo>
             {f.publicadaEm && <p>Versão publicada em <time dateTime={f.publicadaEm}>{instanteAnalytics(f.publicadaEm)}</time>.</p>}
             {f.revisaoPendente && <p>Há uma revisão pendente. Ela ainda não substitui a versão publicada.</p>}
@@ -50,6 +41,7 @@ export function SerieDoPainelAnalytics({ serie, cobertura, fontes }: Pick<Painel
   const atual = Math.min(pagina, paginas), linhas = serie.slice((atual - 1) * 31, atual * 31);
   const mudarPagina = (proxima: number) => { setPagina(proxima); requestAnimationFrame(() => titulo.current?.focus()); };
   const coberturaDoDia = new Map(cobertura.dias.map(d => [d.dia, d]));
+  const rotulos = rotulosDasFontes(fontes);
   const selo = (completo: boolean) => <Selo tom={completo ? 'ok' : 'alerta'}>{completo ? 'Dia completo' : 'Dia sem cobertura completa'}</Selo>;
   return <div className="min-w-0 space-y-4">
     <h3 ref={titulo} tabIndex={-1} className="rounded text-[13px] font-medium text-texto">{linhas.length ? `${diaAnalytics(linhas[0].dia)} a ${diaAnalytics(linhas[linhas.length - 1].dia)}` : 'Nenhum dia para apresentar'} · página {atual} de {paginas}</h3>
@@ -71,7 +63,7 @@ export function SerieDoPainelAnalytics({ serie, cobertura, fontes }: Pick<Painel
           <td className="px-2 pt-4"><MedidaDoPainel medida={d.indicadores.cancelados} formatar={quantidadeAnalytics} /></td>
           <td className="pl-2 pt-4"><MedidaDoPainel medida={d.indicadores.ticketConcluidos} formatar={ticketAnalytics} /></td>
         </tr>
-        <tr className="border-b border-linha"><td colSpan={5}><DetalhesDoDia cobertura={coberturaDoDia.get(d.dia)} fontes={fontes} indicadores={d.indicadores} /></td></tr>
+        <tr className="border-b border-linha"><td colSpan={5}><DetalhesDoDia cobertura={coberturaDoDia.get(d.dia)} fontes={fontes} rotulos={rotulos} indicadores={d.indicadores} /></td></tr>
       </Fragment>)}</tbody>
     </table>
     <ul className="divide-y divide-linha xl:hidden">{linhas.map(d => <li key={d.dia} className="min-w-0 py-4 first:pt-0">
@@ -82,7 +74,7 @@ export function SerieDoPainelAnalytics({ serie, cobertura, fontes }: Pick<Painel
         <div className="min-w-0"><dt className="mb-1 text-[12px] text-suave">Pedidos concluídos</dt><dd><MedidaDoPainel medida={d.indicadores.concluidos} formatar={quantidadeAnalytics} /></dd></div>
         <div className="min-w-0"><dt className="mb-1 text-[12px] text-suave">Pedidos cancelados</dt><dd><MedidaDoPainel medida={d.indicadores.cancelados} formatar={quantidadeAnalytics} /></dd></div>
       </dl>
-      <DetalhesDoDia cobertura={coberturaDoDia.get(d.dia)} fontes={fontes} indicadores={d.indicadores} />
+      <DetalhesDoDia cobertura={coberturaDoDia.get(d.dia)} fontes={fontes} rotulos={rotulos} indicadores={d.indicadores} />
     </li>)}</ul>
     {paginas > 1 && <nav aria-label="Páginas da série diária" className="flex flex-wrap items-center justify-between gap-3">
       <button type="button" disabled={atual === 1} onClick={() => mudarPagina(atual - 1)} className={classeDeBotao('secundario')}>Dias anteriores</button>
