@@ -77,6 +77,7 @@ it('o Barney mantém o contexto TEST explícito e a administração na rota de n
     { parceiroId: 'parceiro-servidor', homologacaoDeIntegracao: true }, { lojaId: undefined, fonteId: undefined, dia: '2026-01-01' });
   expect(html).toContain('Prévia por loja · TEST');
   expect(html).toContain('Liberar prévia');
+  expect(html).not.toContain('Imprimir ou salvar em PDF');
   expect(html).toContain('href="/rodolfo/erp/casa-de-teste"');
   const erp = renderToStaticMarkup(await ConsultoriaNoERP({}));
   expect(erp).not.toContain('Liberar prévia');
@@ -152,9 +153,25 @@ it('identifica a última publicação do dia e mantém a revisão como parcial n
   expect(html).toContain('>Parcial<');
   expect(html).toContain('Última publicação do dia');
   expect(html).toContain('A revisão deste dia está pendente.');
+  expect(html).toContain('Imprimir ou salvar em PDF');
+  expect(html).toContain('Marca de teste · Origem de teste');
   expect(html).toContain('R$ 15,00');
   expect(html).not.toContain('>Disponível<');
   expect(html).not.toContain('Ver marca');
+});
+
+it('mantém a demonstração TEST e a falta de cobertura no relatório diário', async () => {
+  caso.ctx.parceiro.homologacaoDeIntegracao = true;
+  const fonte = { chave: 'teste', nome: 'Fonte de teste', marca: null };
+  caso.ler.mockResolvedValue({
+    ok: true, ambiente: 'TEST', dia: '2026-11-26', loja: { id: 'loja-1', nome: 'Loja de teste' }, fonte, fontesLiberadas: [fonte],
+    visaoGeral: { estado: 'demonstracao', mensagem: 'Leitura de demonstração.', cobertura: null, indicadores: null,
+      publicadaEm: null, revisaoPendente: false, ultimaLeituraAnterior: null, historicoPublicacoes: null, canalSituacao: null },
+  });
+  const html = renderToStaticMarkup(await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }) }));
+  for (const campo of ['Imprimir ou salvar em PDF', 'Demonstração · TEST', 'iFood · Analytics · TEST',
+    'Sem cobertura confirmada', 'Sem publicação confirmada']) expect(html).toContain(campo);
+  expect(html).not.toContain('R$ 0,00');
 });
 
 it('compara dias civis inclusivos, com limite de 31 e referência válida antes do início', () => {
@@ -184,6 +201,7 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
     await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve(busca) }),
   ]) {
     const html = renderToStaticMarkup(pagina);
+    expect(html).not.toContain('Imprimir ou salvar em PDF');
     const seletor = html.match(/<form[^>]*aria-label="Consultar outra marca"[\s\S]*?<\/form>/)?.[0];
     for (const trecho of ['Marca para consultar', 'Ver marca', 'name="inicio"', 'name="fim"', 'name="loja"', 'Outra marca', dia]) expect(seletor).toContain(trecho);
     for (const trecho of ['Comparação de períodos', '26/11/2026', '25/11/2026', 'Marca de teste', '1 de 1 dias', '0 de 1 dias',

@@ -15,6 +15,30 @@ async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: 
 
 const resumoDoHistorico = (page: Page) => page.locator('summary').filter({ hasText: 'Histórico de publicações' });
 
+async function conferirPapel(page: Page, arquivo: string, esperados: string[], ausentes: string[]) {
+  const imprimir = page.getByRole('button', { name: 'Imprimir ou salvar em PDF' });
+  await expect(imprimir).toBeVisible();
+  await page.evaluate(() => {
+    const imprimirNativo = window.print;
+    window.print = () => { document.body.dataset.impressaoSolicitada = 'sim'; window.print = imprimirNativo; };
+  });
+  await imprimir.click();
+  await expect(page.locator('body')).toHaveAttribute('data-impressao-solicitada', 'sim');
+  await page.emulateMedia({ media: 'print' });
+  try {
+    const texto = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+    for (const campo of esperados) expect(texto).toContain(campo);
+    for (const campo of ausentes) expect(texto).not.toContain(campo);
+    expect(texto).not.toMatch(/Acesso à prévia|Atualizar recorte|Comparar períodos|Produtos × CMV|Histórico de publicações|Imprimir ou salvar|Marca reservada|Marca da loja vizinha/);
+    await expect(imprimir).toBeHidden();
+    const pdf = await page.pdf({ path: test.info().outputPath(arquivo), preferCSSPageSize: true });
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.toString('latin1').trimEnd()).toMatch(/%%EOF$/);
+  } finally {
+    await page.emulateMedia({ media: 'screen' });
+  }
+}
+
 async function conferirHistorico(page: Page, esperadas: { geracao: string; concluidos: string; gmv: string }[]) {
   const tabela = page.getByRole('table', { name: 'Versões publicadas da marca no dia' });
   await expect(tabela).toBeHidden();
@@ -74,6 +98,10 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await conferirPrincipal(page);
     await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
     await conferirPrincipal(admin);
+    if (test.info().project.name === 'desktop') {
+      await conferirPapel(admin, 'barney-diario.pdf', ['Consultoria de Delivery', 'Marca Norte', '19/10/2026',
+        'America/Sao_Paulo', '1/1 fontes com leitura no dia', 'R$ 35,75', 'EMBEDDED_UBER', 'Sem dado'], ['Marca Sul', 'R$ 400,00']);
+    }
 
     const liberacoes = admin.getByRole('group', { name: 'Outras marcas da mesma loja' });
     await expect(liberacoes.getByRole('checkbox', { name: new RegExp(externa.nome) })).toHaveCount(0);
@@ -97,6 +125,10 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(tabelaDeCanais(page).getByRole('row')).toHaveCount(2);
     await expect(tabelaDeCanais(page).getByRole('cell')).toHaveText(['Concluídos', '40', 'R$ 400,00', 'R$ 400,00']);
     await conferirHistorico(page, [{ geracao: '1', concluidos: '40', gmv: 'R$ 400,00' }]);
+    if (test.info().project.name === 'desktop') {
+      await conferirPapel(page, 'erp-diario.pdf', ['Consultoria de Delivery', 'Marca Sul', 'Loja de teste',
+        '19/10/2026', '1/1 fontes com leitura no dia', 'R$ 400,00', 'Concluídos 40', 'Cancelados 0'], ['Marca Norte', 'R$ 35,75']);
+    }
 
     const periodo = page.getByRole('form', { name: 'Comparar períodos' });
     await periodo.getByLabel('De', { exact: true }).fill('2026-10-18');
@@ -125,6 +157,10 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(tabelaDeCanais(page)).toHaveCount(0);
     await resumoDoHistorico(page).click();
     await expect(page.getByText('Nenhuma publicação registrada para esta marca no dia.')).toBeVisible();
+    if (test.info().project.name === 'desktop') {
+      await conferirPapel(page, 'erp-sem-leitura.pdf', ['Marca Norte', '14/10/2026', 'Sem publicação confirmada',
+        '0/1 fontes com leitura no dia', 'indisponível para o dia'], ['R$ 0,00', 'R$ 35,75', 'Marca Sul']);
+    }
     await expect(page.getByRole('table', { name: 'Versões publicadas da marca no dia' })).toHaveCount(0);
 
     for (const [lojaId, fonteId] of [[loja.id, restrita.id], [vizinha.id, principal.id], [vizinha.id, externa.id]]) {
@@ -136,6 +172,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
       await expect(tabelaDeCanais(page)).toHaveCount(0);
       await expect(resumoDoHistorico(page)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Imprimir ou salvar em PDF' })).toHaveCount(0);
     }
   } finally {
     await contexto.close();
