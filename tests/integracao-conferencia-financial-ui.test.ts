@@ -36,7 +36,8 @@ describe('tela de conferência Financial · fontes e navegação', () => {
   it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('mostra as leituras por marca no mês da loja em %s', async central => {
     const evidencia = { id: 'leitura-1', conexaoId: 'conexao-1', marcaId: 'marca-1', nomeMarca: 'Marca um', nomeConexao: 'Vínculo um',
       observadoEm: new Date('2026-07-02T01:20:00Z'), paginas: 2, eventos: 12, impactoCentavos: '-1005', pendencias: [] };
-    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [evidencia,
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', filtroEventos: { conexaoId: null, antes: null, proxima: null,
+      origens: [evidencia, { conexaoId: 'conexao-2', nomeMarca: null, nomeConexao: 'Vínculo dois' }] }, evidenciasEventos: [evidencia,
       { ...evidencia, id: 'leitura-2', conexaoId: 'conexao-2', marcaId: null, nomeMarca: null, nomeConexao: 'Vínculo dois',
         impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] }] });
     const tela = await html({ loja: loja.id, competencia: '2026-06' }, central);
@@ -72,7 +73,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     const tela = await renderizar({ conexao: 'c2' });
     expect(ler).toHaveBeenLastCalledWith(expect.anything(), ctx.alcance, contexto,
       { lojaId: loja.id, competencia: '2026-06', conexaoLeitura: 'c2' });
-    expect(tela).toContain('Nenhuma leitura da API disponível para Marca dois nesta competência.');
+    expect(tela).toContain('Nenhuma leitura da API disponível para Marca dois · Origem dois nesta competência.');
     expect(tela).toContain('fonteLeitura=*#leituras-api');
     expect(tela).not.toContain('Ver leituras anteriores');
     const leitura = { ...origem, id: 'observacao-anterior', marcaId: null, observadoEm: new Date('2026-07-01T00:00:00Z'),
@@ -88,6 +89,23 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     await renderizar({ conexao: 'envio', fonteLeitura: '*' });
     expect(ler).toHaveBeenLastCalledWith(expect.anything(), ctx.alcance, contexto,
       { lojaId: loja.id, competencia: '2026-06' });
+  });
+
+  it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('distingue origens homônimas no seletor e no histórico de %s', async central => {
+    const nome = 'Marca · Vínculo';
+    const origens = ['origem-a1234567', 'origem-b1234567'].map(conexaoId => ({ conexaoId, nomeMarca: 'Marca', nomeConexao: 'Vínculo' }));
+    const [a, b] = origens;
+    const base = { ...consulta, ambiente: 'PRODUCAO' as const, filtroEventos: { conexaoId: b.conexaoId, origens, antes: null, proxima: null } };
+    ler.mockResolvedValue({ ...base, evidenciasEventos: [{ ...b, id: 'leitura', marcaId: null, observadoEm: new Date(),
+      paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
+    const tela = await html({}, central);
+    const rotulo = (id: string) => nome + ' · origem final ' + id.slice(-8);
+    expect(tela).toContain(rotulo(a.conexaoId) + '</a>');
+    expect(tela).toContain(rotulo(b.conexaoId) + '</a>');
+    expect(tela).toContain('Histórico de ' + rotulo(b.conexaoId));
+    expect(tela).toContain(rotulo(b.conexaoId) + '</h3>');
+    ler.mockResolvedValue(base);
+    expect(await html({}, central)).toContain('Nenhuma leitura da API disponível para ' + rotulo(b.conexaoId));
   });
 
   it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('preserva o recorte no retorno e restringe os valores à loja fictícia em %s', async central => {
