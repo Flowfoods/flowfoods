@@ -2,8 +2,9 @@ import { Campo, CAMPO } from '@/components/erp/ui/campos';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Painel, Selo } from '@/components/erp/ui/superficies';
 import { diaDaIntegracao, InstanteDaIntegracao } from '@/components/erp/telas/integracoes/data-da-situacao';
-import type { lerConsultaPeriodoReviewTest, ReciboPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
+import type { CaixaDoPeriodoReviewTest, lerConsultaPeriodoReviewTest, ReciboPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
 import { FormPeriodoReviewTest } from './form-periodo';
+import { ListaDoPeriodo } from './lista-periodo';
 
 type Loja = { id: string; nome: string };
 const estados = {
@@ -18,7 +19,9 @@ function PrazoDoIfood({ instante }: { instante: Date }) {
     {horarioDeRetomada.format(instante)}</time> (Brasília)</p>;
 }
 
-function ResultadoDoPeriodo({ recibo: r }: { recibo: ReciboPeriodoReviewTest }) {
+function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId }: {
+  recibo: ReciboPeriodoReviewTest; caixa: CaixaDoPeriodoReviewTest | null; base: string; lojaId: string;
+}) {
   const completo = r.cobertura === 'COMPLETA' && r.total !== null;
   const distribuicao = completo ? r.distribuicao : null;
   const comNota = distribuicao?.reduce((soma, n) => soma + n, 0) ?? 0;
@@ -52,6 +55,8 @@ function ResultadoDoPeriodo({ recibo: r }: { recibo: ReciboPeriodoReviewTest }) 
     </> : <p className="text-sm text-suave">{r.concluidoEm
       ? 'As páginas recebidas foram insuficientes para calcular a contagem e a média do período.'
       : 'A contagem e a média do período aguardam uma leitura completa.'}</p>}
+    {completo && r.total !== 0 &&
+      <ListaDoPeriodo caixa={caixa?.reciboId === r.id ? caixa : null} base={base} lojaId={lojaId} />}
     {r.concluidoEm && <section aria-label="Resumo oficial dos últimos três meses" className="border-t border-linha pt-3">
       <h3 className="text-sm font-semibold">Resumo oficial dos últimos três meses</h3>
       {temResumo ? <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-3">
@@ -83,7 +88,8 @@ export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolici
         <button type="submit" className={classeDeBotao('secundario')}>Ver consulta da loja</button>
       </form>
       {loja && (!leitura?.origemDisponivel ? <p className="text-sm text-suave">Consulta oficial indisponível para esta loja.</p> : <>
-        {r ? <ResultadoDoPeriodo recibo={r} /> : <p className="text-sm text-suave">Nenhuma consulta de avaliações registrada para esta loja.</p>}
+        {r ? <ResultadoDoPeriodo recibo={r} caixa={leitura.caixa} base={base} lojaId={loja.id} />
+          : <p className="text-sm text-suave">Nenhuma consulta de avaliações registrada para esta loja.</p>}
         {prazo && <PrazoDoIfood instante={prazo} />}
         {aguardando || leitura.prazoAtivo ? <form method="get" action={base}>
           <input type="hidden" name="loja" value={loja.id} />

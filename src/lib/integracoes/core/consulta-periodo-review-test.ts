@@ -3,6 +3,7 @@ import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { pode } from '@/lib/erp/permissoes';
 import { checkVioladoDe, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { diaDoPainelValido } from '../ifood/painel-campos';
+import { itensDaPaginaCaixaReviewTest, TAMANHO_PAGINA_CAIXA_REVIEW, type ItemDaCaixaReviewTest } from '../ifood/review-leitura';
 
 type Origem = Pick<ConsultaPeriodoReviewTest, 'lojaId' | 'conexaoId' | 'appId' | 'moduloId' | 'merchantId' | 'marcaId'>;
 export type ReciboPeriodoReviewTest = Pick<ConsultaPeriodoReviewTest, 'id' | 'estado' | 'solicitadoEm' | 'concluidoEm' | 'paginas' |
@@ -10,6 +11,11 @@ export type ReciboPeriodoReviewTest = Pick<ConsultaPeriodoReviewTest, 'id' | 'es
     de: string; ate: string; distribuicao: number[] | null; cobertura: 'COMPLETA' | 'PARCIAL' | null;
   };
 const idInterno = /^[A-Za-z0-9_-]{1,128}$/;
+type NavegacaoCaixa = { pagina?: string; recibo?: string };
+export type CaixaDoPeriodoReviewTest = {
+  reciboId: string; de: string; ate: string; fimApi: string; concluidoEm: Date;
+  itens: ItemDaCaixaReviewTest[]; pagina: number; paginas: number; total: number;
+};
 
 function autorizado(ctx: ContextoDoParceiro, lojaId: string) {
   return typeof lojaId === 'string' && idInterno.test(lojaId) && ctx.alcance.nivel === 'FLOWFOODS' &&
@@ -40,22 +46,41 @@ async function prazoAtivoDaOrigem(tx: ClienteDoParceiro, origem: Origem) {
   return registro.prazo;
 }
 
-export async function lerConsultaPeriodoReviewTest(ctx: ContextoDoParceiro, lojaId: string):
-  Promise<{ origemDisponivel: boolean; recibo: ReciboPeriodoReviewTest | null; prazoAtivo: Date | null } | null> {
+async function lerCaixaDoRecibo(tx: ClienteDoParceiro, recibo: ReciboPeriodoReviewTest | null, navegacao: NavegacaoCaixa):
+  Promise<CaixaDoPeriodoReviewTest | null> {
+  if (!recibo || recibo.cobertura !== 'COMPLETA' || !recibo.concluidoEm || recibo.total === null) return null;
+  const paginas = Math.ceil(recibo.total / TAMANHO_PAGINA_CAIXA_REVIEW);
+  const solicitada = navegacao.recibo === recibo.id && /^[1-9]\d?$/.test(navegacao.pagina ?? '') ? Number(navegacao.pagina) : 1;
+  const pagina = Math.max(1, Math.min(paginas, solicitada));
+  const primeira = (pagina - 1) * TAMANHO_PAGINA_CAIXA_REVIEW + 1;
+  // Somente a página do recibo já autorizado; o identificador do provedor permanece no banco.
+  const [registro] = await tx.sql<{ itens: unknown }>`SELECT (
+    SELECT COALESCE(jsonb_agg(i.item - 'avaliacaoId' ORDER BY i.pos), '[]'::jsonb)
+    FROM jsonb_array_elements(r."itensCaixa") WITH ORDINALITY AS i(item,pos)
+    WHERE i.pos BETWEEN ${primeira} AND ${primeira + TAMANHO_PAGINA_CAIXA_REVIEW - 1}
+  ) AS itens FROM "ConsultaPeriodoReviewTest" r WHERE r."parceiroId"=${tx.parceiroId} AND r.id=${recibo.id} AND r."itensCaixa" IS NOT NULL`;
+  if (!registro) return null;
+  return {
+    reciboId: recibo.id, de: recibo.de, ate: recibo.ate, fimApi: recibo.fimApi, concluidoEm: recibo.concluidoEm,
+    itens: itensDaPaginaCaixaReviewTest.parse(registro.itens), pagina, paginas, total: recibo.total,
+  };
+}
+
+export async function lerConsultaPeriodoReviewTest(ctx: ContextoDoParceiro, lojaId: string, navegacao: NavegacaoCaixa = {}):
+  Promise<{ origemDisponivel: boolean; recibo: ReciboPeriodoReviewTest | null; prazoAtivo: Date | null; caixa: CaixaDoPeriodoReviewTest | null } | null> {
   if (!autorizado(ctx, lojaId)) return null;
   return ctx.cliente.transacao(async tx => {
     const origem = await origemDoPeriodoReview(tx, lojaId);
-    if (!origem) return { origemDisponivel: false, recibo: null, prazoAtivo: null };
+    if (!origem) return { origemDisponivel: false, recibo: null, prazoAtivo: null, caixa: null };
     const r = await tx.consultaPeriodoReviewTest.findFirst({
       where: origem, select: campos,
       orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }]
     });
-    return {
-      origemDisponivel: true, prazoAtivo: await prazoAtivoDaOrigem(tx, origem), recibo: r ? {
-        ...r, de: r.de.toISOString().slice(0, 10), ate: r.ate.toISOString().slice(0, 10),
-        distribuicao: r.distribuicao.length === 5 ? r.distribuicao : null, cobertura: r.cobertura as ReciboPeriodoReviewTest['cobertura']
-      } : null
+    const recibo: ReciboPeriodoReviewTest | null = r && {
+      ...r, de: r.de.toISOString().slice(0, 10), ate: r.ate.toISOString().slice(0, 10),
+      distribuicao: r.distribuicao.length === 5 ? r.distribuicao : null, cobertura: r.cobertura as ReciboPeriodoReviewTest['cobertura'],
     };
+    return { origemDisponivel: true, recibo, prazoAtivo: await prazoAtivoDaOrigem(tx, origem), caixa: await lerCaixaDoRecibo(tx, recibo, navegacao) };
   }, { repetivel: true, relatorio: {} });
 }
 
@@ -75,7 +100,9 @@ export async function solicitarConsultaPeriodoReviewTest(ctx: ContextoDoParceiro
       const origem = await origemDoPeriodoReview(tx, lojaId, true);
       if (!origem) return inacessivel;
       if (await prazoAtivoDaOrigem(tx, origem)) return { ok: false, mensagem: 'Aguarde o prazo de retomada informado pelo iFood antes de consultar novamente.' };
-      const ultimo = await tx.consultaPeriodoReviewTest.findFirst({ where: { lojaId }, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }] });
+      const ultimo = await tx.consultaPeriodoReviewTest.findFirst({ where: { lojaId }, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }],
+        select: { lojaId: true, conexaoId: true, appId: true, moduloId: true, merchantId: true, marcaId: true, estado: true, de: true, ate: true },
+      });
       if (ultimo && (ultimo.estado === 'PENDENTE' || ultimo.estado === 'EM_EXECUCAO')) {
         if (mesmaOrigemReview(origem, ultimo) && ultimo.de.toISOString().slice(0, 10) === de && ultimo.ate.toISOString().slice(0, 10) === ate) return { ok: true };
         return { ok: false, mensagem: 'Já há outra consulta em andamento para esta loja.' };

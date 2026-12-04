@@ -63,12 +63,17 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await expect(painel).toContainText('Aguardando consulta');
     await page.reload();
     await expect(pedir).toHaveCount(0);
-    const reviews = [5, 3, null].map(score => ({ id: randomUUID(), merchantId, merchant: { id: merchantId },
-      createdAt: dia + 'T15:00:00.000Z', score, replies: [] }));
+    const reviews = [
+      ...Array.from({ length: 18 }, () => ({ score: 4, status: 'CREATED', replies: [] })),
+      { score: 5, status: 'NOT_REPLIED', replies: [{ from: 'MERCHANT' }] },
+      { score: 3, status: 'CREATED', replies: [] },
+      { score: null, replies: [{ from: null }] },
+    ].map((dados, minuto) => ({ id: randomUUID(), merchantId, merchant: { id: merchantId },
+      createdAt: `${dia}T15:${String(minuto).padStart(2, '0')}:00.000Z`, ...dados }));
     const respostas: Record<string, unknown> = {
       '/authentication/v1.0/oauth/token': { accessToken: 'token-sintetico', expiresIn: 3600 },
       [CAMINHO_DAS_LOJAS]: [{ id: merchantId }],
-      [`/review/v2.0/merchants/${merchantId}/reviews`]: { page: 0, size: 3, total: 3, pageCount: 1, reviews },
+      [`/review/v2.0/merchants/${merchantId}/reviews`]: { page: 0, size: reviews.length, total: reviews.length, pageCount: 1, reviews },
       [`/review/v2.0/merchants/${merchantId}/summary`]: { totalReviewsCount: 10, validReviewsCount: 9, score: 4.7 },
     };
     const dependencias: DependenciasMerchantTest = {
@@ -84,11 +89,25 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await painel.getByRole('button', { name: 'Atualizar andamento' }).click();
     await expect(painel).toContainText('Consulta concluída');
     await expect(painel).toContainText('Cobertura completa');
-    await expect(painel.getByText('Média das avaliações com nota').locator('..').locator('dd')).toHaveText(['4,0', '2 avaliações com nota']);
+    await expect(painel.getByText('Média das avaliações com nota').locator('..').locator('dd')).toHaveText(['4,0', '20 avaliações com nota']);
     await expect(painel.getByText('Avaliações sem nota').locator('..').locator('dd')).toHaveText('1');
+    const individuais = painel.getByRole('region', { name: 'Avaliações individuais' });
+    await expect(individuais.getByRole('listitem')).toHaveCount(20);
+    await expect(individuais.getByText('Sem nota informada')).toHaveCount(1);
+    await expect(individuais.getByRole('listitem').filter({ hasText: 'Não respondida' })).toContainText('Com resposta');
+    await expect(individuais.getByText('Sem resposta', { exact: true })).toHaveCount(18);
+    await expect(individuais.getByText('Sem confirmação')).toHaveCount(1);
     await expect(painel.getByRole('region', { name: 'Resumo oficial dos últimos três meses' })).toContainText('4,7');
+    await individuais.getByRole('link', { name: 'Próxima página' }).click();
+    await expect(individuais).toContainText('Página 2 de 2');
+    await expect(individuais.getByRole('listitem')).toHaveCount(1);
+    await expect(individuais.locator('time')).toHaveAttribute('datetime', reviews[0].createdAt);
+    await individuais.getByRole('link', { name: 'Página anterior' }).click();
+    await expect(individuais).toContainText('Página 1 de 2');
+    await expect(individuais.locator('time').first()).toHaveAttribute('datetime', reviews.at(-1)!.createdAt);
     await selecionar(outra.id);
     await expect(painel).not.toContainText('4,7');
+    await expect(individuais).toHaveCount(0);
     await selecionar(loja.id);
     await expect(painel).toContainText('Consulta concluída');
     await pedir.click();
@@ -101,6 +120,7 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     }, db);
     await painel.getByRole('button', { name: 'Atualizar andamento' }).click();
     await expect(painel).toContainText('Confirmação da loja no iFood · HTTP 429');
+    await expect(individuais).toHaveCount(0);
     await expect(painel).toContainText('Prazo do iFood para nova consulta');
     await expect(pedir).toHaveCount(0);
     await page.reload();
