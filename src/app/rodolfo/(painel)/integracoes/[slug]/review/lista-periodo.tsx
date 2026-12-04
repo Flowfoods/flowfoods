@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { DadosDaAvaliacao } from '@/components/erp/telas/integracoes/dados-avaliacao';
 import type { CaixaDoPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
-import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/ifood/review-leitura';
+import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/core/caixa-review-campos';
 
 const linkDePagina = `${LINK_DE_TEXTO} inline-flex min-h-11 items-center`;
 

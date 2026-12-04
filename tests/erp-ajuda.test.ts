@@ -264,6 +264,15 @@ describe('0.6 · aula por permissão, não por perfil nem por setor', () => {
     expect(ajudaParaATela(ALCANCE_FLOWFOODS).some((e) => e.chave === 'cadastro-do-parceiro')).toBe(true);
   });
 
+  it('orienta a revisão da Voz do Cliente somente na ajuda do nível 1', () => {
+    const entrada = entradaDoCaminho('/rodolfo/erp/casa-alfa/crm-clube/voz-do-cliente?loja=uma&exemplo=1', ajudaParaATela(ALCANCE_FLOWFOODS));
+    expect(entrada?.chave).toBe('voz-do-cliente');
+    expect(entrada?.aula.join(' ')).toContain('envio ao iFood está desativado');
+    for (const alcance of [DONO, GERENTE, OPERADOR]) {
+      expect(entradaDoCaminho('/erp/crm-clube/voz-do-cliente', ajudaParaATela(alcance))).toBeNull();
+    }
+  });
+
   it('todo mundo recebe uma aula (o primeiro bloco é para todos) em toda tela', () => {
     for (const a of [DONO, GERENTE, OPERADOR]) for (const e of ajudaParaATela(a)) expect(e.aula.length, e.chave).toBeGreaterThan(0);
   });

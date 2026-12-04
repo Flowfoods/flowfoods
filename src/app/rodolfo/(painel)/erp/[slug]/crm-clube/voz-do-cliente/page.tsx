@@ -9,7 +9,7 @@ import { Painel, Selo } from '@/components/erp/ui/superficies';
 import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import { COR } from '@/lib/erp/modulos';
 import { lerCasoReviewTest, type AlvoCasoReview, type PainelCasoReview } from '@/lib/integracoes/core/caso-review-test';
-import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/ifood/review-leitura';
+import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/core/caixa-review-campos';
 import { FormAbrirCaso, FormRevisarCaso } from './editorial';
 
 export const dynamic = 'force-dynamic';

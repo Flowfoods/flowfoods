@@ -6,7 +6,8 @@ import type { ClienteDoParceiro } from '@/lib/erp/tenant';
 import { origemDoPeriodoReview } from './consulta-periodo-review-test';
 import { aprovarReviewFila, consultarReviewFila, ConflitoReviewFila, gravarReviewFila } from '../ifood/review-fila';
 import { resolverReviewPoliticaNaTransacao, versionarReviewPolitica } from '../ifood/review-politica';
-import { guidReview, itensDaPaginaCaixaReviewTest, type ItemDaCaixaReviewTest } from '../ifood/review-leitura';
+import { guidReview } from '../ifood/review-leitura';
+import { itemDaCaixaReviewTest, type ItemDaCaixaReviewTest } from './caixa-review-campos';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const alvoSchema = z.union([
@@ -59,8 +60,8 @@ async function selecionar(tx: ClienteDoParceiro, alvo: AlvoCasoReview, bloquear:
   if (!linha) return null;
   const referencia = guidReview.safeParse(linha.ref);
   if (!referencia.success) return null;
-  const itens = itensDaPaginaCaixaReviewTest.safeParse([linha.avaliacao]);
-  return itens.success ? { lojaNome: loja.nome, origem: 'IFOOD_TEST', merchantId: origem.merchantId, avaliacaoRef: referencia.data, avaliacao: itens.data[0] } : null;
+  const item = itemDaCaixaReviewTest.safeParse(linha.avaliacao);
+  return item.success ? { lojaNome: loja.nome, origem: 'IFOOD_TEST', merchantId: origem.merchantId, avaliacaoRef: referencia.data, avaliacao: item.data } : null;
 }
 
 function identidade(lojaId: string, a: Selecionada) {

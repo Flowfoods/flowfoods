@@ -1,4 +1,4 @@
-import type { ItemDaCaixaReviewTest } from '@/lib/integracoes/ifood/review-leitura';
+import type { ItemDaCaixaReviewTest } from '@/lib/integracoes/core/caixa-review-campos';
 import { InstanteDaIntegracao } from './data-da-situacao';
 
 const statusDaAvaliacao = { CREATED: 'Criada', NOT_REPLIED: 'Não respondida', REPLIED: 'Respondida', PUBLISHED: 'Publicada' };
