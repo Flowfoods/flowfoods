@@ -64,7 +64,7 @@ describe('Review no Barney · consulta de demonstração', () => {
     const conteudo = await html({ loja: loja.id, estado: 'RASCUNHO', depois: 'anterior', avaliacao: 'sugestao-teste' });
     expect(api.listar).toHaveBeenCalledWith(tx, { lojaId: loja.id, estado: 'RASCUNHO', depoisId: 'anterior', limite: 20 });
     expect(api.consultar).toHaveBeenCalledExactlyOnceWith(tx, { lojaId: loja.id, avaliacaoLocalId: 'sugestao-teste' });
-    expect(api.periodo).toHaveBeenCalledExactlyOnceWith(ctx, loja.id);
+    expect(api.periodo).toHaveBeenCalledExactlyOnceWith(ctx, loja.id, { pagina: undefined, recibo: undefined });
     expect(conteudo).toContain('Texto sintético &lt;b&gt;literal&lt;/b&gt;');
     expect(conteudo).toContain('id="review-fila-revisao"');
     expect(conteudo).not.toMatch(/Texto histórico|Fato interno/);
@@ -92,13 +92,53 @@ describe('Review no Barney · consulta de demonstração', () => {
     const vazia = await html({ loja: loja.id });
     expect(vazia).toContain('O iFood confirmou que não há avaliações neste período.');
     expect(vazia).toContain('Resumo oficial indisponível');
-    expect(vazia).not.toContain('4,9');
+    expect(vazia).not.toMatch(/4,9|Solicite uma nova consulta do período|Avaliações individuais/);
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, estado: 'INCONCLUSIVA', cobertura: 'PARCIAL' } });
     const parcial = await html({ loja: loja.id });
     expect(parcial).toContain('Cobertura parcial');
     expect(parcial).not.toMatch(/3,67|Distribuição das notas|O iFood confirmou que não há/);
     api.periodo.mockResolvedValue({ origemDisponivel: false, recibo });
     expect(await html({ loja: loja.id })).not.toMatch(/Distribuição das notas|3,67|4,9|Solicitar consulta no iFood TEST/);
+  });
+
+  it('mostra fatos individuais do recibo, preserva a origem na paginação e omite campos livres', async () => {
+    const recibo = { id: 'periodo-confirmado', de: '2026-11-27', ate: '2026-11-27', fimApi: criadoEm,
+      solicitadoEm: new Date(criadoEm), concluidoEm: new Date(criadoEm), cobertura: 'COMPLETA',
+      estado: 'CONCLUIDA', total: 43, distribuicao: [0, 0, 0, 0, 40], semNota: 3, paginas: 1 };
+    const item = { criadaEm: criadoEm, nota: 5, status: 'REPLIED', visibilidade: 'PRIVATE', temRespostaDaLoja: true,
+      id: 'identidade-externa-ficticia', texto: 'texto livre descartado' };
+    const caixa = { reciboId: recibo.id, pagina: 2, paginas: 3, total: 43, itens: [
+      item,
+      { ...item, nota: null, status: null, visibilidade: null, temRespostaDaLoja: null },
+      { ...item, status: 'CREATED', visibilidade: 'PUBLIC', temRespostaDaLoja: false },
+      { ...item, status: 'NOT_REPLIED', temRespostaDaLoja: true },
+    ] };
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo, caixa });
+    const tela = await html({ loja: loja.id, recibo: recibo.id, pagina: '2' });
+    expect(api.periodo).toHaveBeenCalledExactlyOnceWith(ctx, loja.id, { recibo: recibo.id, pagina: '2' });
+    expect(tela).toContain('aria-label="Avaliações individuais"');
+    for (const valor of ['5 de 5', 'Sem nota informada', 'Respondida', 'Não respondida', 'Não informado', 'Pública', 'Privada',
+      'Com resposta', 'Sem resposta', 'Sem confirmação', 'Página 2 de 3']) expect(tela).toContain(valor);
+    const linhaComFatosDistintos = tela.split('</li>').find(linha => linha.includes('>Não respondida<'));
+    expect(linhaComFatosDistintos).toContain('Com resposta');
+    for (const pagina of [1, 3]) expect(tela).toContain(`?loja=${loja.id}&amp;recibo=${recibo.id}&amp;pagina=${pagina}#avaliacoes-individuais`);
+    expect(tela).not.toMatch(/identidade-externa-ficticia|texto livre descartado/);
+
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo, caixa: null });
+    const legado = await html({ loja: loja.id });
+    expect(legado).toContain('Solicite uma nova consulta do período');
+    expect(legado).not.toContain('5 de 5');
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo, caixa: { ...caixa, reciboId: 'outra-leitura' } });
+    expect(await html({ loja: loja.id })).not.toContain('Com resposta');
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, cobertura: 'PARCIAL' }, caixa });
+    expect(await html({ loja: loja.id })).not.toContain('aria-label="Avaliações individuais"');
+    api.periodo.mockResolvedValue({ origemDisponivel: false, recibo, caixa });
+    expect(await html({ loja: loja.id })).not.toContain('Com resposta');
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, total: 0 },
+      caixa: { ...caixa, itens: [], total: 0, pagina: 1, paginas: 0 } });
+    const vazia = await html({ loja: loja.id });
+    expect(vazia).toContain('O iFood confirmou que não há avaliações neste período.');
+    expect(vazia).not.toMatch(/Solicite uma nova consulta do período|Páginas das avaliações individuais/);
   });
 
   it('exibe o horário da retomada do iFood, mantém o envio bloqueado até o prazo e preserva a consulta sem prazo', async () => {
@@ -138,7 +178,8 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(api.listar).toHaveBeenCalledTimes(1);
   });
 
-  it.each([{ loja: 'loja-de-outro-parceiro' }, { loja: [loja.id, loja.id] }, { estado: 'ENVIADA' }])(
+  it.each([{ loja: 'loja-de-outro-parceiro' }, { loja: [loja.id, loja.id] }, { estado: 'ENVIADA' },
+    { pagina: ['1', '2'] }, { recibo: ['um', 'outro'] }])(
     'rejeita URL sem escopo de consulta válido (%j)', async (busca) => {
       await expect(pagina(busca)).rejects.toThrow('NEXT_HTTP_ERROR_FALLBACK;404');
       expect(api.listar).not.toHaveBeenCalled();

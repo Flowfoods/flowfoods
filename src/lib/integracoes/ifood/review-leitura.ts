@@ -133,6 +133,29 @@ function projetarAvaliacao(avaliacao: z.infer<typeof avaliacaoSchema>) {
   };
 }
 
+const estadoNaCaixa = z.enum(['CREATED', 'NOT_REPLIED', 'REPLIED', 'PUBLISHED']).nullable();
+const visibilidadeNaCaixa = z.enum(['PUBLIC', 'PRIVATE']).nullable();
+const versaoNaCaixa = z.string().regex(/^[vV]?\d{1,2}(?:\.\d{1,2}){0,2}$/).nullable();
+const itemCaixa = z.strictObject({
+  criadaEm: z.iso.datetime({ precision: 9 }), nota: z.int().min(1).max(5).nullable(),
+  status: estadoNaCaixa, visibilidade: visibilidadeNaCaixa, versao: versaoNaCaixa, temRespostaDaLoja: z.boolean().nullable(),
+});
+export type ItemDaCaixaReviewTest = z.infer<typeof itemCaixa>;
+export const TAMANHO_PAGINA_CAIXA_REVIEW = 20;
+export const itensDaPaginaCaixaReviewTest = z.array(itemCaixa).max(TAMANHO_PAGINA_CAIXA_REVIEW);
+
+/** A chave oficial fica no recibo privado. A data UTC fixa mantém a ordem até os nanossegundos. */
+export function itemDoReciboReviewTest(a: ReturnType<typeof projetarAvaliacao>) {
+  const instante = lerInstante(a.criadaEm);
+  const subMs = instante.fracaoDoMilissegundo.slice(0, 6).padEnd(6, '0');
+  const criadaEm = new Date(instante.milissegundos).toISOString().replace(/Z$/, subMs + 'Z');
+  return {
+    avaliacaoId: a.id, criadaEm, nota: a.nota, temRespostaDaLoja: a.temRespostaDaLoja,
+    status: estadoNaCaixa.catch(null).parse(a.status), visibilidade: visibilidadeNaCaixa.catch(null).parse(a.visibilidade),
+    versao: versaoNaCaixa.catch(null).parse(a.versao),
+  };
+}
+
 type EstadoPaginaReview = 'observada' | 'contagem-incompleta' | 'vazia' | 'fora-das-paginas';
 
 function conferirContagem(consulta: z.infer<typeof listagemSchema>, dados: z.infer<typeof paginaSchema>): EstadoPaginaReview {

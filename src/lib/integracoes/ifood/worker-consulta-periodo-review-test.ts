@@ -8,13 +8,15 @@ import { armazemDoBanco } from '../core/armazem-token';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { mesmaOrigemReview, origemDoPeriodoReview } from '../core/consulta-periodo-review-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
-import { chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReviewPorPedido } from './review-leitura';
+import { chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReviewPorPedido, itemDoReciboReviewTest } from './review-leitura';
 import { transporteFetch } from './transporte';
 import { lerRetryAfter } from './respostas';
 
 type Tarefa = ConsultaPeriodoReviewTest & { posse: string; expiraEm: Date };
 type Resultado = Pick<ConsultaPeriodoReviewTest, 'estado' | 'motivo' | 'cobertura' | 'paginas' | 'total' | 'distribuicao' | 'semNota' |
-  'httpLista' | 'httpResumo' | 'totalResumo' | 'validasResumo' | 'notaResumo' | 'retomarEm' | 'httpMerchant'>;
+  'httpLista' | 'httpResumo' | 'totalResumo' | 'validasResumo' | 'notaResumo' | 'retomarEm' | 'httpMerchant'> & {
+  itensCaixa?: ReturnType<typeof itemDoReciboReviewTest>[];
+};
 const vazio = (): Resultado => ({
   estado: 'INCONCLUSIVA', motivo: null, cobertura: null, paginas: 0, total: null, distribuicao: [],
   semNota: null, httpLista: null, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null, retomarEm: null, httpMerchant: null
@@ -80,7 +82,7 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
     : { ...indisponivel(), httpMerchant: resultado.httpMerchant };
   const acesso = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
   if (acesso.falha) return falhaMerchant();
-  const ids = new Set<string>();
+  const itens = new Map<string, ReturnType<typeof itemDoReciboReviewTest>>();
   const distribuicao = [0, 0, 0, 0, 0];
   let semNota = 0, total: number | null = null;
   resultado.cobertura = 'PARCIAL';
@@ -95,15 +97,15 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
       (total !== null && recebida.total !== total)) return resultado;
     total = recebida.total;
     for (const item of recebida.avaliacoes) {
-      if (ids.has(item.id)) return resultado;
-      ids.add(item.id);
+      if (itens.has(item.id)) return resultado;
+      itens.set(item.id, itemDoReciboReviewTest(item));
       if (item.nota === null) semNota++;
       else distribuicao[item.nota - 1]++;
     }
     resultado.paginas++;
     if (pagina >= recebida.paginas) break;
   }
-  if (total === null || ids.size !== total) return resultado;
+  if (total === null || itens.size !== total) return resultado;
   // Fixa a prova da lista antes da última chamada; o limite do resumo não causa novas requisições.
   const confirmado = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
   if (confirmado.falha || acessoNegado) return falhaMerchant();
@@ -125,6 +127,7 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   }
   return {
     ...resultado, total, semNota, distribuicao, cobertura: 'COMPLETA',
+    itensCaixa: [...itens.values()].sort((a, b) => b.criadaEm.localeCompare(a.criadaEm) || a.avaliacaoId.localeCompare(b.avaliacaoId)),
     estado: resumoConferido || resultado.httpResumo === 404 ? 'CONCLUIDA' : 'INCONCLUSIVA',
     motivo: resumoConferido ? null : 'O resumo oficial da loja está indisponível.'
   };

@@ -62,10 +62,11 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const gerar = async (notas: Array<number | null>, opcoes: {
       resumo?: number; falhaSegunda?: boolean; duplicar?: boolean; limitar?: 'oauth/token' | 'merchants' | 'reviews' | 'summary'; retryAfter?: string;
       divergir?: boolean; foraDoPeriodo?: boolean; semContagem?: boolean; duranteResumo?: () => Promise<void>; remote?: boolean; signal?: AbortSignal
+      camposDoItem?: (indice: number) => Record<string, unknown>;
     } = {}) => {
-      const avaliacoes = notas.map(score => ({
+      const avaliacoes = notas.map((score, indice) => ({
         id: randomUUID(), merchantId, createdAt: dia + 'T18:00:00Z', score,
-        replies: [], status: 'NOT_REPLIED', comment: 'conteudo-pessoal-ficticio'
+        replies: [], status: 'NOT_REPLIED', comment: 'conteudo-pessoal-ficticio', ...opcoes.camposDoItem?.(indice),
       }));
       if (opcoes.duplicar && notas.length > 50) avaliacoes[50].id = avaliacoes[0].id;
       if (opcoes.divergir && avaliacoes.length) avaliacoes[0].merchantId = randomUUID();
@@ -131,6 +132,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       estado: 'CONCLUIDA', cobertura: 'COMPLETA', total: 0, distribuicao: [0, 0, 0, 0, 0], semNota: 0,
       paginas: 1, httpLista: 200, httpResumo: 404, totalResumo: null, validasResumo: null, notaResumo: null
     });
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toMatchObject({ itens: [], total: 0, paginas: 0, pagina: 1 });
   });
   it('um resumo 429 preserva as estrelas da lista e encerra a rede na resposta limitada', async () => {
     const q = await preparar();
@@ -142,6 +144,81 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     });
     expect(q.chamadas.at(-1)).toMatch(/\/summary$/);
     expect(q.chamadas.filter(c => c.endsWith('/summary'))).toHaveLength(1);
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa?.itens).toHaveLength(2);
+  });
+  it('mantém a identidade no servidor e pagina somente a projeção estável do recibo da loja', async () => {
+    const q = await preparar(), outro = await preparar();
+    const id = (i: number) => '10000000-1000-4000-9000-' + String(i).padStart(12, '0');
+    const notas = Array.from({ length: 22 }, (_, i) => i === 21 ? null : (i % 5) + 1);
+    const camposDoItem = (i: number) => ({
+      id: id(i), orderId: randomUUID(), customer: { name: 'texto-ficticio-restrito' },
+      createdAt: dia + (i >= 20 ? 'T15:00:00.000000003-03:00' : 'T18:00:00.000000002Z'),
+      status: i === 21 ? 'texto-ficticio-restrito' : 'PUBLISHED', visibility: i === 21 ? 'texto-ficticio-restrito' : 'PRIVATE',
+      version: i === 21 ? 'texto-ficticio-restrito' : 'V2', replies: [{ from: i === 21 ? 'APP' : 'MERCHANT', text: 'texto-ficticio-restrito' }],
+    });
+    await q.solicitar();
+    await q.gerar(notas, { camposDoItem });
+    const ler = (navegacao?: { pagina: string; recibo: string }) => lerConsultaPeriodoReviewTest(q.ctx, q.lojaId, navegacao);
+    const inicial = (await ler())!, primeira = inicial.caixa!;
+    expect(primeira).toMatchObject({ reciboId: inicial.recibo!.id, de: dia, ate: dia, total: 22, paginas: 2, pagina: 1 });
+    expect(primeira.itens).toHaveLength(20);
+    expect(primeira.itens[0]).toEqual({ criadaEm: dia + 'T18:00:00.000000003Z', nota: 1, status: 'PUBLISHED', visibilidade: 'PRIVATE', versao: 'V2', temRespostaDaLoja: true });
+    expect(primeira.itens[1]).toMatchObject({ nota: null, status: null, visibilidade: null, versao: null, temRespostaDaLoja: null });
+    const segunda = (await ler({ recibo: primeira.reciboId, pagina: '2' }))!.caixa!;
+    expect(segunda.itens.map(i => i.nota)).toEqual([4, 5]);
+    expect((await ler({ recibo: primeira.reciboId, pagina: '99' }))?.caixa).toEqual(segunda);
+    expect((await ler({ recibo: 'recibo-de-outra-origem', pagina: '2' }))?.caixa).toEqual(primeira);
+    expect(JSON.stringify([inicial, segunda])).not.toMatch(/10000000-1000-|avaliacaoId|orderId|customer|replies|texto-ficticio|conteudo-pessoal/);
+    const armazenado = await q.cliente.consultaPeriodoReviewTest.findFirstOrThrow({ select: { itensCaixa: true } });
+    expect(JSON.stringify(armazenado)).toContain(id(20));
+    expect(JSON.stringify(armazenado)).not.toMatch(/orderId|customer|replies|texto-ficticio|conteudo-pessoal/);
+    expect((await lerConsultaPeriodoReviewTest(outro.ctx, q.lojaId, { recibo: primeira.reciboId, pagina: '2' }))?.caixa).toBeNull();
+    expect(q.chamadas).toHaveLength(5);
+    expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: primeira.reciboId })).toEqual({ ok: true });
+    expect((await ler())?.caixa).toBeNull();
+    await q.gerar(notas, { camposDoItem });
+    const releitura = (await ler({ recibo: primeira.reciboId, pagina: '2' }))!.caixa!;
+    expect(releitura.reciboId).not.toBe(primeira.reciboId);
+    expect(releitura.itens).toEqual(primeira.itens);
+    const atual = await q.cliente.consultaPeriodoReviewTest.findFirstOrThrow({ where: { id: releitura.reciboId }, select: { itensCaixa: true } });
+    expect(atual.itensCaixa).toEqual(armazenado.itensCaixa);
+    expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: releitura.reciboId })).toEqual({ ok: true });
+    await q.gerar(notas, { semContagem: true });
+    expect((await ler({ recibo: releitura.reciboId, pagina: '2' }))?.caixa).toBeNull();
+  });
+  it('recibos antigos com ou sem avaliações conservam os agregados sem inferir uma caixa vazia', async () => {
+    for (const total of [0, 1]) {
+      const q = await preparar();
+      await q.solicitar();
+      const recibo = (await q.ler())!;
+      await q.cliente.transacao(async tx => {
+        await tx.consultaPeriodoReviewTest.update({ where: { id: recibo.id }, data: {
+          estado: 'EM_EXECUCAO', posse: randomUUID(), expiraEm: new Date(Date.now() + 60_000),
+        } });
+        await tx.consultaPeriodoReviewTest.update({ where: { id: recibo.id }, data: {
+          estado: 'CONCLUIDA', posse: null, expiraEm: null, concluidoEm: new Date(), cobertura: 'COMPLETA', httpLista: 200,
+          httpResumo: 404, paginas: 1, total, semNota: 0, distribuicao: [total, 0, 0, 0, 0],
+        } });
+      });
+      expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toMatchObject({ recibo: { total, cobertura: 'COMPLETA' }, caixa: null });
+    }
+  });
+  it('o banco recusa a publicação de dados pessoais, nota incoerente e avaliação repetida no recibo', async () => {
+    const q = await preparar();
+    await q.solicitar();
+    const recibo = (await q.ler())!;
+    const item = { avaliacaoId: randomUUID(), criadaEm: dia + 'T18:00:00.000000000Z', nota: 5,
+      status: 'PUBLISHED', visibilidade: 'PUBLIC', versao: 'V2', temRespostaDaLoja: false };
+    await q.cliente.consultaPeriodoReviewTest.update({ where: { id: recibo.id }, data: {
+      estado: 'EM_EXECUCAO', posse: randomUUID(), expiraEm: new Date(Date.now() + 60_000),
+    } });
+    for (const itensCaixa of [[{ ...item, comentario: 'texto-ficticio' }], [{ ...item, versao: 'texto-ficticio' }], [{ ...item, nota: 2 }], [item, item]]) {
+      await expect(q.cliente.consultaPeriodoReviewTest.update({ where: { id: recibo.id }, data: {
+        estado: 'CONCLUIDA', posse: null, expiraEm: null, concluidoEm: new Date(), cobertura: 'COMPLETA', httpLista: 200,
+        httpResumo: 404, paginas: 1, total: itensCaixa.length, semNota: 0, distribuicao: [0, 0, 0, 0, itensCaixa.length], itensCaixa,
+      } })).rejects.toThrow(/ConsultaReview_itens_da_cobertura/);
+    }
+    expect(await q.cliente.consultaPeriodoReviewTest.findFirst()).toMatchObject({ estado: 'EM_EXECUCAO', itensCaixa: null });
   });
   it.each(['oauth/token', 'merchants', 'reviews', 'summary'] as const)('preserva o Retry-After de %s entre solicitações da loja', async limitar => {
     const q = await preparar();
@@ -206,8 +283,8 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
         expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
       }
     });
-    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toEqual({ origemDisponivel: false, recibo: null, prazoAtivo: null });
-    expect(await q.cliente.consultaPeriodoReviewTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', total: null, notaResumo: null });
+    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toEqual({ origemDisponivel: false, recibo: null, prazoAtivo: null, caixa: null });
+    expect(await q.cliente.consultaPeriodoReviewTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', total: null, notaResumo: null, itensCaixa: null });
   });
   it.each(['pausar', 'erro-permissao'] as const)('interrompe a consulta enfileirada quando a própria origem Merchant recebe %s', async acao => {
     const q = await preparar();

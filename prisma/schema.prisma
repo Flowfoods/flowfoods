@@ -2672,6 +2672,7 @@ model ConsultaPeriodoReviewTest {
   paginas      Int @default(0)
   total        Int?
   distribuicao Int[] @default([])
+  itensCaixa   Json? @db.JsonB
   semNota      Int?
   httpLista    Int?
   httpMerchant Int?
