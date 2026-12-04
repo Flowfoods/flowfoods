@@ -88,6 +88,7 @@ export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolici
 }) {
   if (!lojas.length) return null;
   const r = leitura?.recibo;
+  const politica = leitura?.politicaOficial;
   const prazo = leitura?.prazoAtivo ?? r?.retomarEm;
   const aguardando = r?.estado === 'PENDENTE' || r?.estado === 'EM_EXECUCAO';
   return <Painel id="avaliacoes-periodo" titulo="Avaliações por período" subtitulo="Consulta à API do iFood em ambiente de teste · horário de Brasília">
@@ -102,6 +103,16 @@ export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolici
         <button type="submit" className={classeDeBotao('secundario')}>Ver consulta da loja</button>
       </form>
       {loja && (!leitura?.origemDisponivel ? <p className="text-sm text-suave">Consulta oficial indisponível para esta loja.</p> : <>
+        {politica && politica.estado !== 'ORIGEM_INDISPONIVEL' && <section aria-labelledby="politica-rascunhos-oficiais" className="space-y-1 text-sm">
+          <h3 id="politica-rascunhos-oficiais" className="font-semibold">Política para rascunhos oficiais</h3>
+          {politica.estado === 'AUSENTE' ? <>
+            <Selo>Aguardando cadastro</Selo>
+            <p className="text-suave">A preparação do rascunho requer uma política editorial da loja ou do parceiro.</p>
+          </> : <>
+            <p>{politica.origem === 'LOJA' ? 'Política desta loja' : 'Política do parceiro'} · Versão {politica.numero}</p>
+            <p className="text-suave">Limite para aprovação interna · {politica.limiteEditorial} caracteres</p>
+          </>}
+        </section>}
         {r ? <ResultadoDoPeriodo recibo={r} caixa={leitura.caixa} base={base} lojaId={loja.id} vozDoCliente={vozDoCliente} />
           : <p className="text-sm text-suave">Nenhuma consulta de avaliações registrada para esta loja.</p>}
         {prazo && <PrazoDoIfood instante={prazo} />}

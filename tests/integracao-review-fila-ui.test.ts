@@ -126,6 +126,32 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(legado).not.toMatch(/HTTP 200|Resumo não consultado|O iFood confirmou que não há/);
   });
 
+  it.each([
+    ['LOJA', 'Política desta loja'],
+    ['PARCEIRO', 'Política do parceiro'],
+  ])('mostra a política oficial de origem %s antes da primeira consulta da loja', async (origem, rotulo) => {
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: null,
+      politicaOficial: { estado: 'CONFIGURADA', origem, numero: 3, limiteEditorial: 450, assinatura: 'Assinatura privada de teste' } });
+    const tela = await html({ loja: loja.id });
+    expect(tela).toContain('Política para rascunhos oficiais');
+    expect(tela).toContain(rotulo + ' · Versão 3');
+    expect(tela).toContain('Limite para aprovação interna · 450 caracteres');
+    expect(tela).toContain('Nenhuma consulta de avaliações registrada');
+    expect(tela).not.toMatch(/Assinatura privada de teste|Aguardando cadastro/);
+  });
+
+  it('avisa sobre o cadastro somente para a origem autorizada, mesmo com a demonstração disponível', async () => {
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: null, politicaOficial: { estado: 'AUSENTE' } });
+    const pendente = await html({ loja: loja.id });
+    expect(pendente).toContain('Aguardando cadastro');
+    expect(pendente).toContain('Abrir demonstração da Voz do Cliente');
+    expect(pendente).not.toContain('Limite para aprovação interna');
+    api.periodo.mockResolvedValue({ origemDisponivel: false, recibo: null, politicaOficial: { estado: 'ORIGEM_INDISPONIVEL' } });
+    const indisponivel = await html({ loja: loja.id });
+    expect(indisponivel).toContain('Consulta oficial indisponível para esta loja.');
+    expect(indisponivel).not.toMatch(/Política para rascunhos oficiais|Aguardando cadastro|Limite para aprovação interna/);
+  });
+
   it('mostra fatos individuais do recibo, preserva a origem na paginação e omite campos livres', async () => {
     const recibo = { id: 'periodo-confirmado', de: '2026-11-27', ate: '2026-11-27', fimApi: criadoEm,
       solicitadoEm: new Date(criadoEm), concluidoEm: new Date(criadoEm), cobertura: 'COMPLETA',

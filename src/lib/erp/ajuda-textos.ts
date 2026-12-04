@@ -2076,7 +2076,7 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     area: 'inicio',
     rotas: ['crm-clube/voz-do-cliente'],
     titulo: 'Voz do Cliente',
-    versao: 3,
+    versao: 4,
     soNivel1: true,
     aula: [
       { texto: 'Confira a origem e a loja da avaliação antes de abrir o caso. Os exemplos A e B usam avaliações fictícias.' },
@@ -2090,6 +2090,7 @@ export const ENTRADAS: EntradaDeAjuda[] = [
         { texto: 'Use Abrir avaliação atual para editar pela caixa da loja ou pelo exemplo de demonstração. Quando a avaliação sai do último recibo, o histórico continua disponível para consulta.' },
       ] },
       { id: 'revisar-rascunho', titulo: 'Revisar o rascunho', blocos: [
+        { texto: 'Em Avaliações do iFood TEST, selecione a loja para conferir a política dos rascunhos oficiais, mesmo antes da primeira avaliação. A política da loja tem prioridade sobre a do parceiro. Aguardando cadastro indica que falta uma política para preparar o rascunho.' },
         { texto: 'Confira o texto e a política aplicada à versão. Se alterar o texto, salve a nova versão antes de aprovar.' },
         { texto: 'Quando os dados da avaliação mudarem, confira a origem e salve uma nova versão, mesmo que o texto continue igual.' },
       ] },

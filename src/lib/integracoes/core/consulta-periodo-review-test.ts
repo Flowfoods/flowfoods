@@ -3,6 +3,7 @@ import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { pode } from '@/lib/erp/permissoes';
 import { checkVioladoDe, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { diaDoPainelValido } from '../ifood/painel-campos';
+import { resolverReviewPoliticaNaTransacao } from '../ifood/review-politica';
 import { itensDaPaginaCaixaReviewTest, TAMANHO_PAGINA_CAIXA_REVIEW, type ItemDaCaixaReviewTest } from './caixa-review-campos';
 
 type Origem = Pick<ConsultaPeriodoReviewTest, 'lojaId' | 'conexaoId' | 'appId' | 'moduloId' | 'merchantId' | 'marcaId'>;
@@ -15,6 +16,9 @@ type NavegacaoCaixa = { pagina?: string; recibo?: string };
 export type CaixaDoPeriodoReviewTest = {
   reciboId: string; de: string; ate: string; fimApi: string; concluidoEm: Date;
   itens: ItemDaCaixaReviewTest[]; pagina: number; paginas: number; total: number;
+};
+type PoliticaOficial = { estado: 'ORIGEM_INDISPONIVEL' } | { estado: 'AUSENTE' } | {
+  estado: 'CONFIGURADA'; origem: 'LOJA' | 'PARCEIRO'; numero: number; limiteEditorial: number;
 };
 
 export function podeVerReviewTest(ctx: ContextoDoParceiro, lojaId: string) {
@@ -67,11 +71,16 @@ async function lerCaixaDoRecibo(tx: ClienteDoParceiro, recibo: ReciboPeriodoRevi
 }
 
 export async function lerConsultaPeriodoReviewTest(ctx: ContextoDoParceiro, lojaId: string, navegacao: NavegacaoCaixa = {}):
-  Promise<{ origemDisponivel: boolean; recibo: ReciboPeriodoReviewTest | null; prazoAtivo: Date | null; caixa: CaixaDoPeriodoReviewTest | null } | null> {
+  Promise<{ origemDisponivel: boolean; politicaOficial: PoliticaOficial; recibo: ReciboPeriodoReviewTest | null;
+    prazoAtivo: Date | null; caixa: CaixaDoPeriodoReviewTest | null } | null> {
   if (!podeVerReviewTest(ctx, lojaId)) return null;
   return ctx.cliente.transacao(async tx => {
     const origem = await origemDoPeriodoReview(tx, lojaId);
-    if (!origem) return { origemDisponivel: false, recibo: null, prazoAtivo: null, caixa: null };
+    if (!origem) return { origemDisponivel: false, politicaOficial: { estado: 'ORIGEM_INDISPONIVEL' }, recibo: null, prazoAtivo: null, caixa: null };
+    const politica = await resolverReviewPoliticaNaTransacao(tx, lojaId);
+    const politicaOficial: PoliticaOficial = politica ? {
+      estado: 'CONFIGURADA', origem: politica.origem, numero: politica.numero, limiteEditorial: politica.conteudo.limiteEditorial,
+    } : { estado: 'AUSENTE' };
     const r = await tx.consultaPeriodoReviewTest.findFirst({
       where: origem, select: campos,
       orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }]
@@ -80,7 +89,7 @@ export async function lerConsultaPeriodoReviewTest(ctx: ContextoDoParceiro, loja
       ...r, de: r.de.toISOString().slice(0, 10), ate: r.ate.toISOString().slice(0, 10),
       distribuicao: r.distribuicao.length === 5 ? r.distribuicao : null, cobertura: r.cobertura as ReciboPeriodoReviewTest['cobertura'],
     };
-    return { origemDisponivel: true, recibo, prazoAtivo: await prazoAtivoDaOrigem(tx, origem), caixa: await lerCaixaDoRecibo(tx, recibo, navegacao) };
+    return { origemDisponivel: true, politicaOficial, recibo, prazoAtivo: await prazoAtivoDaOrigem(tx, origem), caixa: await lerCaixaDoRecibo(tx, recibo, navegacao) };
   }, { repetivel: true, relatorio: {} });
 }
 

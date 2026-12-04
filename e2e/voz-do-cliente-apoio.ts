@@ -36,8 +36,8 @@ export async function prepararOrigem(db: PrismaClient, slug: string) {
   const loja = await criarLoja('Loja da avaliação'), vizinha = await criarLoja('Outra loja do mesmo parceiro');
   const sessao = { userId: 'fixture-voz', autorNome: 'Operação local de teste' };
   await mudarLiberacao(cliente, 'integracao', true, sessao.autorNome);
-  await versionarReviewPolitica(cliente, sessao, {
-    lojaId: loja.id, versaoEsperada: 0, motivo: 'Política para a jornada fictícia',
+  const cadastrarPoliticaOficial = (lojaId: string) => versionarReviewPolitica(cliente, sessao, {
+    lojaId, versaoEsperada: 0, motivo: 'Política para a jornada fictícia',
     conteudo: { tom: 'Cordial', assinatura: '', exemplos: [], restricoes: [], limiteEditorial: 850 },
   });
   const clientId = '00000000-0000-4000-8000-000000000084';
@@ -81,5 +81,5 @@ export async function prepararOrigem(db: PrismaClient, slug: string) {
     expect(recibo).toMatchObject({ estado: 'CONCLUIDA', cobertura: 'COMPLETA', total: itens.length });
     return recibo.id;
   }
-  return { loja, vizinha, a, b, c, publicar, leituras, cliente };
+  return { loja, vizinha, a, b, c, publicar, leituras, cliente, cadastrarPoliticaOficial };
 }
