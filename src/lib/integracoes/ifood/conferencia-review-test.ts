@@ -8,7 +8,7 @@ import { criarClienteIfood, type ChamadaIfood } from './http';
 import { CAMINHO_DAS_LOJAS } from './leitura-test';
 import { Limitador } from './limitador';
 import {
-  chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
+  acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
   conferirDetalheReview, conferirDetalheReviewPorPedido, conferirPaginaReview, conferirPaginaReviewPorPedido,
   conferirResumoReview, conferirResumoReviewPorPedido, ErroContratoReview,
 } from './review-leitura';
@@ -262,15 +262,16 @@ export async function executarConferenciaReviewTest(
     let haPedidoOmitido = false;
     let totalAnterior: number | null = null;
     const vistas = new Set<string>();
+    const conferirNumeracao = acompanharPaginacaoReview(TAMANHO_POR_PEDIDO);
     busca.localizacao = 'indeterminada';
     busca.cobertura = 'parcial';
     for (let pagina = 1; pagina <= PAGINAS_POR_CONFERENCIA; pagina++) {
       const params = { merchantId, de, ate, pagina, tamanho: TAMANHO_POR_PEDIDO, ordem: 'ASC' as const };
       const resposta = await consultar('listagem', chamadaDaListagemReview(params), dados => {
         const recebida = conferirPaginaReviewPorPedido(params, dados);
-        if (recebida.paginaInformada !== (pagina - 1) * params.tamanho ||
-            (totalAnterior !== null && recebida.total !== null && recebida.total !== totalAnterior)) {
-          throw new ErroContratoReview('PAGINACAO', 'O offset ou a contagem da busca por pedido divergiu.');
+        conferirNumeracao(pagina, recebida.paginaInformada);
+        if (totalAnterior !== null && recebida.total !== null && recebida.total !== totalAnterior) {
+          throw new ErroContratoReview('PAGINACAO', 'A contagem da busca por pedido mudou entre as páginas.');
         }
         totalAnterior = recebida.total;
         for (const avaliacao of recebida.avaliacoes) {
