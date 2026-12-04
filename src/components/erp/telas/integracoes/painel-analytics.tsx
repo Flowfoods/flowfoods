@@ -5,10 +5,11 @@ import type { MedidaAnalytics, ParcelaAnalytics, ResultadoDoPainelAnalytics } fr
 import { ontemDoPainelAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import { Aviso, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
-import { diaAnalytics, dinheiroAnalytics, percentualAnalytics, quantidadeAnalytics, rotuloDaDimensaoAnalytics, ticketAnalytics } from './formato-analytics';
+import { diaAnalytics, dinheiroAnalytics, percentualAnalytics, quantidadeAnalytics, rotuloDaDimensaoAnalytics, rotulosDasFontes, ticketAnalytics } from './formato-analytics';
 import { FiltrosPainelAnalytics } from './painel-filtros';
 import { AUSENCIA_ANALYTICS, MedidaDoPainel } from './painel-medidas';
 import { SerieDoPainelAnalytics } from './painel-serie';
+import { VendasPorFonteDoDia } from './painel-fontes-dia';
 import { PagamentosDoPainel } from './painel-pagamentos';
 import { ComplementaresDoPainel } from './painel-complementares';
 
@@ -54,6 +55,7 @@ export function PainelAnalytics({ resultado, base, baseSituacao, teste = false }
     <Link href={base} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Voltar à consulta do painel</Link>
   </div>;
   const p = resultado.painel, i = p?.resumo.indicadores;
+  const rotulos = rotulosDasFontes(p?.fontes ?? []);
   const temNegativo = i && [i.gmv, i.gmvSemEntrega, i.gmvConcluido, i.gmvCancelado].some(m => m.estado === 'disponivel' && m.valor.startsWith('-'));
   return <div className="min-w-0 space-y-5">
     {avisoTeste}
@@ -65,17 +67,19 @@ export function PainelAnalytics({ resultado, base, baseSituacao, teste = false }
       <div className="min-w-0 space-y-2 text-[13px] text-suave">
         <p className="break-words text-sm font-semibold text-texto">{p.loja.nome} · {diaAnalytics(p.periodo.inicio)} a {diaAnalytics(p.periodo.fim)}</p>
         <p>Todos os canais, status e logísticas das fontes selecionadas. {emTeste ? 'Ambiente TEST.' : 'Produção.'}</p>
-        <p className="[overflow-wrap:anywhere]">Fontes: {p.fontes.filter(f => f.selecionada).map(f => f.nome).join(' · ') || 'nenhuma disponível'}.</p>
+        <p className="[overflow-wrap:anywhere]">Fontes: {p.fontes.filter(f => f.selecionada).map(f => rotulos.get(f.chave)).join(' · ') || 'nenhuma disponível'}.</p>
         <p>Analytics mostra vendas observadas pelo provedor. GMV de todos os status inclui cancelados; não representa faturamento realizado, repasse nem lucro.</p>
       </div>
       <Painel titulo="Cobertura do período">
         <div className="space-y-3">
+          <p className="text-sm font-medium text-texto">Esta consulta inclui {p.cobertura.fontesSelecionadas} de {p.fontes.length} {p.fontes.length === 1 ? 'fonte da loja' : 'fontes da loja'}.</p>
           <Selo tom={p.cobertura.completa ? 'ok' : 'alerta'}>{p.cobertura.completa ? 'Cobertura completa' : 'Cobertura incompleta'}</Selo>
           <p className="text-[13px] text-texto">{p.cobertura.diasCompletos} de {p.cobertura.diasEsperados} dias completos · {p.cobertura.paresCobertos} de {p.cobertura.paresEsperados} leituras por fonte e dia.</p>
           <p className="text-[12px] leading-relaxed text-suave">{p.cobertura.completa ? 'Cada fonte selecionada possui leitura utilizável em cada dia. Valores não informados pelo provedor continuam sem dado na medida correspondente.' : 'Falta leitura utilizável de uma ou mais fontes. Os totais do período ficam sem dado; consulte abaixo os dias que têm cobertura completa.'}</p>
           <p className="text-[12px] leading-relaxed text-suave">Sem leitura não significa que a loja não vendeu. Uma revisão pendente não substitui a versão publicada anterior; as datas de publicação aparecem nas fontes de cada dia.</p>
         </div>
       </Painel>
+      {p.vendasPorFonte && p.fontes.length > 0 && <VendasPorFonteDoDia dia={p.cobertura.dias[0]} fontes={p.fontes} rotulos={rotulos} vendas={p.vendasPorFonte} />}
       <section aria-label="Indicadores do período" className="min-w-0 space-y-3">
         <dl className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <Cartao titulo="GMV · todos os status" detalhe="Soma do GMV no conjunto publicado, incluindo cancelados."><MedidaDoPainel medida={i.gmv} formatar={dinheiroAnalytics} destaque /></Cartao>

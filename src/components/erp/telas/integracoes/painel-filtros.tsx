@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { deslocarDiaDoPainel, type FiltrosDoPainelAnalytics, type FonteDoPainelAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import { Campo, CAMPO, MARCAR } from '@/components/erp/ui/campos';
 import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
+import { rotulosDasFontes } from './formato-analytics';
 
 /** URL completa do recorte. Atalhos mudam só o período, sem perder a seleção de fontes. */
 export function hrefDoPainelAnalytics(base: string, filtros: FiltrosDoPainelAnalytics, mudar: Partial<FiltrosDoPainelAnalytics> = {}): string {
@@ -32,6 +33,7 @@ function Formulario({ base, filtros, lojas, fontes, ontem }: PropsFiltrosPainelA
   const [loja, setLoja] = useState(filtros.lojaId);
   const [marcadas, setMarcadas] = useState(filtros.merchants);
   const mudouLoja = loja !== filtros.lojaId;
+  const rotulos = rotulosDasFontes(fontes);
   const atalhos = [
     { nome: 'Últimos 7 dias', inicio: deslocarDiaDoPainel(ontem, -6), fim: ontem },
     { nome: 'Últimos 30 dias', inicio: deslocarDiaDoPainel(ontem, -29), fim: ontem },
@@ -61,7 +63,7 @@ function Formulario({ base, filtros, lojas, fontes, ontem }: PropsFiltrosPainelA
         {fontes.length > 0 ? <ul className="max-h-64 space-y-1 overflow-y-auto">
           {fontes.map(f => <li key={f.chave}><label className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-[5px] py-2 text-sm hover:bg-texto/5">
             <input type="checkbox" name="merchant" value={f.chave} checked={marcadas.includes(f.chave)} aria-describedby="analytics-fontes-ajuda" className={`${MARCAR} mt-0.5 shrink-0`} onChange={e => setMarcadas(atual => e.target.checked ? [...atual, f.chave] : atual.filter(id => id !== f.chave))} />
-            <span className="min-w-0 break-words">{f.nome}{f.marca && <span className="text-suave"> · {f.marca}</span>}{!f.ativa && <span className="text-suave"> · vínculo desligado</span>}{f.ambigua && <span className="text-suave"> · vínculo a conferir</span>}</span>
+            <span className="min-w-0 break-words">{rotulos.get(f.chave)}{!f.ativa && <span className="text-suave"> · vínculo desligado</span>}{f.ambigua && <span className="text-suave"> · vínculo a conferir</span>}</span>
           </label></li>)}
         </ul> : <p className="text-[13px] text-suave">Nenhuma fonte disponível nesta seleção.</p>}
       </fieldset>

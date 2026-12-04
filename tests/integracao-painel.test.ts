@@ -95,6 +95,18 @@ describe('Painel Analytics · gates e projeção do leitor', () => {
     f.estado.conexoes[0].ambiente = 'PRODUCAO'; f.estado.versoes[0].fuso = 'UTC';
     expect(await lerPainelAnalytics(f.cliente, acesso(), contexto, entrada)).toMatchObject({ painel: { cobertura: { dias: [{ fontes: [{ estado: 'identidade-incompativel' }] }] } } });
   });
+  it('uma referência histórica da loja preserva a lacuna sem exibir o nome ou a publicação de outra loja', async () => {
+    const f = fixture();
+    f.estado.conexoes[0] = { ...conexao(), nomeExterno: 'Outra unidade', lojaId: 'l2' };
+    const resultado = await lerPainelAnalytics(f.cliente, acesso(), contexto, entrada, 'fontes-do-dia');
+    expect(resultado).toMatchObject({ painel: {
+      fontes: [{ nome: 'Fonte histórica da loja', marca: null, ativa: false, ambigua: true }],
+      cobertura: { dias: [{ fontes: [{ estado: 'vinculo-ambiguo', publicadaEm: null, revisaoPendente: false }] }] },
+      vendasPorFonte: {},
+    } });
+    expect(JSON.stringify(resultado)).not.toContain('Outra unidade');
+    expect(f.consultas.some(sql => sql.includes('FROM "IntegracaoExecucao"') || sql.includes('KpiIfoodDia'))).toBe(false);
+  });
   it('merchant forjado é recusado; nenhuma fonte retorna sem-fontes, inclusive TEST sem conexão', async () => {
     const f = fixture();
     expect(await lerPainelAnalytics(f.cliente, acesso(), contexto, { ...entrada, merchants: outro })).toMatchObject({ motivo: 'filtro-invalido' });

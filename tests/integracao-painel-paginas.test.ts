@@ -57,7 +57,7 @@ describe('Painel Analytics: fronteiras de página e contexto do servidor', () =>
     const pagina = await ErpPage({ searchParams: Promise.resolve({ loja: 'loja-autorizada', inicio: '2026-10-01', fim: '2026-10-31', merchant, parceiroId: 'outro', homologacaoDeIntegracao: 'true' }) });
     expect(atual.leitor).toHaveBeenCalledExactlyOnceWith(atual.contexto.cliente, atual.contexto.alcance,
       { parceiroId: 'parceiro-autenticado', homologacaoDeIntegracao: false },
-      { lojaId: 'loja-autorizada', inicio: '2026-10-01', fim: '2026-10-31', merchants: merchant });
+      { lojaId: 'loja-autorizada', inicio: '2026-10-01', fim: '2026-10-31', merchants: merchant }, 'fontes-do-dia');
     const html = renderToStaticMarkup(pagina);
     expect(html).toContain('data-base="/erp/integracoes/analytics"');
     expect(html).toContain('data-teste="false"');
@@ -72,6 +72,7 @@ describe('Painel Analytics: fronteiras de página e contexto do servidor', () =>
     const pagina = await Nivel1Page({ params: Promise.resolve({ slug: 'slug-da-rota' }), searchParams: Promise.resolve({ loja: 'loja-autorizada', parceiroId: 'outro' }) });
     expect(atual.exigirParceiro).toHaveBeenCalledExactlyOnceWith('slug-da-rota');
     expect(atual.leitor.mock.calls[0][2]).toEqual({ parceiroId: 'parceiro-autenticado', homologacaoDeIntegracao: false });
+    expect(atual.leitor.mock.calls[0][4]).toBe('fontes-do-dia');
     const html = renderToStaticMarkup(pagina);
     expect(html).toContain('data-base="/rodolfo/integracoes/casa-autenticada/analytics"');
     expect(html).toContain('data-situacao="/rodolfo/integracoes/casa-autenticada"');

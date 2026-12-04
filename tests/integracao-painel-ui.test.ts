@@ -49,6 +49,18 @@ function cartao(h: string, titulo: string): string {
 }
 
 describe('INT-1.8B · painel de snapshots em UI', () => {
+  it('distingue a seleção da cobertura do dia e as fontes homônimas no filtro e na tabela', () => {
+    const p = painel({ vendasPorFonte: { [A]: { concluidos: '2', gmvConcluido: null, cancelados: '1' } } });
+    p.fontes[1] = { ...p.fontes[1], nome: p.fontes[0].nome, marca: p.fontes[0].marca };
+    const h = html(resultado(p));
+    expect(h).toContain('Esta consulta inclui 1 de 2 fontes da loja.');
+    expect(h).toContain('1 de 1 leituras por fonte e dia.');
+    const tabela = h.split('Pedidos e GMV por fonte da loja no dia</caption>')[1].split('</table>')[0];
+    expect(tabela).toMatch(/fonte 1 de 2[\s\S]*Leitura publicada[\s\S]*>2<\/td>[\s\S]*>Sem dado<\/td>[\s\S]*>1<\/td>/);
+    expect(tabela).toMatch(/fonte 2 de 2[\s\S]*Vínculo desligado[\s\S]*Fora da seleção/);
+    expect(h.split('fonte 2 de 2').length - 1).toBeGreaterThanOrEqual(2);
+    expect(tabela).not.toMatch(/\d{8}-\d{4}-/);
+  });
   it('mantém identidades distintas das marginais e reinicia cada uma quando muda o recorte', () => {
     function identidades(p: DadosPainel) {
       const encontradas: Array<{ tipo: unknown; key: string | null }> = [];

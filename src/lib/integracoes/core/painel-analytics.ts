@@ -5,7 +5,7 @@ import { moduloLiberado } from '@/lib/erp/liberacao';
 import {
   diasDoPainel, FUSO_DO_PAINEL, lerFiltrosDoPainelAnalytics, MAX_PARES_DO_PAINEL, ontemDoPainelAnalytics, UUID_DO_MERCHANT,
   type CoberturaDaFonteAnalytics, type ContextoServidorDoPainelAnalytics, type EntradaDoPainelAnalytics,
-  type ResultadoDoPainelAnalytics,
+  type ResultadoDoPainelAnalytics, type VendasDaFonteAnalytics,
 } from '../ifood/painel-campos';
 import { conferirCanalSituacao, RecorteGrandeDoPainel, resumirPainelAnalytics, type LinhaAgregadaDoPainelAnalytics } from '../ifood/painel-resumo';
 import { lerPagamentosDoPainel } from './painel-pagamentos';
@@ -19,10 +19,30 @@ type VersaoLida = {
   situacao: string | null; geracao: number | null; vazioOficial: boolean | null; criadoEm: Date | null;
 };
 
+/** Uma linha por publicação do recorte, na mesma fotografia que fornece os totais da loja. */
+async function lerVendasPorFonte(tx: ClienteDoParceiro, fontesPublicadas: Map<string, string>) {
+  const vendas: Record<string, VendasDaFonteAnalytics> = {};
+  if (!fontesPublicadas.size) return vendas;
+  const linhas = await tx.sql<VendasDaFonteAnalytics & { id: string }>`SELECT s.id,
+    COALESCE(SUM(k.pedidos) FILTER (WHERE k."orderStatus" = 'CONCLUDED'), 0)::text AS concluidos,
+    CASE WHEN COUNT(*) FILTER (WHERE k."orderStatus" = 'CONCLUDED' AND k.gmv IS NULL) = 0
+      THEN COALESCE(SUM(k.gmv) FILTER (WHERE k."orderStatus" = 'CONCLUDED'), 0)::text END AS "gmvConcluido",
+    COALESCE(SUM(k.pedidos) FILTER (WHERE k."orderStatus" = 'CANCELLED'), 0)::text AS cancelados
+    FROM "IntegracaoSnapshot" s LEFT JOIN "KpiIfoodDia" k ON k."parceiroId" = s."parceiroId" AND k."snapshotId" = s.id
+    WHERE s."parceiroId" = ${tx.parceiroId} AND s.id = ANY(${[...fontesPublicadas.keys()]}::text[]) AND s.situacao = 'PUBLICADO'
+    GROUP BY s.id
+    HAVING COUNT(k.id) = s."numeroGrupos" AND COALESCE(SUM(k.pedidos), 0) = s.pedidos AND s."vazioOficial" = (COUNT(k.id) = 0)`;
+  if (linhas.length !== fontesPublicadas.size) throw new FotografiaInvalidaDoPainel();
+  for (const { id, concluidos, gmvConcluido, cancelados } of linhas) {
+    vendas[fontesPublicadas.get(id)!] = { concluidos, gmvConcluido, cancelados };
+  }
+  return vendas;
+}
+
 /** Contexto vem do ctx.parceiro autenticado; URL só fornece filtros. As duas permissões são obrigatórias. */
 export async function lerPainelAnalytics(
   cliente: ClienteDoParceiro, alcance: Alcance, contexto: ContextoServidorDoPainelAnalytics, entrada: EntradaDoPainelAnalytics = {},
-  detalhe?: 'canal-situacao',
+  detalhe?: 'canal-situacao' | 'fontes-do-dia',
 ): Promise<ResultadoDoPainelAnalytics> {
   if (!contexto || contexto.parceiroId !== cliente.parceiroId || typeof contexto.homologacaoDeIntegracao !== 'boolean') return recusar('contexto-invalido', 'Não foi possível conferir o contexto deste parceiro.');
   const autorizado = (lojaId?: string) => !recusa(alcance, 'integracao.ver', lojaId ? { lojaId } : undefined) && !recusa(alcance, 'faturamento.ver', lojaId ? { lojaId } : undefined);
@@ -72,9 +92,12 @@ export async function lerPainelAnalytics(
           AND c.ambiente::text = ${ambiente} AND c."lojaId" <> ${loja.id} AND c."idExterno" = ANY(${merchants}::text[])` : [];
       const ambiguas = new Set(conflitos.map(c => c.merchant));
       for (const [merchant, cs] of porMerchant) if (cs.length !== 1 || cs.some(c => c.lojaId !== loja.id || c.modulos.length > 1)) ambiguas.add(merchant);
-      const fontes = [...porMerchant].map(([chave, cs]) => ({ chave, nome: cs[0].nomeExterno, marca: cs[0].marca?.nome ?? null,
-        selecionada: selecionadas.includes(chave), ambigua: ambiguas.has(chave), ativa: cs.some(c => c.estado === 'ATIVA') }));
-      const modulos = selecionadas.flatMap(id => porMerchant.get(id)!.flatMap(c => c.modulos.map(m => m.id)));
+      const fontes = [...porMerchant].map(([chave, cs]) => {
+        const daLoja = cs.filter(c => c.lojaId === loja.id);
+        return { chave, nome: daLoja[0]?.nomeExterno ?? 'Fonte histórica da loja', marca: daLoja[0]?.marca?.nome ?? null,
+          selecionada: selecionadas.includes(chave), ambigua: ambiguas.has(chave), ativa: daLoja.some(c => c.estado === 'ATIVA') };
+      });
+      const modulos = selecionadas.filter(id => !ambiguas.has(id)).flatMap(id => porMerchant.get(id)![0].modulos.map(m => m.id));
       // DISTINCT ON é no banco: não transfere todas as gerações para deduplicar em memória.
       const versoes = modulos.length ? await tx.sql<VersaoLida>`SELECT DISTINCT ON (e.id, s.situacao)
         s.id, e."moduloId", to_char(e.dia, 'YYYY-MM-DD') AS dia, e.fuso, e.unidade,
@@ -90,19 +113,19 @@ export async function lerPainelAnalytics(
         const k = `${v.moduloId}|${v.dia}`, grupo = porDia.get(k);
         if (grupo) grupo.push(v); else porDia.set(k, [v]);
       }
-      const idsPublicados = new Set<string>();
+      const fontesPublicadas = new Map<string, string>();
       const coberturaDias = dias.map(dia => {
         const pares = selecionadas.map((chave): CoberturaDaFonteAnalytics => {
+          if (ambiguas.has(chave)) return { chave, estado: 'vinculo-ambiguo', publicadaEm: null, revisaoPendente: false };
           const modulo = porMerchant.get(chave)![0].modulos[0];
           const vs = modulo ? porDia.get(`${modulo.id}|${dia}`) ?? [] : [];
           const publicada = vs.find(v => v.situacao === 'PUBLICADO');
           const pendente = vs.find(v => v.situacao === 'PENDENTE_PERIODO');
           const revisaoPendente = !!pendente && (!publicada || pendente.geracao! > publicada.geracao!);
           const base = { chave, publicadaEm: publicada?.criadoEm?.toISOString() ?? null, revisaoPendente };
-          if (ambiguas.has(chave)) return { ...base, estado: 'vinculo-ambiguo' };
           if (vs.some(v => v.fuso !== FUSO_DO_PAINEL || !['REAL', 'CENTAVO'].includes(v.unidade))) return { ...base, estado: 'identidade-incompativel' };
           if (!publicada?.id) return { ...base, estado: pendente ? 'versao-pendente' : 'ausente' };
-          idsPublicados.add(publicada.id);
+          fontesPublicadas.set(publicada.id, chave);
           return { ...base, estado: publicada.vazioOficial ? 'vazio-oficial' : 'publicado' };
         });
         return { dia, completo: pares.length > 0 && pares.every(p => ['publicado', 'vazio-oficial'].includes(p.estado)), fontes: pares };
@@ -111,7 +134,7 @@ export async function lerPainelAnalytics(
       const cobertura = { completa: selecionadas.length > 0 && coberturaDias.every(d => d.completo), diasEsperados: dias.length,
         diasCompletos: coberturaDias.filter(d => d.completo).length, fontesSelecionadas: selecionadas.length,
         paresEsperados: dias.length * selecionadas.length, paresCobertos, dias: coberturaDias };
-      const ids = [...idsPublicados];
+      const ids = [...fontesPublicadas.keys()];
       // SUM(bigint) é numeric; cast para text preserva inteiros maiores que MAX_SAFE. NULL propaga por métrica.
       const linhas = ids.length ? await tx.sql<LinhaAgregadaDoPainelAnalytics>`SELECT to_char(e.dia, 'YYYY-MM-DD') AS dia,
         k."orderStatus", k."salesChannel", k."deliveredBy", sum(k.pedidos)::text AS pedidos,
@@ -137,6 +160,7 @@ export async function lerPainelAnalytics(
       return { ok: true, lojas, filtros, ambiente, painel: {
         loja, ambiente, periodo: { inicio: filtros.inicio, fim: filtros.fim, fuso: FUSO_DO_PAINEL, ateOntem: ontem }, fontes, cobertura,
         pagamentos, complementares,
+        ...(detalhe === 'fontes-do-dia' && dias.length === 1 ? { vendasPorFonte: await lerVendasPorFonte(tx, fontesPublicadas) } : {}),
         ...(detalhe === 'canal-situacao' && dias.length === 1 && filtros.merchants.length === 1 && selecionadas.length === 1
           ? { canalSituacao: conferirCanalSituacao(linhas, dias[0], coberturaDias[0].fontes[0].estado) } : {}),
         resumo: resumirPainelAnalytics(linhas, cobertura.completa, selecionadas.length > 0),

@@ -55,7 +55,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     } finally { await Promise.all([db.$disconnect(), concorrente.$disconnect(), prisma.$disconnect()]); }
   }, 360_000);
   const massa = () => massaFinanceira(db, inventario);
-  const ler = (m: MassaFinanceira, c = m.cliente, a = al(m.lojaId), extra = {}) => lerPainelAnalytics(c, a, contexto(m), { lojaId: m.lojaId, inicio: DIA, fim: DIA, ...extra });
+  const ler = (m: MassaFinanceira, c = m.cliente, a = al(m.lojaId), extra = {}) => lerPainelAnalytics(c, a, contexto(m), { lojaId: m.lojaId, inicio: DIA, fim: DIA, ...extra }, 'fontes-do-dia');
 
   function consultoria(m: MassaFinanceira, origem?: string, acesso = al(m.lojaId, ['consultoria.ver', 'integracao.ver', 'faturamento.ver'])) {
     return lerConsultoriaDelivery(m.cliente, acesso, contexto(m), { lojaId: m.lojaId, fonteId: origem });
@@ -330,6 +330,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       ticketConcluidos: { estado: 'sem-dado', motivo: 'valor-nao-informado' }, taxaCancelamento: { valor: { numerador: '5', denominador: '10' } },
     } } } });
     expect(JSON.stringify(r)).not.toMatch(/corpoOriginal|sha256|leaseAte|execucaoId|snapshotId|appId/);
+    expect(r).toMatchObject({ painel: { vendasPorFonte: { [m.merchantId]: { concluidos: '5', gmvConcluido: null, cancelados: '5' } } } });
     expect(r.ok && r.painel).not.toHaveProperty('canalSituacao');
     await liberarRecorte(m);
     const diario = await lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia: DIA, fonteId: m.conexaoId });
@@ -342,16 +343,25 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     const m = await massa();
     expect(await ler(m)).toMatchObject({ painel: { resumo: { indicadores: { pedidos: { motivo: 'cobertura-parcial' } } } } });
     await publicarFinanceiro(m, lider.posse, []);
-    expect(await ler(m)).toMatchObject({ painel: { cobertura: { completa: true, dias: [{ fontes: [{ estado: 'vazio-oficial' }] }] }, resumo: { indicadores: { pedidos: d('0'), gmv: d('0'), ticketConcluidos: { motivo: 'sem-pedidos' } } } } });
+    expect(await ler(m)).toMatchObject({ painel: { cobertura: { completa: true, dias: [{ fontes: [{ estado: 'vazio-oficial' }] }] }, resumo: { indicadores: { pedidos: d('0'), gmv: d('0'), ticketConcluidos: { motivo: 'sem-pedidos' } } },
+      vendasPorFonte: { [m.merchantId]: { concluidos: '0', gmvConcluido: '0', cancelados: '0' } } } });
     expect(await ler(m, m.cliente, al(m.lojaId), { fim: '2026-10-20' })).toMatchObject({ painel: { cobertura: { completa: false, diasCompletos: 1 }, serie: [{ completo: true, indicadores: { pedidos: d('0') } }, { completo: false }] } });
   });
   it('todos os merchants são necessários; seleção explícita deduplicada não soma fonte ausente', async () => {
     const m = await massa(); await publicarFinanceiro(m, lider.posse);
     const segunda = await massaFinanceira(db, inventario, { cliente: m.cliente, lojaId: m.lojaId });
-    expect(await ler(m)).toMatchObject({ painel: { cobertura: { paresEsperados: 2, paresCobertos: 1, completa: false }, resumo: { indicadores: { gmv: { motivo: 'cobertura-parcial' } } } } });
+    const parcial = await ler(m);
+    expect(parcial).toMatchObject({ painel: { cobertura: { paresEsperados: 2, paresCobertos: 1, completa: false }, resumo: { indicadores: { gmv: { motivo: 'cobertura-parcial' } } } } });
+    expect(parcial.ok && parcial.painel?.vendasPorFonte).toEqual({ [m.merchantId]: { concluidos: '3', gmvConcluido: '2499', cancelados: '0' } });
     expect(await ler(m, m.cliente, al(m.lojaId), { merchants: [m.merchantId, m.merchantId] })).toMatchObject({ painel: { cobertura: { paresEsperados: 1, completa: true } } });
     await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(5, 2)]);
-    expect(await ler(m)).toMatchObject({ painel: { cobertura: { completa: true }, resumo: { indicadores: { pedidos: d('5'), gmv: d('3499') } } } });
+    expect(await ler(m)).toMatchObject({ painel: { cobertura: { completa: true }, resumo: { indicadores: { pedidos: d('5'), gmv: d('3499') } },
+      vendasPorFonte: { [m.merchantId]: { concluidos: '3', gmvConcluido: '2499', cancelados: '0' },
+        [segunda.merchantId]: { concluidos: '2', gmvConcluido: '1000', cancelados: '0' } } } });
+    const selecionada = await ler(m, m.cliente, al(m.lojaId), { merchants: [segunda.merchantId] });
+    expect(selecionada.ok && selecionada.painel?.vendasPorFonte).toEqual({ [segunda.merchantId]: { concluidos: '2', gmvConcluido: '1000', cancelados: '0' } });
+    const periodo = await ler(m, m.cliente, al(m.lojaId), { fim: deslocarDiaDoPainel(DIA, 1) });
+    expect(periodo.ok && periodo.painel).not.toHaveProperty('vendasPorFonte');
   });
   it('SUM numeric sai como texto exato acima de MAX_SAFE, para dinheiro e contagem', async () => {
     const m = await massa(); const massas = [m,
@@ -378,10 +388,12 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     await repo.falhar(t, { codigo: 'sem-permissao', http: 403 });
     expect(await ler(m)).toMatchObject({ painel: { resumo: { indicadores: { gmv: d('2499') } } } });
     await desligarConexao(m.cliente, m.conexaoId, inventario.autor);
-    expect(await ler(m)).toMatchObject({ painel: { fontes: [{ ativa: false }], cobertura: { completa: true } } });
+    expect(await ler(m)).toMatchObject({ painel: { fontes: [{ ativa: false }], cobertura: { completa: true },
+      vendasPorFonte: { [m.merchantId]: { concluidos: '3', gmvConcluido: '2499', cancelados: '0' } } } });
     const outra = await massaFinanceira(db, inventario, { cliente: m.cliente, merchantId: m.merchantId });
     const r = await ler(m); expect(r).toMatchObject({ painel: { cobertura: { completa: false, dias: [{ fontes: [{ estado: 'vinculo-ambiguo' }] }] } } });
     expect(JSON.stringify(r)).not.toContain(outra.lojaId); expect(JSON.stringify(r)).not.toContain(outra.conexaoId);
+    expect(r.ok && r.painel?.vendasPorFonte).toEqual({});
   });
   it('status/canais/logística novos e nulos permanecem separados; taxa não os classifica', async () => {
     const m = await massa(); await publicarFinanceiro(m, lider.posse, [bucketFinanceiro(10, 2), bucketFinanceiro(5, 3, { orderStatus: 'NOVO', salesChannel: 'NOVO_CANAL', deliveredBy: null }), bucketFinanceiro(2, 1, { orderStatus: null, salesChannel: null })]);
