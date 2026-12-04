@@ -54,6 +54,10 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
   const revisao = await browser.newContext({ baseURL, viewport: page.viewportSize(), hasTouch: test.info().project.use.hasTouch, isMobile: test.info().project.use.isMobile });
   try {
     const origem = await prepararOrigem(db, slug);
+    const conferirCasos = async (oficiais: number, demonstrativos: number) => {
+      await expect(origem.cliente.casoReview.count({ where: { origem: 'IFOOD_TEST' } })).resolves.toBe(oficiais);
+      await expect(origem.cliente.casoReview.count({ where: { origem: 'DEMONSTRACAO' } })).resolves.toBe(demonstrativos);
+    };
     const segundo = await db.parceiroFlow.create({ data: { nome: 'Parceiro vizinho fictício', slug: slugVizinho, status: 'ATIVO' } });
     const editor = await prepararOperador(db); usuarios.push(editor.email);
     const revisor = await prepararOperador(db); usuarios.push(revisor.email);
@@ -85,7 +89,7 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await expect(politicaOficial.getByText('Política desta loja · Versão 1', { exact: true })).toBeVisible();
     await expect(politicaOficial).toContainText(/Limite para aprovação interna\s*·\s*850 caracteres/);
     await expect(page.getByText('O iFood confirmou que não há avaliações neste período.', { exact: true })).toBeVisible();
-    await expect(origem.cliente.casoReview.count({ where: { origem: 'IFOOD_TEST' } })).resolves.toBe(0);
+    await conferirCasos(0, 1);
     await abrir(page, '/rodolfo/integracoes/' + slug + '/review?loja=' + origem.vizinha.id);
     await expect(page.getByText('Consulta oficial indisponível para esta loja.', { exact: true })).toBeVisible();
     await expect(politicaOficial).toHaveCount(0);
@@ -109,7 +113,7 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await expect(campo(page)).not.toHaveValue(textoA);
     await editar(page, textoB);
     await expect(page.getByText('Revisão interna aprovada', { exact: true })).toHaveCount(0);
-    await expect(origem.cliente.casoReview.count({ where: { origem: 'IFOOD_TEST' } })).resolves.toBe(2);
+    await conferirCasos(2, 1);
 
     const novo = await origem.publicar([origem.c, origem.b, origem.a], primeiro);
     expect(novo).not.toBe(primeiro);
@@ -127,7 +131,7 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     const novaUrlB = await examinar(origem.b);
     expect(novaUrlB.searchParams.get('item')).not.toBe(urlB.searchParams.get('item'));
     await expect(campo(page)).toHaveValue(textoB);
-    await expect(origem.cliente.casoReview.count()).resolves.toBe(2);
+    await conferirCasos(2, 1);
 
     // A URL de um item não transfere sua identidade para outra loja ou outro parceiro.
     const outraLoja = new URL(novaUrlB), outroParceiro = new URL(novaUrlB);
@@ -154,7 +158,7 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await editar(page, demonstracaoB);
     await page.getByRole('link', { name: 'Exemplo A', exact: true }).click();
     await expect(campo(page)).toHaveValue(demonstracaoA);
-    await expect(origem.cliente.casoReview.count()).resolves.toBe(4);
+    await conferirCasos(2, 2);
 
     // Um novo recibo deixa A fora da caixa atual, mas o operador ainda pode reencontrar seu caso.
     await origem.publicar([origem.b, origem.c], novo);
@@ -196,7 +200,7 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
       await expect(page.getByRole('heading', { name: 'Caso registrado', exact: true })).toHaveCount(0);
       await expect(page.locator('body')).not.toContainText(textoAtualA);
     }
-    await expect(origem.cliente.casoReview.count()).resolves.toBe(4);
+    await conferirCasos(2, 2);
     expect(origem.leituras).toEqual({ lista: 4, resumo: 4 });
   } finally {
     await revisao.close();
