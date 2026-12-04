@@ -5,7 +5,10 @@ import { lerConferenciaFinancial } from '@/lib/integracoes/core/conferencia-fina
 import { listarRecibosFontesFinancial } from '@/lib/integracoes/core/fontes-financial';
 import { listarEvidenciasEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
 
-vi.mock('@/lib/integracoes/core/evidencias-eventos-financial', () => ({ listarEvidenciasEventosFinancial: vi.fn(async () => []) }));
+vi.mock('@/lib/integracoes/core/evidencias-eventos-financial', () => ({
+  LEITURAS_POR_PAGINA: 10, listarOrigensDeLeituraFinancial: vi.fn(async () => []),
+  listarEvidenciasEventosFinancial: vi.fn(async () => []),
+}));
 vi.mock('@/lib/integracoes/core/fontes-financial', () => ({
   listarRecibosFontesFinancial: vi.fn(async () => ({ total: 0, pagina: 1, paginas: 0, itens: [] })),
 }));
@@ -55,6 +58,8 @@ describe('conferência mensal Financial · leitura por loja', () => {
     { lojaId: ['loja-a', 'loja-a'] }, { lojaId: null }, { lojaId: '' }, { lojaId: ' loja-a' }, { lojaId: 'a'.repeat(129) },
     { paginaRecibos: '0' }, { paginaRecibos: null }, { paginaRecibos: ['1', '2'] }, { paginaRecibos: '1000000' },
     { reciboId: ['', 'repetido'] }, { reciboId: 'com espaço' },
+    { conexaoLeitura: ['c1', 'c2'] }, { conexaoLeitura: '' }, { antesLeitura: 'sem-origem' },
+    { conexaoLeitura: 'c1', antesLeitura: ['r1', 'r2'] },
   ])('não usa valor padrão quando o parâmetro informado é inválido (%j)', async entrada => {
     const m = clienteDeTeste();
     expect(await lerConferenciaFinancial(m.cliente, acesso(), contexto, entrada)).toMatchObject({ ok: false, motivo: 'filtro-invalido' });
@@ -107,6 +112,7 @@ describe('conferência mensal Financial · leitura por loja', () => {
       ok: true, lojas: [m.loja], loja: m.loja, competencia: '2026-02', ambiente: 'PRODUCAO',
       conexoes: [{ id: 'c1', nome: 'Vínculo sintético', estado: 'ATIVA', estadoFinancial: 'ATIVO' }], fonteMensal: 'SEM_DADOS',
       recibos: { total: 0, pagina: 1, paginas: 0, itens: [] }, evidenciasEventos: [],
+      filtroEventos: { origens: [], conexaoId: null, antes: null, proxima: null },
     });
   });
 

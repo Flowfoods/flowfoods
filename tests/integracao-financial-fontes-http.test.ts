@@ -87,6 +87,14 @@ describe('recebimento HTTP das fontes mensais', () => {
     expect((await receberPacoteFinancial(nativo(), null, origem)).headers.get('location')).toBe('/rodolfo/login');
   });
 
+  it('devolve o formulário nativo à marca e ao histórico abertos, sem trocar a conexão do envio', async () => {
+    registrar.mockResolvedValueOnce({ ok: true, reciboId: 'recibo', reenvio: false });
+    const r = await receberPacoteFinancial(requisicao(partes(), url + '&fonteLeitura=marca-historico&antesLeitura=anterior', { accept: 'text/html' }), ctx, origem);
+    expect(r.status).toBe(303);
+    expect(r.headers.get('location')).toContain('conexao=con&fonteLeitura=marca-historico&antesLeitura=anterior&recibo=recibo');
+    expect(registrar).toHaveBeenCalledWith(ctx, expect.objectContaining({ conexaoId: 'con' }));
+  });
+
   it.each(['application/json', 'application/json, text/html;q=0', 'text/html;q=0.1, application/json;q=0.9', '*/*'])(
     'preserva o contrato JSON quando HTML não tem preferência (%s)', async accept => {
       registrar.mockResolvedValue({ ok: true, reciboId: 'recibo-fixture', reenvio: true });

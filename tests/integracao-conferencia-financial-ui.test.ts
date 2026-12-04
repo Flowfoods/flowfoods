@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 const loja = { id: 'loja-consulta', nome: 'Unidade selecionada' };
 const consulta: Extract<ResultadoConferenciaFinancial, { ok: true }> = {
   ok: true, loja, lojas: [loja], competencia: '2026-06', ambiente: 'TEST', fonteMensal: 'SEM_DADOS',
-  evidenciasEventos: [],
+  evidenciasEventos: [], filtroEventos: null,
   recibos: { total: 0, pagina: 1, paginas: 0, itens: [] },
   conexoes: [{ id: 'conexao', nome: 'Vínculo cadastrado', estado: 'ATIVA', estadoFinancial: 'ATIVO' }],
 };
@@ -36,7 +36,8 @@ describe('tela de conferência Financial · fontes e navegação', () => {
   it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('mostra as leituras por marca no mês da loja em %s', async central => {
     const evidencia = { id: 'leitura-1', conexaoId: 'conexao-1', marcaId: 'marca-1', nomeMarca: 'Marca um', nomeConexao: 'Vínculo um',
       observadoEm: new Date('2026-07-02T01:20:00Z'), paginas: 2, eventos: 12, impactoCentavos: '-1005', pendencias: [] };
-    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [evidencia,
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', filtroEventos: { conexaoId: null, antes: null, proxima: null,
+      origens: [evidencia, { conexaoId: 'conexao-2', nomeMarca: null, nomeConexao: 'Vínculo dois' }] }, evidenciasEventos: [evidencia,
       { ...evidencia, id: 'leitura-2', conexaoId: 'conexao-2', marcaId: null, nomeMarca: null, nomeConexao: 'Vínculo dois',
         impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] }] });
     const tela = await html({ loja: loja.id, competencia: '2026-06' }, central);
@@ -56,6 +57,55 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [{ id: 'leitura', conexaoId: 'c1', marcaId: null,
       nomeMarca: null, nomeConexao: 'Vínculo sintético', observadoEm: new Date(), paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
     expect(await html({ loja: loja.id, competencia: '2026-06' })).toContain('R$ 0,00');
+  });
+
+  it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('respeita a conexão dos links e preserva a marca no histórico em %s', async central => {
+    const origem = { conexaoId: 'c2', nomeMarca: 'Marca dois', nomeConexao: 'Origem dois' };
+    const filtroEventos = { origens: [origem], conexaoId: 'c2', antes: null, proxima: null };
+    const base = { ...consulta, ambiente: 'PRODUCAO' as const, conexoes: [
+      { ...consulta.conexoes[0], id: 'c2' }, { ...consulta.conexoes[0], id: 'envio' }], filtroEventos };
+    ler.mockResolvedValue(base);
+    const ctxProducao = { ...ctx, parceiro: { ...ctx.parceiro, homologacaoDeIntegracao: false } };
+    const contexto = { parceiroId: ctxProducao.parceiro.id, homologacaoDeIntegracao: false };
+    const renderizar = async (busca: Record<string, string>) => renderToStaticMarkup(await TelaConferenciaFinancial({
+      ctx: ctxProducao, central, busca: { loja: loja.id, competencia: '2026-06', ...busca },
+    }));
+    const tela = await renderizar({ conexao: 'c2' });
+    expect(ler).toHaveBeenLastCalledWith(expect.anything(), ctx.alcance, contexto,
+      { lojaId: loja.id, competencia: '2026-06', conexaoLeitura: 'c2' });
+    expect(tela).toContain('Nenhuma leitura da API disponível para Marca dois · Origem dois nesta competência.');
+    expect(tela).toContain('fonteLeitura=*#leituras-api');
+    expect(tela).not.toContain('Ver leituras anteriores');
+    const leitura = { ...origem, id: 'observacao-anterior', marcaId: null, observadoEm: new Date('2026-07-01T00:00:00Z'),
+      paginas: 1, eventos: 2, impactoCentavos: '110', pendencias: [] };
+    ler.mockResolvedValue({ ...base, evidenciasEventos: [leitura], filtroEventos: { ...filtroEventos, proxima: leitura.id } });
+    expect(await renderizar({ conexao: 'c2' })).toContain('fonteLeitura=c2&amp;antesLeitura=observacao-anterior#leituras-api');
+    ler.mockResolvedValue({ ...base, filtroEventos: { ...filtroEventos, antes: leitura.id } });
+    const anterior = await renderizar({ conexao: 'envio', fonteLeitura: 'c2', antesLeitura: leitura.id });
+    expect(ler).toHaveBeenLastCalledWith(expect.anything(), ctx.alcance, contexto,
+      { lojaId: loja.id, competencia: '2026-06', conexaoLeitura: 'c2', antesLeitura: 'observacao-anterior' });
+    expect(anterior).toContain('Voltar às leituras mais recentes');
+    expect(anterior).toContain('fonteLeitura=c2&amp;antesLeitura=observacao-anterior&amp;conexao=envio&amp;exemplo=conforme');
+    await renderizar({ conexao: 'envio', fonteLeitura: '*' });
+    expect(ler).toHaveBeenLastCalledWith(expect.anything(), ctx.alcance, contexto,
+      { lojaId: loja.id, competencia: '2026-06' });
+  });
+
+  it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('distingue origens homônimas no seletor e no histórico de %s', async central => {
+    const nome = 'Marca · Vínculo';
+    const origens = ['origem-a1234567', 'origem-b1234567'].map(conexaoId => ({ conexaoId, nomeMarca: 'Marca', nomeConexao: 'Vínculo' }));
+    const [a, b] = origens;
+    const base = { ...consulta, ambiente: 'PRODUCAO' as const, filtroEventos: { conexaoId: b.conexaoId, origens, antes: null, proxima: null } };
+    ler.mockResolvedValue({ ...base, evidenciasEventos: [{ ...b, id: 'leitura', marcaId: null, observadoEm: new Date(),
+      paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
+    const tela = await html({}, central);
+    const rotulo = (id: string) => nome + ' · origem final ' + id.slice(-8);
+    expect(tela).toContain(rotulo(a.conexaoId) + '</a>');
+    expect(tela).toContain(rotulo(b.conexaoId) + '</a>');
+    expect(tela).toContain('Histórico de ' + rotulo(b.conexaoId));
+    expect(tela).toContain(rotulo(b.conexaoId) + '</h3>');
+    ler.mockResolvedValue(base);
+    expect(await html({}, central)).toContain('Nenhuma leitura da API disponível para ' + rotulo(b.conexaoId));
   });
 
   it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('preserva o recorte no retorno e restringe os valores à loja fictícia em %s', async central => {

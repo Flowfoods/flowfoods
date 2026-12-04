@@ -7,14 +7,17 @@ import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 
 export type ConexaoParaEnvio = { id: string; nome: string; modeloHref: string };
 
-export function EnvioFontesFinancial({ conexao, base, loja, competencia, retorno }: {
+export function EnvioFontesFinancial({ conexao, base, loja, competencia, retorno, fonteLeitura, antesLeitura }: {
   conexao: ConexaoParaEnvio; base: string; loja: string; competencia: string; retorno: string;
+  fonteLeitura?: string; antesLeitura?: string;
 }) {
   const router = useRouter();
   const [ocupado, ocupar] = useState(false);
   const [aviso, avisar] = useState<{ ok: boolean; texto: string } | null>(null);
   const enviando = useRef(false);
   const query = new URLSearchParams({ loja, conexao: conexao.id, competencia });
+  if (fonteLeitura) query.set('fonteLeitura', fonteLeitura);
+  if (antesLeitura) query.set('antesLeitura', antesLeitura);
   const destino = `${base}/fontes?${query}`;
 
   async function enviar(e: FormEvent<HTMLFormElement>) {
