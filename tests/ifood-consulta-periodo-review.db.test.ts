@@ -6,6 +6,9 @@ import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
 import { lerConsultaPeriodoReviewTest, solicitarConsultaPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import { abrirCasoReviewTest, aprovarRascunhoCasoReviewTest, lerCasoReviewTest, salvarRascunhoCasoReviewTest } from '@/lib/integracoes/core/caso-review-test';
+import { consultarReviewFila, gravarReviewFila, listarReviewFila } from '@/lib/integracoes/ifood/review-fila';
+import { resolverReviewPolitica, versionarReviewPolitica } from '@/lib/integracoes/ifood/review-politica';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
 import { processarUmaConsultaPeriodoReviewTest } from '@/lib/integracoes/ifood/worker-consulta-periodo-review-test';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
@@ -127,6 +130,92 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(JSON.stringify(resultado)).not.toMatch(/conteudo-pessoal|merchantId|fixture-token/);
     expect(await q.solicitar()).toMatchObject({ ok: false });
     expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: resultado!.id })).toEqual({ ok: true });
+  });
+  it('abre os exemplos por intenção humana, com um caso e política exclusivos por loja', async () => {
+    const q = await preparar(), outra = await preparar();
+    const alvo = { lojaId: q.lojaId, exemplo: 1 } as const, segundo = { ...alvo, exemplo: 2 } as const;
+    expect(await mudarModulo(q.cliente, q.modulo.id, 'ativar', nome)).toMatchObject({ ok: true });
+    expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
+    expect(await lerCasoReviewTest(q.ctx, alvo)).toMatchObject({ origem: 'DEMONSTRACAO', caso: null, politica: { numero: 1 } });
+    expect(await q.cliente.reviewPolitica.count()).toBe(0);
+    expect(await Promise.all([abrirCasoReviewTest(q.ctx, alvo), abrirCasoReviewTest(q.ctx, alvo)])).toEqual([{ ok: true }, { ok: true }]);
+    const primeiro = (await lerCasoReviewTest(q.ctx, alvo))!.caso!;
+    expect(primeiro).toMatchObject({ responsavel: nome, estado: 'NOVO', rascunho: { estado: 'RASCUNHO', revisao: 1 } });
+    expect(await abrirCasoReviewTest(q.ctx, segundo)).toEqual({ ok: true });
+    expect((await lerCasoReviewTest(q.ctx, segundo))!.caso!.id).not.toBe(primeiro.id);
+    expect(await q.cliente.casoReview.count()).toBe(2);
+    expect(await q.cliente.reviewSugestaoRevisao.count()).toBe(2);
+    expect(await q.cliente.reviewPolitica.count()).toBe(1);
+    expect(await resolverReviewPolitica(q.cliente, q.lojaId)).toBeNull();
+    expect(await q.cliente.consultaPeriodoReviewTest.count()).toBe(0);
+    expect((await listarReviewFila(q.cliente, { lojaId: q.lojaId, limite: 10 })).itens).toEqual([]);
+    expect(await lerCasoReviewTest(outra.ctx, alvo)).toBeNull();
+    expect(await abrirCasoReviewTest({ ...q.ctx, podeEscrever: false }, alvo)).toMatchObject({ ok: false });
+    expect(await salvarRascunhoCasoReviewTest(q.ctx, alvo, { revisao: 1, texto: 'Resposta preparada pela equipe.' })).toEqual({ ok: true });
+    expect(await aprovarRascunhoCasoReviewTest(q.ctx, alvo, { revisao: 1 })).toMatchObject({ ok: false });
+    const revisor = { ...q.ctx, sessao: { userId: 'revisor-qa', autorNome: 'Pessoa revisora' } };
+    expect(await aprovarRascunhoCasoReviewTest(revisor, alvo, { revisao: 2 })).toEqual({ ok: true });
+    expect(await lerCasoReviewTest(q.ctx, alvo)).toMatchObject({ caso: { estado: 'NOVO', rascunho: {
+      estado: 'APROVADA', revisao: 2, editadoPor: nome, revisadoPor: 'Pessoa revisora',
+    } } });
+    expect(await salvarRascunhoCasoReviewTest(q.ctx, alvo, { revisao: 2, texto: 'Revisão posterior.' })).toEqual({ ok: true });
+    expect(await lerCasoReviewTest(q.ctx, alvo)).toMatchObject({ caso: { rascunho: { revisao: 3, estado: 'RASCUNHO', revisadoPor: null } } });
+  });
+  it('abre um caso para um GUID do contrato Review e preserva o vínculo após nova consulta com a origem autorizada', async () => {
+    const q = await preparar(), outra = await preparar();
+    const idExterno = '12345678-1234-1234-1234-123456789abc';
+    const fixa = () => ({ id: idExterno.toUpperCase() });
+    await q.solicitar(); await q.gerar([4], { camposDoItem: fixa });
+    const a = { lojaId: q.lojaId, recibo: (await q.ler())!.id, item: 1 };
+    expect(await lerCasoReviewTest(q.ctx, a)).toMatchObject({ origem: 'IFOOD_TEST', avaliacao: { nota: 4 }, caso: null, politica: null });
+    expect(await abrirCasoReviewTest(q.ctx, a)).toMatchObject({ ok: false, mensagem: expect.stringMatching(/política editorial/) });
+    expect(await q.cliente.casoReview.count()).toBe(0);
+    await abrirCasoReviewTest(q.ctx, { lojaId: q.lojaId, exemplo: 1 });
+    expect(await abrirCasoReviewTest(q.ctx, a)).toMatchObject({ ok: false });
+    await versionarReviewPolitica(q.cliente, q.ctx.sessao, { lojaId: null, versaoEsperada: 0, motivo: 'Teste de política',
+      conteudo: { tom: 'Atencioso', assinatura: 'Equipe', exemplos: [], restricoes: [], limiteEditorial: 100 } });
+    expect(await Promise.all([abrirCasoReviewTest(q.ctx, a), abrirCasoReviewTest(q.ctx, a)])).toEqual([{ ok: true }, { ok: true }]);
+    expect(await salvarRascunhoCasoReviewTest(q.ctx, a, { revisao: 1, texto: 'Resposta editada individualmente.' })).toEqual({ ok: true });
+    const caso = (await lerCasoReviewTest(q.ctx, a))!.caso!;
+    expect(await lerCasoReviewTest(outra.ctx, { ...a, lojaId: outra.lojaId })).toBeNull();
+    expect(await lerCasoReviewTest(q.ctx, { ...a, item: 2 })).toBeNull();
+    expect(JSON.stringify(await lerCasoReviewTest(q.ctx, a))).not.toContain(idExterno);
+    await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: a.recibo });
+    expect(await lerCasoReviewTest(q.ctx, a)).toBeNull();
+    await q.gerar([4], { camposDoItem: fixa });
+    const b = { ...a, recibo: (await q.ler())!.id };
+    expect(b.recibo).not.toBe(a.recibo);
+    expect(await abrirCasoReviewTest(q.ctx, b)).toEqual({ ok: true });
+    expect(await lerCasoReviewTest(q.ctx, b)).toMatchObject({ caso: { id: caso.id, rascunho: { revisao: 2, texto: 'Resposta editada individualmente.' } } });
+    expect(await q.cliente.casoReview.count({ where: { origem: 'IFOOD_TEST' } })).toBe(1);
+    expect(await q.cliente.reviewSugestao.count({ where: { origem: 'IFOOD_TEST' } })).toBe(1);
+    expect(await q.cliente.casoReview.findFirst({ where: { origem: 'IFOOD_TEST' } })).toMatchObject({ reciboId: a.recibo, avaliacaoRef: idExterno, id: caso.id });
+    expect(await aprovarRascunhoCasoReviewTest(q.ctx, b, { revisao: 2 })).toEqual({ ok: true });
+    await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: b.recibo });
+    await q.gerar([2], { camposDoItem: fixa });
+    const c = { ...b, recibo: (await q.ler())!.id };
+    expect(await lerCasoReviewTest(q.ctx, c)).toMatchObject({ avaliacao: { nota: 2 }, caso: {
+      id: caso.id, rascunho: { estado: 'APROVADA', revisao: 2, fatosAtuais: false },
+    } });
+    expect(await aprovarRascunhoCasoReviewTest(q.ctx, c, { revisao: 2 })).toMatchObject({ ok: false, mensagem: expect.stringMatching(/fatos da avaliação mudaram/) });
+    expect(await salvarRascunhoCasoReviewTest(q.ctx, c, { revisao: 2, texto: 'Resposta editada individualmente.' })).toEqual({ ok: true });
+    expect(await lerCasoReviewTest(q.ctx, c)).toMatchObject({ caso: { rascunho: { estado: 'RASCUNHO', revisao: 3, fatosAtuais: true } } });
+    await versionarReviewPolitica(q.cliente, q.ctx.sessao, { lojaId: null, versaoEsperada: 1, motivo: 'Segunda política',
+      conteudo: { tom: 'Claro', assinatura: 'Loja', exemplos: [], restricoes: ['Sem promessas'], limiteEditorial: 8 } });
+    expect(await lerCasoReviewTest(q.ctx, c)).toMatchObject({ politica: { numero: 2, restricoes: ['Sem promessas'] },
+      caso: { rascunho: { politica: { numero: 1, limiteEditorial: 100, restricoes: [] } } } });
+    expect((await listarReviewFila(q.cliente, { lojaId: q.lojaId, limite: 10 })).itens).toEqual([]);
+    expect(await consultarReviewFila(q.cliente, { lojaId: q.lojaId, avaliacaoLocalId: caso.id })).toBeNull();
+    const legado = await gravarReviewFila(q.cliente, q.ctx.sessao, {
+      lojaId: q.lojaId, avaliacaoLocalId: 'exemplo-legado', revisaoEsperada: 0, fatos: { versao: 'v1', comentario: '' },
+      texto: 'Preparação na fila de demonstração original.', visibilidade: 'PRIVADA', motivo: 'Teste de compatibilidade',
+    });
+    expect(legado).toMatchObject({ origem: 'LOCAL_SIMULATION', revisoes: [{ politicaSnapshot: { origem: 'PARCEIRO' } }] });
+    expect((await listarReviewFila(q.cliente, { lojaId: q.lojaId, limite: 10 })).itens.map(i => i.avaliacaoLocalId)).toEqual(['exemplo-legado']);
+    expect(await mudarModulo(q.cliente, q.modulo.id, 'ativar', nome)).toMatchObject({ ok: true });
+    expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
+    expect(await lerCasoReviewTest(q.ctx, c)).toBeNull();
+    expect(await aprovarRascunhoCasoReviewTest(q.ctx, c, { revisao: 3 })).toMatchObject({ ok: false });
   });
   it('confere a página vazia numerada em 1 e mantém independente o resumo 404', async () => {
     const q = await preparar();

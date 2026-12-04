@@ -22,6 +22,7 @@ interface PropsPainelReviewFila {
   children: React.ReactNode;
   central: string;
   parceiroNome: string;
+  vozDoCliente: string;
   lojas: readonly { id: string; nome: string }[];
   consulta: ConsultaReviewFila | null;
 }
@@ -98,7 +99,7 @@ function SugestoesReview({ base, lojas, consulta }: {
   </>;
 }
 
-export function PainelReviewFila({ central, parceiroNome, lojas, consulta, children }: PropsPainelReviewFila) {
+export function PainelReviewFila({ central, parceiroNome, lojas, consulta, children, vozDoCliente }: PropsPainelReviewFila) {
   return <div className="space-y-5">
     <TrilhaDaPagina itens={[{ rotulo: parceiroNome, href: central }, { rotulo: 'Avaliações do iFood TEST' }]} />
     <Voltar href={consulta ? `${central}?loja=${encodeURIComponent(consulta.lojaId)}` : central}>Voltar para Integrações</Voltar>
@@ -106,6 +107,8 @@ export function PainelReviewFila({ central, parceiroNome, lojas, consulta, child
     {children}
     <Aviso tom="alerta" titulo="Demonstração · dados simulados">
       As sugestões abaixo são exemplos editoriais para consulta.
+      {consulta && <p><Link href={`${vozDoCliente}?${new URLSearchParams({ loja: consulta.lojaId, exemplo: '1' })}`}
+        className={LINK_DA_FILA} prefetch={false}>Abrir demonstração da Voz do Cliente</Link></p>}
     </Aviso>
     {consulta ? <SugestoesReview base={`${central}/review`} lojas={lojas} consulta={consulta} /> :
       <Vazio titulo="Nenhuma loja de teste disponível para consulta." />}

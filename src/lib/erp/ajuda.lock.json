@@ -331,6 +331,10 @@
     "versao": 1,
     "hash": "6454e04c46bcedf3"
   },
+  "voz-do-cliente": {
+    "versao": 1,
+    "hash": "b5337ae16cd9ba86"
+  },
   "consultoria-de-delivery": {
     "versao": 2,
     "hash": "15415cb3fa71500f"

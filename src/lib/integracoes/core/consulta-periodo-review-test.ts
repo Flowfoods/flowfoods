@@ -3,7 +3,7 @@ import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { pode } from '@/lib/erp/permissoes';
 import { checkVioladoDe, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { diaDoPainelValido } from '../ifood/painel-campos';
-import { itensDaPaginaCaixaReviewTest, TAMANHO_PAGINA_CAIXA_REVIEW, type ItemDaCaixaReviewTest } from '../ifood/review-leitura';
+import { itensDaPaginaCaixaReviewTest, TAMANHO_PAGINA_CAIXA_REVIEW, type ItemDaCaixaReviewTest } from './caixa-review-campos';
 
 type Origem = Pick<ConsultaPeriodoReviewTest, 'lojaId' | 'conexaoId' | 'appId' | 'moduloId' | 'merchantId' | 'marcaId'>;
 export type ReciboPeriodoReviewTest = Pick<ConsultaPeriodoReviewTest, 'id' | 'estado' | 'solicitadoEm' | 'concluidoEm' | 'paginas' |

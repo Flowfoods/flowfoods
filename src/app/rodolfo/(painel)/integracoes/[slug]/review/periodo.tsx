@@ -29,8 +29,8 @@ function resumoIndisponivel(recibo: ReciboPeriodoReviewTest) {
   return 'Sem resposta HTTP registrada para o resumo.';
 }
 
-function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId }: {
-  recibo: ReciboPeriodoReviewTest; caixa: CaixaDoPeriodoReviewTest | null; base: string; lojaId: string;
+function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId, vozDoCliente }: {
+  recibo: ReciboPeriodoReviewTest; caixa: CaixaDoPeriodoReviewTest | null; base: string; lojaId: string; vozDoCliente: string;
 }) {
   const completo = r.cobertura === 'COMPLETA' && r.total !== null;
   const distribuicao = completo ? r.distribuicao : null;
@@ -69,7 +69,7 @@ function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId }: {
       ? 'A contagem e a média do período dependem da validação de todas as páginas da lista.'
       : 'A contagem e a média do período aguardam uma leitura completa.'}</p>}
     {completo && r.total !== 0 &&
-      <ListaDoPeriodo caixa={caixa?.reciboId === r.id ? caixa : null} base={base} lojaId={lojaId} />}
+      <ListaDoPeriodo caixa={caixa?.reciboId === r.id ? caixa : null} base={base} lojaId={lojaId} vozDoCliente={vozDoCliente} />}
     {r.concluidoEm && <section aria-label="Resumo oficial dos últimos três meses" className="border-t border-linha pt-3">
       <h3 className="text-sm font-semibold">Resumo oficial dos últimos três meses</h3>
       {r.httpResumo != null && (!temResumo || !completo) && <p className="mt-1 text-sm">Consulta do resumo · {retornoHttp(r.httpResumo)}</p>}
@@ -82,8 +82,8 @@ function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId }: {
   </div>;
 }
 
-export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolicitar }: {
-  base: string; slug: string; lojas: readonly Loja[]; loja?: Loja;
+export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolicitar, vozDoCliente }: {
+  base: string; slug: string; lojas: readonly Loja[]; loja?: Loja; vozDoCliente: string;
   leitura: Awaited<ReturnType<typeof lerConsultaPeriodoReviewTest>>; podeSolicitar: boolean;
 }) {
   if (!lojas.length) return null;
@@ -102,7 +102,7 @@ export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolici
         <button type="submit" className={classeDeBotao('secundario')}>Ver consulta da loja</button>
       </form>
       {loja && (!leitura?.origemDisponivel ? <p className="text-sm text-suave">Consulta oficial indisponível para esta loja.</p> : <>
-        {r ? <ResultadoDoPeriodo recibo={r} caixa={leitura.caixa} base={base} lojaId={loja.id} />
+        {r ? <ResultadoDoPeriodo recibo={r} caixa={leitura.caixa} base={base} lojaId={loja.id} vozDoCliente={vozDoCliente} />
           : <p className="text-sm text-suave">Nenhuma consulta de avaliações registrada para esta loja.</p>}
         {prazo && <PrazoDoIfood instante={prazo} />}
         {aguardando || leitura.prazoAtivo ? <form method="get" action={base}>

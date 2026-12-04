@@ -19,7 +19,7 @@ export const TABELAS_DE_TENANT = MODELOS_DE_TENANT.map((m) => m[0].toUpperCase()
 const ORDEM_DE_LIMPEZA = [
   'ConsultoriaFonteAdicional',
   'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest', 'ReleituraStatusMerchantTest', 'ReleituraCatalogTest', 'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
-  'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
+  'CasoReview', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
   'ConsultaPeriodoReviewTest', 'ReviewPoliticaVersao', 'ReviewPolitica',
   'IntegracaoEvidenciaEventosFinancial', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial',
   'HistoricoAlteracao', 'IntegracaoFaturamentoFonte', 'IntegracaoFaturamentoDia', 'EtiquetaImpressao', 'Etiqueta', 'AberturaDeLote', 'LoteDeInsumo', 'MovimentoEstoque', 'SaldoEstoque', 'ContagemRetratoItem', 'ContagemItem', 'Contagem',
@@ -32,6 +32,7 @@ const ORDEM_DE_LIMPEZA = [
 
 /** Tabelas com gatilho que recusa o DELETE (a limpeza desliga só na transação dela). */
 const SEM_GATILHO_NA_LIMPEZA = [
+  'CasoReview',
   'ReleituraCatalogTest',
   'ReleituraStatusMerchantTest',
   'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest',

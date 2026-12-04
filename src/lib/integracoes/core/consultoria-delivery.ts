@@ -1,4 +1,5 @@
 import { recorteDaConsultoria } from '@/lib/erp/liberacao';
+import type { EstadoDoModuloDeIntegracao } from '@prisma/client';
 import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import type { ConferenciaCanalSituacaoAnalytics, IndicadoresAnalytics } from '../ifood/painel-campos';
@@ -11,6 +12,13 @@ type FonteDaConsultoria = Pick<FonteDaSituacaoAnalytics, 'chave' | 'nome' | 'mar
 type LojaDaConsultoria = { id: string; nome: string };
 type VersaoPublicada = { geracao: number; publicadaEm: string; concluidos: string | null; gmvConcluido: string | null };
 type HistoricoPublicacoes = { versoes: VersaoPublicada[]; temMais: boolean };
+type EstadoVozDoCliente = 'origem-indisponivel' | 'sem-vinculo' | 'aguardando-publicacao' | 'homologacao';
+
+function estadoVozDoCliente(origemDisponivel: boolean, ambiente: 'TEST' | 'PRODUCAO', estado?: EstadoDoModuloDeIntegracao): EstadoVozDoCliente {
+  if (!origemDisponivel) return 'origem-indisponivel';
+  if (ambiente === 'TEST') return 'homologacao';
+  return estado === 'AUTORIZADO' || estado === 'ATIVO' ? 'aguardando-publicacao' : 'sem-vinculo';
+}
 
 const LIMITE_VERSOES = 10;
 
@@ -68,6 +76,7 @@ export type ResultadoConsultoriaDelivery =
       ambiente: 'TEST' | 'PRODUCAO';
       loja: LojaDaConsultoria;
       fonte: FonteDaConsultoria;
+      vozDoCliente: EstadoVozDoCliente;
       fontesLiberadas: FonteDaConsultoria[];
     } & (
       | { visaoGeral: VisaoGeralConsultoria; comparacao?: never }
@@ -115,8 +124,19 @@ export async function lerConsultoriaDelivery(
         return consultaRecusada('A origem liberada está indisponível. Confira o vínculo desta loja.');
       }
       const { loja } = situacao;
+      // As permissões de Analytics e Review pertencem a módulos independentes da mesma marca.
+      const conexao = loja.ativa && fonte.vinculada ? await tx.integracaoConexao.findFirst({
+        where: { id: fonte.chave, lojaId: loja.id, provedor: 'IFOOD', ambiente },
+        select: { idExterno: true, modulos: { where: { modulo: { in: ['ANALYTICS', 'REVIEW'] } }, select: { id: true, modulo: true, estado: true } } },
+      }) : null;
+      const review = conexao?.modulos.find(m => m.modulo === 'REVIEW');
+      // Uma ambiguidade em outra marca da loja não muda o vínculo de Avaliações desta fonte.
+      const origemRepetida = conexao && situacao.cobertura === 'vinculo-ambiguo' && await tx.integracaoConexao.findFirst({
+        where: { provedor: 'IFOOD', ambiente, idExterno: conexao.idExterno, id: { not: fonte.chave } }, select: { id: true },
+      });
       const base = {
         ok: true, dia, ambiente, loja: { id: loja.id, nome: loja.nome }, fonte: resumirFonte(fonte),
+        vozDoCliente: estadoVozDoCliente(!!conexao && !origemRepetida, ambiente, review?.estado),
         fontesLiberadas: situacao.fontes.filter(f => liberadas.has(f.chave)).map(resumirFonte),
       } as const;
 
@@ -130,15 +150,10 @@ export async function lerConsultoriaDelivery(
       if (!loja.ativa) return indisponivel({ ...estadoSemValores, mensagem: 'A loja deste recorte está inativa.' });
       if (!fonte.vinculada) return indisponivel(estadoSemValores);
 
-      // A situação usa o ID da conexão e o painel usa o ID do merchant. Resolva a mesma fonte no escopo autorizado.
-      const conexao = await tx.integracaoConexao.findFirst({
-        where: { id: fonte.chave, lojaId: loja.id, provedor: 'IFOOD', ambiente },
-        select: { idExterno: true, modulos: { where: { modulo: 'ANALYTICS' }, select: { id: true, estado: true } } },
-      });
-      if (!conexao || conexao.modulos.length > 1) {
+      if (!conexao) {
         return indisponivel({ ...estadoSemValores, estado: 'parcial', mensagem: 'A identificação desta fonte precisa ser conferida.' });
       }
-      const modulo = conexao.modulos[0];
+      const modulo = conexao.modulos.find(m => m.modulo === 'ANALYTICS');
       if (modulo?.estado !== 'ATIVO') {
         const estado = modulo?.estado === 'PAUSADO' || modulo?.estado === 'ERRO_PERMISSAO' ? 'pausado' : 'sem-dados';
         return indisponivel({ ...estadoSemValores, estado });

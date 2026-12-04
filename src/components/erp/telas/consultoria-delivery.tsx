@@ -4,7 +4,7 @@ import { diaAnalytics, dinheiroAnalytics, instanteAnalytics, quantidadeAnalytics
 import { MedidaDoPainel } from '@/components/erp/telas/integracoes/painel-medidas';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { Campo, CAMPO } from '@/components/erp/ui/campos';
-import { classeDeBotao } from '@/components/erp/ui/estilos';
+import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Aviso, Painel, Selo } from '@/components/erp/ui/superficies';
 import { COR } from '@/lib/erp/modulos';
 import { rotularOrigensDaConsultoria } from '@/lib/erp/consultoria-rotulos';
@@ -29,8 +29,14 @@ const ESTADOS = {
 const CAPACIDADES_PREVISTAS = [
   { nome: 'Produtos × CMV', dependencia: 'Linhas de pedido vinculadas às fichas técnicas.' },
   { nome: 'Repasses', dependencia: 'Repasses e recebíveis conciliados no Financial.' },
-  { nome: 'Voz do Cliente', dependencia: 'Avaliações da loja com cobertura confirmada no Review.' },
 ];
+
+const SITUACAO_AVALIACOES = {
+  'origem-indisponivel': { titulo: 'Origem indisponível', mensagem: 'A fonte de avaliações desta marca está indisponível para consulta.' },
+  'sem-vinculo': { titulo: 'Sem vínculo habilitado', mensagem: 'O módulo Avaliações do iFood ainda não tem vínculo habilitado no ERP para esta marca.' },
+  'aguardando-publicacao': { titulo: 'Aguardando publicação', mensagem: 'O vínculo de Avaliações está habilitado. A fonte ainda não tem avaliações de produção publicadas no ERP.' },
+  homologacao: { titulo: 'Homologação · TEST', mensagem: 'Esta loja usa o ambiente de homologação do iFood.' },
+} satisfies Record<ConsultaLiberada['vozDoCliente'], { titulo: string; mensagem: string }>;
 
 function Indicador<T>({ rotulo, medida, formatar }: { rotulo: string; medida: MedidaAnalytics<T>; formatar: (valor: T) => string }) {
   return (
@@ -140,9 +146,10 @@ function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultor
   );
 }
 
-export function TelaConsultoriaDelivery({ resultado, base, inicio, teste, administracao }: {
-  resultado: ResultadoConsultoriaDelivery; base: string; inicio: string; teste: boolean; administracao?: ReactNode;
+export function TelaConsultoriaDelivery({ resultado, base, inicio, teste, administracao, linkDemonstracao }: {
+  resultado: ResultadoConsultoriaDelivery; base: string; inicio: string; teste: boolean; administracao?: ReactNode; linkDemonstracao?: string;
 }) {
+  const voz = resultado.ok ? SITUACAO_AVALIACOES[resultado.vozDoCliente] : null;
   return (
     <div className="space-y-6">
       <Voltar href={inicio}>Voltar para Áreas da Rede</Voltar>
@@ -159,6 +166,12 @@ export function TelaConsultoriaDelivery({ resultado, base, inicio, teste, admini
         </Aviso>
       )}
       {resultado.ok && <div className="grid gap-4 md:grid-cols-3">
+        {voz && <Painel titulo="Voz do Cliente" acessorio={<Selo>{voz.titulo}</Selo>}>
+          <p className="text-sm leading-relaxed text-suave">{voz.mensagem}</p>
+          {resultado.ambiente === 'TEST' && resultado.vozDoCliente === 'homologacao' && linkDemonstracao &&
+            <Link href={`${linkDemonstracao}?${new URLSearchParams({ loja: resultado.loja.id, exemplo: '1' })}`}
+              prefetch={false} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Abrir demonstração da Voz do Cliente</Link>}
+        </Painel>}
         {CAPACIDADES_PREVISTAS.map(({ nome, dependencia }) => (
           <Painel key={nome} titulo={nome} acessorio={<Selo>Previsto</Selo>}>
             <p className="text-sm leading-relaxed text-suave">{dependencia}</p>

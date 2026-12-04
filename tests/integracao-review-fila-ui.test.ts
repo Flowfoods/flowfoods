@@ -48,6 +48,7 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(api.consultar).not.toHaveBeenCalled();
     expect(api.periodo).not.toHaveBeenCalled();
     expect(conteudo).toContain('Demonstração · dados simulados');
+    expect(conteudo).toContain('/crm-clube/voz-do-cliente?loja=loja-autorizada&amp;exemplo=1');
     expect(conteudo).toContain('Aprovada na simulação');
     expect(conteudo).toContain('>Rascunho<');
     expect(conteudo).toContain('method="get"');
@@ -139,6 +140,7 @@ describe('Review no Barney · consulta de demonstração', () => {
     const tela = await html({ loja: loja.id, recibo: recibo.id, pagina: '2' });
     expect(api.periodo).toHaveBeenCalledExactlyOnceWith(ctx, loja.id, { recibo: recibo.id, pagina: '2' });
     expect(tela).toContain('aria-label="Avaliações individuais"');
+    expect(tela).toContain(`/crm-clube/voz-do-cliente?loja=${loja.id}&amp;recibo=${recibo.id}&amp;item=21`);
     for (const valor of ['5 de 5', 'Sem nota informada', 'Respondida', 'Não respondida', 'Não informado', 'Pública', 'Privada',
       'Com resposta', 'Sem resposta', 'Sem confirmação', 'Página 2 de 3']) expect(tela).toContain(valor);
     const linhaComFatosDistintos = tela.split('</li>').find(linha => linha.includes('>Não respondida<'));

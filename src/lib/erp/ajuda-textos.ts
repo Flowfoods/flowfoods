@@ -2072,6 +2072,25 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     ],
   },
   {
+    chave: 'voz-do-cliente',
+    area: 'inicio',
+    rotas: ['crm-clube/voz-do-cliente'],
+    titulo: 'Voz do Cliente',
+    versao: 1,
+    soNivel1: true,
+    aula: [
+      { texto: 'Confira a origem e a loja da avaliação antes de abrir o caso. Os exemplos A e B usam avaliações fictícias.' },
+      { texto: 'Abrir caso e criar rascunho registra você como responsável e prepara uma resposta para revisão interna.' },
+      { texto: 'A aprovação fica no ERP e o envio ao iFood está desativado.' },
+    ],
+    secoes: [
+      { id: 'revisar-rascunho', titulo: 'Revisar o rascunho', blocos: [
+        { texto: 'Confira o texto e a política aplicada à versão. Se alterar o texto, salve a nova versão antes de aprovar.' },
+        { texto: 'Quando os dados da avaliação mudarem, confira a origem e salve uma nova versão, mesmo que o texto continue igual.' },
+      ] },
+    ],
+  },
+  {
     chave: 'consultoria-de-delivery',
     area: 'consultoria-de-delivery',
     rotas: ['consultoria-delivery'],

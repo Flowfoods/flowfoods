@@ -14,6 +14,7 @@ const caso = vi.hoisted(() => ({
   sessaoBarney: vi.fn(),
   mudar: vi.fn(),
   recorte: vi.fn(),
+  moduloLiberado: vi.fn(),
   opcoes: vi.fn(),
 }));
 
@@ -27,6 +28,7 @@ vi.mock('@/lib/erp/contexto', () => ({
   },
 }));
 vi.mock('@/lib/erp/liberacao', () => ({
+  moduloLiberado: (...args: unknown[]) => caso.moduloLiberado(...args),
   mudarLiberacao: (...args: unknown[]) => caso.mudar(...args),
   recorteDaConsultoria: (...args: unknown[]) => caso.recorte(...args),
   opcoesDeRecorteDaConsultoria: (...args: unknown[]) => caso.opcoes(...args),
@@ -47,6 +49,7 @@ beforeEach(() => {
   caso.ler.mockResolvedValue({ ok: false, motivo: 'consulta', mensagem: 'Fonte em preparação.' });
   caso.recorte.mockResolvedValue({ liberado: false, consultoriaConexaoId: null, conexoesAdicionais: [], versaoRecorte: 'versao-inicial' });
   caso.opcoes.mockResolvedValue([{ id: 'conexao-autorizada', lojaId: 'loja-1', rotulo: 'Loja · Marca' }]);
+  caso.moduloLiberado.mockResolvedValue(true);
   caso.mudar.mockResolvedValue({ ok: true, mudou: true, liberado: true });
 });
 
@@ -132,7 +135,7 @@ it('o formulário versionado salva as marcas marcadas e permite remover a últim
 it('identifica a última publicação do dia e mantém a revisão como parcial na tela', async () => {
   const dois = { estado: 'disponivel', valor: '2' };
   caso.ler.mockResolvedValue({
-    ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', loja: { id: 'loja-1', nome: 'Loja de teste' },
+    ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', vozDoCliente: 'sem-vinculo', loja: { id: 'loja-1', nome: 'Loja de teste' },
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' },
     fontesLiberadas: [{ chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }],
     visaoGeral: {
@@ -155,6 +158,8 @@ it('identifica a última publicação do dia e mantém a revisão como parcial n
   expect(html).toContain('A revisão deste dia está pendente.');
   expect(html).toContain('Imprimir ou salvar em PDF');
   expect(html).toContain('Marca de teste · Origem de teste');
+  expect(html).toContain('Sem vínculo habilitado');
+  expect(html).not.toMatch(/Abrir demonstração da Voz do Cliente|Avaliações fictícias/);
   expect(html).toContain('R$ 15,00');
   expect(html).not.toContain('>Disponível<');
   expect(html).not.toContain('Ver marca');
@@ -164,7 +169,7 @@ it('mantém a demonstração TEST e a falta de cobertura no relatório diário',
   caso.ctx.parceiro.homologacaoDeIntegracao = true;
   const fonte = { chave: 'teste', nome: 'Fonte de teste', marca: null };
   caso.ler.mockResolvedValue({
-    ok: true, ambiente: 'TEST', dia: '2026-11-26', loja: { id: 'loja-1', nome: 'Loja de teste' }, fonte, fontesLiberadas: [fonte],
+    ok: true, ambiente: 'TEST', vozDoCliente: 'homologacao', dia: '2026-11-26', loja: { id: 'loja-1', nome: 'Loja de teste' }, fonte, fontesLiberadas: [fonte],
     visaoGeral: { estado: 'demonstracao', mensagem: 'Leitura de demonstração.', cobertura: null, indicadores: null,
       publicadaEm: null, revisaoPendente: false, ultimaLeituraAnterior: null, historicoPublicacoes: null, canalSituacao: null },
   });
@@ -172,6 +177,10 @@ it('mantém a demonstração TEST e a falta de cobertura no relatório diário',
   for (const campo of ['Imprimir ou salvar em PDF', 'Demonstração · TEST', 'iFood · Analytics · TEST',
     'Sem cobertura confirmada', 'Sem publicação confirmada']) expect(html).toContain(campo);
   expect(html).not.toContain('R$ 0,00');
+  expect(html).toContain('Abrir demonstração da Voz do Cliente');
+  expect(renderToStaticMarkup(await ConsultoriaNoERP({}))).not.toContain('Abrir demonstração da Voz do Cliente');
+  caso.moduloLiberado.mockResolvedValue(false);
+  expect(renderToStaticMarkup(await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }) }))).not.toContain('Abrir demonstração da Voz do Cliente');
 });
 
 it('compara dias civis inclusivos, com limite de 31 e referência válida antes do início', () => {

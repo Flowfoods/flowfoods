@@ -1,15 +1,16 @@
 import { z } from 'zod';
+import { itemDaCaixaReviewTest } from '../core/caixa-review-campos';
 import type { ChamadaIfood } from './http';
 import { compararInstantes, lerInstante } from './instante-iso';
 
 const TAMANHO_MAXIMO = 50;
-const uuid = z.guid().transform(valor => valor.toLowerCase());
+export const guidReview = z.guid().transform(valor => valor.toLowerCase());
 const instante = z.iso.datetime({ offset: true });
 const contagem = z.int().nonnegative();
 const texto = z.string().trim().min(1);
 
 const listagemSchema = z.strictObject({
-  merchantId: uuid,
+  merchantId: guidReview,
   de: instante,
   ate: instante,
   pagina: z.int().positive().default(1),
@@ -17,11 +18,11 @@ const listagemSchema = z.strictObject({
   ordem: z.enum(['ASC', 'DESC']).default('DESC'),
 });
 
-const detalheSchema = z.strictObject({ merchantId: uuid, reviewId: uuid });
-const resumoSchema = z.strictObject({ merchantId: uuid });
+const detalheSchema = z.strictObject({ merchantId: guidReview, reviewId: guidReview });
+const resumoSchema = z.strictObject({ merchantId: guidReview });
 
 const avaliacaoSchema = z.object({
-  id: uuid,
+  id: guidReview,
   createdAt: instante,
   score: z.number().nullish(),
   status: texto.nullish(),
@@ -38,10 +39,10 @@ const paginaSchema = z.object({
   reviews: z.array(avaliacaoSchema).max(TAMANHO_MAXIMO),
 });
 
-const respostaDetalheSchema = avaliacaoSchema.extend({ merchant: z.object({ id: uuid.optional() }).nullish() });
-const referencia = z.object({ id: uuid.nullish() }).nullish();
-const lojaInformadaSchema = z.object({ merchantId: uuid.nullish(), merchant: referencia });
-const vinculoSchema = lojaInformadaSchema.extend({ orderId: uuid.nullish(), order: referencia });
+const respostaDetalheSchema = avaliacaoSchema.extend({ merchant: z.object({ id: guidReview.optional() }).nullish() });
+const referencia = z.object({ id: guidReview.nullish() }).nullish();
+const lojaInformadaSchema = z.object({ merchantId: guidReview.nullish(), merchant: referencia });
+const vinculoSchema = lojaInformadaSchema.extend({ orderId: guidReview.nullish(), order: referencia });
 const vinculosDaPaginaSchema = z.object({ reviews: z.array(vinculoSchema).max(TAMANHO_MAXIMO) });
 const respostaResumoSchema = z.object({
   totalReviewsCount: contagem.nullish(),
@@ -133,17 +134,6 @@ function projetarAvaliacao(avaliacao: z.infer<typeof avaliacaoSchema>) {
   };
 }
 
-const estadoNaCaixa = z.enum(['CREATED', 'NOT_REPLIED', 'REPLIED', 'PUBLISHED']).nullable();
-const visibilidadeNaCaixa = z.enum(['PUBLIC', 'PRIVATE']).nullable();
-const versaoNaCaixa = z.string().regex(/^[vV]?\d{1,2}(?:\.\d{1,2}){0,2}$/).nullable();
-const itemCaixa = z.strictObject({
-  criadaEm: z.iso.datetime({ precision: 9 }), nota: z.int().min(1).max(5).nullable(),
-  status: estadoNaCaixa, visibilidade: visibilidadeNaCaixa, versao: versaoNaCaixa, temRespostaDaLoja: z.boolean().nullable(),
-});
-export type ItemDaCaixaReviewTest = z.infer<typeof itemCaixa>;
-export const TAMANHO_PAGINA_CAIXA_REVIEW = 20;
-export const itensDaPaginaCaixaReviewTest = z.array(itemCaixa).max(TAMANHO_PAGINA_CAIXA_REVIEW);
-
 /** A chave oficial fica no recibo privado. A data UTC fixa mantém a ordem até os nanossegundos. */
 export function itemDoReciboReviewTest(a: ReturnType<typeof projetarAvaliacao>) {
   const instante = lerInstante(a.criadaEm);
@@ -151,8 +141,9 @@ export function itemDoReciboReviewTest(a: ReturnType<typeof projetarAvaliacao>) 
   const criadaEm = new Date(instante.milissegundos).toISOString().replace(/Z$/, subMs + 'Z');
   return {
     avaliacaoId: a.id, criadaEm, nota: a.nota, temRespostaDaLoja: a.temRespostaDaLoja,
-    status: estadoNaCaixa.catch(null).parse(a.status), visibilidade: visibilidadeNaCaixa.catch(null).parse(a.visibilidade),
-    versao: versaoNaCaixa.catch(null).parse(a.versao),
+    status: itemDaCaixaReviewTest.shape.status.catch(null).parse(a.status),
+    visibilidade: itemDaCaixaReviewTest.shape.visibilidade.catch(null).parse(a.visibilidade),
+    versao: itemDaCaixaReviewTest.shape.versao.catch(null).parse(a.versao),
   };
 }
 

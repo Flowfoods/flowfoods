@@ -568,6 +568,7 @@ model ParceiroFlow {
   insumos                     Insumo[]
   erpLojas                    Loja[]
   erpReviewPoliticas          ReviewPolitica[]
+  erpCasosReview              CasoReview[]
   erpConsultasPeriodoReview   ConsultaPeriodoReviewTest[]
   erpReviewPoliticaVersoes     ReviewPoliticaVersao[]
   erpReviewSugestoes ReviewSugestao[]
@@ -753,6 +754,7 @@ model Loja {
   conexoesDeIntegracao IntegracaoConexao[]
   reviewPoliticas     ReviewPolitica[]
   reviewSugestoes ReviewSugestao[]
+  casosReview CasoReview[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, slug])
@@ -2648,6 +2650,7 @@ enum EstadoConsultaPeriodoReviewTest {
 }
 
 model ConsultaPeriodoReviewTest {
+  casosReview CasoReview[]
   id           String @id @default(cuid())
   parceiroId   String
   parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
@@ -2684,6 +2687,29 @@ model ConsultaPeriodoReviewTest {
   motivo       String?
 
   @@index([parceiroId, lojaId, solicitadoEm], map: "ConsultaReview_historico_idx")
+  @@unique([parceiroId, id])
+}
+
+model CasoReview {
+  id             String @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
+  lojaId         String
+  loja           Loja @relation(fields: [parceiroId, lojaId], references: [parceiroId, id], onDelete: Restrict)
+  origem         String
+  merchantId     String
+  avaliacaoRef   String
+  reciboId       String?
+  recibo         ConsultaPeriodoReviewTest? @relation(fields: [parceiroId, reciboId], references: [parceiroId, id], onDelete: Restrict)
+  item           Int
+  sugestaoId     String
+  sugestao       ReviewSugestao @relation(fields: [parceiroId, sugestaoId], references: [parceiroId, id], onDelete: Restrict)
+  responsavelId   String
+  responsavelNome String
+  criadoEm        DateTime @default(now())
+
+  @@unique([parceiroId, lojaId, origem, merchantId, avaliacaoRef], map: "CasoReview_origem_key")
+  @@unique([parceiroId, sugestaoId])
 }
 
 model ReviewPolitica {
@@ -2724,8 +2750,9 @@ model ReviewPoliticaVersao {
   @@unique([parceiroId, politicaId, numero])
 }
 
-// Preparação editorial LOCAL_SIMULATION / INATIVA, sem transporte.
+// Preparação editorial interna, sem transporte. A origem acompanha cada sugestão.
 model ReviewSugestao {
+  caso CasoReview?
   id String @id @default(cuid())
   parceiroId String
   parceiro ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
