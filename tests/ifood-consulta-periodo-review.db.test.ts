@@ -132,6 +132,52 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await q.solicitar()).toMatchObject({ ok: false });
     expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: resultado!.id })).toEqual({ ok: true });
   });
+  it('consulta só origem, versão e limite da política oficial antes da primeira avaliação', async () => {
+    const q = await preparar();
+    const ler = () => lerConsultaPeriodoReviewTest({ ...q.ctx, podeEscrever: false }, q.lojaId);
+    const conteudo = { tom: 'Tom interno', assinatura: 'Assinatura interna', exemplos: ['Exemplo interno'], restricoes: ['Regra interna'], limiteEditorial: 250 };
+    const gravar = (lojaId: string | null, versaoEsperada: number, limiteEditorial: number, demonstracao = false) =>
+      versionarReviewPolitica(q.cliente, q.ctx.sessao, { lojaId, versaoEsperada, motivo: nome, conteudo: { ...conteudo, limiteEditorial } }, demonstracao);
+    await gravar(q.lojaId, 0, 500, true);
+    expect(await ler()).toMatchObject({ origemDisponivel: true, recibo: null, politicaOficial: { estado: 'AUSENTE' } });
+    await gravar(null, 0, 250);
+    expect((await ler())?.politicaOficial).toEqual({ estado: 'CONFIGURADA', origem: 'PARCEIRO', numero: 1, limiteEditorial: 250 });
+    const outraLoja = await q.cliente.loja.create({ data: { parceiroId: q.ctx.parceiro.id, nome: 'Outra loja de política', slug: randomUUID() } });
+    await gravar(outraLoja.id, 0, 80);
+    expect((await ler())?.politicaOficial).toEqual({ estado: 'CONFIGURADA', origem: 'PARCEIRO', numero: 1, limiteEditorial: 250 });
+    await gravar(q.lojaId, 0, 125);
+    await gravar(q.lojaId, 1, 150);
+    const configurada = { estado: 'CONFIGURADA', origem: 'LOJA', numero: 2, limiteEditorial: 150 };
+    expect((await ler())?.politicaOficial).toEqual(configurada);
+    expect(q.chamadas).toEqual([]);
+    expect(await q.solicitar()).toEqual({ ok: true });
+    await q.gerar([]);
+    const chamadas = q.chamadas.length;
+    const painel = await ler();
+    expect(painel?.politicaOficial).toEqual(configurada);
+    expect(painel?.recibo).toMatchObject({ total: 0, cobertura: 'COMPLETA' });
+    expect(q.chamadas).toHaveLength(chamadas);
+    expect(await q.cliente.consultaPeriodoReviewTest.count()).toBe(1);
+    expect(await q.cliente.casoReview.count()).toBe(0);
+    expect(await q.cliente.reviewSugestao.count()).toBe(0);
+  });
+  it('oculta a política oficial ao perder a origem ou mudar de parceiro e contexto', async () => {
+    const q = await preparar(), outro = await preparar();
+    await versionarReviewPolitica(q.cliente, q.ctx.sessao, { lojaId: null, versaoEsperada: 0, motivo: nome,
+      conteudo: { tom: 'Interno', assinatura: '', exemplos: [], restricoes: [], limiteEditorial: 271 } });
+    const inacessivel = { estado: 'ORIGEM_INDISPONIVEL' };
+    expect((await lerConsultaPeriodoReviewTest(outro.ctx, q.lojaId))?.politicaOficial).toEqual(inacessivel);
+    expect((await lerConsultaPeriodoReviewTest(outro.ctx, outro.lojaId))?.politicaOficial).toEqual({ estado: 'AUSENTE' });
+    const foraDaHomologacao = { ...q.ctx, parceiro: { ...q.ctx.parceiro, homologacaoDeIntegracao: false } };
+    expect(await lerConsultaPeriodoReviewTest(foraDaHomologacao, q.lojaId)).toBeNull();
+    expect(await mudarModulo(q.cliente, q.modulo.id, 'ativar', nome)).toMatchObject({ ok: true });
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.politicaOficial).toEqual({
+      estado: 'CONFIGURADA', origem: 'PARCEIRO', numero: 1, limiteEditorial: 271,
+    });
+    expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.politicaOficial).toEqual(inacessivel);
+    expect(q.chamadas).toEqual([]);
+  });
   it('abre os exemplos por intenção humana, com um caso e política exclusivos por loja', async () => {
     const q = await preparar(), outra = await preparar();
     const alvo = { lojaId: q.lojaId, exemplo: 1 } as const, segundo = { ...alvo, exemplo: 2 } as const;
@@ -535,7 +581,9 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
         expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
       }
     });
-    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toEqual({ origemDisponivel: false, recibo: null, prazoAtivo: null, caixa: null });
+    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toEqual({
+      origemDisponivel: false, politicaOficial: { estado: 'ORIGEM_INDISPONIVEL' }, recibo: null, prazoAtivo: null, caixa: null,
+    });
     expect(await q.cliente.consultaPeriodoReviewTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', total: null, notaResumo: null, itensCaixa: null });
   });
   it.each(['pausar', 'erro-permissao'] as const)('interrompe a consulta enfileirada quando a própria origem Merchant recebe %s', async acao => {
@@ -546,7 +594,9 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     });
     expect(await mudarModulo(q.cliente, merchant.id, 'ativar', nome)).toMatchObject({ ok: true });
     expect(await mudarModulo(q.cliente, merchant.id, acao, nome, { erro: 'Permissão de teste.' })).toMatchObject({ ok: true });
-    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toMatchObject({ origemDisponivel: false });
+    expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toMatchObject({
+      origemDisponivel: false, politicaOficial: { estado: 'ORIGEM_INDISPONIVEL' },
+    });
     await q.gerar([4]);
     expect(q.chamadas).toEqual([]);
     expect(await q.cliente.consultaPeriodoReviewTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', httpMerchant: null });
