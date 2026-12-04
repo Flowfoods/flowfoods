@@ -33,7 +33,7 @@ const CAPACIDADES_PREVISTAS = [
 
 const SITUACAO_AVALIACOES = {
   'origem-indisponivel': { titulo: 'Origem indisponível', mensagem: 'A fonte de avaliações desta marca está indisponível para consulta.' },
-  'sem-vinculo': { titulo: 'Sem vínculo no ERP', mensagem: 'O módulo Avaliações do iFood ainda não tem vínculo habilitado no ERP para esta marca.' },
+  'sem-vinculo': { titulo: 'Sem vínculo habilitado', mensagem: 'O módulo Avaliações do iFood ainda não tem vínculo habilitado no ERP para esta marca.' },
   'aguardando-publicacao': { titulo: 'Aguardando publicação', mensagem: 'O vínculo de Avaliações está habilitado. A fonte ainda não tem avaliações de produção publicadas no ERP.' },
   homologacao: { titulo: 'Homologação · TEST', mensagem: 'Esta loja usa o ambiente de homologação do iFood.' },
 } satisfies Record<ConsultaLiberada['vozDoCliente'], { titulo: string; mensagem: string }>;

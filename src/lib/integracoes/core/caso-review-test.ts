@@ -6,7 +6,7 @@ import type { ClienteDoParceiro } from '@/lib/erp/tenant';
 import { origemDoPeriodoReview } from './consulta-periodo-review-test';
 import { aprovarReviewFila, consultarReviewFila, ConflitoReviewFila, gravarReviewFila } from '../ifood/review-fila';
 import { resolverReviewPoliticaNaTransacao, versionarReviewPolitica } from '../ifood/review-politica';
-import { itensDaPaginaCaixaReviewTest, type ItemDaCaixaReviewTest } from '../ifood/review-leitura';
+import { guidReview, itensDaPaginaCaixaReviewTest, type ItemDaCaixaReviewTest } from '../ifood/review-leitura';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const alvoSchema = z.union([
@@ -56,9 +56,11 @@ async function selecionar(tx: ClienteDoParceiro, alvo: AlvoCasoReview, bloquear:
   const [linha] = await tx.sql<{ ref: string; avaliacao: unknown }>`SELECT item->>'avaliacaoId' AS ref,item-'avaliacaoId' AS avaliacao
     FROM "ConsultaPeriodoReviewTest" r CROSS JOIN LATERAL (SELECT r."itensCaixa"->(${alvo.item}::integer-1) AS item) i
     WHERE r."parceiroId"=${tx.parceiroId} AND r.id=${alvo.recibo} AND r.cobertura='COMPLETA' AND r."concluidoEm" IS NOT NULL AND item IS NOT NULL`;
-  if (!linha || !z.uuid().safeParse(linha.ref).success) return null;
+  if (!linha) return null;
+  const referencia = guidReview.safeParse(linha.ref);
+  if (!referencia.success) return null;
   const itens = itensDaPaginaCaixaReviewTest.safeParse([linha.avaliacao]);
-  return itens.success ? { lojaNome: loja.nome, origem: 'IFOOD_TEST', merchantId: origem.merchantId, avaliacaoRef: linha.ref, avaliacao: itens.data[0] } : null;
+  return itens.success ? { lojaNome: loja.nome, origem: 'IFOOD_TEST', merchantId: origem.merchantId, avaliacaoRef: referencia.data, avaliacao: itens.data[0] } : null;
 }
 
 function identidade(lojaId: string, a: Selecionada) {

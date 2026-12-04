@@ -99,10 +99,10 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await page.goto(`${rota}?dia=${DIA}`);
     const seletor = page.getByRole('combobox', { name: 'Marca para consultar' });
     const pedidosDoDia = page.locator('dt', { hasText: /^Pedidos$/ }).locator('..').locator('dd');
-    const conferirVozDaMarca = async (situacao: 'Sem vínculo no ERP' | 'Aguardando publicação') => {
+    const conferirVozDaMarca = async (situacao: 'Sem vínculo habilitado' | 'Aguardando publicação') => {
       await expect(page.getByRole('heading', { name: 'Voz do Cliente', exact: true })).toBeVisible();
       await expect(page.getByText(situacao, { exact: true })).toBeVisible();
-      await expect(page.getByText(situacao === 'Sem vínculo no ERP'
+      await expect(page.getByText(situacao === 'Sem vínculo habilitado'
         ? 'O módulo Avaliações do iFood ainda não tem vínculo habilitado no ERP para esta marca.'
         : 'O vínculo de Avaliações está habilitado. A fonte ainda não tem avaliações de produção publicadas no ERP.')).toBeVisible();
       await expect(page.getByRole('link', { name: /demonstração da Voz do Cliente|Acompanhar na Voz do Cliente/ })).toHaveCount(0);
@@ -122,7 +122,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     };
     await expect(pedidosDoDia).toHaveText('4');
     await expect(seletor).toHaveCount(0);
-    await conferirVozDaMarca('Sem vínculo no ERP');
+    await conferirVozDaMarca('Sem vínculo habilitado');
     await conferirPrincipal(page);
     await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
     await conferirPrincipal(admin);

@@ -158,7 +158,7 @@ it('identifica a última publicação do dia e mantém a revisão como parcial n
   expect(html).toContain('A revisão deste dia está pendente.');
   expect(html).toContain('Imprimir ou salvar em PDF');
   expect(html).toContain('Marca de teste · Origem de teste');
-  expect(html).toContain('Sem vínculo no ERP');
+  expect(html).toContain('Sem vínculo habilitado');
   expect(html).not.toMatch(/Abrir demonstração da Voz do Cliente|Avaliações fictícias/);
   expect(html).toContain('R$ 15,00');
   expect(html).not.toContain('>Disponível<');

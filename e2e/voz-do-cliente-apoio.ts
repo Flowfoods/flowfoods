@@ -52,7 +52,9 @@ export async function prepararOrigem(db: PrismaClient, slug: string) {
   const criarAvaliacao = (hora: number, score: number) => ({
     id: randomUUID(), merchantId, score, createdAt: dia + 'T' + hora + ':00:00.000Z', status: 'CREATED', replies: [],
   });
-  const a = criarAvaliacao(15, 2), b = criarAvaliacao(16, 5), c = criarAvaliacao(17, 3);
+  // O contrato da caixa aceita GUIDs 8-4-4-4-12 do provedor, inclusive fora da variante UUID do gerador local.
+  const a = { ...criarAvaliacao(15, 2), id: '12345678-1234-1234-1234-123456789abc' };
+  const b = criarAvaliacao(16, 5), c = criarAvaliacao(17, 3);
   const ctx = { cliente, parceiro, sessao, alcance: ALCANCE_FLOWFOODS, podeEscrever: true, bloqueio: null };
   const leituras = { lista: 0, resumo: 0 };
   async function publicar(itens: typeof a[], anterior: string | null) {

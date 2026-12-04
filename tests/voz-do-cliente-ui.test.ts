@@ -81,7 +81,9 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     const tela = await html({ loja: 'unidade', recibo: 'nova-leitura', item: '1' });
     expect(tela).toContain('Nova revisão necessária');
     expect(tela).toContain('Revisão dos dados anteriores por Revisor de teste');
-    expect(tela).toMatch(/<button(?![^>]*disabled)[^>]*>Salvar nova versão<\/button>/);
+    const botao = tela.match(/<button[^>]*>Salvar nova versão<\/button>/)?.[0];
+    expect(botao).toBeDefined();
+    expect(botao).not.toContain(' disabled=""');
     expect(tela).not.toMatch(/Aprovar revisão interna|Revisão interna aprovada/);
   });
 

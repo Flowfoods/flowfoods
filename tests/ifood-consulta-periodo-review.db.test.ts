@@ -161,9 +161,10 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await salvarRascunhoCasoReviewTest(q.ctx, alvo, { revisao: 2, texto: 'Revisão posterior.' })).toEqual({ ok: true });
     expect(await lerCasoReviewTest(q.ctx, alvo)).toMatchObject({ caso: { rascunho: { revisao: 3, estado: 'RASCUNHO', revisadoPor: null } } });
   });
-  it('vincula o recibo oficial ao mesmo caso após nova consulta, com política e autorização da origem', async () => {
+  it('abre um caso para um GUID do contrato Review e preserva o vínculo após nova consulta com a origem autorizada', async () => {
     const q = await preparar(), outra = await preparar();
-    const idExterno = randomUUID(), fixa = () => ({ id: idExterno });
+    const idExterno = '12345678-1234-1234-1234-123456789abc';
+    const fixa = () => ({ id: idExterno.toUpperCase() });
     await q.solicitar(); await q.gerar([4], { camposDoItem: fixa });
     const a = { lojaId: q.lojaId, recibo: (await q.ler())!.id, item: 1 };
     expect(await lerCasoReviewTest(q.ctx, a)).toMatchObject({ origem: 'IFOOD_TEST', avaliacao: { nota: 4 }, caso: null, politica: null });
