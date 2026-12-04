@@ -20,9 +20,14 @@ export class ErroPedidoVendaIfood extends Error {
 }
 
 type Resultado = { situacao: 'criado' | 'atualizado' | 'reentregue' | 'anterior'; pedidoId: string; revisao: number };
+type RegistroDoWorker = {
+  conferir: (tx: ClienteDoParceiro) => Promise<void>;
+  concluir: (tx: ClienteDoParceiro, resultado: Resultado) => Promise<void>;
+};
 
 /** Hidrata só uma origem recebida pela inbox. O worker obtém o detalhe antes desta transação curta. */
-export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada: unknown, detalhe: unknown): Promise<Resultado> {
+export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada: unknown, detalhe: unknown,
+  acompanhamento?: RegistroDoWorker): Promise<Resultado> {
   const escopo = alvoSchema.safeParse(entrada);
   if (!escopo.success || cliente.somenteLeitura || !clienteComTransacaoPropria(cliente)) {
     throw new ErroPedidoVendaIfood('ALVO', 'Origem do pedido ou contexto de escrita inválido.');
@@ -47,6 +52,7 @@ export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada
   return cliente.transacao(async tx => {
     const chave = JSON.stringify(['pedido-venda', origem]);
     await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${chave}, 0))::text AS trava`;
+    await acompanhamento?.conferir(tx);
     const conexao = await tx.integracaoConexao.findFirst({ where: {
       id: conexaoId, lojaId, provedor: 'IFOOD', ambiente, idExterno: merchantId, estado: 'ATIVA', loja: { ativa: true },
     }, select: { id: true } });
@@ -71,7 +77,9 @@ export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada
         throw new ErroPedidoVendaIfood('CONFLITO', 'A observação do pedido exige reconciliação com a origem.');
       }
       if (ordem === 'mesma' || ordem === 'anterior') {
-        return { situacao: ordem === 'mesma' ? 'reentregue' : 'anterior', pedidoId: anterior.id, revisao: anterior.revisao };
+        const resultado: Resultado = { situacao: ordem === 'mesma' ? 'reentregue' : 'anterior', pedidoId: anterior.id, revisao: anterior.revisao };
+        await acompanhamento?.concluir(tx, resultado);
+        return resultado;
       }
     }
     const atualizacao = {
@@ -89,6 +97,8 @@ export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada
       if (anterior) await tx.pedidoVendaItem.deleteMany({ where: pai });
       if (itens.length) await tx.pedidoVendaItem.createMany({ data: itens.map(item => ({ ...pai, ...item })) });
     }
-    return { situacao: anterior ? 'atualizado' : 'criado', pedidoId: registro.id, revisao: registro.revisao };
+    const resultado: Resultado = { situacao: anterior ? 'atualizado' : 'criado', pedidoId: registro.id, revisao: registro.revisao };
+    await acompanhamento?.concluir(tx, resultado);
+    return resultado;
   });
 }

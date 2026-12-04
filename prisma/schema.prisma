@@ -640,6 +640,7 @@ model ParceiroFlow {
   erpReleiturasCatalogTest     ReleituraCatalogTest[]
   erpReleiturasStatusMerchant  ReleituraStatusMerchantTest[]
   erpJanelasEventsTest         JanelaEventsTest[]
+  erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
 
@@ -3431,8 +3432,43 @@ model JanelaEventsTest {
   disponivel        Boolean?
   estadoCanal       String?
   statusMerchantEm  DateTime?           @db.Timestamptz(3)
+  importarPedidos   Boolean             @default(false)
+  importacoes       ImportacaoRecebimentoJanelaTest[]
 
+  @@unique([parceiroId, id], map: "JanelaEventsTest_parceiro_id_key")
   @@index([parceiroId, conexaoId, appId, solicitadoEm], map: "JanelaEventsTest_historico_idx")
+}
+
+enum EstadoImportacaoRecebimentoTest {
+  PENDENTE
+  EM_EXECUCAO
+  IMPORTADO
+  JA_IMPORTADO
+  INDISPONIVEL
+  FORA_DA_JANELA
+  FALHA
+}
+
+model ImportacaoRecebimentoJanelaTest {
+  id            String           @id @default(cuid())
+  parceiroId    String
+  janelaId      String
+  recebimentoId String
+  posseDaRodada String           @db.Uuid
+  estado        EstadoImportacaoRecebimentoTest @default(PENDENTE)
+  tentativas    Int              @default(0)
+  criadoEm      DateTime         @default(now()) @db.Timestamptz(3)
+  proximaEm     DateTime         @default(now()) @db.Timestamptz(3)
+  concluidoEm   DateTime?        @db.Timestamptz(3)
+  posse         String?          @db.Uuid
+  expiraEm      DateTime?        @db.Timestamptz(3)
+  httpOrders    Int?
+  revisao       Int?
+  parceiro      ParceiroFlow     @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  janela        JanelaEventsTest @relation(fields: [parceiroId, janelaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  recebimento   IntegracaoEventoIfoodAck @relation(fields: [parceiroId, recebimentoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([parceiroId, janelaId, recebimentoId], map: "ImportacaoRecebimentoTest_janela_key")
 }
 
 // O estado de cada módulo (Analytics, Financial...) numa conexão, pelo app que o usa.
@@ -3815,6 +3851,8 @@ model IntegracaoEventoIfoodAck {
   evento          IntegracaoEventoIfood @relation(fields: [parceiroId, eventoInternoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IfoodEventoAck_evento_fkey")
   pedidosVenda    PedidoVenda[]
 
+  importacoesJanela ImportacaoRecebimentoJanelaTest[]
+  @@unique([parceiroId, id], map: "IfoodEventoAck_parceiro_id_key")
   @@unique([parceiroId, eventoInternoId, appId], map: "IfoodEventoAck_evento_app_key")
   @@index([parceiroId, appId, ackAceitoEm, recebidoEm], map: "IfoodEventoAck_pendencias_idx")
 }

@@ -9,6 +9,7 @@ import { enviarAckPendenteIfood, gravarLoteEventsIfood } from './events-inbox';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { listarRecebimentosEventsTest, resolverOrigemEventsTest } from './origem-events-test';
 import { receberEventsTest } from './receber-events-test';
+import { enfileirarRecebimentosDaJanela } from '../core/importacao-recebimento-janela-test';
 import type { Transporte } from './transporte';
 
 const pollingFood = API_IFOOD_PADRAO + '/events/v1.0/events:polling?categories=FOOD';
@@ -47,7 +48,8 @@ export async function processarUmaRodadaJanelaEventsTest(parceiroId: string, d: 
       },
       gravar: async (_parceiro, alvo, lote) => {
         await exigirPosse();
-        const contagem = await gravarLoteEventsIfood(cliente, alvo, lote);
+        const contagem = await gravarLoteEventsIfood(cliente, alvo, lote,
+          (tx, eventos) => enfileirarRecebimentosDaJanela(tx, tarefa, eventos));
         resultado.novos = contagem.novos;
         resultado.reentregues = contagem.reentregues;
         return contagem;

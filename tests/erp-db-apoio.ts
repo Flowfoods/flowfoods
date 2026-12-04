@@ -18,7 +18,7 @@ export const TABELAS_DE_TENANT = MODELOS_DE_TENANT.map((m) => m[0].toUpperCase()
 /** Filhos antes dos pais. */
 const ORDEM_DE_LIMPEZA = [
   'ConsultoriaFonteAdicional',
-  'JanelaEventsTest', 'ReleituraStatusMerchantTest', 'ReleituraCatalogTest', 'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
+  'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest', 'ReleituraStatusMerchantTest', 'ReleituraCatalogTest', 'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
   'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
   'ReviewPoliticaVersao', 'ReviewPolitica',
   'IntegracaoEvidenciaEventosFinancial', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial',
@@ -34,7 +34,7 @@ const ORDEM_DE_LIMPEZA = [
 const SEM_GATILHO_NA_LIMPEZA = [
   'ReleituraCatalogTest',
   'ReleituraStatusMerchantTest',
-  'JanelaEventsTest',
+  'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest',
   'IntegracaoEvidenciaEventosFinancial',
   'PedidoCompra', 'PedidoCompraItem', 'RecebimentoCompra', 'RecebimentoCompraItem',
   'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao', 'ReviewPoliticaVersao', 'ReviewPolitica', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial', 'IntegracaoFaturamentoFonte', 'IntegracaoFaturamentoDia', 'FaturamentoLancamento', 'KpiIfoodDia', 'IntegracaoSnapshot', 'IntegracaoPagamentoSnapshot', 'IntegracaoDistribuicaoSnapshot', 'IntegracaoPayload', 'DreFotografia', 'DreFotografiaLinha', 'ListaProducaoItem', 'CategoriaInsumo', 'ContagemRetratoItem', 'MetaCmvConjunto', 'MetaCmvCategoria', 'Etiqueta', 'EtiquetaImpressao', 'AberturaDeLote'];

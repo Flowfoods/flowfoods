@@ -19,7 +19,7 @@ export function ConferenciaComPedido({ leitura, rota, lojaId, ofertaId }: {
   const { pedidos, pedidosCorrespondentes, haMaisCorrespondentes, comparacao } = leitura;
   const idsCorrespondentes = new Set(pedidosCorrespondentes.map(pedido => pedido.id));
   const outrosPedidos = pedidos.filter(pedido => !idsCorrespondentes.has(pedido.id));
-  return <Painel titulo="Conferência com pedido da cozinha" subtitulo={`${leitura.origem} · TEST`}>
+  return <Painel id="conferencia-pedido-cozinha" titulo="Conferência com pedido da cozinha" subtitulo={`${leitura.origem} · TEST`}>
     {pedidos.length > 0 && <p className="mb-3 text-sm">{pedidosCorrespondentes.length === 0
       ? 'Nenhum pedido importado desta origem tem uma linha com os identificadores observados da oferta.'
       : haMaisCorrespondentes

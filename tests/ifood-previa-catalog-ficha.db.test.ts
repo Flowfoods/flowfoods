@@ -12,6 +12,10 @@ import { executarConferenciaCatalogItemTest } from '@/lib/integracoes/ifood/conf
 import { executarConferenciaProdutoPedidoTest } from '@/lib/integracoes/ifood/conferencia-produto-pedido-test';
 import { gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
 import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
+import { concluirImportacaoDaJanela, enfileirarRecebimentosDaJanela, importacaoDaJanelaAutorizada,
+  reservarImportacaoDaJanela } from '@/lib/integracoes/core/importacao-recebimento-janela-test';
+import { processarUmaImportacaoJanelaTest } from '@/lib/integracoes/ifood/worker-importacao-janela-test';
+import { comPossePedidoIfoodTest } from '@/lib/integracoes/core/posse-analytics';
 import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-catalog-ficha-test';
 import { executarRegistroOfertaFichaTest } from '@/lib/integracoes/ifood/registrar-oferta-ficha-test';
 import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker-releitura-catalog-test';
@@ -187,6 +191,158 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   }
 
   const semEventos = { situacao: 'OK', novos: 0, reentregues: 0, httpPolling: 204, ack: 'sem-lote-disponivel' } as const;
+
+  async function prepararImportacaoDaJanela(liberado = true) {
+    const { cliente, alvo, oferta, ctx } = await prepararReleitura();
+    const liberacao = await cliente.liberacaoDeModulo.create({ data: {
+      parceiroId: cliente.parceiroId, modulo: 'pedidos-na-cozinha', liberado, mudadoPorNome: nome,
+    } });
+    expect(await solicitarJanelaEventsTest(ctx, oferta.id, null)).toMatchObject({ ok: true });
+    const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+    const pedidoId = randomUUID(), criadoEm = new Date().toISOString();
+    const fonte = { lojaId: alvo.lojaId, conexaoId: alvo.conexaoId, appId, ambiente: 'TEST', merchantId: alvo.merchant };
+    const evento = (id = randomUUID(), fullCode = 'PLACED') => ({
+      id, orderId: pedidoId, merchantId: alvo.merchant, code: fullCode === 'PLACED' ? 'PLC' : 'OUTRO', fullCode, category: 'FOOD', createdAt: criadoEm,
+    });
+    const receber = (eventos: ReturnType<typeof evento>[], naJanela = true) => gravarLoteEventsIfood(cliente, fonte, { status: 200, dados: eventos },
+      naJanela ? (tx, ids) => enfileirarRecebimentosDaJanela(tx, rodada, ids) : undefined);
+    const rotas: string[] = [];
+    const detalhe = { id: pedidoId, merchant: { id: alvo.merchant }, category: 'FOOD', isTest: true, displayId: '3210', orderType: 'DELIVERY',
+      orderTiming: 'IMMEDIATE', createdAt: criadoEm, total: { subTotal: 10, orderAmount: 10 },
+      items: [{ id: randomUUID(), uniqueId: randomUUID(), index: 0, name: 'Prato sintético', quantity: 1 }] };
+    const processar = (status = 200, antesDoDetalhe?: () => Promise<void>) => processarUmaImportacaoJanelaTest(cliente.parceiroId, {
+      ...consultar(alvo).deps, env: { ...env, DATABASE_URL: url },
+      transporte: async req => {
+        const rota = new URL(req.url).pathname;
+        rotas.push(rota);
+        const json = (corpo: unknown) => ({ status: 200, cabecalhos: {}, corpo: JSON.stringify(corpo) });
+        if (rota === '/authentication/v1.0/oauth/token') return json({ accessToken: 'fixture', expiresIn: 3600 });
+        expect(req.metodo).toBe('GET');
+        if (rota === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
+        expect(rota).toBe('/order/v1.0/orders/' + pedidoId);
+        await antesDoDetalhe?.();
+        return { status, cabecalhos: { 'retry-after': '65' }, corpo: JSON.stringify(status === 200 ? detalhe : { error: 'aguarde' }) };
+      },
+    }, db);
+    return { cliente, alvo, rodada, evento, receber, processar, rotas, pedidoId, liberacao, ctx, oferta };
+  }
+
+  it('importa só recibos operacionais da rodada, uma vez por pedido, incluindo lote com ACK ainda pendente', async () => {
+    const { cliente, rodada, receber, processar, evento, rotas, ctx, oferta } = await prepararImportacaoDaJanela();
+    await receber([evento()], false);
+    const novo = evento();
+    await receber([novo, evento(randomUUID(), 'NOVO_EVENTO')]);
+    await receber([novo]);
+    expect(await cliente.importacaoRecebimentoJanelaTest.count()).toBe(1);
+    expect(await cliente.integracaoEventoIfoodAck.count({ where: { ackAceitoEm: null } })).toBe(3);
+    await processar();
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'IMPORTADO', tentativas: 1, httpOrders: 200, revisao: 1 });
+    expect(await cliente.pedidoVenda.count()).toBe(1);
+    const chamadas = rotas.length;
+    await receber([evento(randomUUID(), 'CONFIRMED')]);
+    await processar();
+    expect(rotas.length).toBe(chamadas);
+    expect(await cliente.importacaoRecebimentoJanelaTest.count({ where: { estado: 'JA_IMPORTADO', revisao: 1, httpOrders: null } })).toBe(1);
+    expect(await cliente.pedidoVendaItem.count()).toBe(1);
+    expect(await lerJanelaEventsTest(ctx, oferta.id)).toMatchObject({ id: rodada.id, importarPedidos: true });
+  });
+
+  it('preserva a inbox sem o KDS; a posterior liberação não inclui a janela anterior', async () => {
+    const { cliente, rodada, receber, evento, liberacao, processar, rotas } = await prepararImportacaoDaJanela(false);
+    await cliente.liberacaoDeModulo.update({ where: { id: liberacao.id }, data: { liberado: true } });
+    await expect(cliente.janelaEventsTest.update({ where: { id: rodada.id }, data: { importarPedidos: true } })).rejects.toThrow();
+    await receber([evento()]);
+    await processar();
+    expect(await cliente.integracaoEventoIfoodAck.count()).toBe(1);
+    expect(await cliente.importacaoRecebimentoJanelaTest.count()).toBe(0);
+    expect(rotas).toEqual([]);
+  });
+
+  it('a revogação entre GET Orders e commit impede a importação e preserva o recibo', async () => {
+    const { cliente, receber, processar, evento, liberacao } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    await processar(200, async () => { await cliente.liberacaoDeModulo.update({ where: { id: liberacao.id }, data: { liberado: false } }); });
+    expect(await cliente.pedidoVenda.count()).toBe(0);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', httpOrders: 200 });
+  });
+
+  it.each([404,429])('respeita o prazo da origem para resposta temporária de Orders %i', async status => {
+    const { cliente, receber, processar, evento, rotas } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    const inicio = Date.now();
+    await processar(status);
+    const registro = await cliente.importacaoRecebimentoJanelaTest.findFirstOrThrow();
+    expect(registro).toMatchObject({ estado: 'PENDENTE', httpOrders: status, tentativas: 1 });
+    expect(registro.proximaEm.getTime()).toBeGreaterThanOrEqual(inicio + 65_000);
+    const chamadas = rotas.length;
+    await processar();
+    expect(rotas.length).toBe(chamadas);
+  });
+
+  it('isola a reserva entre parceiros e encerra três tentativas sem apagar o recibo', async () => {
+    const { cliente, receber, processar, evento, rotas } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    expect(await reservarImportacaoDaJanela(await parceiro())).toBeNull();
+    const concorrentes = await Promise.all([reservarImportacaoDaJanela(cliente), reservarImportacaoDaJanela(cliente)]);
+    expect(concorrentes.filter(Boolean)).toHaveLength(1);
+    const titular = concorrentes.find(r => r !== null)!;
+    const retentar = { estado: 'PENDENTE', httpOrders: null, esperaSegundos: 0 } as const;
+    expect(await concluirImportacaoDaJanela(cliente, { ...titular, posse: randomUUID() }, retentar)).toBe(false);
+    expect(await concluirImportacaoDaJanela(cliente, titular, retentar)).toBe(true);
+    const segunda = (await reservarImportacaoDaJanela(cliente))!;
+    expect(segunda.tentativas).toBe(2);
+    expect(await concluirImportacaoDaJanela(cliente, segunda, retentar)).toBe(true);
+    await processar(503);
+    const chamadas = rotas.length;
+    await processar();
+    expect(rotas.length).toBe(chamadas);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'FALHA', tentativas: 3, httpOrders: 503 });
+    expect(await cliente.integracaoEventoIfoodAck.count()).toBe(1);
+    expect(await cliente.pedidoVenda.count()).toBe(0);
+  });
+
+  it('aguarda três passagens com Orders ocupado e importa na primeira tentativa após o comando manual liberar a posse', async () => {
+    const { cliente, receber, processar, evento, rotas } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    const titular = await comPossePedidoIfoodTest(url!, async () => {
+      for (let passagem = 0; passagem < 3; passagem++) await processar();
+      return true;
+    });
+    expect(titular).toBe(true);
+    expect(rotas).toEqual([]);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'PENDENTE', tentativas: 0 });
+    await processar();
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'IMPORTADO', tentativas: 1, httpOrders: 200 });
+    expect(await cliente.pedidoVenda.count()).toBe(1);
+  });
+
+  it('recusa o grant revogado antes de emitir qualquer requisição', async () => {
+    const { cliente, receber, processar, evento, rotas, alvo } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    expect(await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome)).toMatchObject({ ok: true });
+    await processar();
+    expect(rotas).toEqual([]);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', httpOrders: null });
+    expect(await cliente.pedidoVenda.count()).toBe(0);
+  });
+
+  it('mantém liberação da cozinha e vínculo da loja estáveis até concluir a gravação', async () => {
+    const { cliente, receber, evento, liberacao, alvo } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    const reserva = (await reservarImportacaoDaJanela(cliente))!;
+    const disponiveisParaAlteracao = () => cliente.transacao(async tx => {
+      const cozinha = await tx.sql`SELECT id FROM "LiberacaoDeModulo" WHERE "parceiroId"=${cliente.parceiroId}
+        AND id=${liberacao.id} FOR UPDATE SKIP LOCKED`;
+      const vinculo = await tx.sql`SELECT id FROM "IntegracaoConexaoModulo" WHERE "parceiroId"=${cliente.parceiroId}
+        AND id=${alvo.vinculoId} FOR UPDATE SKIP LOCKED`;
+      return [cozinha.length, vinculo.length];
+    });
+    await cliente.transacao(async tx => {
+      expect(await importacaoDaJanelaAutorizada(tx, reserva)).toBe(true);
+      expect(await disponiveisParaAlteracao()).toEqual([0,0]);
+    });
+    expect(await disponiveisParaAlteracao()).toEqual([1,1]);
+  });
 
   it('janela Events TEST compartilha a origem entre ofertas, reserva uma rodada e recusa reenvio tardio do formulário', async () => {
     const { cliente, oferta, alvo, ctx } = await prepararReleitura();
