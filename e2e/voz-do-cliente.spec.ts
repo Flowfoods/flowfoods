@@ -18,6 +18,31 @@ async function editar(pagina: Page, texto: string, versao = 2) {
   await expect(campo(pagina)).toHaveValue(texto);
 }
 
+async function conferirVersoes(pagina: Page, tomEsperado: string, esperadas: { versao: number; texto: string; aprovada?: boolean }[]) {
+  const caso = new URL(pagina.url()).searchParams.get('caso');
+  expect(caso).toBeTruthy();
+  await pagina.getByRole('link', { name: 'Ver versões do rascunho', exact: true }).click();
+  await expect(pagina).toHaveURL(url => url.searchParams.get('caso') === caso && url.searchParams.get('versoes') === '1');
+  await pagina.reload();
+  const historico = pagina.getByRole('region', { name: 'Histórico de versões do rascunho', exact: true });
+  await expect(historico.getByRole('heading', { level: 3 })).toHaveText(esperadas.map(({ versao }) => `Versão ${versao}`));
+  for (const { versao, texto, aprovada } of esperadas) {
+    const item = historico.getByRole('listitem').filter({ has: pagina.getByRole('heading', { name: `Versão ${versao}`, exact: true }) });
+    await expect(item.getByText(texto, { exact: true })).toBeVisible();
+    await expect(item.getByText('Revisão interna registrada', { exact: true })).toHaveCount(aprovada ? 1 : 0);
+    if (!aprovada) await expect(item.getByText('Rascunho', { exact: true })).toBeVisible();
+    await expect(item.getByText(/^Edição por .+ em /)).toBeVisible();
+    await expect(item.getByText(/^Revisão por .+ em /)).toHaveCount(aprovada ? 1 : 0);
+    await item.getByText('Política aplicada à versão · política 1', { exact: true }).click();
+    await expect(item.getByText(tomEsperado, { exact: true })).toBeVisible();
+  }
+  await expect(campo(pagina)).toHaveCount(0);
+  await expect(pagina.getByRole('button', { name: /enviar|publicar/i })).toHaveCount(0);
+  await expect(pagina.getByRole('link', { name: /enviar|publicar/i })).toHaveCount(0);
+  await pagina.getByRole('link', { name: 'Voltar ao caso', exact: true }).click();
+  await expect(pagina).toHaveURL(url => url.searchParams.get('caso') === caso && !url.searchParams.has('versoes'));
+}
+
 test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a ordem da caixa e o contexto', async ({ page, browser, baseURL }) => {
   test.setTimeout(120_000);
   for (const destino of [baseURL, process.env.DATABASE_URL]) {
@@ -49,6 +74,7 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     const textoA = 'Agradecemos sua avaliação. O que podemos melhorar?';
     const textoB = 'Obrigado pelas cinco estrelas.';
     await abrirCaso(page).click();
+    const inicialA = await campo(page).inputValue();
     await editar(page, textoA);
     await outraPessoa.goto(urlA.toString());
     await expect(campo(outraPessoa)).toHaveValue(textoA);
@@ -97,11 +123,13 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await expect(page.getByText('Demonstração · avaliação fictícia', { exact: true })).toBeVisible();
     await abrirCaso(page).click();
     const demonstracaoA = 'Anotamos a sugestão do primeiro exemplo.';
+    const inicialDemoA = await campo(page).inputValue();
     await editar(page, demonstracaoA);
     await page.getByRole('link', { name: 'Exemplo B', exact: true }).click();
     await expect(abrirCaso(page)).toBeVisible();
     await abrirCaso(page).click();
     const demonstracaoB = 'A segunda sugestão ficou com a equipe de atendimento.';
+    const inicialDemoB = await campo(page).inputValue();
     await editar(page, demonstracaoB);
     await page.getByRole('link', { name: 'Exemplo A', exact: true }).click();
     await expect(campo(page)).toHaveValue(demonstracaoA);
@@ -124,9 +152,19 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await expect(page.getByText(textoAtualA, { exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Abrir avaliação atual' })).toHaveCount(0);
     await expect(campo(page)).toHaveCount(0);
+    await conferirVersoes(page, 'Cordial', [
+      { versao: 3, texto: textoAtualA },
+      { versao: 2, texto: textoA, aprovada: true },
+      { versao: 1, texto: inicialA },
+    ]);
+    await page.getByRole('link', { name: 'Voltar ao histórico' }).click();
+    await page.getByRole('listitem').filter({ hasText: 'Exemplo A' }).getByRole('link', { name: 'Abrir caso registrado' }).click();
+    await expect(page.getByText(demonstracaoA, { exact: true })).toBeVisible();
+    await conferirVersoes(page, 'Cordial e objetivo', [{ versao: 2, texto: demonstracaoA }, { versao: 1, texto: inicialDemoA }]);
     await page.getByRole('link', { name: 'Voltar ao histórico' }).click();
     await page.getByRole('listitem').filter({ hasText: 'Exemplo B' }).getByRole('link', { name: 'Abrir caso registrado' }).click();
     await expect(page.getByText(demonstracaoB, { exact: true })).toBeVisible();
+    await conferirVersoes(page, 'Cordial e objetivo', [{ versao: 2, texto: demonstracaoB }, { versao: 1, texto: inicialDemoB }]);
     await page.getByRole('link', { name: 'Abrir avaliação atual' }).click();
     await expect(campo(page)).toHaveValue(demonstracaoB);
     for (const destino of [outraLoja, outroParceiro]) {

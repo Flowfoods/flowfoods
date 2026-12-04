@@ -230,6 +230,54 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     });
     expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toMatchObject({ itens: [], total: 0, paginas: 0, pagina: 1 });
   });
+  it('mantém texto, política e aprovação de cada revisão vinculados ao seu caso', async () => {
+    const q = await preparar();
+    const a = { lojaId: q.lojaId, exemplo: 1 as const }, b = { ...a, exemplo: 2 as const };
+    await abrirCasoReviewTest(q.ctx, a);
+    await abrirCasoReviewTest(q.ctx, b);
+    const idA = (await lerCasoReviewTest(q.ctx, a))!.caso!.id;
+    const idB = (await lerCasoReviewTest(q.ctx, b))!.caso!.id;
+    const aprovador = { ...q.ctx, sessao: { userId: 'revisor-qa', autorNome: 'Revisor do exemplo A' } };
+    expect(await aprovarRascunhoCasoReviewTest(aprovador, a, { revisao: 1 })).toEqual({ ok: true });
+    await versionarReviewPolitica(q.cliente, q.ctx.sessao, { lojaId: q.lojaId, versaoEsperada: 1,
+      motivo: 'Atualizar política dos exemplos', conteudo: {
+        tom: 'Cordial', assinatura: 'Loja teste', exemplos: [], restricoes: ['Sem promessas'], limiteEditorial: 200,
+      } }, true);
+    expect(await salvarRascunhoCasoReviewTest(q.ctx, a, { revisao: 1, texto: 'Resposta exclusiva de A.' })).toEqual({ ok: true });
+    const ler = (id: string) => lerHistoricoCasoReviewTest({ ...q.ctx, podeEscrever: false }, q.lojaId, id, {});
+    expect((await lerHistoricoCasoReviewTest(q.ctx, q.lojaId, idA))?.versoes).toBeNull();
+    expect(await ler(idA)).toMatchObject({ rascunho: { estado: 'RASCUNHO' }, versoes: { proximaAntesDe: null, itens: [
+      { revisao: 2, texto: 'Resposta exclusiva de A.', editadoPor: nome, criadoEm: expect.any(Date), aprovacao: null,
+        politica: { numero: 2, restricoes: ['Sem promessas'] } },
+      { revisao: 1, texto: 'Agradecemos pela sua avaliação de 2 estrelas.', editadoPor: nome, criadoEm: expect.any(Date),
+        aprovacao: { revisadoPor: 'Revisor do exemplo A', aprovadaEm: expect.any(Date) },
+        politica: { numero: 1, restricoes: ['Não inventar fatos sobre a compra nem prometer benefícios.'] } },
+    ] } });
+    expect((await ler(idB))?.versoes?.itens).toMatchObject([
+      { revisao: 1, texto: 'Agradecemos pela sua avaliação de 5 estrelas.', politica: { numero: 1 }, aprovacao: null },
+    ]);
+    const recarregado = await ler(idA);
+    expect(recarregado?.versoes?.itens).toHaveLength(2);
+    expect(JSON.stringify(recarregado?.versoes)).not.toMatch(/editorUserId|fatosComentario|sugestaoId|aprovadorUserId|fatosVersao/);
+    expect(await q.cliente.reviewSugestaoRevisao.count()).toBe(3);
+    expect(q.chamadas).toHaveLength(0);
+  });
+  it('pagina as versões de um caso sem repetir números quando uma edição chega entre as leituras', async () => {
+    const q = await preparar(), alvo = { lojaId: q.lojaId, exemplo: 1 as const };
+    await abrirCasoReviewTest(q.ctx, alvo);
+    const id = (await lerCasoReviewTest(q.ctx, alvo))!.caso!.id;
+    const salvar = (revisao: number) => salvarRascunhoCasoReviewTest(q.ctx, alvo, { revisao, texto: `Texto da versão ${revisao + 1}.` });
+    for (let versao = 1; versao < 12; versao++) expect(await salvar(versao)).toEqual({ ok: true });
+    const ler = async (antesDe?: number) => (await lerHistoricoCasoReviewTest(q.ctx, q.lojaId, id, { antesDe }))?.versoes;
+    const primeira = await ler();
+    expect(primeira?.itens.map(v => v.revisao)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
+    expect(primeira?.proximaAntesDe).toBe(3);
+    expect(await salvar(12)).toEqual({ ok: true });
+    const segunda = await ler(primeira!.proximaAntesDe!);
+    expect(segunda?.itens.map(v => v.revisao)).toEqual([2, 1]);
+    expect(segunda?.proximaAntesDe).toBeNull();
+    for (const invalido of [0, 1, 1.5, 14, 2 ** 31]) expect(await ler(invalido)).toBeUndefined();
+  });
   it('reabre o histórico por caso mesmo fora da caixa atual; mantém a origem, política e rascunho sem escrita ou transporte', async () => {
     const q = await preparar(), vizinho = await preparar();
     const demo = { lojaId: q.lojaId, exemplo: 1 as const }, idOficial = randomUUID();
@@ -241,7 +289,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     await abrirCasoReviewTest(q.ctx, inicio);
     await salvarRascunhoCasoReviewTest(q.ctx, inicio, { revisao: 1, texto: 'Resposta mantida no ERP.' });
     const id = (await lerCasoReviewTest(q.ctx, inicio))!.caso!.id;
-    const ler = () => lerHistoricoCasoReviewTest(q.ctx, q.lojaId, id);
+    const ler = () => lerHistoricoCasoReviewTest(q.ctx, q.lojaId, id, {});
     const historico = await listarHistoricoCasosReviewTest(q.ctx, q.lojaId);
     expect(historico).toMatchObject({ lojaNome: nome, proximo: null, itens: [
       { id, origem: 'IFOOD_TEST', exemplo: null, estadoRascunho: 'RASCUNHO', revisao: 2 }, { origem: 'DEMONSTRACAO', exemplo: 1 },
@@ -256,14 +304,15 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const antigo = await ler();
     expect(antigo).toMatchObject({ id, avaliacao: { nota: 2 }, alvoAtual: null,
       rascunho: { texto: 'Resposta mantida no ERP.', revisao: 2, estado: 'RASCUNHO', politica: { numero: 1, restricoes: ['Sem promessas'] } } });
+    expect(antigo?.versoes?.itens.map(v => v.revisao)).toEqual([2, 1]);
     expect(antigo?.rascunho).not.toHaveProperty('fatosAtuais');
     expect(JSON.stringify([historico, antigo])).not.toContain(idOficial);
     expect(q.chamadas).toHaveLength(lidoDoBanco);
     expect(await q.cliente.casoReview.count()).toBe(2);
     expect(await q.cliente.reviewSugestaoRevisao.count()).toBe(3);
-    expect(await lerHistoricoCasoReviewTest(vizinho.ctx, vizinho.lojaId, id)).toBeNull();
+    expect(await lerHistoricoCasoReviewTest(vizinho.ctx, vizinho.lojaId, id, {})).toBeNull();
     expect(await listarHistoricoCasosReviewTest(vizinho.ctx, vizinho.lojaId, id)).toBeNull();
-    expect(await lerHistoricoCasoReviewTest(q.ctx, vizinho.lojaId, id)).toBeNull();
+    expect(await lerHistoricoCasoReviewTest(q.ctx, vizinho.lojaId, id, {})).toBeNull();
     await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: (await q.ler())!.id });
     await q.gerar([4, 5], { camposDoItem: i => i === 0 ? {} : { id: idOficial } });
     const detalhe = await ler();

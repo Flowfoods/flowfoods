@@ -2,13 +2,14 @@ import type { Prisma } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import type { ClienteDoParceiro } from '@/lib/erp/tenant';
 import {
-  avaliacaoDeExemplo, itemDoReciboDoCaso, lerRascunhoDoCaso, lojaDoCasoReview,
+  avaliacaoDeExemplo, itemDoReciboDoCaso, lerRascunhoDoCaso, lojaDoCasoReview, projetarPoliticaDoRascunho,
   type AlvoCasoReview, type OrigemCasoReview,
 } from './caso-review-test';
 import { origemDoPeriodoReview, podeVerReviewTest } from './consulta-periodo-review-test';
 
 const idLocal = /^[a-zA-Z0-9_-]{1,128}$/;
 const porPagina = 20;
+const versoesPorPagina = 10;
 type OrigemOficial = Awaited<ReturnType<typeof origemDoPeriodoReview>>;
 
 function filtroDosCasos(lojaId: string, origem: OrigemOficial): Prisma.CasoReviewWhereInput {
@@ -59,8 +60,30 @@ async function alvoNoUltimoRecibo(tx: ClienteDoParceiro, origem: NonNullable<Ori
   return registro ? { lojaId: origem.lojaId, recibo: ultimo.id, item: registro.item } : null;
 }
 
-export async function lerHistoricoCasoReviewTest(ctx: ContextoDoParceiro, lojaId: string, casoId: string) {
+async function lerVersoesDoRascunho(tx: ClienteDoParceiro, sugestaoId: string, antesDe?: number) {
+  const revisoes = await tx.reviewSugestaoRevisao.findMany({
+    where: { sugestaoId, numero: antesDe === undefined ? undefined : { lt: antesDe } },
+    orderBy: { numero: 'desc' }, take: versoesPorPagina + 1,
+    select: {
+      numero: true, texto: true, editorNome: true, criadoEm: true, politicaSnapshot: true,
+      aprovacoes: { take: 1, select: { aprovadorNome: true, criadoEm: true } },
+    },
+  });
+  const itens = revisoes.slice(0, versoesPorPagina).map(revisao => {
+    const [aprovacao] = revisao.aprovacoes;
+    return {
+      revisao: revisao.numero, texto: revisao.texto, editadoPor: revisao.editorNome, criadoEm: revisao.criadoEm,
+      politica: projetarPoliticaDoRascunho(revisao.politicaSnapshot),
+      aprovacao: aprovacao ? { revisadoPor: aprovacao.aprovadorNome, aprovadaEm: aprovacao.criadoEm } : null,
+    };
+  });
+  return { itens, proximaAntesDe: revisoes.length > versoesPorPagina ? itens[versoesPorPagina - 1].revisao : null };
+}
+
+export async function lerHistoricoCasoReviewTest(ctx: ContextoDoParceiro, lojaId: string, casoId: string, versoes?: { antesDe?: number }) {
   if (!podeVerReviewTest(ctx, lojaId) || typeof casoId !== 'string' || !idLocal.test(casoId)) return null;
+  const antesDe = versoes?.antesDe;
+  if (antesDe !== undefined && (!Number.isSafeInteger(antesDe) || antesDe <= 1 || antesDe > 2147483647)) return null;
   return ctx.cliente.transacao(async tx => {
     const loja = await lojaDoCasoReview(tx, lojaId);
     if (!loja) return null;
@@ -71,10 +94,11 @@ export async function lerHistoricoCasoReviewTest(ctx: ContextoDoParceiro, lojaId
     });
     if (!c) return null;
     const editorial = await lerRascunhoDoCaso(tx, c.sugestaoId);
-    if (!editorial) return null;
+    if (!editorial || (antesDe !== undefined && antesDe > editorial.rascunho.revisao)) return null;
     const exemplo = numeroDoExemplo(c.origem, c.item);
     const base = { id: c.id, origem: c.origem as OrigemCasoReview, exemplo, lojaNome: loja.nome, criadoEm: c.criadoEm,
-      responsavel: c.responsavelNome, rascunho: editorial.rascunho };
+      responsavel: c.responsavelNome, rascunho: editorial.rascunho,
+      versoes: versoes ? await lerVersoesDoRascunho(tx, c.sugestaoId, antesDe) : null };
     if (exemplo) return { ...base, avaliacao: avaliacaoDeExemplo(exemplo), reciboDaAbertura: null, alvoAtual: { lojaId, exemplo } };
     if (!origem || c.origem !== 'IFOOD_TEST' || !c.recibo?.concluidoEm) return null;
     const item = await itemDoReciboDoCaso(tx, lojaId, c.recibo.id, c.item);

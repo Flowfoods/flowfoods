@@ -75,8 +75,41 @@ export function CasoRegistrado({ registro, base, lojaId, depois }: { registro: R
       {rascunho.revisadoPor && <p className="text-sm">Revisão da versão por {rascunho.revisadoPor}</p>}
       <p className="my-3 whitespace-pre-wrap break-words text-sm">{rascunho.texto}</p>
       <PoliticaEditorial titulo="Política aplicada a este rascunho" politica={rascunho.politica} />
+      <div><Link href={endereco(base, lojaId, { caso: registro.id, versoes: '1' }, depois)} prefetch={false}
+        className={LINK}>Ver versões do rascunho</Link></div>
       {filtrosAtuais ? <Link href={endereco(base, lojaId, filtrosAtuais)} prefetch={false} className={LINK}>Abrir avaliação atual</Link>
         : <p className="mt-3 text-sm text-suave">A edição fica disponível quando a avaliação volta a aparecer no recibo atual da loja.</p>}
     </Painel>
+  </div>;
+}
+
+export function VersoesDoRascunho({ registro, pagina, base, lojaId, depois, anteriores }: {
+  registro: Registro; pagina: NonNullable<Registro['versoes']>; base: string; lojaId: string; depois?: string; anteriores: boolean;
+}) {
+  const filtros = { caso: registro.id, versoes: '1' };
+  return <div className="space-y-5">
+    <Voltar href={endereco(base, lojaId, { caso: registro.id }, depois)}>Voltar ao caso</Voltar>
+    <PageHeader icone="crm-clube" cor={COR.clientes} titulo="Versões do rascunho" subtitulo={`Voz do Cliente · ${registro.lojaNome}`} />
+    <section aria-label="Histórico de versões do rascunho">
+      <Painel titulo={`Caso ${registro.id.slice(0, 8)} · ${rotuloOrigem(registro)}`} subtitulo="Datas e horários de Brasília" semRespiro>
+        <ol className="divide-y divide-linha">
+          {pagina.itens.map(versao => <li key={versao.revisao} className="min-w-0 px-4 py-3 text-sm sm:px-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-semibold">Versão {versao.revisao}</h3>
+              <Selo tom={versao.aprovacao ? 'ok' : 'neutro'}>{versao.aprovacao ? 'Revisão interna registrada' : 'Rascunho'}</Selo>
+            </div>
+            <p className="mt-2 break-words text-suave">Edição por {versao.editadoPor} em <InstanteDaIntegracao valor={versao.criadoEm.toISOString()} /></p>
+            {versao.aprovacao && <p className="break-words text-suave">Revisão por {versao.aprovacao.revisadoPor} em <InstanteDaIntegracao valor={versao.aprovacao.aprovadaEm.toISOString()} /></p>}
+            <p className="my-3 whitespace-pre-wrap break-words">{versao.texto}</p>
+            <PoliticaEditorial titulo="Política aplicada à versão" politica={versao.politica} />
+          </li>)}
+        </ol>
+        {(anteriores || pagina.proximaAntesDe !== null) && <nav aria-label="Páginas de versões do rascunho" className="flex flex-wrap gap-x-5 border-t border-linha px-4 sm:px-5">
+          {anteriores && <Link href={endereco(base, lojaId, filtros, depois)} prefetch={false} className={LINK}>Versões mais recentes</Link>}
+          {pagina.proximaAntesDe !== null && <Link href={endereco(base, lojaId, { ...filtros, antesDe: String(pagina.proximaAntesDe) }, depois)}
+            prefetch={false} className={LINK}>Versões anteriores</Link>}
+        </nav>}
+      </Painel>
+    </section>
   </div>;
 }

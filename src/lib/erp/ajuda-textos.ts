@@ -2076,7 +2076,7 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     area: 'inicio',
     rotas: ['crm-clube/voz-do-cliente'],
     titulo: 'Voz do Cliente',
-    versao: 2,
+    versao: 3,
     soNivel1: true,
     aula: [
       { texto: 'Confira a origem e a loja da avaliação antes de abrir o caso. Os exemplos A e B usam avaliações fictícias.' },
@@ -2086,6 +2086,7 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     secoes: [
       { id: 'historico-de-casos', titulo: 'Reabrir um caso', blocos: [
         { texto: 'Em Avaliações do iFood TEST, escolha a loja e abra Histórico de casos. Selecione o caso para ler os dados da avaliação na abertura e a última versão do rascunho.' },
+        { texto: 'Escolha Ver versões do rascunho para consultar o texto, a autoria, a política aplicada e a revisão interna de cada versão. As mais recentes aparecem primeiro. Use Versões anteriores para continuar e Voltar ao caso para retornar ao registro.' },
         { texto: 'Use Abrir avaliação atual para editar pela caixa da loja ou pelo exemplo de demonstração. Quando a avaliação sai do último recibo, o histórico continua disponível para consulta.' },
       ] },
       { id: 'revisar-rascunho', titulo: 'Revisar o rascunho', blocos: [

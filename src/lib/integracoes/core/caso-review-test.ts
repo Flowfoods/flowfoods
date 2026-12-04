@@ -20,11 +20,11 @@ type Selecionada = { lojaNome: string; origem: Origem; merchantId: string; avali
 const politicaDaRevisao = z.object({ numero: z.int().positive(), conteudo: z.object({
   tom: z.string(), assinatura: z.string(), limiteEditorial: z.int().positive(), restricoes: z.array(z.string()),
 }) });
-function projetarPolitica(versao: unknown) {
+export function projetarPoliticaDoRascunho(versao: unknown) {
   const p = politicaDaRevisao.parse(versao);
   return { numero: p.numero, ...p.conteudo };
 }
-type Politica = ReturnType<typeof projetarPolitica>;
+type Politica = ReturnType<typeof projetarPoliticaDoRascunho>;
 export type PainelCasoReview = {
   origem: Origem; lojaNome: string; avaliacao: ItemDaCaixaReviewTest; politica: Politica | null;
   caso: { id: string; criadoEm: Date; responsavel: string; estado: 'NOVO';
@@ -96,7 +96,7 @@ export async function lerRascunhoDoCaso(tx: ClienteDoParceiro, sugestaoId: strin
   const estado: 'APROVADA' | 'RASCUNHO' = fila.estado === 'APROVADA' ? 'APROVADA' : 'RASCUNHO';
   return { fatosVersao: revisao.fatosVersao, rascunho: { texto: revisao.texto, revisao: revisao.numero, estado,
     editadoPor: revisao.editorNome, revisadoPor: estado === 'APROVADA' ? revisao.aprovacoes[0]?.aprovadorNome ?? null : null,
-    politica: projetarPolitica(revisao.politicaSnapshot),
+    politica: projetarPoliticaDoRascunho(revisao.politicaSnapshot),
   } };
 }
 
@@ -108,7 +108,7 @@ export async function lerCasoReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoR
     const demo = a.origem === 'DEMONSTRACAO';
     const p = await resolverReviewPoliticaNaTransacao(tx, alvo.lojaId, demo);
     const vigente = p ?? (demo ? { numero: 1, conteudo: politicaDemo } : null);
-    const politica = vigente && projetarPolitica(vigente);
+    const politica = vigente && projetarPoliticaDoRascunho(vigente);
     const base = { origem: a.origem, lojaNome: a.lojaNome, avaliacao: a.avaliacao, politica };
     const c = await tx.casoReview.findFirst({ where: identidade(alvo.lojaId, a) });
     if (!c) return { ...base, caso: null };
