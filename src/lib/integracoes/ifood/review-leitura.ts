@@ -206,6 +206,18 @@ function lerPedidoDoReview(merchantId: string, vinculo: z.infer<typeof vinculoSc
   return id ?? vinculo.orderId ?? null;
 }
 
+/** A base de estrelas usa todos os registros da loja, inclusive avaliações sem referência de pedido. */
+export function conferirPaginaReviewDaLoja(entrada: unknown, resposta: unknown) {
+  const pagina = conferirPaginaReview(entrada, resposta);
+  const lojas = z.object({ reviews: z.array(lojaInformadaSchema).max(TAMANHO_MAXIMO) }).safeParse(resposta);
+  exigir(lojas.success, 'ESQUEMA', 'Origem das avaliações da página inválida.');
+  for (const loja of lojas.data.reviews) conferirLojaInformada(pagina.merchantIdSolicitado, loja);
+  for (const { nota } of pagina.avaliacoes) {
+    exigir(nota === null || (Number.isInteger(nota) && nota >= 1 && nota <= 5), 'ESQUEMA', 'A nota recebida não pertence à escala de estrelas.');
+  }
+  return pagina;
+}
+
 /** A leitura por pedido exige os vínculos sem modificar a projeção usada pela amostragem. */
 export function conferirPaginaReviewPorPedido(entrada: unknown, resposta: unknown) {
   const pagina = conferirPaginaReview(entrada, resposta);

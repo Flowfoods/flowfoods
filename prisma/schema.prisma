@@ -568,6 +568,7 @@ model ParceiroFlow {
   insumos                     Insumo[]
   erpLojas                    Loja[]
   erpReviewPoliticas          ReviewPolitica[]
+  erpConsultasPeriodoReview   ConsultaPeriodoReviewTest[]
   erpReviewPoliticaVersoes     ReviewPoliticaVersao[]
   erpReviewSugestoes ReviewSugestao[]
   erpReviewSugestaoRevisoes ReviewSugestaoRevisao[]
@@ -2637,6 +2638,53 @@ model FarolFaixa {
 // Movimento de estoque já carrega saldo antes/depois por conta própria.
 // Preparação Review: configuração interna INATIVA. Nunca habilita resposta no provedor.
 // alvo = PARCEIRO ou LOJA:<lojaId>; CHECK e índice único também protegem o escopo.
+enum EstadoConsultaPeriodoReviewTest {
+  PENDENTE
+  EM_EXECUCAO
+  CONCLUIDA
+  INCONCLUSIVA
+  INDISPONIVEL
+  FALHA
+}
+
+model ConsultaPeriodoReviewTest {
+  id           String @id @default(cuid())
+  parceiroId   String
+  parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
+  moduloId     String
+  modulo       IntegracaoConexaoModulo @relation(fields: [parceiroId, moduloId], references: [parceiroId, id], onDelete: Restrict)
+  lojaId       String
+  conexaoId    String
+  marcaId      String?
+  appId        String
+  merchantId   String
+  de           DateTime @db.Date
+  ate          DateTime @db.Date
+  inicioApi    String
+  fimApi       String
+  usuarioId    String
+  estado       EstadoConsultaPeriodoReviewTest @default(PENDENTE)
+  solicitadoEm DateTime @default(now())
+  concluidoEm  DateTime?
+  posse        String? @db.Uuid
+  expiraEm     DateTime?
+  cobertura    String?
+  paginas      Int @default(0)
+  total        Int?
+  distribuicao Int[] @default([])
+  semNota      Int?
+  httpLista    Int?
+  httpMerchant Int?
+  retomarEm    DateTime? @db.Timestamptz(3)
+  httpResumo   Int?
+  totalResumo  Int?
+  validasResumo Int?
+  notaResumo   Float?
+  motivo       String?
+
+  @@index([parceiroId, lojaId, solicitadoEm], map: "ConsultaReview_historico_idx")
+}
+
 model ReviewPolitica {
   id          String       @id @default(cuid())
   parceiroId  String
@@ -3496,6 +3544,7 @@ model IntegracaoConexaoModulo {
   atualizadoEm   DateTime                   @updatedAt
 
   execucoes IntegracaoExecucao[]
+  consultasPeriodoReview ConsultaPeriodoReviewTest[]
   fontesFaturamento IntegracaoFaturamentoFonte[]
   recibosFinancial IntegracaoReciboFinancial[]
   evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]

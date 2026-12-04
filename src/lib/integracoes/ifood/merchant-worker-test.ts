@@ -13,6 +13,7 @@ export interface DependenciasMerchantTest {
   transporte: Transporte;
   armazem: ArmazemDeToken;
   buscarApp: (appId: string) => Promise<AppDeIntegracao | null>;
+  repetirTokenAposLimite?: boolean;
 }
 
 const uuid = z.guid().transform(id => id.toLowerCase());
@@ -43,7 +44,9 @@ export async function confirmarMerchantTest(
     return d.transporte(pedido);
   };
   const limitador = new Limitador();
-  const tokens = new ServicoDeToken({ armazem: d.armazem, transporte, limitador, env: d.env });
+  const tokens = new ServicoDeToken({
+    armazem: d.armazem, transporte, limitador, env: d.env, repetirAposLimite: d.repetirTokenAposLimite,
+  });
   const cliente = criarClienteIfood({
     app: { ...app, homologacao: app.estadoHomologacao }, tokens, transporte, limitador, env: d.env, maxTentativas: 1,
   });

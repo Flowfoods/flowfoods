@@ -1,0 +1,168 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as esperar } from 'node:timers/promises';
+import type { ConsultaPeriodoReviewTest, PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db';
+import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
+import { appPorId } from '../core/apps';
+import { armazemDoBanco } from '../core/armazem-token';
+import { integracaoIfoodAtiva } from '../core/cofre';
+import { mesmaOrigemReview, origemDoPeriodoReview } from '../core/consulta-periodo-review-test';
+import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
+import { chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReviewPorPedido } from './review-leitura';
+import { transporteFetch } from './transporte';
+import { lerRetryAfter } from './respostas';
+
+type Tarefa = ConsultaPeriodoReviewTest & { posse: string; expiraEm: Date };
+type Resultado = Pick<ConsultaPeriodoReviewTest, 'estado' | 'motivo' | 'cobertura' | 'paginas' | 'total' | 'distribuicao' | 'semNota' |
+  'httpLista' | 'httpResumo' | 'totalResumo' | 'validasResumo' | 'notaResumo' | 'retomarEm' | 'httpMerchant'>;
+const vazio = (): Resultado => ({
+  estado: 'INCONCLUSIVA', motivo: null, cobertura: null, paginas: 0, total: null, distribuicao: [],
+  semNota: null, httpLista: null, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null, retomarEm: null, httpMerchant: null
+});
+const indisponivel = (): Resultado => ({ ...vazio(), estado: 'INDISPONIVEL', motivo: 'A autorização da origem TEST não foi confirmada.' });
+
+async function reservar(cliente: ClienteDoParceiro): Promise<Tarefa | null> {
+  return cliente.transacao(async tx => {
+    await tx.sql`UPDATE "ConsultaPeriodoReviewTest" SET estado='FALHA', "concluidoEm"=clock_timestamp(), posse=NULL,"expiraEm"=NULL,
+      motivo='O worker foi interrompido antes de registrar o resultado.'
+      WHERE "parceiroId"=${tx.parceiroId} AND estado='EM_EXECUCAO' AND "expiraEm"<=clock_timestamp() RETURNING id`;
+    const [tarefa] = await tx.sql<Tarefa>`WITH candidata AS (
+      SELECT id FROM "ConsultaPeriodoReviewTest" WHERE "parceiroId"=${tx.parceiroId} AND estado='PENDENTE'
+      ORDER BY "solicitadoEm",id LIMIT 1 FOR UPDATE SKIP LOCKED)
+      UPDATE "ConsultaPeriodoReviewTest" r SET estado='EM_EXECUCAO',posse=${randomUUID()}::uuid,"expiraEm"=clock_timestamp()+interval '5 minutes'
+      FROM candidata c WHERE r."parceiroId"=${tx.parceiroId} AND r.id=c.id RETURNING r.*`;
+    return tarefa ?? null;
+  });
+}
+
+async function vigente(tx: ClienteDoParceiro, r: Tarefa, bloquear = false) {
+  const [atual] = await tx.sql`SELECT id FROM "ConsultaPeriodoReviewTest" WHERE "parceiroId"=${tx.parceiroId} AND id=${r.id}
+    AND estado='EM_EXECUCAO' AND posse=${r.posse}::uuid AND "expiraEm">clock_timestamp()`;
+  return !!atual && mesmaOrigemReview(await origemDoPeriodoReview(tx, r.lojaId, bloquear), r);
+}
+
+async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMerchantTest, signal?: AbortSignal): Promise<Resultado> {
+  const resultado = vazio();
+  const alvo = { appId: r.appId, ambiente: 'TEST' as const, merchantId: r.merchantId };
+  const lista = '/review/v2.0/merchants/' + r.merchantId + '/reviews';
+  const resumo = '/review/v2.0/merchants/' + r.merchantId + '/summary';
+  let credencial: string | undefined;
+  let acessoNegado = false;
+  let limitado = false;
+  const deps: DependenciasMerchantTest = {
+    ...d, repetirTokenAposLimite: false, transporte: async req => {
+      const autorizada = await cliente.transacao(tx => vigente(tx, r));
+      const restante = r.expiraEm.getTime() - Date.now();
+      if (!autorizada || signal?.aborted || restante <= 0 || limitado) throw new Error('Origem indisponível.');
+      if (req.metodo === 'GET') {
+        credencial ??= req.cabecalhos.Authorization;
+        if (!credencial || credencial !== req.cabecalhos.Authorization) throw new Error('Credencial da prova Merchant mudou.');
+      }
+      const resposta = await d.transporte({ ...req, tempoMaximoMs: Math.min(restante, req.tempoMaximoMs) });
+      if (resposta.status === 401 || resposta.status === 403) acessoNegado = true;
+      const caminho = new URL(req.url).pathname;
+      if (resposta.status === 429) {
+        limitado = true;
+        const prazo = lerRetryAfter(resposta.cabecalhos['retry-after'], Date.now());
+        if (prazo.tipo === 'prazo') resultado.retomarEm = new Date(prazo.prazo.naoAntesDe);
+      }
+      if (req.metodo === 'GET' && caminho === '/merchant/v1.0/merchants') resultado.httpMerchant = resposta.status;
+      if (req.metodo === 'GET' && caminho === lista) resultado.httpLista = resposta.status;
+      if (req.metodo === 'GET' && caminho === resumo) resultado.httpResumo = resposta.status;
+      return resposta;
+    }
+  };
+  const falhaMerchant = (): Resultado => limitado
+    ? {
+      ...vazio(), retomarEm: resultado.retomarEm, httpMerchant: resultado.httpMerchant,
+      motivo: resultado.httpMerchant === 429 ? 'O iFood limitou a confirmação da loja (HTTP 429).' : 'O iFood limitou a autenticação (HTTP 429).',
+    }
+    : { ...indisponivel(), httpMerchant: resultado.httpMerchant };
+  const acesso = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
+  if (acesso.falha) return falhaMerchant();
+  const ids = new Set<string>();
+  const distribuicao = [0, 0, 0, 0, 0];
+  let semNota = 0, total: number | null = null;
+  resultado.cobertura = 'PARCIAL';
+  resultado.motivo = 'A listagem não confirmou todas as páginas do período.';
+  for (let pagina = 1; pagina <= 20; pagina++) {
+    const parametros = { merchantId: r.merchantId, de: r.inicioApi, ate: r.fimApi, tamanho: 50, ordem: 'ASC' as const, pagina };
+    const resposta = await acesso.cliente.chamar(chamadaDaListagemReview(parametros));
+    if (!resposta.ok || resposta.status !== 200) return acessoNegado ? indisponivel() : resultado;
+    let recebida;
+    try { recebida = conferirPaginaReviewDaLoja(parametros, resposta.dados); } catch { return resultado; }
+    if (recebida.paginaInformada !== (pagina - 1) * 50 || recebida.total === null || recebida.paginas === null ||
+      (total !== null && recebida.total !== total)) return resultado;
+    total = recebida.total;
+    for (const item of recebida.avaliacoes) {
+      if (ids.has(item.id)) return resultado;
+      ids.add(item.id);
+      if (item.nota === null) semNota++;
+      else distribuicao[item.nota - 1]++;
+    }
+    resultado.paginas++;
+    if (pagina >= recebida.paginas) break;
+  }
+  if (total === null || ids.size !== total) return resultado;
+  // Fixa a prova da lista antes da última chamada; o limite do resumo não causa novas requisições.
+  const confirmado = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
+  if (confirmado.falha || acessoNegado) return falhaMerchant();
+  const oficial = await confirmado.cliente.chamar(chamadaDoResumoReview({ merchantId: r.merchantId }));
+  if (acessoNegado) return indisponivel();
+  let resumoConferido = false;
+  if (oficial.ok && oficial.status === 200) {
+    try {
+      const agregado = conferirResumoReviewPorPedido({ merchantId: r.merchantId }, oficial.dados);
+      if ((agregado.avaliacoesValidas !== null && agregado.totalAvaliacoes !== null && agregado.avaliacoesValidas > agregado.totalAvaliacoes) ||
+        (agregado.avaliacoesValidas === 0 && agregado.nota !== null)) {
+        throw new Error('Contagens divergentes no resumo.');
+      }
+      resultado.totalResumo = agregado.totalAvaliacoes;
+      resultado.validasResumo = agregado.avaliacoesValidas;
+      resultado.notaResumo = agregado.nota;
+      resumoConferido = resultado.totalResumo !== null || resultado.validasResumo !== null || resultado.notaResumo !== null;
+    } catch { /* Um resumo divergente não alimenta as métricas da loja. */ }
+  }
+  return {
+    ...resultado, total, semNota, distribuicao, cobertura: 'COMPLETA',
+    estado: resumoConferido || resultado.httpResumo === 404 ? 'CONCLUIDA' : 'INCONCLUSIVA',
+    motivo: resumoConferido ? null : 'O resumo oficial da loja está indisponível.'
+  };
+}
+
+export async function processarUmaConsultaPeriodoReviewTest(parceiroId: string, d: DependenciasMerchantTest, banco?: PrismaClient, signal?: AbortSignal) {
+  if (signal?.aborted || d.env.SERVICO_DA_INTEGRACAO !== '1' || !integracaoIfoodAtiva(d.env)) return;
+  const cliente = doParceiro(parceiroId, banco);
+  const tarefa = await reservar(cliente);
+  if (!tarefa) return;
+  let desfecho: Resultado;
+  try { desfecho = await conferir(tarefa, cliente, d, signal); }
+  catch { desfecho = { ...vazio(), estado: 'FALHA', motivo: 'O worker não conseguiu confirmar a consulta.' }; }
+  await cliente.transacao(async tx => {
+    const vigenteNoRegistro = await vigente(tx, tarefa, true);
+    await tx.consultaPeriodoReviewTest.updateMany({
+      where: { id: tarefa.id, estado: 'EM_EXECUCAO', posse: tarefa.posse, expiraEm: { gt: new Date() } },
+      data: { ...(vigenteNoRegistro ? desfecho : { ...indisponivel(), retomarEm: desfecho.retomarEm }), concluidoEm: new Date(), posse: null, expiraEm: null }
+    });
+  });
+}
+
+/** A paginação de Review segue em paralelo para manter o ritmo do polling de Events. */
+export async function executarRotinaConsultaPeriodoReviewTest(signal: AbortSignal, aoFalhar: () => void) {
+  let ultimo = '';
+  while (!signal.aborted) {
+    try {
+      if (process.env.SERVICO_DA_INTEGRACAO === '1' && integracaoIfoodAtiva()) {
+        const parceiro = await prisma.parceiroFlow.findFirst({
+          where: { id: { gt: ultimo }, status: 'ATIVO', homologacaoDeIntegracao: true },
+          select: { id: true }, orderBy: { id: 'asc' }
+        });
+        ultimo = parceiro?.id ?? '';
+        if (parceiro) await processarUmaConsultaPeriodoReviewTest(parceiro.id, {
+          env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch,
+        }, undefined, signal);
+      }
+    } catch { aoFalhar(); }
+    await esperar(5_000, undefined, { signal }).catch((erro: unknown) => { if (!signal.aborted) throw erro; });
+  }
+}
