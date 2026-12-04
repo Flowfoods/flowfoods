@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
-import { pode } from '@/lib/erp/permissoes';
 import type { ClienteDoParceiro } from '@/lib/erp/tenant';
-import { origemDoPeriodoReview } from './consulta-periodo-review-test';
-import { aprovarReviewFila, consultarReviewFila, ConflitoReviewFila, gravarReviewFila } from '../ifood/review-fila';
+import { origemDoPeriodoReview, podeVerReviewTest } from './consulta-periodo-review-test';
+import { aprovarReviewFila, ConflitoReviewFila, gravarReviewFila } from '../ifood/review-fila';
 import { resolverReviewPoliticaNaTransacao, versionarReviewPolitica } from '../ifood/review-politica';
 import { guidReview } from '../ifood/review-leitura';
 import { itemDaCaixaReviewTest, type ItemDaCaixaReviewTest } from './caixa-review-campos';
@@ -15,7 +14,8 @@ const alvoSchema = z.union([
   z.strictObject({ lojaId: id, exemplo: z.union([z.literal(1), z.literal(2)]) }),
 ]);
 export type AlvoCasoReview = z.infer<typeof alvoSchema>;
-type Origem = 'IFOOD_TEST' | 'DEMONSTRACAO';
+export type OrigemCasoReview = 'IFOOD_TEST' | 'DEMONSTRACAO';
+type Origem = OrigemCasoReview;
 type Selecionada = { lojaNome: string; origem: Origem; merchantId: string; avaliacaoRef: string; avaliacao: ItemDaCaixaReviewTest };
 const politicaDaRevisao = z.object({ numero: z.int().positive(), conteudo: z.object({
   tom: z.string(), assinatura: z.string(), limiteEditorial: z.int().positive(), restricoes: z.array(z.string()),
@@ -42,26 +42,37 @@ const exemplos: readonly ItemDaCaixaReviewTest[] = [
 ];
 
 function permite(ctx: ContextoDoParceiro, alvo: AlvoCasoReview) {
-  return alvoSchema.safeParse(alvo).success && ctx.alcance.nivel === 'FLOWFOODS' && ctx.parceiro.status === 'ATIVO' &&
-    ctx.parceiro.homologacaoDeIntegracao && ctx.parceiro.id === ctx.cliente.parceiroId && pode(ctx.alcance, 'integracao.ver', { lojaId: alvo.lojaId });
+  return alvoSchema.safeParse(alvo).success && podeVerReviewTest(ctx, alvo.lojaId);
 }
 
-async function selecionar(tx: ClienteDoParceiro, alvo: AlvoCasoReview, bloquear: boolean): Promise<Selecionada | null> {
-  const [loja] = await tx.sql<{ nome: string }>`SELECT nome FROM erp_loja_caso_review(${alvo.lojaId},${bloquear})`;
-  if (!loja) return null;
-  if ('exemplo' in alvo) return { lojaNome: loja.nome, origem: 'DEMONSTRACAO', merchantId: '', avaliacaoRef: String(alvo.exemplo), avaliacao: exemplos[alvo.exemplo - 1] };
-  const origem = await origemDoPeriodoReview(tx, alvo.lojaId, bloquear);
-  if (!origem) return null;
-  const recente = await tx.consultaPeriodoReviewTest.findFirst({ where: origem, select: { id: true }, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }] });
-  if (recente?.id !== alvo.recibo) return null;
+export function avaliacaoDeExemplo(numero: 1 | 2) { return exemplos[numero - 1]; }
+
+export async function lojaDoCasoReview(tx: ClienteDoParceiro, lojaId: string, bloquear = false) {
+  const [loja] = await tx.sql<{ nome: string }>`SELECT nome FROM erp_loja_caso_review(${lojaId},${bloquear})`;
+  return loja ?? null;
+}
+
+export async function itemDoReciboDoCaso(tx: ClienteDoParceiro, lojaId: string, recibo: string, posicao: number) {
   const [linha] = await tx.sql<{ ref: string; avaliacao: unknown }>`SELECT item->>'avaliacaoId' AS ref,item-'avaliacaoId' AS avaliacao
-    FROM "ConsultaPeriodoReviewTest" r CROSS JOIN LATERAL (SELECT r."itensCaixa"->(${alvo.item}::integer-1) AS item) i
-    WHERE r."parceiroId"=${tx.parceiroId} AND r.id=${alvo.recibo} AND r.cobertura='COMPLETA' AND r."concluidoEm" IS NOT NULL AND item IS NOT NULL`;
+    FROM "ConsultaPeriodoReviewTest" r CROSS JOIN LATERAL (SELECT r."itensCaixa"->(${posicao}::integer-1) AS item) i
+    WHERE r."parceiroId"=${tx.parceiroId} AND r."lojaId"=${lojaId} AND r.id=${recibo} AND r.cobertura='COMPLETA' AND r."concluidoEm" IS NOT NULL AND item IS NOT NULL`;
   if (!linha) return null;
   const referencia = guidReview.safeParse(linha.ref);
   if (!referencia.success) return null;
   const item = itemDaCaixaReviewTest.safeParse(linha.avaliacao);
-  return item.success ? { lojaNome: loja.nome, origem: 'IFOOD_TEST', merchantId: origem.merchantId, avaliacaoRef: referencia.data, avaliacao: item.data } : null;
+  return item.success ? { avaliacaoRef: referencia.data, avaliacao: item.data } : null;
+}
+
+async function selecionar(tx: ClienteDoParceiro, alvo: AlvoCasoReview, bloquear: boolean): Promise<Selecionada | null> {
+  const loja = await lojaDoCasoReview(tx, alvo.lojaId, bloquear);
+  if (!loja) return null;
+  if ('exemplo' in alvo) return { lojaNome: loja.nome, origem: 'DEMONSTRACAO', merchantId: '', avaliacaoRef: String(alvo.exemplo), avaliacao: avaliacaoDeExemplo(alvo.exemplo) };
+  const origem = await origemDoPeriodoReview(tx, alvo.lojaId, bloquear);
+  if (!origem) return null;
+  const recente = await tx.consultaPeriodoReviewTest.findFirst({ where: origem, select: { id: true }, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }] });
+  if (recente?.id !== alvo.recibo) return null;
+  const item = await itemDoReciboDoCaso(tx, alvo.lojaId, alvo.recibo, alvo.item);
+  return item && { ...item, lojaNome: loja.nome, origem: 'IFOOD_TEST', merchantId: origem.merchantId };
 }
 
 function identidade(lojaId: string, a: Selecionada) {
@@ -71,6 +82,22 @@ function identidade(lojaId: string, a: Selecionada) {
 function versaoDosFatos(a: ItemDaCaixaReviewTest) {
   const fatos = [a.criadaEm, a.nota, a.status, a.versao, a.visibilidade, a.temRespostaDaLoja];
   return 'review-v1:' + createHash('sha256').update(JSON.stringify(fatos)).digest('hex');
+}
+
+export async function lerRascunhoDoCaso(tx: ClienteDoParceiro, sugestaoId: string) {
+  const fila = await tx.reviewSugestao.findFirst({ where: { id: sugestaoId }, select: {
+    estado: true, revisaoAtual: true, revisoes: { orderBy: { numero: 'desc' }, take: 1, select: {
+      numero: true, texto: true, editorNome: true, fatosVersao: true, politicaSnapshot: true,
+      aprovacoes: { select: { aprovadorNome: true }, take: 1 },
+    } },
+  } });
+  const revisao = fila?.revisoes[0];
+  if (!fila || !revisao || revisao.numero !== fila.revisaoAtual) return null;
+  const estado: 'APROVADA' | 'RASCUNHO' = fila.estado === 'APROVADA' ? 'APROVADA' : 'RASCUNHO';
+  return { fatosVersao: revisao.fatosVersao, rascunho: { texto: revisao.texto, revisao: revisao.numero, estado,
+    editadoPor: revisao.editorNome, revisadoPor: estado === 'APROVADA' ? revisao.aprovacoes[0]?.aprovadorNome ?? null : null,
+    politica: projetarPolitica(revisao.politicaSnapshot),
+  } };
 }
 
 export async function lerCasoReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoReview): Promise<PainelCasoReview | null> {
@@ -85,12 +112,10 @@ export async function lerCasoReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoR
     const base = { origem: a.origem, lojaNome: a.lojaNome, avaliacao: a.avaliacao, politica };
     const c = await tx.casoReview.findFirst({ where: identidade(alvo.lojaId, a) });
     if (!c) return { ...base, caso: null };
-    const fila = await consultarReviewFila(tx, { lojaId: alvo.lojaId, avaliacaoLocalId: c.id }, a.origem);
-    const r = fila?.revisoes.at(-1);
-    if (!fila || !r) return null;
+    const editorial = await lerRascunhoDoCaso(tx, c.sugestaoId);
+    if (!editorial) return null;
     return { ...base, caso: { id: c.id, criadoEm: c.criadoEm, responsavel: c.responsavelNome, estado: 'NOVO', rascunho: {
-      texto: r.texto, revisao: r.numero, estado: fila.estado === 'APROVADA' ? 'APROVADA' : 'RASCUNHO', editadoPor: r.editorNome,
-      revisadoPor: fila.aprovacaoAtual?.aprovadorNome ?? null, politica: projetarPolitica(r.politicaSnapshot), fatosAtuais: r.fatosVersao === versaoDosFatos(a.avaliacao),
+      ...editorial.rascunho, fatosAtuais: editorial.fatosVersao === versaoDosFatos(a.avaliacao),
     } } };
   }, { repetivel: true, relatorio: {} });
 }

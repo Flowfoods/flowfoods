@@ -39,6 +39,8 @@ beforeEach(() => {
 describe('Review no Barney · consulta de demonstração', () => {
   it('usa leitura do parceiro e o filtro da loja em uma transação repetível', async () => {
     const conteudo = await html();
+    expect(conteudo).toContain(`/crm-clube/voz-do-cliente?loja=${loja.id}&amp;historico=1`);
+    expect(conteudo).toContain('Histórico de casos');
     expect(api.exigirParceiro).toHaveBeenCalledWith('sandbox');
     expect(api.leituraDoParceiro).toHaveBeenCalledExactlyOnceWith('parceiro-teste');
     expect(api.transacao).toHaveBeenCalledWith(expect.any(Function), { repetivel: true });

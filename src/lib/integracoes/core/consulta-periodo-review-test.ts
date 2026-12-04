@@ -17,7 +17,7 @@ export type CaixaDoPeriodoReviewTest = {
   itens: ItemDaCaixaReviewTest[]; pagina: number; paginas: number; total: number;
 };
 
-function autorizado(ctx: ContextoDoParceiro, lojaId: string) {
+export function podeVerReviewTest(ctx: ContextoDoParceiro, lojaId: string) {
   return typeof lojaId === 'string' && idInterno.test(lojaId) && ctx.alcance.nivel === 'FLOWFOODS' &&
     ctx.parceiro.id === ctx.cliente.parceiroId && ctx.parceiro.status === 'ATIVO' && ctx.parceiro.homologacaoDeIntegracao &&
     pode(ctx.alcance, 'integracao.ver', { lojaId });
@@ -68,7 +68,7 @@ async function lerCaixaDoRecibo(tx: ClienteDoParceiro, recibo: ReciboPeriodoRevi
 
 export async function lerConsultaPeriodoReviewTest(ctx: ContextoDoParceiro, lojaId: string, navegacao: NavegacaoCaixa = {}):
   Promise<{ origemDisponivel: boolean; recibo: ReciboPeriodoReviewTest | null; prazoAtivo: Date | null; caixa: CaixaDoPeriodoReviewTest | null } | null> {
-  if (!autorizado(ctx, lojaId)) return null;
+  if (!podeVerReviewTest(ctx, lojaId)) return null;
   return ctx.cliente.transacao(async tx => {
     const origem = await origemDoPeriodoReview(tx, lojaId);
     if (!origem) return { origemDisponivel: false, recibo: null, prazoAtivo: null, caixa: null };
@@ -89,7 +89,7 @@ const inacessivel: Pedido = { ok: false, mensagem: 'A loja precisa de uma origem
 export async function solicitarConsultaPeriodoReviewTest(ctx: ContextoDoParceiro,
   entrada: { lojaId: string; de: string; ate: string; anterior: string | null }): Promise<Pedido> {
   const { lojaId, de, ate, anterior } = entrada;
-  if (!autorizado(ctx, lojaId) || !ctx.podeEscrever || ctx.bloqueio || ctx.cliente.somenteLeitura ||
+  if (!podeVerReviewTest(ctx, lojaId) || !ctx.podeEscrever || ctx.bloqueio || ctx.cliente.somenteLeitura ||
     !ctx.sessao.userId.trim() || ctx.sessao.userId.length > 128 || (anterior !== null && !idInterno.test(anterior))) return inacessivel;
   const dataInvalida: Pedido = { ok: false, mensagem: 'Informe um período válido até hoje no horário de Brasília.' };
   if (!diaDoPainelValido(de) || !diaDoPainelValido(ate) || de > ate) return dataInvalida;

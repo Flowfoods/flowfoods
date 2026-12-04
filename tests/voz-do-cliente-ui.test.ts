@@ -4,11 +4,14 @@ import VozDoCliente from '@/app/rodolfo/(painel)/erp/[slug]/crm-clube/voz-do-cli
 import { abrirCaso, aprovarRascunho, salvarRascunho } from '@/app/rodolfo/(painel)/erp/[slug]/crm-clube/voz-do-cliente/actions';
 
 const api = vi.hoisted(() => ({ contexto: vi.fn(), exigirPermissao: vi.fn(), ler: vi.fn(),
-  abrir: vi.fn(), salvar: vi.fn(), aprovar: vi.fn(), revalidar: vi.fn() }));
+  listarHistorico: vi.fn(), lerHistorico: vi.fn(), abrir: vi.fn(), salvar: vi.fn(), aprovar: vi.fn(), revalidar: vi.fn() }));
 vi.mock('@/lib/erp/contexto', () => ({ exigirParceiro: api.contexto, exigirPermissao: api.exigirPermissao }));
 vi.mock('@/lib/integracoes/core/caso-review-test', () => ({ lerCasoReviewTest: api.ler, abrirCasoReviewTest: api.abrir,
   salvarRascunhoCasoReviewTest: api.salvar, aprovarRascunhoCasoReviewTest: api.aprovar }));
 vi.mock('next/cache', () => ({ revalidatePath: api.revalidar }));
+vi.mock('@/lib/integracoes/core/historico-casos-review-test', () => ({
+  listarHistoricoCasosReviewTest: api.listarHistorico, lerHistoricoCasoReviewTest: api.lerHistorico,
+}));
 
 const ctx = { parceiro: { slug: 'rede-local', homologacaoDeIntegracao: true }, podeEscrever: true };
 const painel = { lojaNome: 'Loja de homologação', origem: 'DEMONSTRACAO',
@@ -54,6 +57,8 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     api.ler.mockResolvedValue({ ...painel, caso });
     const tela = await html({ loja: 'unidade', exemplo: '1' });
     expect(tela).toContain('Responsável pelo caso · Operação de teste');
+    expect(tela).toContain('loja=unidade&amp;caso=caso-interno');
+    expect(tela).toContain('Ver caso no histórico');
     expect(tela).toContain('Recebemos sua avaliação.');
     expect(tela).toContain('Regra aplicada na abertura');
     expect(tela).toContain('Regra vigente');
@@ -63,6 +68,7 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     api.ler.mockResolvedValue({ ...painel, caso: { ...caso, rascunho: { ...caso.rascunho, estado: 'APROVADA', revisadoPor: 'Revisor de teste' } } });
     const leitura = await html({ loja: 'unidade', exemplo: '1' });
     expect(leitura).toContain('Revisão interna aprovada');
+    expect(leitura).toContain('loja=unidade&amp;caso=caso-interno');
     expect(leitura).toContain('Revisão por Revisor de teste');
     expect(leitura).not.toMatch(/Salvar nova versão|Aprovar revisão interna|<textarea/);
   });
@@ -73,6 +79,61 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     api.contexto.mockResolvedValue({ ...ctx, parceiro: { ...ctx.parceiro, homologacaoDeIntegracao: false } });
     await expect(html({ loja: 'unidade', exemplo: '2' })).rejects.toThrow('404');
     expect(api.ler).not.toHaveBeenCalled();
+  });
+
+  it('lista casos da loja com página preservada ao abrir um registro e distingue as origens', async () => {
+    api.listarHistorico.mockResolvedValue({ lojaNome: painel.lojaNome, itens: [
+      { ...caso, origem: 'DEMONSTRACAO', exemplo: 2, revisao: 1, estadoRascunho: 'RASCUNHO' },
+      { ...caso, id: 'outro-caso', origem: 'IFOOD_TEST', exemplo: null, revisao: 2, estadoRascunho: 'APROVADA' },
+    ], proximo: 'outro-caso' });
+    const tela = await html({ loja: 'unidade', historico: '1', depois: 'pagina-anterior' });
+    expect(api.listarHistorico).toHaveBeenCalledExactlyOnceWith(ctx, 'unidade', 'pagina-anterior');
+    expect(tela).toContain('Exemplo B · demonstração');
+    expect(tela).toContain('Avaliação oficial TEST');
+    expect(tela).toContain('loja=unidade&amp;caso=outro-caso&amp;depois=pagina-anterior');
+    expect(tela).toContain('loja=unidade&amp;historico=1&amp;depois=outro-caso');
+    expect(tela).toContain('Início do histórico');
+    expect(api.abrir).not.toHaveBeenCalled();
+    api.listarHistorico.mockResolvedValue({ lojaNome: painel.lojaNome, itens: [], proximo: null });
+    expect(await html({ loja: 'unidade', historico: '1' })).toContain('Nenhum caso registrado nesta consulta.');
+  });
+
+  it('reabre o rascunho fora da caixa atual com os fatos do recibo da abertura, sem ação editorial', async () => {
+    const registro = { ...painel, ...caso, rascunho: { ...caso.rascunho, estado: 'APROVADA', revisadoPor: 'Revisor de teste' },
+      origem: 'IFOOD_TEST', exemplo: null, alvoAtual: null,
+      reciboDaAbertura: { de: '2026-11-25', ate: '2026-11-28', concluidoEm: new Date('2026-11-29T13:00:00Z') } };
+    api.lerHistorico.mockResolvedValue(registro);
+    const busca = { loja: 'unidade', caso: 'caso-interno', depois: 'pagina-anterior' };
+    const tela = await html(busca);
+    expect(api.lerHistorico).toHaveBeenCalledExactlyOnceWith(ctx, 'unidade', 'caso-interno');
+    expect(tela).toContain('Avaliação na abertura do caso');
+    expect(tela).toContain('25/11/2026 a 28/11/2026');
+    expect(tela).toContain('Recebemos sua avaliação.');
+    expect(tela).toContain('Regra aplicada na abertura');
+    expect(tela).toContain('Revisão da versão por Revisor de teste');
+    expect(tela).toContain('loja=unidade&amp;historico=1&amp;depois=pagina-anterior');
+    expect(tela).not.toMatch(/<textarea|Abrir avaliação atual|Aprovar revisão interna|Abrir caso e criar rascunho/);
+    api.lerHistorico.mockResolvedValue({ ...registro, alvoAtual: { lojaId: 'unidade', recibo: 'recibo-confirmado', item: 42 } });
+    expect(await html(busca)).toContain('loja=unidade&amp;recibo=recibo-confirmado&amp;item=42');
+    api.lerHistorico.mockResolvedValue({ ...registro, origem: 'DEMONSTRACAO', exemplo: 2, reciboDaAbertura: null,
+      alvoAtual: { lojaId: 'unidade', exemplo: 2 } });
+    const demo = await html(busca);
+    expect(demo).toContain('loja=unidade&amp;exemplo=2');
+    expect(demo).not.toContain('Avaliação oficial TEST');
+    expect(api.salvar).not.toHaveBeenCalled();
+    expect(api.aprovar).not.toHaveBeenCalled();
+  });
+
+  it('exige a modalidade exclusiva e contexto de homologação para consultar o histórico', async () => {
+    for (const selecao of [{ historico: '1', recibo: 'recibo', item: '1' }, { caso: 'um', historico: '1' },
+      { caso: 'um', exemplo: '2' }, { historico: '1', depois: ['um', 'dois'] }, { depois: 'caso' }]) {
+      await expect(html({ loja: 'unidade', ...selecao })).rejects.toThrow('404');
+    }
+    api.contexto.mockResolvedValue({ ...ctx, parceiro: { ...ctx.parceiro, homologacaoDeIntegracao: false } });
+    await expect(html({ loja: 'unidade', historico: '1' })).rejects.toThrow('404');
+    await expect(html({ loja: 'unidade', caso: 'caso' })).rejects.toThrow('404');
+    expect(api.listarHistorico).not.toHaveBeenCalled();
+    expect(api.lerHistorico).not.toHaveBeenCalled();
   });
 
   it('pede nova revisão quando o recibo atual mudou os fatos usados na aprovação anterior', async () => {
