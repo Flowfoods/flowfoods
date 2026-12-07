@@ -5,6 +5,7 @@ import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import type { ConferenciaCanalSituacaoAnalytics, IndicadoresAnalytics } from '../ifood/painel-campos';
 import { lerPainelAnalytics } from './painel-analytics';
 import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
+import { montarMesaDeFechamento, selecaoDaMesa, type ResultadoDaMesa, type VitrineDaMesa } from './consultoria-mesa';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
 import { mensagemDaTentativaAnalytics, type ContextoServidorAnalytics, type FonteDaSituacaoAnalytics } from './situacao-analytics-campos';
 
@@ -56,6 +57,73 @@ async function lerHistoricoPublicacoes(tx: ClienteDoParceiro, moduloId: string, 
   };
 }
 
+const IDENTIFICACAO_A_CONFERIR = 'A identificação desta fonte precisa ser conferida.';
+
+/**
+ * Mesa de fechamento: todas as vitrines liberadas da loja no mesmo dia e na mesma fotografia da consulta.
+ * Lê apenas conexões do recorte; uma vitrine sem vínculo ou com Analytics fora de ATIVO não entra na soma.
+ */
+async function lerMesaDeFechamento(
+  tx: ClienteDoParceiro, alcance: Alcance, contexto: ContextoServidorAnalytics,
+  entrada: { lojaId: string; dia: string; ambiente: 'TEST' | 'PRODUCAO'; fontes: FonteDaSituacaoAnalytics[]; incluidas: ReadonlySet<string> },
+): Promise<ResultadoDaMesa> {
+  const { lojaId, dia, ambiente, fontes, incluidas } = entrada;
+  const conexoes = fontes.length ? await tx.integracaoConexao.findMany({
+    where: { id: { in: fontes.map(f => f.chave) }, lojaId, provedor: 'IFOOD', ambiente },
+    select: { id: true, idExterno: true, modulos: { where: { modulo: 'ANALYTICS' }, select: { id: true, estado: true } } },
+  }) : [];
+  const porConexao = new Map(conexoes.map(c => [c.id, { idExterno: c.idExterno, analytics: c.modulos.length === 1 ? c.modulos[0] : null }]));
+  const legiveis = fontes.filter(f => f.vinculada && porConexao.get(f.chave)?.analytics?.estado === 'ATIVO');
+  const merchants = [...new Set(legiveis.map(f => porConexao.get(f.chave)!.idExterno))];
+  let painel = null;
+  if (merchants.length) {
+    const leitura = await lerPainelAnalytics(tx, alcance, contexto, { lojaId, inicio: dia, fim: dia, merchants }, 'fontes-do-dia');
+    if (!leitura.ok) return { ok: false, mensagem: leitura.mensagem };
+    if (!leitura.painel?.vendasPorFonte) return { ok: false, mensagem: 'Não foi possível conferir as vitrines desta loja.' };
+    painel = leitura.painel;
+  }
+  const coberturaDoDia = new Map((painel?.cobertura.dias[0]?.fontes ?? []).map(f => [f.chave, f]));
+  const vitrines: VitrineDaMesa[] = [];
+  for (const fonte of fontes) {
+    const conexao = porConexao.get(fonte.chave);
+    const base: VitrineDaMesa = {
+      chave: fonte.chave, nome: fonte.nome, marca: fonte.marca, incluida: incluidas.has(fonte.chave),
+      leitura: 'sem-autorizacao', explicacao: fonte.acesso.explicacao, publicadaEm: null, revisaoPendente: false,
+      falhaDaTentativa: fonte.tentativa?.estado === 'FALHA' ? fonte.tentativa.mensagem.explicacao : null,
+      vendas: null, releitura: null,
+    };
+    if (!fonte.vinculada) { vitrines.push(base); continue; }
+    if (!conexao || !conexao.analytics) {
+      vitrines.push({ ...base, leitura: 'identificacao-a-conferir', explicacao: IDENTIFICACAO_A_CONFERIR });
+      continue;
+    }
+    if (conexao.analytics.estado !== 'ATIVO') { vitrines.push(base); continue; }
+    const cobertura = coberturaDoDia.get(conexao.idExterno);
+    if (!cobertura) {
+      vitrines.push({ ...base, leitura: 'identificacao-a-conferir', explicacao: IDENTIFICACAO_A_CONFERIR });
+      continue;
+    }
+    const lida = cobertura.estado === 'publicado' || cobertura.estado === 'vazio-oficial';
+    const vendas = lida ? painel?.vendasPorFonte?.[conexao.idExterno] ?? null : null;
+    const vitrine: VitrineDaMesa = {
+      ...base, leitura: cobertura.estado, explicacao: null, publicadaEm: cobertura.publicadaEm,
+      revisaoPendente: cobertura.revisaoPendente, vendas,
+    };
+    if (vendas) {
+      // A releitura publicada fica separada: a versão anterior explica uma diferença com o que já foi conferido.
+      const [atual, anterior] = (await lerHistoricoPublicacoes(tx, conexao.analytics.id, dia)).versoes;
+      if (atual && anterior && (atual.concluidos !== anterior.concluidos || atual.gmvConcluido !== anterior.gmvConcluido)) {
+        vitrine.releitura = {
+          geracaoAnterior: anterior.geracao, geracaoAtual: atual.geracao,
+          concluidosAnterior: anterior.concluidos, gmvConcluidoAnterior: anterior.gmvConcluido,
+        };
+      }
+    }
+    vitrines.push(vitrine);
+  }
+  return { ok: true, mesa: montarMesaDeFechamento(vitrines) };
+}
+
 export interface VisaoGeralConsultoria {
   estado: 'disponivel' | 'demonstracao' | 'parcial' | 'sem-dados' | 'atraso' | 'falha' | 'pausado';
   mensagem: string;
@@ -79,8 +147,8 @@ export type ResultadoConsultoriaDelivery =
       vozDoCliente: EstadoVozDoCliente;
       fontesLiberadas: FonteDaConsultoria[];
     } & (
-      | { visaoGeral: VisaoGeralConsultoria; comparacao?: never }
-      | { visaoGeral?: never; comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria } }
+      | { visaoGeral: VisaoGeralConsultoria; comparacao?: never; mesa?: ResultadoDaMesa }
+      | { visaoGeral?: never; comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria }; mesa?: never }
     ));
 
 const consultaRecusada = (mensagem: string): ResultadoConsultoriaDelivery => ({ ok: false, motivo: 'consulta', mensagem });
@@ -90,7 +158,7 @@ export async function lerConsultoriaDelivery(
   cliente: ClienteDoParceiro,
   alcance: Alcance,
   contexto: ContextoServidorAnalytics,
-  filtros: { lojaId?: unknown; fonteId?: unknown; dia?: unknown; inicio?: unknown; fim?: unknown },
+  filtros: { lojaId?: unknown; fonteId?: unknown; dia?: unknown; inicio?: unknown; fim?: unknown; vitrines?: unknown },
 ): Promise<ResultadoConsultoriaDelivery> {
   if (cliente.parceiroId !== contexto.parceiroId || typeof contexto.homologacaoDeIntegracao !== 'boolean' ||
       !pode(alcance, 'consultoria.ver')) return consultaRecusada('Esta consulta não está incluída no seu acesso.');
@@ -103,8 +171,9 @@ export async function lerConsultoriaDelivery(
       const lojaId = recorte.consultoriaLojaId;
       const fonteId = filtros.fonteId === undefined ? recorte.consultoriaConexaoId : filtros.fonteId;
       const liberadas = new Set([recorte.consultoriaConexaoId, ...recorte.conexoesAdicionais]);
+      const selecaoDaMesaNaUrl = selecaoDaMesa(filtros.vitrines, [...liberadas]);
       if ((filtros.lojaId !== undefined && filtros.lojaId !== lojaId) ||
-          typeof fonteId !== 'string' || !liberadas.has(fonteId) ||
+          typeof fonteId !== 'string' || !liberadas.has(fonteId) || !selecaoDaMesaNaUrl ||
           !pode(alcance, 'consultoria.ver', { lojaId })) {
         return consultaRecusada('Esta loja ou marca não está incluída no recorte liberado para o seu acesso.');
       }
@@ -145,9 +214,16 @@ export async function lerConsultoriaDelivery(
         revisaoPendente: fonte.revisaoPendente,
         ultimaLeituraAnterior: fonte.ultimaLeituraAnterior, cobertura: null, indicadores: null, canalSituacao: null, historicoPublicacoes: null,
       };
+      if (!loja.ativa) {
+        return periodos ? consultaRecusada('A loja deste recorte está inativa.')
+          : { ...base, visaoGeral: { ...estadoSemValores, mensagem: 'A loja deste recorte está inativa.' } };
+      }
+      // A mesa é da loja e do dia: independe de a marca aberta abaixo estar disponível.
+      const mesa = periodos ? undefined : await lerMesaDeFechamento(tx, alcance, contexto, {
+        lojaId: loja.id, dia, ambiente, fontes: situacao.fontes.filter(f => liberadas.has(f.chave)), incluidas: new Set(selecaoDaMesaNaUrl),
+      });
       const indisponivel = (visaoGeral: VisaoGeralConsultoria): ResultadoConsultoriaDelivery =>
-        periodos ? consultaRecusada(visaoGeral.mensagem) : { ...base, visaoGeral };
-      if (!loja.ativa) return indisponivel({ ...estadoSemValores, mensagem: 'A loja deste recorte está inativa.' });
+        periodos ? consultaRecusada(visaoGeral.mensagem) : { ...base, visaoGeral, mesa };
       if (!fonte.vinculada) return indisponivel(estadoSemValores);
 
       if (!conexao) {
@@ -187,7 +263,7 @@ export async function lerConsultoriaDelivery(
         lojaId: loja.id, inicio: dia, fim: dia, merchants: conexao.idExterno,
       }, 'canal-situacao');
       if (!resultado.ok || !resultado.painel) {
-        return { ...base, visaoGeral: {
+        return { ...base, mesa, visaoGeral: {
           ...estadoSemValores, estado: 'falha',
           mensagem: resultado.ok ? 'Não foi possível conferir a cobertura desta fonte.' : resultado.mensagem,
         } };
@@ -227,7 +303,7 @@ export async function lerConsultoriaDelivery(
       } else {
         visaoGeral = { ...baseDaLeitura, estado: 'sem-dados', mensagem: 'Nenhuma leitura foi publicada para a marca nesse dia.' };
       }
-      return { ...base, visaoGeral };
+      return { ...base, visaoGeral, mesa };
     }, { repetivel: true, relatorio: {} });
   } catch (erro) {
     if (erro instanceof ErroDeRelatorio) return consultaRecusada('A consulta está indisponível no momento. Tente novamente mais tarde.');

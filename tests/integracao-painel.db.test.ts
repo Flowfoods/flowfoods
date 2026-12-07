@@ -163,6 +163,81 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     expect(await lerDia(segunda.conexaoId)).toMatchObject({ ok: false, motivo: 'consulta' });
   });
 
+  it('Consultoria: mesa de fechamento soma só vitrines liberadas e lidas, separa seleção, releitura e pausa', async () => {
+    const principal = await massa();
+    const mesmaLoja = { cliente: principal.cliente, lojaId: principal.lojaId };
+    const segunda = await massaFinanceira(db, inventario, mesmaLoja);
+    const terceira = await massaFinanceira(db, inventario, mesmaLoja);
+    const naoLiberada = await massaFinanceira(db, inventario, mesmaLoja);
+    await liberarRecorte(principal);
+    expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+      ambiente: principal.ambiente, conexaoId: principal.conexaoId, conexoesAdicionais: [segunda.conexaoId, terceira.conexaoId],
+      versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,
+    })).toMatchObject({ ok: true, mudou: true });
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 2)]);
+    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20), bucketFinanceiro(30, 1, { orderStatus: 'CANCELLED' })]);
+    await publicarFinanceiro(naoLiberada, lider.posse, [bucketFinanceiro(999, 99)]);
+    const lerMesa = async (vitrines?: unknown, acesso = todas) => {
+      const r = await lerConsultoriaDelivery(principal.cliente, acesso, contexto(principal), { dia: DIA, vitrines });
+      if (!r.ok || !r.mesa) throw new Error(`Mesa esperada: ${JSON.stringify(r)}`);
+      return r.mesa;
+    };
+    const chaves = (m: Awaited<ReturnType<typeof lerMesa>>) => m.ok ? m.mesa.vitrines.map(v => [v.chave, v.incluida, v.leitura]) : null;
+
+    // Padrão: as três liberadas; a terceira sem leitura não vira zero e a não liberada não aparece.
+    const padrao = await lerMesa();
+    expect(padrao).toMatchObject({ ok: true, mesa: { situacao: 'parcial', totais: null, cobertura: { esperadas: 3, incluidas: 3, lidas: 2 } } });
+    expect(chaves(padrao)).toEqual([
+      [principal.conexaoId, true, 'publicado'], [segunda.conexaoId, true, 'publicado'], [terceira.conexaoId, true, 'ausente'],
+    ]);
+    if (!padrao.ok) throw new Error('Mesa padrão esperada.');
+    expect(padrao.mesa.vitrines[2]).toMatchObject({ vendas: null, publicadaEm: null });
+
+    // Conferir só as lidas: total exato da seleção e contribuição explícita da vitrine fora.
+    const lidas = await lerMesa([segunda.conexaoId, principal.conexaoId]);
+    expect(lidas).toMatchObject({ ok: true, mesa: {
+      situacao: 'pronto', cobertura: { esperadas: 3, incluidas: 2, lidas: 2 },
+      totais: { concluidos: '22', gmvConcluido: '11000', cancelados: '1' },
+    } });
+    expect(chaves(lidas)?.map(([, incluida]) => incluida)).toEqual([true, true, false]);
+
+    // URL direta: chave de vitrine não liberada, de outra loja ou malformada recusa a consulta inteira.
+    const outraLoja = await massa();
+    for (const vitrines of [[naoLiberada.conexaoId], [principal.conexaoId, outraLoja.conexaoId], [{}], []]) {
+      expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { dia: DIA, vitrines }))
+        .toMatchObject({ ok: false, motivo: 'consulta' });
+    }
+    // Comparação de períodos não monta a mesa.
+    expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { inicio: DIA, fim: DIA }))
+      .not.toHaveProperty('mesa');
+
+    // Zero confirmado entra na soma; releitura fica registrada sem apagar o total anterior.
+    await publicarFinanceiro(terceira, lider.posse, []);
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(20, 4)], { ciclo: '2026-10-23' });
+    const completa = await lerMesa();
+    expect(completa).toMatchObject({ ok: true, mesa: {
+      situacao: 'pronto', cobertura: { lidas: 3 }, totais: { concluidos: '24', gmvConcluido: '12000', cancelados: '1' },
+    } });
+    if (!completa.ok) throw new Error('Mesa completa esperada.');
+    const [releida, , vazia] = completa.mesa.vitrines;
+    expect(releida).toMatchObject({ vendas: { concluidos: '4', gmvConcluido: '2500' },
+      releitura: { geracaoAnterior: 1, geracaoAtual: 2, concluidosAnterior: '2', gmvConcluidoAnterior: '1500' } });
+    expect(vazia).toMatchObject({ leitura: 'vazio-oficial', vendas: { concluidos: '0', gmvConcluido: '0', cancelados: '0' }, releitura: null });
+    expect(completa.mesa.ultimaPublicacao).toBe(releida.publicadaEm);
+
+    // Analytics pausado na segunda: sai da soma como sem leitura liberada, mesmo com publicação guardada.
+    expect(await mudarModulo(segunda.cliente, segunda.moduloId, 'pausar', inventario.autor)).toMatchObject({ ok: true });
+    const pausada = await lerMesa();
+    expect(pausada).toMatchObject({ ok: true, mesa: { situacao: 'parcial', totais: null, cobertura: { lidas: 2 } } });
+    expect(chaves(pausada)?.[1]).toEqual([segunda.conexaoId, true, 'sem-autorizacao']);
+    if (!pausada.ok) throw new Error('Mesa com pausa esperada.');
+    expect(pausada.mesa.vitrines[1].vendas).toBeNull();
+
+    // Gerente de outra loja não chega à mesa desta loja.
+    expect(await lerConsultoriaDelivery(principal.cliente, al(outraLoja.lojaId, ['consultoria.ver', 'integracao.ver', 'faturamento.ver']),
+      contexto(principal), { dia: DIA })).toMatchObject({ ok: false });
+  });
+
   it('Consultoria: leitura anterior fica separada e zero confirmado de TEST é Demonstração', async () => {
     const m = await massaFinanceira(db, inventario, { ambiente: 'TEST' });
     expect(await liberarRecorte(m)).toMatchObject({ ok: true });

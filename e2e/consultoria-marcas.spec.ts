@@ -143,6 +143,32 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(seletor).toHaveValue(principal.id);
     await expect(seletor.getByRole('option')).toHaveCount(2);
     expect(await seletor.locator('option').evaluateAll(opcoes => opcoes.map(o => o.getAttribute('value')).sort())).toEqual([principal.id, segunda.id].sort());
+    await test.step('Fechar o dia das duas marcas, abrir a origem e manter a seleção ao trocar a marca', async () => {
+      const mesa = page.locator('#consultoria-mesa');
+      const total = mesa.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Total das vitrines incluídas' }) });
+      await expect(mesa.getByText('Pronto para conferir', { exact: true })).toBeVisible();
+      await expect(total.getByRole('cell')).toHaveText(['43', 'R$ 435,75', '1']);
+      const concluidos = mesa.locator('summary').filter({ hasText: /^Concluídos/ });
+      await acionar(concluidos);
+      const composicao = mesa.getByRole('list', { name: 'Composição de Concluídos' });
+      await expect(composicao.getByRole('listitem')).toHaveText(['Marca Norte3', 'Marca Sul40']);
+      await acionar(mesa.getByRole('checkbox', { name: 'Marca Sul' }));
+      await acionar(mesa.getByRole('button', { name: 'Atualizar fechamento' }));
+      await expect(page).toHaveURL(url => url.searchParams.getAll('vitrines').join() === principal.id && url.searchParams.get('dia') === DIA);
+      await expect(total.getByRole('cell')).toHaveText(['3', 'R$ 35,75', '1']);
+      await expect(mesa.getByText('+40 concluídos · +R$ 400,00 de GMV · +0 cancelados')).toBeVisible();
+      await expect(mesa.getByRole('checkbox', { name: 'Marca Sul' })).not.toBeChecked();
+      await seletor.selectOption(segunda.id);
+      await acionar(page.getByRole('button', { name: 'Ver marca' }));
+      await expect(page).toHaveURL(url => url.searchParams.get('fonte') === segunda.id && url.searchParams.getAll('vitrines').join() === principal.id);
+      await expect(total.getByRole('cell')).toHaveText(['3', 'R$ 35,75', '1']);
+      await expect(pedidosDoDia).toHaveText('40');
+      await page.goto(`${rota}?${new URLSearchParams({ dia: DIA, loja: loja.id, fonte: principal.id, vitrines: restrita.id })}`);
+      await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
+      await expect(page.locator('#consultoria-mesa')).toHaveCount(0);
+      await page.goto(`${rota}?dia=${DIA}`);
+      await expect(seletor).toHaveValue(principal.id);
+    });
     const trocar = async (idFonte: string) => {
       await test.step('Confirmar a marca consultada na URL e no seletor', async () => {
         await seletor.selectOption(idFonte);

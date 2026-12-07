@@ -2101,12 +2101,12 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     area: 'consultoria-de-delivery',
     rotas: ['consultoria-delivery'],
     titulo: 'Consultoria de Delivery',
-    versao: 2,
+    versao: 3,
     aula: [
+      { texto: 'O Fechamento do dia soma as vitrines liberadas da loja; abra um total para ver a composição, e sem leitura de uma vitrine o total fica sem dado.' },
       { texto: 'A prévia abre no último dia fechado em São Paulo e mantém as datas quando você troca a marca em Ver marca.' },
       { texto: 'Compare até 31 dias concluídos com o período anterior de mesma duração para a marca selecionada.' },
-      { texto: 'Confira a cobertura e a data de publicação para distinguir uma leitura em atraso de um dia confirmado sem movimento.' },
-      { texto: 'O GMV e o ticket usam os pedidos concluídos.' },
+      { texto: 'Confira a cobertura e a data de publicação para distinguir uma leitura em atraso de um dia confirmado sem movimento; o GMV e o ticket usam os pedidos concluídos.' },
     ],
   },
   {

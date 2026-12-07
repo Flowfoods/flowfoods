@@ -70,6 +70,16 @@ it('o ERP encaminha dia e origem sem aceitar parceiro ou ambiente da URL', async
     { parceiroId: 'parceiro-servidor', homologacaoDeIntegracao: false }, { lojaId: undefined, fonteId: 'fonte-1', dia: '2026-01-01' });
 });
 
+it('as duas rotas encaminham a seleção de vitrines da mesa para a validação no servidor', async () => {
+  const vitrines = ['vitrine-1', 'vitrine-2'];
+  await ConsultoriaNoERP({ searchParams: Promise.resolve({ dia: '2026-01-01', vitrines }) });
+  await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve({ vitrines: 'vitrine-1' }) });
+  expect(caso.ler.mock.calls.map(chamada => chamada[3])).toEqual([
+    { lojaId: undefined, fonteId: undefined, dia: '2026-01-01', inicio: undefined, fim: undefined, vitrines },
+    { lojaId: undefined, fonteId: undefined, dia: undefined, inicio: undefined, fim: undefined, vitrines: 'vitrine-1' },
+  ]);
+});
+
 it('o Barney mantém o contexto TEST explícito e a administração na rota de nível 1', async () => {
   caso.ctx.parceiro.homologacaoDeIntegracao = true;
   const html = renderToStaticMarkup(await ConsultoriaNoBarney({
