@@ -193,6 +193,84 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     } finally { vi.useRealTimers(); }
   });
 
+  it('Consultoria: rede no período soma as lojas do recorte por dia, só para a rede inteira e sem tratar falta como zero', async () => {
+    const principal = await massa(), segunda = await massaFinanceira(db, inventario, { cliente: principal.cliente, lojaId: principal.lojaId });
+    const loja2 = await massaFinanceira(db, inventario, { cliente: principal.cliente });
+    const loja2b = await massaFinanceira(db, inventario, { cliente: principal.cliente, lojaId: loja2.lojaId });
+    const fora = await massaFinanceira(db, inventario, { cliente: principal.cliente });
+    await principal.cliente.loja.update({ where: { id: principal.lojaId }, data: { nome: `Unidade Centro ${randomUUID()}` } });
+    await principal.cliente.loja.update({ where: { id: loja2.lojaId }, data: { nome: `Unidade Barra ${randomUUID()}` } });
+    expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+      conexaoId: principal.conexaoId, ambiente: principal.ambiente, versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,
+      conexoesAdicionais: [segunda.conexaoId, loja2.conexaoId, loja2b.conexaoId],
+    })).toMatchObject({ ok: true, mudou: true });
+    const ontem = deslocarDiaDoPainel(DIA, -1);
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 1)], { dia: ontem });
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 2)]);
+    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20)], { dia: ontem });
+    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20)]);
+    await publicarFinanceiro(loja2, lider.posse, [bucketFinanceiro(30, 3)], { dia: ontem });
+    await publicarFinanceiro(loja2, lider.posse, [bucketFinanceiro(30, 3), bucketFinanceiro(5, 1, { orderStatus: 'CANCELLED' })]);
+    await publicarFinanceiro(loja2b, lider.posse, [], { dia: ontem });
+    await publicarFinanceiro(fora, lider.posse, [bucketFinanceiro(999, 99)], { dia: ontem });
+    await publicarFinanceiro(fora, lider.posse, [bucketFinanceiro(999, 99)]);
+    vi.setSystemTime(new Date(`${deslocarDiaDoPainel(DIA, 1)}T13:00:00Z`));
+    try {
+      const leitura = ['consultoria.ver', 'integracao.ver', 'faturamento.ver'] as Permissao[];
+      const comparar = async (filtros: Parameters<typeof lerConsultoriaDelivery>[3] = {}, acesso: Alcance = todas) => {
+        const r = await lerConsultoriaDelivery(principal.cliente, acesso, contexto(principal), { inicio: ontem, fim: DIA, ...filtros });
+        if (!r.ok || !r.comparacao) throw new Error(`Comparação esperada: ${JSON.stringify(r)}`);
+        return r;
+      };
+      const vendas = (concluidos: number, gmv: number, cancelados = 0) => ({ concluidos: String(concluidos), gmvConcluido: String(gmv), cancelados: String(cancelados) });
+
+      // Em DIA a segunda vitrine da Barra não tem leitura: a Barra e a rede ficam sem número no dia e no período.
+      const parcial = await comparar();
+      if (!parcial.comparacaoDaRede?.ok) throw new Error(`Rede esperada: ${JSON.stringify(parcial.comparacaoDaRede)}`);
+      const rede = parcial.comparacaoDaRede;
+      expect(rede.lojas.map(l => [l.id, l.vitrines, l.indisponivel])).toEqual([[loja2.lojaId, 2, null], [principal.lojaId, 2, null]]);
+      expect(rede.foraDoRecorte.map(l => l.id)).toEqual([fora.lojaId]);
+      expect(rede.selecionado).toMatchObject({ inicio: ontem, fim: DIA, diasEsperados: 2, diasCompletos: 1, totais: null, dias: [
+        { dia: ontem, lojasComNumero: 2, semNumero: [], vendas: vendas(24, 14500) },
+        { dia: DIA, lojasComNumero: 1, semNumero: [loja2.lojaId], vendas: null },
+      ] });
+      expect(rede.selecionado.porLoja).toEqual([
+        { lojaId: loja2.lojaId, diasCompletos: 1, revisaoPendente: false, totais: null },
+        { lojaId: principal.lojaId, diasCompletos: 2, revisaoPendente: false, totais: vendas(43, 22000) },
+      ]);
+      expect(rede.anterior).toMatchObject({ diasCompletos: 0, totais: null });
+      for (const segredo of [principal.merchantId, loja2.merchantId, loja2b.merchantId, fora.merchantId, fora.conexaoId]) {
+        expect(JSON.stringify(parcial)).not.toContain(segredo);
+      }
+
+      // Zero confirmado completa a Barra: a rede passa a ter total, igual à soma das lojas.
+      await publicarFinanceiro(loja2b, lider.posse, []);
+      const completa = await comparar();
+      if (!completa.comparacaoDaRede?.ok) throw new Error('Rede esperada.');
+      expect(completa.comparacaoDaRede.selecionado).toMatchObject({ diasCompletos: 2, totais: vendas(49, 29000, 1) });
+      expect(somarVendas(completa.comparacaoDaRede.selecionado.porLoja.map(l => l.totais!))).toEqual(completa.comparacaoDaRede.selecionado.totais);
+
+      // A rede soma todas as vitrines de cada loja, mesmo com a mesa da loja aberta restrita a uma vitrine.
+      const soPrincipal = await comparar({ vitrines: [principal.conexaoId] });
+      expect(soPrincipal.comparacaoDaLoja).toMatchObject({ ok: true, selecionado: { totais: vendas(3, 3000) } });
+      expect(soPrincipal.comparacaoDaRede).toMatchObject({ ok: true, selecionado: { totais: vendas(49, 29000, 1) } });
+      // Abrir a Barra mostra a mesma rede.
+      expect((await comparar({ lojaId: loja2.lojaId })).comparacaoDaRede).toMatchObject({ ok: true, selecionado: { totais: vendas(49, 29000, 1) } });
+
+      // Sem a rede inteira, não há soma da rede, nem para quem alcança as duas lojas.
+      expect(await comparar({}, al(principal.lojaId, leitura))).not.toHaveProperty('comparacaoDaRede');
+      expect(await comparar({}, { nivel: 'LOJA', lojas: [principal.lojaId, loja2.lojaId], permissoes: new Set(leitura) })).not.toHaveProperty('comparacaoDaRede');
+      // No modo dia não há rede.
+      expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), {})).not.toHaveProperty('comparacaoDaRede');
+
+      // Analytics pausado numa vitrine da Barra: a Barra fica sem número, sem virar zero.
+      expect(await mudarModulo(loja2b.cliente, loja2b.moduloId, 'pausar', inventario.autor)).toMatchObject({ ok: true });
+      const pausada = await comparar();
+      expect(pausada.comparacaoDaRede).toMatchObject({ ok: true, selecionado: { diasCompletos: 0, totais: null,
+        porLoja: [{ lojaId: loja2.lojaId, diasCompletos: 0, totais: null }, { lojaId: principal.lojaId, totais: vendas(43, 22000) }] } });
+    } finally { vi.useRealTimers(); }
+  });
+
   it('Consultoria mantém a fonte principal por padrão e isola dia e período de cada marca liberada', async () => {
     const principal = await massa();
     const mesmaLoja = { cliente: principal.cliente, lojaId: principal.lojaId };
