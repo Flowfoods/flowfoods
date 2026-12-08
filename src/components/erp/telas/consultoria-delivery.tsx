@@ -151,8 +151,9 @@ function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultor
   );
 }
 
-export function TelaConsultoriaDelivery({ resultado, base, inicio, teste, administracao, linkDemonstracao }: {
-  resultado: ResultadoConsultoriaDelivery; base: string; inicio: string; teste: boolean; administracao?: ReactNode; linkDemonstracao?: string;
+export function TelaConsultoriaDelivery({ resultado, base, baseFinanceiro, parceiro, inicio, teste, administracao, linkDemonstracao }: {
+  resultado: ResultadoConsultoriaDelivery; base: string; baseFinanceiro: string; parceiro: string; inicio: string; teste: boolean;
+  administracao?: ReactNode; linkDemonstracao?: string;
 }) {
   const voz = resultado.ok ? SITUACAO_AVALIACOES[resultado.vozDoCliente] : null;
   return (
@@ -161,8 +162,8 @@ export function TelaConsultoriaDelivery({ resultado, base, inicio, teste, admini
       <PageHeader icone="consultoria" cor={COR.consultoria} titulo="Consultoria de Delivery" subtitulo={teste ? 'Prévia por loja · TEST' : 'Prévia por loja'} />
       {administracao}
       {resultado.ok ? <>
-        {resultado.mesa && <MesaDeFechamentoDoDia resultado={resultado.mesa} base={base} loja={resultado.loja}
-          fonte={resultado.fonte.chave} dia={resultado.dia} ambiente={resultado.ambiente} />}
+        {resultado.mesa && <MesaDeFechamentoDoDia resultado={resultado.mesa} base={base} baseFinanceiro={baseFinanceiro} parceiro={parceiro}
+          loja={resultado.loja} fonte={resultado.fonte.chave} dia={resultado.dia} ambiente={resultado.ambiente} />}
         <SelecaoDaMarca resultado={resultado} base={base} />
         {resultado.visaoGeral && <VisaoGeral resultado={resultado} base={base} />}
         <CompararPeriodos resultado={resultado} base={base} />

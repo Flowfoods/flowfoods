@@ -10,6 +10,7 @@ import {
 } from '@/lib/integracoes/core/consultoria-mesa';
 import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type VendasDaFonteAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import { APRESENTACAO_DA_COBERTURA, diaAnalytics, dinheiroAnalytics, instanteAnalytics, quantidadeAnalytics } from './integracoes/formato-analytics';
+import { DoPedidoAoDinheiroDaMesa } from './consultoria-mesa-financeiro';
 
 /**
  * Na mesa, os estados de cobertura têm nomes distintos: coleta não ativa, sem leitura, zero confirmado.
@@ -228,7 +229,9 @@ function ComposicaoDoFechamento({ mesa, rotulos, dia }: { mesa: MesaDeFechamento
 }
 
 /** Fatia A do Fechamento do Delivery: um dia real, somente leitura, tabela como base. */
-export function MesaDeFechamentoDoDia({ resultado, ...recorte }: Recorte & { resultado: ResultadoDaMesa }) {
+export function MesaDeFechamentoDoDia({ resultado, parceiro, baseFinanceiro, ...recorte }: Recorte & {
+  resultado: ResultadoDaMesa; parceiro: string; baseFinanceiro: string;
+}) {
   const { base, loja, fonte, dia, ambiente } = recorte;
   if (!resultado.ok) {
     return <Painel id="consultoria-mesa" titulo="Fechamento do dia" acessorio={<Selo>Indisponível</Selo>}>
@@ -245,7 +248,7 @@ export function MesaDeFechamentoDoDia({ resultado, ...recorte }: Recorte & { res
     acessorio={<Selo tom={situacao.tom}>{situacao.rotulo}{mesa.cobertura.lidas < mesa.cobertura.incluidas ? ` · ${mesa.cobertura.lidas}/${mesa.cobertura.incluidas} vitrines` : ''}{ambiente === 'TEST' ? ' · TEST' : ''}</Selo>}>
     <div className="space-y-5">
       <p className="break-words text-sm text-texto">
-        {loja.nome} › {mesa.cobertura.incluidas} de {mesa.cobertura.esperadas} {mesa.cobertura.esperadas === 1 ? 'vitrine liberada' : 'vitrines liberadas'} · {diaAnalytics(dia)} · iFood · todos os canais{ambiente === 'TEST' ? ' · TEST' : ''}
+        {parceiro} › {loja.nome} › {mesa.cobertura.incluidas} de {mesa.cobertura.esperadas} {mesa.cobertura.esperadas === 1 ? 'vitrine liberada' : 'vitrines liberadas'} · {diaAnalytics(dia)} · iFood · todos os canais{ambiente === 'TEST' ? ' · TEST' : ''}
       </p>
       <form key={`${dia}-${mesa.vitrines.map(v => `${v.chave}:${v.incluida}`).join()}`} action={base} method="get"
         className="flex flex-wrap items-end gap-3" aria-label="Recorte do fechamento">
@@ -268,7 +271,7 @@ export function MesaDeFechamentoDoDia({ resultado, ...recorte }: Recorte & { res
       <TotaisDoFechamento mesa={mesa} rotulos={rotulos} dia={dia} />
       <OQueMudaNoTotal mesa={mesa} rotulos={rotulos} />
       <ComposicaoDoFechamento mesa={mesa} rotulos={rotulos} dia={dia} />
-      <p className="text-sm text-suave">Repasse previsto e crédito confirmado entram depois do recibo e da conciliação do Financial.</p>
+      {resultado.dinheiro && <DoPedidoAoDinheiroDaMesa dinheiro={resultado.dinheiro} rotulos={rotulos} baseFinanceiro={baseFinanceiro} />}
     </div>
   </Painel>;
 }
