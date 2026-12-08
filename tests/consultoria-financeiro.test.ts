@@ -112,7 +112,11 @@ describe('tela do pedido ao dinheiro', () => {
     expect(bloco(montar({ evidencias: [evidencia('a', { pendencias: ['PRODUTO_INCOMPATIVEL'] })] }))).toContain('Coleta com pendência no valor');
     const cedo = bloco(montar({ evidencias: [evidencia('a', { observadoEm: new Date('2026-12-01T15:00:00.000Z') })] }));
     expect(cedo).toContain('Coleta anterior ao fim do dia');
-    expect(cedo).toContain('Feita antes do fim do dia: não inclui eventos posteriores');
+    expect(cedo).toContain('Feita antes do fim do dia: não inclui eventos posteriores à coleta.');
+    // Vitrine sem Financeiro autorizado não conta como coleta faltante.
+    const umaSemOrigem = bloco(montar({ incluidas: ['a', 'b'], origens: ['a'], evidencias: [evidencia('a')] }));
+    expect(umaSemOrigem).toContain('>Coleta observada<');
+    expect(umaSemOrigem).not.toContain('de 2 vitrines com coleta');
     const semOrigem = bloco(montar({ origens: [] }));
     expect(semOrigem).toContain('>Financeiro não ativo<');
     expect(semOrigem).toContain('Marca A · Vitrine a</span>: Financeiro não ativo nesta vitrine; sem autorização da origem, não há coleta.');

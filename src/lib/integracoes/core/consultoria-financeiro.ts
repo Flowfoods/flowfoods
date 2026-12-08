@@ -47,7 +47,11 @@ export const competenciaDoDia = (dia: string): string => dia.slice(0, 7);
 
 const DIA_EM_SAO_PAULO = new Intl.DateTimeFormat('en-CA', { timeZone: FUSO_DO_PAINEL, year: 'numeric', month: '2-digit', day: '2-digit' });
 /** Coleta observada até o próprio dia (civil, São Paulo) não alcança o fim desse dia. */
-const antesDoFimDoDia = (observadoEm: Date, dia: string) => DIA_EM_SAO_PAULO.format(observadoEm) <= dia;
+function antesDoFimDoDia(observadoEm: Date, dia: string): boolean {
+  const partes = DIA_EM_SAO_PAULO.formatToParts(observadoEm);
+  const parte = (tipo: string) => partes.find(p => p.type === tipo)!.value;
+  return `${parte('year')}-${parte('month')}-${parte('day')}` <= dia;
+}
 
 /**
  * Contrato puro. A ordem segue a seleção da mesa; evidência de vitrine fora da seleção não entra.
@@ -83,7 +87,8 @@ export function montarDoPedidoAoDinheiro(entrada: {
  * Leitura na mesma transação da Consultoria. As permissões e a liberação são as da conferência financeira;
  * sem elas a consulta de evidências nem é feita. Só a última coleta de cada origem autorizada da loja é lida.
  * Falha fechada: se a leitura estourar o tempo, a Consultoria inteira fica indisponível em vez de mostrar uma
- * coleta incompleta (são duas consultas indexadas por parceiro, loja e competência).
+ * coleta incompleta; outro erro de banco aborta a transação e vira erro da página. Não há savepoint: são duas
+ * consultas indexadas por parceiro, loja e competência, sem caminho parcial a preservar.
  */
 export async function lerDoPedidoAoDinheiro(tx: ClienteDoParceiro, alcance: Alcance, entrada: {
   lojaId: string; dia: string; ambiente: 'TEST' | 'PRODUCAO'; incluidas: readonly string[];

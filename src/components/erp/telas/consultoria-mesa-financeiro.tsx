@@ -24,9 +24,11 @@ function seloDaColeta(coleta: ColetaFinancial): Omit<Apresentacao, 'explicacao'>
   if (coleta.estado === 'sem-acesso') return { texto: 'Sem acesso ao Financeiro', tom: 'neutro' };
   if (coleta.estado === 'homologacao') return { texto: 'Não se aplica em homologação', tom: 'neutro' };
   if (coleta.vitrines.every(v => v.estado === 'sem-origem')) return { texto: 'Financeiro não ativo', tom: 'neutro' };
-  const observadas = coleta.vitrines.filter(v => v.estado === 'observada');
+  // Vitrine sem Financeiro autorizado não entra na contagem: a linha dela explica por que não haverá coleta.
+  const comOrigem = coleta.vitrines.filter(v => v.estado !== 'sem-origem');
+  const observadas = comOrigem.filter(v => v.estado === 'observada');
   if (observadas.length === 0) return { texto: 'Sem leitura da competência', tom: 'neutro' };
-  if (observadas.length < coleta.vitrines.length) return { texto: `${observadas.length} de ${coleta.vitrines.length} vitrines com coleta`, tom: 'alerta' };
+  if (observadas.length < comOrigem.length) return { texto: `${observadas.length} de ${comOrigem.length} vitrines com coleta`, tom: 'alerta' };
   if (observadas.some(v => v.antesDoFimDoDia)) return { texto: 'Coleta anterior ao fim do dia', tom: 'alerta' };
   if (observadas.some(v => v.pendencias.length > 0)) return { texto: 'Coleta com pendência no valor', tom: 'alerta' };
   return { texto: 'Coleta observada', tom: 'neutro' };
@@ -53,7 +55,7 @@ function ColetaDeUmaVitrine({ vitrine, rotulo }: { vitrine: ColetaDaVitrine; rot
     <span className="font-medium text-texto">{rotulo}</span>: Coleta observada em{' '}
     <time dateTime={vitrine.observadoEm}>{instanteAnalytics(vitrine.observadoEm)}</time> (São Paulo)
     {' · '}{contagem(vitrine.paginas, 'página', 'páginas')} · {contagem(vitrine.eventos, 'evento', 'eventos')}
-    {vitrine.antesDoFimDoDia && '. Feita antes do fim do dia: não inclui eventos posteriores'}
+    {vitrine.antesDoFimDoDia ? '. Feita antes do fim do dia: não inclui eventos posteriores à coleta.' : '.'}
     {vitrine.pendencias.length > 0 && <ul aria-label={`Pendências do valor somado em ${rotulo}`} className="mt-1 list-disc space-y-0.5 pl-5">
       {vitrine.pendencias.map(p => <li key={p}>{pendenciasDaSoma.get(p) ?? 'A leitura precisa de conferência.'}</li>)}
     </ul>}
