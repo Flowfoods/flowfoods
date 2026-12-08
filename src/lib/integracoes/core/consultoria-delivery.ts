@@ -225,7 +225,10 @@ export type ResultadoConsultoriaDelivery =
       | {
           visaoGeral?: never; mesa?: never;
           comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria };
-          /** Soma das vitrines incluídas (seleção da mesa) nos mesmos dois períodos; independe da marca aberta. */
+          /**
+           * Soma das vitrines incluídas (seleção da mesa) nos mesmos dois períodos. Lida antes da marca, mas só volta com
+           * ela: marca aberta sem coleta recusa a consulta de período inteira, como antes desta comparação existir.
+           */
           comparacaoDaLoja: ComparacaoDaLoja;
         }
     ));
@@ -282,7 +285,8 @@ export async function lerConsultoriaDelivery(
       const origemRepetida = conexao && situacao.cobertura === 'vinculo-ambiguo' && await tx.integracaoConexao.findFirst({
         where: { provedor: 'IFOOD', ambiente, idExterno: conexao.idExterno, id: { not: fonte.chave } }, select: { id: true },
       });
-      // A mesa e a comparação da loja são da loja: independem de a marca aberta abaixo estar disponível.
+      // A mesa é da loja e do dia: independe de a marca aberta abaixo estar disponível. A comparação da loja soma
+      // as mesmas vitrines; no período, a recusa da marca aberta ainda recusa a consulta inteira.
       const fontesDaLoja = situacao.fontes.filter(f => liberadas.has(f.chave));
       const mesa = periodos || !loja.ativa ? undefined : await lerMesaDeFechamento(tx, alcance, contexto, {
         lojaId: loja.id, dia, ambiente, fontes: fontesDaLoja, incluidas: new Set(selecaoDaMesaNaUrl),

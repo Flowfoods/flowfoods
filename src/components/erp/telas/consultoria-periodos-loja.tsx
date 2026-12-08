@@ -45,15 +45,17 @@ function medidasDoTotal(totais: VendasDaFonteAnalytics | null) {
   };
 }
 
+/** Mesma regra da comparação da marca: revisão pendente deixa a cobertura parcial, mesmo com todos os dias lidos. */
 function CoberturaDaLoja({ rotulo, periodo }: { rotulo: string; periodo: PeriodoDaLoja }) {
-  const completo = periodo.diasEsperados > 0 && periodo.diasCompletos === periodo.diasEsperados;
-  const estado = completo ? 'Completo' : periodo.diasCompletos === 0 ? 'Sem cobertura' : 'Parcial';
+  const revisao = periodo.dias.some(d => d.revisaoPendente);
+  const completo = periodo.diasEsperados > 0 && periodo.diasCompletos === periodo.diasEsperados && !revisao;
+  const estado = completo ? 'Completo' : periodo.diasCompletos === 0 && !revisao ? 'Sem cobertura' : 'Parcial';
   return <section className="min-w-0 space-y-2 rounded-lg border border-linha p-3">
     <h3 className="text-sm font-semibold text-texto">{rotulo}</h3>
     <p className="text-sm">{diaAnalytics(periodo.inicio)} a {diaAnalytics(periodo.fim)}</p>
     <Selo tom={completo ? 'ok' : 'alerta'}>{estado}</Selo>
     <p className="text-sm">{periodo.diasCompletos} de {periodo.diasEsperados} dias com todas as vitrines lidas</p>
-    {periodo.dias.some(d => d.revisaoPendente) && <p className="text-sm text-suave">
+    {revisao && <p className="text-sm text-suave">
       O iFood revisa um ou mais dias: o total usa a última publicação confirmada.
     </p>}
   </section>;

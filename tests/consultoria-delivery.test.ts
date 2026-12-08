@@ -290,12 +290,14 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
     const loja = painelDaLoja(html);
     for (const trecho of ['Loja no período', 'Casa de teste › Loja de teste › 2 de 3 vitrines · iFood Analytics · TEST · America/Sao_Paulo',
       'Vitrines no total', 'Atualizar vitrines', 'Com coleta', 'Coleta não ativa. A coleta desta vitrine está pausada.',
-      'Totais da loja nos dois períodos', 'R$ 123,45', 'R$ 24,69', 'Cobertura incompleta', 'Completo', 'Sem cobertura',
+      'Totais da loja nos dois períodos', 'R$ 123,45', 'R$ 24,69', 'Cobertura incompleta', 'Parcial', 'Sem cobertura',
       '1 de 1 dias com todas as vitrines lidas', '0 de 1 dias com todas as vitrines lidas',
       'O iFood revisa um ou mais dias: o total usa a última publicação confirmada.',
       'Os dois períodos usam as mesmas vitrines. Incluir ou retirar uma vitrine muda o recorte, não é crescimento.',
       'Evolução do período selecionado', 'GMV concluído', 'Dia a dia do período selecionado', 'qui 26/11',
       'Conferir os dias do período anterior', 'qua 25/11', '1 de 2', 'Sem dado', 'Sem leitura: Outra marca']) expect(loja).toContain(trecho);
+    // Como na comparação da marca, revisão pendente deixa a cobertura parcial mesmo com todos os dias lidos.
+    expect(loja).not.toContain('>Completo<');
     // Sem variação nem percentual entre os períodos; o dia sem leitura nunca vira zero.
     expect(loja).not.toMatch(/R\$ 0,00|%|Variação|Crescimento/);
     const vitrines = formulario(loja, 'Vitrines da loja no período');
