@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { somarVendas } from '@/lib/integracoes/core/consultoria-mesa';
 import type { DiaDaLoja, PeriodoDaLoja } from '@/lib/integracoes/core/consultoria-periodos-loja';
-import { resumirPeriodoDaRede } from '@/lib/integracoes/core/consultoria-rede';
+import { MAX_LOJAS_DA_REDE, recusaDaRede, resumirPeriodoDaRede } from '@/lib/integracoes/core/consultoria-rede';
 import type { VendasDaFonteAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 
 const DIAS = ['2026-11-01', '2026-11-02'];
@@ -67,5 +67,14 @@ describe('Rede no período', () => {
     expect(r.dias.map(d => d.revisaoPendente)).toEqual([true, false]);
     expect(r.porLoja.map(l => l.revisaoPendente)).toEqual([false, true]);
     expect(resumirPeriodoDaRede(intervalo, DIAS, [])).toMatchObject({ diasCompletos: 0, totais: null, porLoja: [] });
+  });
+});
+
+describe('teto de lojas da rede', () => {
+  it('recusa antes de ler quando o recorte passa do teto, e aceita até o teto', () => {
+    expect(recusaDaRede(2)).toBeNull();
+    expect(recusaDaRede(MAX_LOJAS_DA_REDE)).toBeNull();
+    expect(recusaDaRede(MAX_LOJAS_DA_REDE + 1)).toBe(
+      `A soma da rede lê até ${MAX_LOJAS_DA_REDE} lojas por consulta, e este recorte tem ${MAX_LOJAS_DA_REDE + 1}. Abra cada loja pelo seletor.`);
   });
 });

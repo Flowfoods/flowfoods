@@ -268,6 +268,31 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       const pausada = await comparar();
       expect(pausada.comparacaoDaRede).toMatchObject({ ok: true, selecionado: { diasCompletos: 0, totais: null,
         porLoja: [{ lojaId: loja2.lojaId, diasCompletos: 0, totais: null }, { lojaId: principal.lojaId, totais: vendas(43, 22000) }] } });
+      // A vitrine pausada é contada como sem coleta na própria loja, para a rede dizer por que a Barra está sem número.
+      expect(pausada.comparacaoDaRede?.ok && pausada.comparacaoDaRede.lojas.map(l => [l.id, l.indisponivel, l.semColeta]))
+        .toEqual([[loja2.lojaId, null, 1], [principal.lojaId, null, 0]]);
+
+      // Loja do recorte desativada depois da liberação: sem número, com a explicação; nunca zero.
+      // Loja desativada fora do recorte sai de "Fora da Consultoria", que lista só lojas ativas.
+      await principal.cliente.loja.update({ where: { id: loja2.lojaId }, data: { ativa: false } });
+      await principal.cliente.loja.update({ where: { id: fora.lojaId }, data: { ativa: false } });
+      const inativa = await comparar();
+      if (!inativa.comparacaoDaRede?.ok) throw new Error(`Rede esperada: ${JSON.stringify(inativa.comparacaoDaRede)}`);
+      expect(inativa.comparacaoDaRede.lojas.map(l => [l.id, l.indisponivel])).toEqual([[loja2.lojaId, 'A loja está inativa.'], [principal.lojaId, null]]);
+      expect(inativa.comparacaoDaRede.foraDoRecorte).toEqual([]);
+      for (const qual of ['selecionado', 'anterior'] as const) {
+        expect(inativa.comparacaoDaRede[qual]).toMatchObject({ totais: null, porLoja: [{ lojaId: loja2.lojaId, diasCompletos: 0, totais: null }, { lojaId: principal.lojaId }] });
+      }
+      await principal.cliente.loja.update({ where: { id: loja2.lojaId }, data: { ativa: true } });
+
+      // Recorte de volta a uma loja só: a loja já é o total, sem soma da rede.
+      expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+        conexaoId: principal.conexaoId, ambiente: principal.ambiente, versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,
+        conexoesAdicionais: [segunda.conexaoId],
+      })).toMatchObject({ ok: true, mudou: true });
+      const umaLoja = await comparar();
+      expect(umaLoja.comparacaoDaLoja).toMatchObject({ ok: true });
+      expect(umaLoja).not.toHaveProperty('comparacaoDaRede');
     } finally { vi.useRealTimers(); }
   });
 

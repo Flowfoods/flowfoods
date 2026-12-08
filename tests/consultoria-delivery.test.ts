@@ -605,7 +605,7 @@ it('a rede no período só aparece quando o servidor a envia, acima da loja no p
   for (const html of await paginasDoPeriodo()) expect(html).not.toMatch(/consultoria-rede-periodo|Rede no período|Abrir loja|Fora da Consultoria/);
 
   caso.ler.mockResolvedValue({ ...resultadoDoPeriodo({ ok: false, mensagem: 'Sem vitrines.' }, ['fonte-1'], [LOJA_1, LOJA_2]), comparacaoDaRede: {
-    ok: true, lojas: [{ ...LOJA_1, vitrines: 3, indisponivel: null }, { ...LOJA_2, vitrines: 1, indisponivel: null }], foraDoRecorte: [],
+    ok: true, lojas: [{ ...LOJA_1, vitrines: 3, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }], foraDoRecorte: [],
     selecionado: periodoDaRedeDeUmDia(DIA_DO_PERIODO, [['loja-1', vendasDaRede(5, 12345, 1)], ['loja-2', vendasDaRede(40, 400000)]]),
     anterior: periodoDaRedeDeUmDia(DIA_ANTERIOR, [['loja-1', vendasDaRede(4, 2000)], ['loja-2', null]]),
   } });
@@ -632,7 +632,7 @@ it('rede no período: sem dado nos totais e na barra, zero confirmado como núme
   const dias = ['2026-11-25', '2026-11-26'], antes = ['2026-11-23', '2026-11-24'];
   const html = renderToStaticMarkup(RedeNoPeriodo({
     resultado: { ok: true, foraDoRecorte: [],
-      lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null }, { ...LOJA_2, vitrines: 1, indisponivel: null }],
+      lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
       selecionado: { inicio: dias[0], fim: dias[1], diasEsperados: 2, diasCompletos: 1, totais: null, dias: [
         { dia: dias[0], lojasComNumero: 2, semNumero: [], revisaoPendente: false, vendas: vendasDaRede(7, 4500, 1) },
         { dia: dias[1], lojasComNumero: 1, semNumero: ['loja-2'], revisaoPendente: false, vendas: null },
@@ -675,7 +675,7 @@ it('rede no período: loja indisponível, revisão pendente, lojas fora da Consu
     resultado: resultado as never, base: '/rodolfo/erp/casa-de-teste/consultoria-delivery', parceiro: 'Parceiro', aberta, ambiente: 'TEST',
   }));
   const html = tela({ ok: true,
-    lojas: [{ ...LOJA_FECHADA, vitrines: 1, indisponivel: 'A loja está inativa.' }, { ...LOJA_1, vitrines: 2, indisponivel: null }, { ...LOJA_2, vitrines: 1, indisponivel: null }],
+    lojas: [{ ...LOJA_FECHADA, vitrines: 1, indisponivel: 'A loja está inativa.', semColeta: 0 }, { ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
     foraDoRecorte: [{ id: 'loja-4', nome: 'Loja sem marca' }, { id: 'loja-5', nome: 'Quiosque' }],
     selecionado: { inicio: dia, fim: dia, diasEsperados: 1, diasCompletos: 0, totais: null,
       dias: [{ dia, lojasComNumero: 2, semNumero: ['loja-3'], revisaoPendente: true, vendas: null }],
@@ -690,7 +690,7 @@ it('rede no período: loja indisponível, revisão pendente, lojas fora da Consu
   });
   // A loja indisponível fica sem número, com a explicação, e continua podendo ser aberta como no seletor de lojas.
   expect(linhasPorLoja(html)).toEqual([
-    ['Loja fechada 1 vitrine somada A loja está inativa. Abrir loja · Loja fechada Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado',
+    ['Loja fechada 1 vitrine liberada A loja está inativa. Abrir loja · Loja fechada Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado',
       'Anterior 0 de 1 dias com número Sem dado Sem dado Sem dado'],
     ['Loja de teste 2 vitrines somadas Abrir loja · Loja de teste Selecionado 1 de 1 dias com número Revisão do iFood em andamento 3 Sem dado 0',
       'Anterior 0 de 1 dias com número Sem dado Sem dado Sem dado'],
@@ -711,7 +711,7 @@ it('rede no período: loja indisponível, revisão pendente, lojas fora da Consu
   const fora = cartao(html, 'consultoria-rede-periodo-fora');
   expect(texto(fora)).toBe('Fora da Consultoria Estas lojas ativas não têm marca liberada na Consultoria e não entram na soma. O total acima não é a rede inteira. Loja sem marca Quiosque');
   expect(html.indexOf('id="consultoria-rede-periodo-fora"')).toBeLessThan(html.indexOf('GMV concluído por loja'));
-  const uma = tela({ ok: true, lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null }, { ...LOJA_2, vitrines: 1, indisponivel: null }],
+  const uma = tela({ ok: true, lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
     foraDoRecorte: [{ id: 'loja-4', nome: 'Loja sem marca' }],
     selecionado: periodoDaRedeDeUmDia(dia, [['loja-1', vendasDaRede(1, 100)], ['loja-2', vendasDaRede(1, 100)]]),
     anterior: periodoDaRedeDeUmDia(anterior, [['loja-1', vendasDaRede(1, 100)], ['loja-2', vendasDaRede(1, 100)]]) });
@@ -721,4 +721,21 @@ it('rede no período: loja indisponível, revisão pendente, lojas fora da Consu
   const indisponivel = tela({ ok: false, mensagem: 'Escolha um período válido para comparar a rede.' });
   expect(texto(indisponivel)).toBe('Rede no período Indisponível Escolha um período válido para comparar a rede.');
   expect(indisponivel).not.toMatch(/<table|<a |R\$|Sem dado/);
+});
+
+it('rede no período: vitrine sem coleta deixa a loja sem número e diz por quê, sem abrir a loja', () => {
+  const dia = '2026-11-26', anterior = '2026-11-25';
+  const semTotal = (inicio: string) => ({ inicio, fim: inicio, diasEsperados: 1, diasCompletos: 0, totais: null,
+    dias: [{ dia: inicio, lojasComNumero: 1, semNumero: ['loja-1'], revisaoPendente: false, vendas: null }],
+    porLoja: [{ lojaId: 'loja-1', diasCompletos: 0, revisaoPendente: false, totais: null },
+      { lojaId: 'loja-2', diasCompletos: 1, revisaoPendente: false, totais: vendasDaRede(1, 100) }] });
+  const html = renderToStaticMarkup(RedeNoPeriodo({
+    resultado: { ok: true, lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 1 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
+      foraDoRecorte: [], selecionado: semTotal(dia), anterior: semTotal(anterior) } as never,
+    base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_2, ambiente: 'TEST',
+  }));
+  expect(linhasPorLoja(html)[0][0]).toBe('Loja de teste 2 vitrines somadas 1 vitrine sem coleta: abra a loja para ver o motivo. Abrir loja · Loja de teste '
+    + 'Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado');
+  expect(barrasPorLoja(html)[0]).toEqual(['Loja de teste 1 vitrine sem coleta: abra a loja para ver o motivo. Sem dado', false]);
+  expect(html).not.toContain('R$ 0,00');
 });

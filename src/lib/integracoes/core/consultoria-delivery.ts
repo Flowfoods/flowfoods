@@ -6,7 +6,7 @@ import { diasDoPainel, type ConferenciaCanalSituacaoAnalytics, type IndicadoresA
 import { lerPainelAnalytics } from './painel-analytics';
 import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
 import { resumirPeriodoDaLoja, type ComparacaoDaLoja, type VitrineDoPeriodo } from './consultoria-periodos-loja';
-import { resumirPeriodoDaRede, type ComparacaoDaRede, type LojaDaRede } from './consultoria-rede';
+import { recusaDaRede, resumirPeriodoDaRede, type ComparacaoDaRede, type LojaDaRede } from './consultoria-rede';
 import { montarMesaDeFechamento, selecaoDaMesa, type ResultadoDaMesa, type VitrineDaMesa } from './consultoria-mesa';
 import { lerDoPedidoAoDinheiro } from './consultoria-financeiro';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
@@ -147,11 +147,20 @@ async function lerComparacaoDaRede(
   const diasSelecionados = diasDoPainel(periodos.selecionado.inicio, periodos.selecionado.fim);
   const diasAnteriores = diasDoPainel(periodos.anterior.inicio, periodos.anterior.fim);
   if (!diasSelecionados || !diasAnteriores) return { ok: false, mensagem: 'Escolha um período válido para comparar a rede.' };
+  const grandeDemais = recusaDaRede(lojas.length);
+  if (grandeDemais) return { ok: false, mensagem: grandeDemais };
   const lidas: Array<{ loja: LojaDaRede; comparacao: ComparacaoDaLoja | null }> = [];
+  const daLoja = (lojaId: string, nome: string, vitrines: number, comparacao: ComparacaoDaLoja) => ({
+    loja: {
+      id: lojaId, nome, vitrines, indisponivel: comparacao.ok ? null : comparacao.mensagem,
+      semColeta: comparacao.ok ? comparacao.vitrines.filter(v => v.incluida && v.leitura !== 'com-coleta').length : 0,
+    },
+    comparacao,
+  });
   for (const { lojaId, conexoes } of lojas) {
-    const semNumero = (nome: string, indisponivel: string) => lidas.push({ loja: { id: lojaId, nome, vitrines: conexoes.length, indisponivel }, comparacao: null });
+    const semNumero = (nome: string, indisponivel: string) => lidas.push({ loja: { id: lojaId, nome, vitrines: conexoes.length, indisponivel, semColeta: 0 }, comparacao: null });
     if (lojaId === aberta.lojaId && aberta.comparacao) {
-      lidas.push({ loja: { id: lojaId, nome: aberta.nome, vitrines: conexoes.length, indisponivel: aberta.comparacao.ok ? null : aberta.comparacao.mensagem }, comparacao: aberta.comparacao });
+      lidas.push(daLoja(lojaId, aberta.nome, conexoes.length, aberta.comparacao));
       continue;
     }
     const leitura = await lerSituacaoAnalyticsDaLoja(tx, alcance, contexto, { lojaId, dia: periodos.selecionado.fim });
@@ -166,7 +175,7 @@ async function lerComparacaoDaRede(
     const comparacao = await lerComparacaoDaLoja(tx, alcance, contexto, {
       lojaId, ambiente, fontes: situacao.fontes.filter(f => liberadas.has(f.chave)), incluidas: liberadas, periodos,
     });
-    lidas.push({ loja: { id: lojaId, nome: situacao.loja.nome, vitrines: conexoes.length, indisponivel: comparacao.ok ? null : comparacao.mensagem }, comparacao });
+    lidas.push(daLoja(lojaId, situacao.loja.nome, conexoes.length, comparacao));
   }
   lidas.sort((a, b) => a.loja.nome.localeCompare(b.loja.nome, 'pt-BR') || (a.loja.id < b.loja.id ? -1 : 1));
   const foraDoRecorte = await tx.loja.findMany({

@@ -71,6 +71,11 @@ function CartaoDoPeriodo({ rotulo, periodo, id }: { rotulo: string; periodo: Per
   </section>;
 }
 
+/** Vitrine liberada sem coleta deixa a loja sem número; o motivo de cada uma está na própria loja. */
+function semColetaDaLoja(quantas: number) {
+  return `${plural(quantas, 'vitrine sem coleta', 'vitrines sem coleta')}: abra a loja para ver o motivo.`;
+}
+
 /** Cobertura própria da loja num período: dias com todas as suas vitrines com número. */
 function coberturaDaLoja(parte: ParteDaLojaNaRede | undefined, diasEsperados: number) {
   return `${parte?.diasCompletos ?? 0} de ${diasEsperados} dias com número`;
@@ -82,7 +87,7 @@ function BarrasPorLoja({ lojas, periodo }: { lojas: LojaDaRede[]; periodo: Perio
   const barras = lojas.map((loja): BarraDoGrafico => {
     const parte = partes.get(loja.id);
     const gmv = parte?.totais?.gmvConcluido ?? null;
-    const detalhe = loja.indisponivel ?? (parte?.totais && gmv === null
+    const detalhe = loja.indisponivel ?? (loja.semColeta > 0 ? semColetaDaLoja(loja.semColeta) : null) ?? (parte?.totais && gmv === null
       ? 'O iFood não informou o GMV de um ou mais dias.'
       : `${coberturaDaLoja(parte, periodo.diasEsperados)}${parte?.revisaoPendente ? ' · revisão do iFood em andamento' : ''}`);
     return {
@@ -201,8 +206,13 @@ function PorLoja({ lojas, selecionado, anterior, base, aberta }: {
           <tr className="align-top">
             <th scope="rowgroup" rowSpan={2} className="w-48 py-2 pr-3 font-medium">
               <span className="block break-words">{loja.nome}</span>
-              <span className="block text-xs font-normal text-suave">{plural(loja.vitrines, 'vitrine somada', 'vitrines somadas')}</span>
+              <span className="block text-xs font-normal text-suave">{loja.indisponivel
+                ? plural(loja.vitrines, 'vitrine liberada', 'vitrines liberadas')
+                : plural(loja.vitrines, 'vitrine somada', 'vitrines somadas')}</span>
               {loja.indisponivel && <span className="block break-words text-xs font-normal text-suave">{loja.indisponivel}</span>}
+              {!loja.indisponivel && loja.semColeta > 0 && <span className="block break-words text-xs font-normal text-suave">
+                {semColetaDaLoja(loja.semColeta)}
+              </span>}
               {loja.id === aberta
                 ? <span className="block text-xs font-normal text-suave">Aberta abaixo</span>
                 : <Link href={hrefDaLoja(base, loja.id, selecionado)} prefetch={false} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>

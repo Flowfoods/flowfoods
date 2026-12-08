@@ -14,6 +14,18 @@ export interface LojaDaRede {
   vitrines: number;
   /** Explicação quando a leitura desta loja não pôde ser feita: a loja fica sem número nos dois períodos. */
   indisponivel: string | null;
+  /** Vitrines liberadas da loja sem coleta (Analytics fora de ATIVO, sem vínculo ou a conferir): a loja fica sem número. */
+  semColeta: number;
+}
+
+/** Teto de lojas lidas numa consulta da rede: cada loja custa leituras na mesma transação do relatório. */
+export const MAX_LOJAS_DA_REDE = 10;
+
+/** Recusa da rede antes de ler qualquer loja, quando o recorte passa do teto; nulo quando cabe. */
+export function recusaDaRede(lojas: number): string | null {
+  return lojas > MAX_LOJAS_DA_REDE
+    ? `A soma da rede lê até ${MAX_LOJAS_DA_REDE} lojas por consulta, e este recorte tem ${lojas}. Abra cada loja pelo seletor.`
+    : null;
 }
 
 export interface DiaDaRede {
