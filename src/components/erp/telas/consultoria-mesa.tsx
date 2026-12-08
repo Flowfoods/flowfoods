@@ -71,7 +71,9 @@ function OQuePossoConferir({ mesa, rotulos, recorte }: { mesa: MesaDeFechamento;
   const pendentes = incluidas.filter(v => !vitrineLida(v) || vitrineComDiferenca(v));
   const { cobertura } = mesa;
   const aEncaminhar = incluidas.some(vitrineAConferir);
-  const revisadas = incluidas.some(v => vitrineLida(v) && (v.revisaoPendente || v.releitura !== null));
+  // Revisão pendente ainda não entrou no total; releitura publicada já entrou. As duas mensagens não se misturam.
+  const emRevisao = incluidas.some(v => vitrineLida(v) && v.revisaoPendente);
+  const relidas = incluidas.some(v => vitrineLida(v) && v.releitura !== null);
   return <section aria-labelledby="mesa-agora" className="space-y-2 rounded-lg border border-linha p-3">
     <h3 id="mesa-agora" className="text-sm font-semibold text-texto">O que posso conferir agora?</h3>
     {mesa.situacao === 'pronto' && <p className="text-sm leading-relaxed text-texto">
@@ -81,7 +83,8 @@ function OQuePossoConferir({ mesa, rotulos, recorte }: { mesa: MesaDeFechamento;
     {mesa.situacao === 'diferenca' && <p className="text-sm leading-relaxed text-texto">
       Antes de fechar, confira {pendentes.length === 1 ? 'a pendência abaixo' : 'as pendências abaixo'}.
       {aEncaminhar && ' Encaminhe a identificação a conferir ao responsável pela integração.'}
-      {revisadas && ' Revisão do iFood não é erro: o total usa a versão mais recente.'}
+      {relidas && ' Releitura publicada pelo iFood: o total usa a versão mais recente.'}
+      {emRevisao && ' Revisão do iFood em andamento: o total usa a última publicação confirmada.'}
     </p>}
     {cobertura.lidas < cobertura.incluidas && <p className="text-sm leading-relaxed text-texto">
       {cobertura.lidas} de {cobertura.incluidas} vitrines incluídas têm leitura. Sem leitura não é zero: o total fica sem dado até a cobertura fechar.

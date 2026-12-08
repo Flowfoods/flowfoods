@@ -126,8 +126,9 @@ describe('tela', () => {
     ]);
     expect(html).toContain('Diferença a explicar');
     expect(html).toContain('O iFood revisou o dia depois da publicação anterior. O total usa a geração 2; antes, na geração 1: 9 concluídos, R$ 900,00 de GMV, 0 cancelados. Se o dia já foi conferido, compare com a versão anterior.');
-    // Revisão do iFood não é encaminhada como erro de integração.
-    expect(html).toContain('Revisão do iFood não é erro: o total usa a versão mais recente.');
+    // Releitura do iFood não é encaminhada à integração nem confundida com revisão em andamento.
+    expect(html).toContain('Releitura publicada pelo iFood: o total usa a versão mais recente.');
+    expect(html).not.toContain('Revisão do iFood em andamento');
     expect(html).not.toContain('Encaminhe');
     expect(html).toContain('Leitura confirmada: zero');
     expect(html).toContain('Ao incluir Marca p · Vitrine p</span>: Coleta não ativa; o total ficaria sem dado.');
@@ -140,8 +141,15 @@ describe('tela', () => {
     const html = tela([vitrine('a'), vitrine('b', { leitura: 'vinculo-ambiguo', vendas: null, publicadaEm: null })]);
     expect(html).toContain('Diferença a explicar · 1/2 vitrines');
     expect(html).toContain('Encaminhe a identificação a conferir ao responsável pela integração.');
-    expect(html).not.toContain('Revisão do iFood não é erro');
+    expect(html).not.toMatch(/Releitura publicada pelo iFood|Revisão do iFood em andamento/);
     expect(html).toContain('1 de 2 vitrines incluídas têm leitura');
+  });
+
+  it('revisão em andamento: o total segue a última publicação confirmada, sem dizer que usa a mais recente', () => {
+    const html = tela([vitrine('a', { revisaoPendente: true })]);
+    expect(html).toContain('Revisão do iFood em andamento: o total usa a última publicação confirmada.');
+    expect(html).toContain('Há uma releitura em revisão. Os valores são da última publicação confirmada.');
+    expect(html).not.toContain('versão mais recente');
   });
 
   it('fora da seleção, vitrine revisada avisa que incluir abre uma diferença', () => {
