@@ -367,17 +367,27 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,
     })).toMatchObject({ ok: true, mudou: true });
     await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 2)]);
-    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20)]);
+    // GMV não informado numa linha concluída da segunda: a parte dela e o total da loja ficam sem GMV, as contagens somam.
+    const semGmv = bucketFinanceiro(9, 3, { category: 'GROCERY' }); semGmv.gmv = { sum: null };
+    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20), semGmv]);
     vi.setSystemTime(new Date(`${deslocarDiaDoPainel(DIA, 1)}T13:00:00Z`));
     try {
       const comparar = (fonteId?: string) => lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { inicio: DIA, fim: DIA, fonteId });
       await principal.cliente.transacao(tx => criarPeriodoFechadoDeTeste(tx, { nome: 'QA revisão loja', inicio: '2026-10-01', fim: '2026-10-31' }));
       await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(90, 20)], { ciclo: '2026-10-23' });
-      // A revisão ainda não publicada marca o dia; o número continua o da publicação confirmada.
-      expect(await comparar()).toMatchObject({ ok: true, comparacaoDaLoja: { ok: true, selecionado: {
-        diasCompletos: 1, totais: { concluidos: '22', gmvConcluido: '11000', cancelados: '0' },
-        dias: [{ dia: DIA, lidas: 2, semLeitura: [], revisaoPendente: true, vendas: { concluidos: '22', gmvConcluido: '11000' } }],
+      // A revisão ainda não publicada marca o dia e a vitrine; o número continua o da publicação confirmada.
+      const revisada = await comparar();
+      expect(revisada).toMatchObject({ ok: true, comparacaoDaLoja: { ok: true, selecionado: {
+        diasCompletos: 1, totais: { concluidos: '25', gmvConcluido: null, cancelados: '0' },
+        dias: [{ dia: DIA, lidas: 2, semLeitura: [], revisaoPendente: true, vendas: { concluidos: '25', gmvConcluido: null } }],
+        composicao: [
+          { chave: principal.conexaoId, diasLidos: 1, revisaoPendente: true, totais: { concluidos: '2', gmvConcluido: '1500', cancelados: '0' } },
+          { chave: segunda.conexaoId, diasLidos: 1, revisaoPendente: false, totais: { concluidos: '23', gmvConcluido: null, cancelados: '0' } },
+        ],
       } } });
+      if (!revisada.ok || !revisada.comparacao || !revisada.comparacaoDaLoja.ok) throw new Error('Comparação da loja esperada.');
+      const { selecionado } = revisada.comparacaoDaLoja;
+      expect(somarVendas(selecionado.composicao.map(c => c.totais!))).toEqual(selecionado.totais);
 
       // Marca aberta pausada: a consulta de período é recusada inteira, sem comparação da loja.
       expect(await mudarModulo(segunda.cliente, segunda.moduloId, 'pausar', inventario.autor)).toMatchObject({ ok: true });
