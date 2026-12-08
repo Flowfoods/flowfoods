@@ -13,6 +13,7 @@ import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
 
 export const DIA = '2026-10-19';
 export const DIA_VAZIO = '2026-10-15';
+export const DIA_SO_DA_SEGUNDA = '2026-10-14';
 const AUTOR = 'QA local de Consultoria';
 const appDeTeste = 'a6e97da2-6ef7-4775-a5ab-5bc2fc48cec3';
 
@@ -94,6 +95,8 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
         }
       }
     }
+    // Só a Marca Sul tem leitura em 14/10: no período com esse dia, uma vitrine fecha o total e a outra fica sem dado.
+    await publicar(segunda.moduloId, DIA_SO_DA_SEGUNDA, [grupo('IFOOD', 'CONCLUDED', 5, 50, 50)]);
     return true;
   });
   expect(publicado).toBe(true);

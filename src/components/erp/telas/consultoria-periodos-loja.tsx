@@ -9,7 +9,7 @@ import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { GraficoDeColunas, type PontoDoGrafico } from '@/components/erp/ui/grafico-colunas';
 import { Painel, Selo } from '@/components/erp/ui/superficies';
 import type {
-  ComparacaoDaLoja, DiaDaLoja, LeituraDaVitrineNoPeriodo, PeriodoDaLoja,
+  ComparacaoDaLoja, ComposicaoDaVitrine, DiaDaLoja, LeituraDaVitrineNoPeriodo, PeriodoDaLoja, VitrineDoPeriodo,
 } from '@/lib/integracoes/core/consultoria-periodos-loja';
 import { FUSO_DO_PAINEL, type FracaoAnalytics, type MedidaAnalytics, type VendasDaFonteAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import { rotulosDaMesa } from './consultoria-mesa';
@@ -27,6 +27,13 @@ const ID = 'consultoria-loja-periodo';
 const TITULO = 'Loja no período';
 
 type Intervalo = { inicio: string; fim: string };
+type Recorte = { base: string; loja: { id: string; nome: string }; intervalo: Intervalo };
+
+/** Mesma rota, loja e período, com a marca aberta e a seleção de vitrines (vazia quando inclui todas). */
+function hrefDoPeriodo({ base, loja, intervalo }: Recorte, fonte: string, vitrines: readonly string[]) {
+  return `${base}?${new URLSearchParams([['loja', loja.id], ['fonte', fonte], ['inicio', intervalo.inicio], ['fim', intervalo.fim],
+    ...vitrines.map(v => ['vitrines', v])])}`;
+}
 
 const disponivel = <T,>(valor: T): MedidaAnalytics<T> => ({ estado: 'disponivel', valor });
 
@@ -118,16 +125,102 @@ function DiaADia({ periodo, rotulos, nome }: { periodo: PeriodoDaLoja; rotulos: 
   </div>;
 }
 
+/** Parte da vitrine num período: a sua própria cobertura e, só com todos os dias lidos, os seus números. */
+function CelulasDaVitrine({ parte, diasEsperados }: { parte: ComposicaoDaVitrine | undefined; diasEsperados: number }) {
+  // Números e "Sem dado" não quebram: no celular a tabela rola de lado, como o Dia a dia.
+  const valor = 'whitespace-nowrap p-2 text-right tabular-nums';
+  const ultimo = 'whitespace-nowrap py-2 pl-2 text-right tabular-nums';
+  const totais = parte?.totais ?? null;
+  return <>
+    <td className="p-2">
+      {parte?.diasLidos ?? 0} de {diasEsperados} dias com leitura
+      {parte?.revisaoPendente && <span className="block text-xs text-suave">Revisão do iFood em andamento</span>}
+    </td>
+    {totais ? <>
+      <td className={valor}>{quantidadeAnalytics(totais.concluidos)}</td>
+      <td className={valor}>{totais.gmvConcluido === null ? 'Sem dado' : dinheiroAnalytics(totais.gmvConcluido)}</td>
+      <td className={ultimo}>{quantidadeAnalytics(totais.cancelados)}</td>
+    </> : <>
+      <td className={`${valor} text-suave`}>Sem dado</td>
+      <td className={`${valor} text-suave`}>Sem dado</td>
+      <td className={`${ultimo} text-suave`}>Sem dado</td>
+    </>}
+  </>;
+}
+
+/** Abrir a vitrine como marca no mesmo período; a marca aberta e a vitrine sem coleta não têm link. */
+function AcaoDaVitrine({ vitrine, rotulo, fonte, href }: { vitrine: VitrineDoPeriodo | undefined; rotulo: string; fonte: string; href: string }) {
+  if (vitrine?.chave === fonte) return <span className="block text-xs font-normal text-suave">Aberta abaixo</span>;
+  if (vitrine?.leitura === 'com-coleta') {
+    return <Link href={href} prefetch={false} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
+      Abrir no período<span className="sr-only">{` · ${rotulo}`}</span>
+    </Link>;
+  }
+  if (!vitrine) return null;
+  return <span className="block break-words text-xs font-normal text-suave">
+    {vitrine.explicacao ? `${LEITURA[vitrine.leitura]}. ${vitrine.explicacao}` : LEITURA[vitrine.leitura]}
+  </span>;
+}
+
+/**
+ * Por vitrine: a parte de cada vitrine incluída nos dois períodos, na ordem do recorte. Sem participação nem variação:
+ * com todas completas, as linhas somam o total da loja; vitrine com dia sem leitura fica sem dado, nunca zero.
+ */
+function PorVitrine({ vitrines, selecionado, anterior, rotulos, fonte, recorte }: {
+  vitrines: VitrineDoPeriodo[]; selecionado: PeriodoDaLoja; anterior: PeriodoDaLoja; rotulos: Map<string, string>; fonte: string; recorte: Recorte;
+}) {
+  const porChave = new Map(vitrines.map(v => [v.chave, v]));
+  const antes = new Map(anterior.composicao.map(c => [c.chave, c]));
+  const fora = vitrines.filter(v => !v.incluida);
+  // A mesma seleção dos formulários: vazia quando todas estão incluídas.
+  const selecao = fora.length ? vitrines.filter(v => v.incluida).map(v => v.chave) : [];
+  const datas = (p: PeriodoDaLoja) => `${diaAnalytics(p.inicio)} a ${diaAnalytics(p.fim)}`;
+  return <div className="space-y-3">
+    <h3 className="text-sm font-semibold text-texto">Por vitrine</h3>
+    <p className="text-sm text-suave">A parte de cada vitrine incluída, com a sua própria cobertura. Vitrine com algum dia sem leitura fica sem dado, nunca zero.</p>
+    <div role="region" aria-label="Por vitrine nos dois períodos" tabIndex={0} className="overflow-x-auto rounded">
+      <table className="w-full min-w-[40rem] text-left text-sm">
+        <caption className="sr-only">
+          Por vitrine: cobertura, concluídos, GMV e cancelados de cada vitrine incluída no período selecionado, {datas(selecionado)}, e no anterior, {datas(anterior)}
+        </caption>
+        <thead className="border-b border-linha text-xs text-suave"><tr>
+          <th scope="col" className="py-2 pr-3">Vitrine</th><th scope="col" className="p-2">Período</th>
+          <th scope="col" className="p-2">Cobertura</th><th scope="col" className="p-2 text-right">Concluídos</th>
+          <th scope="col" className="p-2 text-right">GMV concluído</th><th scope="col" className="py-2 pl-2 text-right">Cancelados</th>
+        </tr></thead>
+        {selecionado.composicao.map(parte => {
+          const rotulo = rotulos.get(parte.chave) ?? 'vitrine fora do recorte';
+          return <tbody key={parte.chave} className="border-b border-linha last:border-b-0">
+            <tr className="align-top">
+              <th scope="rowgroup" rowSpan={2} className="w-44 py-2 pr-3 font-medium">
+                <span className="block break-words">{rotulo}</span>
+                <AcaoDaVitrine vitrine={porChave.get(parte.chave)} rotulo={rotulo} fonte={fonte}
+                  href={hrefDoPeriodo(recorte, parte.chave, selecao)} />
+              </th>
+              <th scope="row" className="p-2 font-normal">Selecionado</th>
+              <CelulasDaVitrine parte={parte} diasEsperados={selecionado.diasEsperados} />
+            </tr>
+            <tr className="align-top">
+              <th scope="row" className="p-2 font-normal">Anterior</th>
+              <CelulasDaVitrine parte={antes.get(parte.chave)} diasEsperados={anterior.diasEsperados} />
+            </tr>
+          </tbody>;
+        })}
+      </table>
+    </div>
+    {fora.length > 0 && <p className="break-words text-sm text-suave">Fora da soma: {fora.map(v => rotulos.get(v.chave)).join(', ')}.</p>}
+  </div>;
+}
+
 /** Comparação da loja no período: renderizada no lugar da mesa do dia quando a consulta é de períodos. */
 export function LojaNoPeriodo({ resultado, base, parceiro, loja, fonte, ambiente, intervalo }: {
   resultado: ComparacaoDaLoja; base: string; parceiro: string; loja: { id: string; nome: string }; fonte: string;
   ambiente: 'TEST' | 'PRODUCAO'; intervalo: Intervalo;
 }) {
   if (!resultado.ok) {
-    const todas = new URLSearchParams({ loja: loja.id, fonte, inicio: intervalo.inicio, fim: intervalo.fim });
     return <Painel id={ID} titulo={TITULO} acessorio={<Selo>Indisponível</Selo>}>
       <p className="text-sm text-suave">{resultado.mensagem}</p>
-      {resultado.selecaoIndisponivel && <Link href={`${base}?${todas}`} prefetch={false}
+      {resultado.selecaoIndisponivel && <Link href={hrefDoPeriodo({ base, loja, intervalo }, fonte, [])} prefetch={false}
         className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Incluir todas as vitrines liberadas</Link>}
     </Painel>;
   }
@@ -182,6 +275,9 @@ export function LojaNoPeriodo({ resultado, base, parceiro, loja, fonte, ambiente
         </table>
         <p className="text-sm text-suave">Os dois períodos usam as mesmas vitrines. Incluir ou retirar uma vitrine muda o recorte, não é crescimento.</p>
       </div>
+      {/* Logo abaixo do total que compõe: quem fez o número vem antes da evolução no tempo. */}
+      {selecionado.composicao.length > 0 && <PorVitrine vitrines={vitrines} selecionado={selecionado} anterior={anterior}
+        rotulos={rotulos} fonte={fonte} recorte={{ base, loja, intervalo: selecionado }} />}
       <section aria-labelledby={`${ID}-evolucao`} className="space-y-3">
         <h3 id={`${ID}-evolucao`} className="text-sm font-semibold text-texto">Evolução do período selecionado</h3>
         <EvolucaoDoPeriodo periodo={selecionado} loja={loja.nome} />
