@@ -117,7 +117,7 @@ async function lerComparacaoDaLoja(
   if (merchants.length) {
     const leitura = await lerPainelAnalytics(tx, alcance, contexto, {
       lojaId, merchants, inicio: periodos.anterior.inicio, fim: periodos.selecionado.fim,
-    });
+    }, 'fontes-por-dia');
     if (!leitura.ok) return { ok: false, mensagem: leitura.mensagem };
     if (!leitura.painel) return { ok: false, mensagem: 'Não foi possível conferir as vitrines desta loja.' };
     painel = leitura.painel;

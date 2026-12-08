@@ -75,6 +75,8 @@ export interface PainelAnalytics {
   resumo: ResumoDoPainelAnalytics;
   /** Leitura diária por merchant autorizado. Fontes sem publicação utilizável não têm valores. */
   vendasPorFonte?: Record<string, VendasDaFonteAnalytics>;
+  /** Mesma leitura, por dia e merchant, para qualquer período. Dia ou merchant sem publicação utilizável não aparece. */
+  vendasPorFonteEDia?: Record<string, Record<string, VendasDaFonteAnalytics>>;
   canalSituacao?: ConferenciaCanalSituacaoAnalytics | null;
   serie: Array<{ dia: string; completo: boolean; indicadores: IndicadoresAnalytics }>;
 }

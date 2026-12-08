@@ -16,6 +16,7 @@ import { registrarApp } from '@/lib/integracoes/core/apps';
 import { desligarConexao, mudarModulo, prepararModulo } from '@/lib/integracoes/core/conexoes';
 import { pausarAnalytics } from '@/lib/integracoes/core/controle-analytics';
 import { lerConsultoriaDelivery } from '@/lib/integracoes/core/consultoria-delivery';
+import { somarVendas } from '@/lib/integracoes/core/consultoria-mesa';
 import { lerPainelAnalytics } from '@/lib/integracoes/core/painel-analytics';
 import { deslocarDiaDoPainel } from '@/lib/integracoes/ifood/painel-campos';
 import { agendarJanela, criarRepositorioAnalytics } from '@/lib/integracoes/ifood/pipeline-repositorio';
@@ -295,6 +296,13 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       anterior: { inicio: inicioAnterior, fim: fimAnterior, diasCompletos: 0, totais: null },
     } });
     if (!padrao.comparacaoDaLoja.ok) throw new Error('Comparação da loja esperada.');
+    // Composição por vitrine: cada uma com a sua cobertura; a terceira, sem leitura em DIA, fica sem total.
+    expect(padrao.comparacaoDaLoja.selecionado.composicao).toEqual([
+      { chave: principal.conexaoId, diasLidos: 2, revisaoPendente: false, totais: { concluidos: '3', gmvConcluido: '3000', cancelados: '0' } },
+      { chave: segunda.conexaoId, diasLidos: 2, revisaoPendente: false, totais: { concluidos: '40', gmvConcluido: '19000', cancelados: '1' } },
+      { chave: terceira.conexaoId, diasLidos: 1, revisaoPendente: false, totais: null },
+    ]);
+    expect(padrao.comparacaoDaLoja.anterior.composicao.map(c => [c.diasLidos, c.totais])).toEqual([[0, null], [0, null], [0, null]]);
     expect(padrao.comparacaoDaLoja.vitrines.map(v => [v.chave, v.incluida, v.leitura])).toEqual([
       [principal.conexaoId, true, 'com-coleta'], [segunda.conexaoId, true, 'com-coleta'], [terceira.conexaoId, true, 'com-coleta'],
     ]);
@@ -310,6 +318,9 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     } } });
     if (!duas.comparacaoDaLoja.ok) throw new Error('Comparação da loja esperada.');
     expect(duas.comparacaoDaLoja.vitrines.map(v => v.incluida)).toEqual([true, true, false]);
+    // Só as incluídas compõem a loja, e as linhas fecham com o total do período.
+    expect(duas.comparacaoDaLoja.selecionado.composicao.map(c => c.chave)).toEqual([principal.conexaoId, segunda.conexaoId]);
+    expect(somarVendas(duas.comparacaoDaLoja.selecionado.composicao.map(c => c.totais!))).toEqual(duas.comparacaoDaLoja.selecionado.totais);
 
     // Zero confirmado nos dois dias anteriores é zero; antes disso, o anterior era sem dado.
     for (const dia of [inicioAnterior, fimAnterior]) {
@@ -318,6 +329,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     }
     expect(await comparar([principal.conexaoId, segunda.conexaoId])).toMatchObject({ comparacaoDaLoja: { anterior: {
       diasCompletos: 2, totais: { concluidos: '0', gmvConcluido: '0', cancelados: '0' },
+      composicao: [{ diasLidos: 2, totais: { concluidos: '0', gmvConcluido: '0' } }, { diasLidos: 2, totais: { concluidos: '0', cancelados: '0' } }],
     } } });
 
     // Analytics pausado na segunda: a vitrine segue incluída, sem coleta, e nenhum dia tem número.
@@ -328,6 +340,8 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     }, anterior: { totais: null } } });
     if (!pausada.comparacaoDaLoja.ok) throw new Error('Comparação da loja esperada.');
     expect(pausada.comparacaoDaLoja.vitrines[1]).toMatchObject({ leitura: 'sem-autorizacao', explicacao: expect.any(String) });
+    // A vitrine pausada fica sem total; a outra continua com a sua parte, sem virar total da loja.
+    expect(pausada.comparacaoDaLoja.selecionado.composicao.map(c => [c.diasLidos, c.totais?.concluidos ?? null])).toEqual([[2, '3'], [0, null]]);
     // Só a vitrine pausada: nenhuma leitura de Analytics, nenhum total.
     expect(await comparar([segunda.conexaoId])).toMatchObject({ comparacaoDaLoja: { ok: true, selecionado: {
       incluidas: 1, diasCompletos: 0, totais: null, dias: [{ lidas: 0, semLeitura: [segunda.conexaoId] }, { lidas: 0 }],
