@@ -163,7 +163,11 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
         { lojaId: loja2.lojaId, vitrines: [loja2.conexaoId, segunda.conexaoId] },
         { lojaId: foraDoRecorte.lojaId },
         { fonteId: loja2.conexaoId },
-      ]) expect(await ler(todas, filtros)).toMatchObject({ ok: false, motivo: 'consulta' });
+      ]) {
+        expect(await ler(todas, filtros), JSON.stringify(filtros)).toMatchObject({
+          ok: false, motivo: 'consulta', mensagem: 'Esta loja ou marca não está incluída no recorte liberado para o seu acesso.',
+        });
+      }
 
       // Gerente só da segunda loja: o menu mostra a Consultoria, abre a própria loja e não vê o nome da principal.
       const gerente2 = al(loja2.lojaId, leitura);
