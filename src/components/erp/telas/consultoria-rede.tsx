@@ -72,8 +72,8 @@ function CartaoDoPeriodo({ rotulo, periodo, id }: { rotulo: string; periodo: Per
 }
 
 /** Vitrine liberada sem coleta deixa a loja sem número; o motivo de cada uma está na própria loja. */
-function semColetaDaLoja(quantas: number) {
-  return `${plural(quantas, 'vitrine sem coleta', 'vitrines sem coleta')}: abra a loja para ver o motivo.`;
+function semColetaDaLoja(quantas: number, aberta: boolean) {
+  return `${plural(quantas, 'vitrine sem coleta', 'vitrines sem coleta')}: ${aberta ? 'veja o motivo abaixo' : 'abra a loja para ver o motivo'}.`;
 }
 
 /** Cobertura própria da loja num período: dias com todas as suas vitrines com número. */
@@ -82,12 +82,12 @@ function coberturaDaLoja(parte: ParteDaLojaNaRede | undefined, diasEsperados: nu
 }
 
 /** GMV concluído do período selecionado por loja. Loja sem total não desenha barra: o texto diz "Sem dado". */
-function BarrasPorLoja({ lojas, periodo }: { lojas: LojaDaRede[]; periodo: PeriodoDaRede }) {
+function BarrasPorLoja({ lojas, periodo, aberta }: { lojas: LojaDaRede[]; periodo: PeriodoDaRede; aberta: string }) {
   const partes = new Map(periodo.porLoja.map(p => [p.lojaId, p]));
   const barras = lojas.map((loja): BarraDoGrafico => {
     const parte = partes.get(loja.id);
     const gmv = parte?.totais?.gmvConcluido ?? null;
-    const detalhe = loja.indisponivel ?? (loja.semColeta > 0 ? semColetaDaLoja(loja.semColeta) : null) ?? (parte?.totais && gmv === null
+    const detalhe = loja.indisponivel ?? (loja.semColeta > 0 ? semColetaDaLoja(loja.semColeta, loja.id === aberta) : null) ?? (parte?.totais && gmv === null
       ? 'O iFood não informou o GMV de um ou mais dias.'
       : `${coberturaDaLoja(parte, periodo.diasEsperados)}${parte?.revisaoPendente ? ' · revisão do iFood em andamento' : ''}`);
     return {
@@ -195,7 +195,7 @@ function PorLoja({ lojas, selecionado, anterior, base, aberta }: {
     <div role="region" aria-label="Por loja nos dois períodos" tabIndex={0} className="overflow-x-auto rounded">
       <table className="w-full min-w-[40rem] text-left text-sm">
         <caption className="sr-only">
-          Por loja: vitrines somadas, cobertura, concluídos, GMV e cancelados de cada loja no período selecionado, {datas(selecionado)}, e no anterior, {datas(anterior)}
+          Por loja: vitrines, cobertura, concluídos, GMV e cancelados de cada loja no período selecionado, {datas(selecionado)}, e no anterior, {datas(anterior)}
         </caption>
         <thead className="border-b border-linha text-xs text-suave"><tr>
           <th scope="col" className="py-2 pr-3">Loja</th><th scope="col" className="p-2">Período</th>
@@ -206,12 +206,12 @@ function PorLoja({ lojas, selecionado, anterior, base, aberta }: {
           <tr className="align-top">
             <th scope="rowgroup" rowSpan={2} className="w-48 py-2 pr-3 font-medium">
               <span className="block break-words">{loja.nome}</span>
-              <span className="block text-xs font-normal text-suave">{loja.indisponivel
+              <span className="block text-xs font-normal text-suave">{loja.indisponivel || loja.semColeta > 0
                 ? plural(loja.vitrines, 'vitrine liberada', 'vitrines liberadas')
                 : plural(loja.vitrines, 'vitrine somada', 'vitrines somadas')}</span>
               {loja.indisponivel && <span className="block break-words text-xs font-normal text-suave">{loja.indisponivel}</span>}
               {!loja.indisponivel && loja.semColeta > 0 && <span className="block break-words text-xs font-normal text-suave">
-                {semColetaDaLoja(loja.semColeta)}
+                {semColetaDaLoja(loja.semColeta, loja.id === aberta)}
               </span>}
               {loja.id === aberta
                 ? <span className="block text-xs font-normal text-suave">Aberta abaixo</span>
@@ -266,7 +266,7 @@ export function RedeNoPeriodo({ resultado, base, parceiro, aberta, ambiente }: {
         </p>
         <ul className="list-disc space-y-1 pl-5 text-sm text-texto">{foraDoRecorte.map(l => <li key={l.id} className="break-words">{l.nome}</li>)}</ul>
       </section>}
-      <BarrasPorLoja lojas={lojas} periodo={selecionado} />
+      <BarrasPorLoja lojas={lojas} periodo={selecionado} aberta={aberta.id} />
       <PorLoja lojas={lojas} selecionado={selecionado} anterior={anterior} base={base} aberta={aberta.id} />
       <section aria-labelledby={`${ID}-evolucao`} className="space-y-3">
         <h3 id={`${ID}-evolucao`} className="text-sm font-semibold text-texto">Evolução da rede no período selecionado</h3>

@@ -734,8 +734,17 @@ it('rede no período: vitrine sem coleta deixa a loja sem número e diz por quê
       foraDoRecorte: [], selecionado: semTotal(dia), anterior: semTotal(anterior) } as never,
     base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_2, ambiente: 'TEST',
   }));
-  expect(linhasPorLoja(html)[0][0]).toBe('Loja de teste 2 vitrines somadas 1 vitrine sem coleta: abra a loja para ver o motivo. Abrir loja · Loja de teste '
+  expect(linhasPorLoja(html)[0][0]).toBe('Loja de teste 2 vitrines liberadas 1 vitrine sem coleta: abra a loja para ver o motivo. Abrir loja · Loja de teste '
     + 'Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado');
   expect(barrasPorLoja(html)[0]).toEqual(['Loja de teste 1 vitrine sem coleta: abra a loja para ver o motivo. Sem dado', false]);
   expect(html).not.toContain('R$ 0,00');
+  // Na loja aberta, o motivo já está logo abaixo.
+  const aberta = renderToStaticMarkup(RedeNoPeriodo({
+    resultado: { ok: true, lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 1 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
+      foraDoRecorte: [], selecionado: semTotal(dia), anterior: semTotal(anterior) } as never,
+    base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'TEST',
+  }));
+  expect(linhasPorLoja(aberta)[0][0]).toBe('Loja de teste 2 vitrines liberadas 1 vitrine sem coleta: veja o motivo abaixo. Aberta abaixo '
+    + 'Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado');
+  expect(barrasPorLoja(aberta)[0]).toEqual(['Loja de teste 1 vitrine sem coleta: veja o motivo abaixo. Sem dado', false]);
 });

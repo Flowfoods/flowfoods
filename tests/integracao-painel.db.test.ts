@@ -8,6 +8,11 @@ vi.mock('@/lib/db', async () => {
   const real = await vi.importActual<typeof import('@/lib/db')>('@/lib/db');
   return { prisma: real.travarTenant(new P({ datasources: { db: { url: process.env.ERP_DB_TESTE ?? 'postgresql://sem-banco/x' } } })) };
 });
+// O teto de lojas da rede delega ao real; um teste força a recusa sem criar onze lojas.
+vi.mock('@/lib/integracoes/core/consultoria-rede', async () => {
+  const real = await vi.importActual<typeof import('@/lib/integracoes/core/consultoria-rede')>('@/lib/integracoes/core/consultoria-rede');
+  return { ...real, recusaDaRede: vi.fn(real.recusaDaRede) };
+});
 import { prisma } from '@/lib/db';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { resolverAlcance, type Alcance, type Permissao } from '@/lib/erp/permissoes';
@@ -17,6 +22,7 @@ import { desligarConexao, mudarModulo, prepararModulo } from '@/lib/integracoes/
 import { pausarAnalytics } from '@/lib/integracoes/core/controle-analytics';
 import { lerConsultoriaDelivery } from '@/lib/integracoes/core/consultoria-delivery';
 import { somarVendas } from '@/lib/integracoes/core/consultoria-mesa';
+import { recusaDaRede } from '@/lib/integracoes/core/consultoria-rede';
 import { lerPainelAnalytics } from '@/lib/integracoes/core/painel-analytics';
 import { deslocarDiaDoPainel } from '@/lib/integracoes/ifood/painel-campos';
 import { agendarJanela, criarRepositorioAnalytics } from '@/lib/integracoes/ifood/pipeline-repositorio';
@@ -268,11 +274,23 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       const pausada = await comparar();
       expect(pausada.comparacaoDaRede).toMatchObject({ ok: true, selecionado: { diasCompletos: 0, totais: null,
         porLoja: [{ lojaId: loja2.lojaId, diasCompletos: 0, totais: null }, { lojaId: principal.lojaId, totais: vendas(43, 22000) }] } });
-      // A vitrine pausada é contada como sem coleta na própria loja, para a rede dizer por que a Barra está sem número.
-      expect(pausada.comparacaoDaRede?.ok && pausada.comparacaoDaRede.lojas.map(l => [l.id, l.indisponivel, l.semColeta]))
-        .toEqual([[loja2.lojaId, null, 1], [principal.lojaId, null, 0]]);
+      // A vitrine pausada é contada como sem coleta na própria loja, para a rede dizer por que a Barra está sem número,
+      // também quando a Barra é a loja aberta e a rede reaproveita a leitura dela.
+      for (const aberta of [pausada, await comparar({ lojaId: loja2.lojaId, fonteId: loja2.conexaoId })]) {
+        expect(aberta.comparacaoDaRede?.ok && aberta.comparacaoDaRede.lojas.map(l => [l.id, l.indisponivel, l.semColeta]))
+          .toEqual([[loja2.lojaId, null, 1], [principal.lojaId, null, 0]]);
+      }
+      expect(await mudarModulo(loja2b.cliente, loja2b.moduloId, 'retomar', inventario.autor)).toMatchObject({ ok: true });
+      expect((await comparar()).comparacaoDaRede).toMatchObject({ ok: true, selecionado: { totais: vendas(49, 29000, 1) } });
 
-      // Loja do recorte desativada depois da liberação: sem número, com a explicação; nunca zero.
+      // Teto de lojas: acima dele a rede recusa sem ler nenhuma loja; a loja e a marca abertas continuam.
+      vi.mocked(recusaDaRede).mockReturnValueOnce('Teto de lojas da rede (teste).');
+      const acimaDoTeto = await comparar();
+      expect(acimaDoTeto.comparacaoDaRede).toEqual({ ok: false, mensagem: 'Teto de lojas da rede (teste).' });
+      expect(acimaDoTeto.comparacaoDaLoja).toMatchObject({ ok: true, selecionado: { totais: vendas(43, 22000) } });
+      expect(vi.mocked(recusaDaRede)).toHaveBeenLastCalledWith(2);
+
+      // Loja do recorte desativada depois da liberação, com todas as vitrines coletando: sem número, com a explicação; nunca zero.
       // Loja desativada fora do recorte sai de "Fora da Consultoria", que lista só lojas ativas.
       await principal.cliente.loja.update({ where: { id: loja2.lojaId }, data: { ativa: false } });
       await principal.cliente.loja.update({ where: { id: fora.lojaId }, data: { ativa: false } });
