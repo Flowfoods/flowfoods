@@ -27,12 +27,13 @@ async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: 
 
 const resumoDoHistorico = (page: Page) => page.locator('summary').filter({ hasText: 'Histórico de publicações' });
 
-/** Do pedido ao dinheiro sem coleta Financial na massa: etapas separadas, nenhum valor em reais e a conferência da superfície. */
+/** Do pedido ao dinheiro sem Financeiro autorizado na massa: etapas separadas, nenhum valor em reais e a conferência da superfície. */
 async function conferirDinheiro(tela: Page, vitrines: string[], conferencia: string) {
   const bloco = tela.locator('#mesa-dinheiro');
   await expect(bloco.getByRole('heading', { name: 'Do pedido ao dinheiro' })).toBeVisible();
-  await expect(bloco.getByRole('list', { name: 'Coleta Financial por vitrine' }).getByRole('listitem'))
-    .toHaveText(vitrines.map(v => `${v}: Sem leitura da competência.`));
+  await expect(bloco.getByText('Financeiro não ativo', { exact: true })).toBeVisible();
+  await expect(bloco.getByRole('list', { name: 'Coleta do Financeiro por vitrine' }).getByRole('listitem'))
+    .toHaveText(vitrines.map(v => `${v}: Financeiro não ativo nesta vitrine; sem autorização da origem, não há coleta.`));
   await expect(bloco.getByText('Não verificado', { exact: true })).toBeVisible();
   await expect(bloco.getByText('Sem extrato conferido', { exact: true })).toBeVisible();
   expect(await bloco.innerText()).not.toContain('R$');

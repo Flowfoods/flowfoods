@@ -50,21 +50,26 @@ describe.skipIf(!URL_TESTE)('Consultoria · do pedido ao dinheiro com coletas Fi
     } finally { await Promise.all([db.$disconnect(), prisma.$disconnect()]); }
   }, 360_000);
 
-  /** Autoriza o Financial da vitrine e grava uma coleta pelo mesmo caminho do worker (recibo validado e gatilho de origem). */
-  async function coletar(m: MassaFinanceira, recibo: Record<string, unknown> = {}) {
-    const entrada = { parceiroId: m.cliente.parceiroId, conexaoId: m.conexaoId, competencia: COMPETENCIA };
+  /** Autoriza o Financial da vitrine, sem coletar. */
+  async function autorizar(m: MassaFinanceira) {
     if (!await m.cliente.integracaoConexaoModulo.findFirst({ where: { conexaoId: m.conexaoId, modulo: 'FINANCIAL' } })) {
       await m.cliente.integracaoConexaoModulo.create({ data: {
-        parceiroId: entrada.parceiroId, conexaoId: m.conexaoId, appId: appFinanceiro, modulo: 'FINANCIAL',
+        parceiroId: m.cliente.parceiroId, conexaoId: m.conexaoId, appId: appFinanceiro, modulo: 'FINANCIAL',
         estado: 'AUTORIZADO', autorizadoEm: new Date(), criadoPorNome: inventario.autor,
       } });
     }
+  }
+
+  /** Autoriza o Financial da vitrine e grava uma coleta pelo mesmo caminho do worker (recibo validado e gatilho de origem). */
+  async function coletar(m: MassaFinanceira, recibo: Record<string, unknown> = {}, competencia = COMPETENCIA) {
+    const entrada = { parceiroId: m.cliente.parceiroId, conexaoId: m.conexaoId, competencia };
+    await autorizar(m);
     const origem = await buscarOrigemFinancialProducao(entrada, db);
     if (!origem) throw new Error('Falta o vínculo Financial sintético.');
     const origemSha256 = createHash('sha256').update(JSON.stringify([entrada.parceiroId, m.conexaoId, origem.app.id, origem.merchantId])).digest('hex');
     expect(await registrarEvidenciaEventosFinancial(entrada, origem, {
       fonte: 'FINANCIAL_EVENTS_V3', coberturaMensal: 'NAO_COMPROVADA', estado: 'EVENTOS_OBSERVADOS', paginacao: 'CONCLUIDA',
-      origemSha256, competencia: COMPETENCIA, inicio: `${COMPETENCIA}-01`, fim: `${COMPETENCIA}-31`,
+      origemSha256, competencia, inicio: `${competencia}-01`, fim: `${competencia}-${competencia === COMPETENCIA ? 31 : 30}`,
       observadoEm: '2026-11-03T12:00:00.000Z', paginas: 2, eventos: 150, impactoCentavos: IMPACTO, pendencias: [], ...recibo,
     }, db)).toBe('gravada');
   }
@@ -86,25 +91,34 @@ describe.skipIf(!URL_TESTE)('Consultoria · do pedido ao dinheiro com coletas Fi
       return r.mesa.dinheiro;
     };
 
-    // (a) Nenhuma coleta registrada: cada vitrine incluída fica sem leitura; repasse e crédito sem cálculo.
+    // (a) Sem Financeiro autorizado, cada vitrine incluída fica sem origem; com autorização e nenhuma coleta, sem leitura.
+    // Repasse e crédito nunca são calculados.
     expect(await lerDinheiro()).toEqual({
       competencia: COMPETENCIA, repasse: 'nao-verificado', credito: 'sem-extrato',
-      coleta: { estado: 'leitura', vitrines: [{ chave: principal.conexaoId, estado: 'sem-leitura' }, { chave: segunda.conexaoId, estado: 'sem-leitura' }] },
+      coleta: { estado: 'leitura', vitrines: [{ chave: principal.conexaoId, estado: 'sem-origem' }, { chave: segunda.conexaoId, estado: 'sem-origem' }] },
       conferencia: { loja: principal.lojaId, competencia: COMPETENCIA, conexao: null },
     });
+    await autorizar(segunda);
+    expect((await lerDinheiro()).coleta).toEqual({ estado: 'leitura', vitrines: [
+      { chave: principal.conexaoId, estado: 'sem-origem' }, { chave: segunda.conexaoId, estado: 'sem-leitura' },
+    ] });
+    // Coleta de outra competência (o mês anterior) não conta para o mês do dia.
+    const anterior = `${COMPETENCIA.slice(0, 5)}${String(Number(COMPETENCIA.slice(5)) - 1).padStart(2, '0')}`;
+    await coletar(segunda, {}, anterior);
+    expect((await lerDinheiro()).coleta).toMatchObject({ vitrines: [{ estado: 'sem-origem' }, { chave: segunda.conexaoId, estado: 'sem-leitura' }] });
 
     // (b) Coleta da principal: instante, páginas e eventos; o impacto somado não sai do Financeiro.
     await coletar(principal);
     const recebida = await lerDinheiro();
     expect(recebida.coleta).toEqual({ estado: 'leitura', vitrines: [
-      { chave: principal.conexaoId, estado: 'recebida', observadoEm: '2026-11-03T12:00:00.000Z', paginas: 2, eventos: 150, pendencias: [] },
+      { chave: principal.conexaoId, estado: 'observada', observadoEm: '2026-11-03T12:00:00.000Z', antesDoFimDoDia: false, paginas: 2, eventos: 150, pendencias: [] },
       { chave: segunda.conexaoId, estado: 'sem-leitura' },
     ] });
     expect(JSON.stringify(recebida)).not.toMatch(new RegExp(`${IMPACTO}|impacto`, 'i'));
     // A coleta mais recente prevalece e traz as pendências da leitura.
     await coletar(principal, { observadoEm: '2026-11-04T12:00:00.000Z', paginas: 1, eventos: 3, impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] });
     expect((await lerDinheiro()).coleta).toMatchObject({ vitrines: [
-      { chave: principal.conexaoId, estado: 'recebida', observadoEm: '2026-11-04T12:00:00.000Z', paginas: 1, eventos: 3, pendencias: ['MOEDA_NAO_COMPROVADA'] },
+      { chave: principal.conexaoId, estado: 'observada', observadoEm: '2026-11-04T12:00:00.000Z', paginas: 1, eventos: 3, pendencias: ['MOEDA_NAO_COMPROVADA'] },
       { chave: segunda.conexaoId, estado: 'sem-leitura' },
     ] });
 
@@ -115,7 +129,7 @@ describe.skipIf(!URL_TESTE)('Consultoria · do pedido ao dinheiro com coletas Fi
     for (const m of [naoLiberada, outraLoja, outroParceiro]) await coletar(m);
     const isolada = await lerDinheiro();
     expect(isolada.coleta.estado === 'leitura' && isolada.coleta.vitrines.map(v => [v.chave, v.estado]))
-      .toEqual([[principal.conexaoId, 'recebida'], [segunda.conexaoId, 'sem-leitura']]);
+      .toEqual([[principal.conexaoId, 'observada'], [segunda.conexaoId, 'sem-leitura']]);
     for (const m of [naoLiberada, outraLoja, outroParceiro]) expect(JSON.stringify(isolada)).not.toContain(m.conexaoId);
     for (const m of [outraLoja, outroParceiro]) expect(JSON.stringify(isolada)).not.toContain(m.lojaId);
     expect(await lerDinheiro([segunda.conexaoId])).toMatchObject({
@@ -135,7 +149,7 @@ describe.skipIf(!URL_TESTE)('Consultoria · do pedido ao dinheiro com coletas Fi
     expect(await ler(al(principal.lojaId, ['consultoria.ver', 'faturamento.ver']))).toMatchObject({ coleta: { estado: 'sem-acesso' }, conferencia: null });
     expect(await ler(al(outraLoja.lojaId, ['integracao.ver', 'faturamento.ver']))).toMatchObject({ coleta: { estado: 'sem-acesso' } });
     expect(await ler(al(principal.lojaId, ['integracao.ver', 'faturamento.ver']))).toMatchObject({
-      coleta: { estado: 'leitura', vitrines: [{ chave: principal.conexaoId, estado: 'recebida' }] },
+      coleta: { estado: 'leitura', vitrines: [{ chave: principal.conexaoId, estado: 'observada' }] },
       conferencia: { conexao: principal.conexaoId },
     });
     // Integração bloqueada para o parceiro: mesmo com as permissões, nada do Financeiro aparece.

@@ -10,7 +10,7 @@ const evidencia = (conexaoId: string, o: Partial<EvidenciaDaColeta> = {}): Evide
   conexaoId, observadoEm: new Date('2026-12-02T11:05:00.000Z'), paginas: 2, eventos: 150, pendencias: [], ...o,
 });
 type Entrada = Parameters<typeof montarDoPedidoAoDinheiro>[0];
-const entrada: Entrada = { lojaId: 'loja-1', dia: '2026-12-01', ambiente: 'PRODUCAO', acesso: true, incluidas: ['a'], evidencias: [] };
+const entrada: Entrada = { lojaId: 'loja-1', dia: '2026-12-01', ambiente: 'PRODUCAO', acesso: true, incluidas: ['a'], origens: ['a', 'b'], evidencias: [] };
 const montar = (o: Partial<Entrada> = {}) => montarDoPedidoAoDinheiro({ ...entrada, ...o });
 
 describe('contrato do pedido ao dinheiro', () => {
@@ -24,10 +24,26 @@ describe('contrato do pedido ao dinheiro', () => {
     expect(montar().coleta).toEqual({ estado: 'leitura', vitrines: [{ chave: 'a', estado: 'sem-leitura' }] });
   });
 
-  it('recebida: instante, páginas, eventos e pendências ordenadas; sem valor somado', () => {
+  it('sem Financeiro autorizado na vitrine: estado próprio, distinto de sem leitura', () => {
+    expect(montar({ incluidas: ['a', 'c'], origens: ['a'] }).coleta).toEqual({ estado: 'leitura', vitrines: [
+      { chave: 'a', estado: 'sem-leitura' }, { chave: 'c', estado: 'sem-origem' },
+    ] });
+  });
+
+  it('coleta feita até o próprio dia (São Paulo) não alcança o fim do dia', () => {
+    const coleta = (instante: string) => {
+      const r = montar({ evidencias: [evidencia('a', { observadoEm: new Date(instante) })] });
+      return r.coleta.estado === 'leitura' && r.coleta.vitrines[0].estado === 'observada' && r.coleta.vitrines[0].antesDoFimDoDia;
+    };
+    expect(coleta('2026-11-30T12:00:00.000Z')).toBe(true);
+    expect(coleta('2026-12-02T02:59:59.000Z')).toBe(true); // 01/12, 23:59:59 em São Paulo
+    expect(coleta('2026-12-02T03:00:00.000Z')).toBe(false); // 02/12, 00:00 em São Paulo
+  });
+
+  it('observada: instante, páginas, eventos e pendências ordenadas; sem valor somado', () => {
     const r = montar({ evidencias: [evidencia('a', { pendencias: ['VALOR_EVENTO_DESCONHECIDO', 'MOEDA_NAO_COMPROVADA'] })] });
     expect(r.coleta).toEqual({ estado: 'leitura', vitrines: [{
-      chave: 'a', estado: 'recebida', observadoEm: '2026-12-02T11:05:00.000Z', paginas: 2, eventos: 150,
+      chave: 'a', estado: 'observada', observadoEm: '2026-12-02T11:05:00.000Z', antesDoFimDoDia: false, paginas: 2, eventos: 150,
       pendencias: ['MOEDA_NAO_COMPROVADA', 'VALOR_EVENTO_DESCONHECIDO'],
     }] });
     // Mesmo que a origem traga o impacto somado, ele não entra no contrato da mesa.
@@ -54,7 +70,7 @@ describe('contrato do pedido ao dinheiro', () => {
     ] });
     expect(r.coleta).toEqual({ estado: 'leitura', vitrines: [
       { chave: 'b', estado: 'sem-leitura' },
-      { chave: 'a', estado: 'recebida', observadoEm: '2026-12-03T10:00:00.000Z', paginas: 1, eventos: 3, pendencias: [] },
+      { chave: 'a', estado: 'observada', observadoEm: '2026-12-03T10:00:00.000Z', antesDoFimDoDia: false, paginas: 1, eventos: 3, pendencias: [] },
     ] });
     expect(r.conferencia).toEqual({ loja: 'loja-1', competencia: '2026-12', conexao: null });
     expect(montar().conferencia).toEqual({ loja: 'loja-1', competencia: '2026-12', conexao: 'a' });
@@ -76,9 +92,11 @@ describe('tela do pedido ao dinheiro', () => {
     const html = bloco(montar({ incluidas: ['a', 'b'], evidencias: [evidencia('a', { pendencias: ['MOEDA_NAO_COMPROVADA'] })] }));
     expect(html).toContain('Do pedido ao dinheiro');
     expect(html).toContain('competência dezembro de 2026');
-    expect(html).toMatch(/<ol[^>]*>.*Coleta Financial.*Repasse previsto.*Crédito confirmado.*<\/ol>/);
+    expect(html).toMatch(/<ol[^>]*>.*Coleta do Financeiro iFood.*Repasse previsto.*Crédito confirmado.*<\/ol>/);
+    expect(html).toContain('A cobertura do mês continua pendente de conferência.');
+    expect(html).not.toContain('Financial Events');
     expect(html).toContain('1 de 2 vitrines com coleta');
-    expect(html).toContain('Marca A · Vitrine a</span>: Recebida em <time dateTime="2026-12-02T11:05:00.000Z">02/12/2026, 08:05</time> (São Paulo) · 2 páginas · 150 eventos');
+    expect(html).toContain('Marca A · Vitrine a</span>: Coleta observada em <time dateTime="2026-12-02T11:05:00.000Z">02/12/2026, 08:05</time> (São Paulo) · 2 páginas · 150 eventos');
     expect(html).toContain('A fonte não confirmou a moeda dos valores.');
     expect(html).toContain('Marca B · Vitrine b</span>: Sem leitura da competência.');
     expect(html).toContain('Não verificado');
@@ -89,9 +107,15 @@ describe('tela do pedido ao dinheiro', () => {
     expect(html).toContain('href="/erp/integracoes/financial?loja=loja-1&amp;competencia=2026-12"');
   });
 
-  it('estados da coleta: recebida, sem leitura, sem acesso e homologação', () => {
-    expect(bloco(montar({ evidencias: [evidencia('a', { paginas: 1, eventos: 1 })] }))).toMatch(/>Recebida<.*1 página · 1 evento/);
-    expect(bloco(montar({ evidencias: [evidencia('a', { pendencias: ['PRODUTO_INCOMPATIVEL'] })] }))).toContain('Recebida com pendências');
+  it('estados da coleta: observada, anterior ao fim do dia, sem origem, sem leitura, sem acesso e homologação', () => {
+    expect(bloco(montar({ evidencias: [evidencia('a', { paginas: 1, eventos: 1 })] }))).toMatch(/>Coleta observada<.*1 página · 1 evento/);
+    expect(bloco(montar({ evidencias: [evidencia('a', { pendencias: ['PRODUTO_INCOMPATIVEL'] })] }))).toContain('Coleta com pendência no valor');
+    const cedo = bloco(montar({ evidencias: [evidencia('a', { observadoEm: new Date('2026-12-01T15:00:00.000Z') })] }));
+    expect(cedo).toContain('Coleta anterior ao fim do dia');
+    expect(cedo).toContain('Feita antes do fim do dia: não inclui eventos posteriores');
+    const semOrigem = bloco(montar({ origens: [] }));
+    expect(semOrigem).toContain('>Financeiro não ativo<');
+    expect(semOrigem).toContain('Marca A · Vitrine a</span>: Financeiro não ativo nesta vitrine; sem autorização da origem, não há coleta.');
     expect(bloco(montar())).toContain('>Sem leitura da competência<');
     const semAcesso = bloco(montar({ acesso: false }));
     expect(semAcesso).toContain('Sem acesso ao Financeiro');
@@ -125,7 +149,7 @@ describe('tela do pedido ao dinheiro', () => {
     const inicio = html.indexOf('id="mesa-dinheiro"');
     expect(inicio).toBeGreaterThan(html.indexOf('Total das vitrines incluídas'));
     const trecho = html.slice(inicio);
-    expect(trecho).toContain('Marca A · Vitrine a</span>: Recebida em');
+    expect(trecho).toContain('Marca A · Vitrine a</span>: Coleta observada em');
     expect(trecho).not.toContain('Vitrine b');
     expect(trecho).not.toContain('R$');
     expect(trecho).toContain('href="/erp/integracoes/financial?loja=loja-1&amp;competencia=2026-12&amp;conexao=a"');

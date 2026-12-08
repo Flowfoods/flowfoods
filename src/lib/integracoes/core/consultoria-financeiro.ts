@@ -9,12 +9,21 @@
 import { moduloLiberado } from '@/lib/erp/liberacao';
 import type { Alcance } from '@/lib/erp/permissoes';
 import type { ClienteDoParceiro } from '@/lib/erp/tenant';
+import { FUSO_DO_PAINEL } from '../ifood/painel-campos';
 import { podeVerConferenciaFinancial } from './conferencia-financial';
-import { listarEvidenciasEventosFinancial, type EvidenciaEventosFinancial } from './evidencias-eventos-financial';
+import {
+  listarEvidenciasEventosFinancial, listarOrigensDeLeituraFinancial, type EvidenciaEventosFinancial,
+} from './evidencias-eventos-financial';
 
+/**
+ * `sem-origem`: a vitrine não tem Financeiro autorizado nesta loja; não haverá coleta enquanto isso não mudar.
+ * `observada`: a última coleta da competência. `antesDoFimDoDia` avisa que ela não pode conter eventos posteriores
+ * ao momento observado no dia da mesa. A cobertura do mês nunca é comprovada aqui.
+ */
 export type ColetaDaVitrine =
+  | { chave: string; estado: 'sem-origem' }
   | { chave: string; estado: 'sem-leitura' }
-  | { chave: string; estado: 'recebida'; observadoEm: string; paginas: number; eventos: number; pendencias: string[] };
+  | { chave: string; estado: 'observada'; observadoEm: string; antesDoFimDoDia: boolean; paginas: number; eventos: number; pendencias: string[] };
 
 /** Sem acesso não revela se há coleta; homologação não tem Financial Events, que só existem em produção. */
 export type ColetaFinancial =
@@ -36,12 +45,19 @@ export type EvidenciaDaColeta = Pick<EvidenciaEventosFinancial, 'conexaoId' | 'o
 
 export const competenciaDoDia = (dia: string): string => dia.slice(0, 7);
 
-/** Contrato puro. A ordem segue a seleção da mesa; evidência de vitrine fora da seleção não entra. */
+const DIA_EM_SAO_PAULO = new Intl.DateTimeFormat('en-CA', { timeZone: FUSO_DO_PAINEL, year: 'numeric', month: '2-digit', day: '2-digit' });
+/** Coleta observada até o próprio dia (civil, São Paulo) não alcança o fim desse dia. */
+const antesDoFimDoDia = (observadoEm: Date, dia: string) => DIA_EM_SAO_PAULO.format(observadoEm) <= dia;
+
+/**
+ * Contrato puro. A ordem segue a seleção da mesa; evidência de vitrine fora da seleção não entra.
+ * `origens`: conexões da loja com Financeiro autorizado (a mesma lista da conferência financeira).
+ */
 export function montarDoPedidoAoDinheiro(entrada: {
   lojaId: string; dia: string; ambiente: 'TEST' | 'PRODUCAO'; acesso: boolean;
-  incluidas: readonly string[]; evidencias: readonly EvidenciaDaColeta[];
+  incluidas: readonly string[]; origens: readonly string[]; evidencias: readonly EvidenciaDaColeta[];
 }): DoPedidoAoDinheiro {
-  const { lojaId, dia, ambiente, acesso, incluidas, evidencias } = entrada;
+  const { lojaId, dia, ambiente, acesso, incluidas, origens, evidencias } = entrada;
   const competencia = competenciaDoDia(dia);
   const etapasSemCalculo = { competencia, repasse: 'nao-verificado', credito: 'sem-extrato' } as const;
   if (!acesso) return { ...etapasSemCalculo, coleta: { estado: 'sem-acesso' }, conferencia: null };
@@ -54,9 +70,11 @@ export function montarDoPedidoAoDinheiro(entrada: {
   }
   const vitrines = incluidas.map((chave): ColetaDaVitrine => {
     const e = ultima.get(chave);
-    return e ? {
-      chave, estado: 'recebida', observadoEm: e.observadoEm.toISOString(), paginas: e.paginas, eventos: e.eventos, pendencias: [...e.pendencias].sort(),
-    } : { chave, estado: 'sem-leitura' };
+    if (e) {
+      return { chave, estado: 'observada', observadoEm: e.observadoEm.toISOString(), antesDoFimDoDia: antesDoFimDoDia(e.observadoEm, dia),
+        paginas: e.paginas, eventos: e.eventos, pendencias: [...e.pendencias].sort() };
+    }
+    return origens.includes(chave) ? { chave, estado: 'sem-leitura' } : { chave, estado: 'sem-origem' };
   });
   return { ...etapasSemCalculo, coleta: { estado: 'leitura', vitrines }, conferencia };
 }
@@ -64,14 +82,18 @@ export function montarDoPedidoAoDinheiro(entrada: {
 /**
  * Leitura na mesma transação da Consultoria. As permissões e a liberação são as da conferência financeira;
  * sem elas a consulta de evidências nem é feita. Só a última coleta de cada origem autorizada da loja é lida.
+ * Falha fechada: se a leitura estourar o tempo, a Consultoria inteira fica indisponível em vez de mostrar uma
+ * coleta incompleta (são duas consultas indexadas por parceiro, loja e competência).
  */
 export async function lerDoPedidoAoDinheiro(tx: ClienteDoParceiro, alcance: Alcance, entrada: {
   lojaId: string; dia: string; ambiente: 'TEST' | 'PRODUCAO'; incluidas: readonly string[];
 }): Promise<DoPedidoAoDinheiro> {
   const { lojaId, dia, ambiente, incluidas } = entrada;
   const acesso = podeVerConferenciaFinancial(alcance, lojaId) && await moduloLiberado(tx, 'integracao');
-  const evidencias = acesso && ambiente === 'PRODUCAO' && incluidas.length > 0
+  const ler = acesso && ambiente === 'PRODUCAO' && incluidas.length > 0;
+  const origens = ler ? (await listarOrigensDeLeituraFinancial(tx, alcance, lojaId)).map(o => o.conexaoId) : [];
+  const evidencias = ler && origens.length
     ? await listarEvidenciasEventosFinancial(tx, alcance, { lojaId, ambiente, competencia: competenciaDoDia(dia) })
     : [];
-  return montarDoPedidoAoDinheiro({ lojaId, dia, ambiente, acesso, incluidas, evidencias });
+  return montarDoPedidoAoDinheiro({ lojaId, dia, ambiente, acesso, incluidas, origens, evidencias });
 }
