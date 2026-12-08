@@ -40,6 +40,7 @@ import ConsultoriaNoBarney from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-d
 import { acaoLiberarConsultoria, acaoPausarConsultoria } from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-delivery/actions';
 import { periodosDaConsultoria } from '@/lib/integracoes/core/consultoria-periodos';
 import { LojaNoPeriodo } from '@/components/erp/telas/consultoria-periodos-loja';
+import { RedeNoPeriodo } from '@/components/erp/telas/consultoria-rede';
 
 /** A loja aberta, primeira das lojas do recorte que a pessoa abre. */
 const LOJA_1 = { id: 'loja-1', nome: 'Loja de teste' };
@@ -566,4 +567,158 @@ it('o Barney separa as marcas da loja da principal das marcas de outras lojas e 
   const bloqueada = await barney();
   expect(bloqueada).toContain('Bloqueada neste parceiro');
   expect(bloqueada).not.toMatch(/Outras marcas desta loja|Marcas de outras lojas/);
+});
+
+// Rede no período: a soma das lojas do recorte, só quando o servidor a envia (rede inteira e mais de uma loja).
+const vendasDaRede = (concluidos: number, gmv: number | null, cancelados = 0) =>
+  ({ concluidos: String(concluidos), gmvConcluido: gmv === null ? null : String(gmv), cancelados: String(cancelados) });
+const LOJA_FECHADA = { id: 'loja-3', nome: 'Loja fechada' };
+
+/** Período da rede de um dia (o mesmo intervalo do resultado de período), com cada loja completa. */
+function periodoDaRedeDeUmDia(dia: string, porLoja: Array<[string, ReturnType<typeof vendasDaRede> | null]>) {
+  const comNumero = porLoja.filter(([, v]) => v);
+  const vendas = comNumero.length === porLoja.length ? comNumero.reduce((soma, [, v]) => vendasDaRede(
+    Number(soma.concluidos) + Number(v!.concluidos), Number(soma.gmvConcluido) + Number(v!.gmvConcluido), Number(soma.cancelados) + Number(v!.cancelados)), vendasDaRede(0, 0)) : null;
+  return { inicio: dia, fim: dia, diasEsperados: 1, diasCompletos: vendas ? 1 : 0, totais: vendas,
+    dias: [{ dia, lojasComNumero: comNumero.length, semNumero: porLoja.filter(([, v]) => !v).map(([id]) => id), revisaoPendente: false, vendas }],
+    porLoja: porLoja.map(([lojaId, v]) => ({ lojaId, diasCompletos: v ? 1 : 0, revisaoPendente: false, totais: v })) };
+}
+
+const painelDaRede = (html: string) => {
+  const inicio = html.indexOf('id="consultoria-rede-periodo"'), fim = html.indexOf('id="consultoria-loja-periodo"');
+  expect(inicio).toBeGreaterThan(-1);
+  expect(fim).toBeGreaterThan(inicio);
+  return html.slice(inicio, fim);
+};
+const tabelaPorLoja = (html: string) => html.match(/<table[^>]*>\s*<caption[^>]*>Por loja[\s\S]*?<\/table>/)?.[0] ?? '';
+const linhasPorLoja = (html: string) => [...tabelaPorLoja(html).matchAll(/<tbody[^>]*>([\s\S]*?)<\/tbody>/g)]
+  .map(([, corpo]) => [...corpo.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map(([, linha]) => texto(linha)));
+const linksAbrirLoja = (html: string) => [...tabelaPorLoja(html).matchAll(/<a[^>]*href="([^"]*)"[^>]*>Abrir loja/g)].map(([, href]) => href.replaceAll('&amp;', '&'));
+/** Cada barra por loja: o texto e se desenha a barra (largura). */
+const barrasPorLoja = (html: string) => [...(html.match(/<ul aria-label="GMV concluído por loja[^"]*"[\s\S]*?<\/ul>/)?.[0] ?? '')
+  .matchAll(/<li>([\s\S]*?)<\/li>/g)].map(([, item]) => [texto(item), /style="width:/.test(item)]);
+const cartao = (html: string, id: string) => html.match(new RegExp(`<section aria-labelledby="${id}"[\\s\\S]*?</section>`))?.[0] ?? '';
+
+it('a rede no período só aparece quando o servidor a envia, acima da loja no período, e abre cada loja no mesmo período', async () => {
+  // Sem a rede (pessoa sem a rede inteira ou recorte de uma loja), nada da seção.
+  caso.ler.mockResolvedValue(resultadoDoPeriodo({ ok: false, mensagem: 'Sem vitrines.' }, [], [LOJA_1, LOJA_2]));
+  for (const html of await paginasDoPeriodo()) expect(html).not.toMatch(/consultoria-rede-periodo|Rede no período|Abrir loja|Fora da Consultoria/);
+
+  caso.ler.mockResolvedValue({ ...resultadoDoPeriodo({ ok: false, mensagem: 'Sem vitrines.' }, ['fonte-1'], [LOJA_1, LOJA_2]), comparacaoDaRede: {
+    ok: true, lojas: [{ ...LOJA_1, vitrines: 3, indisponivel: null }, { ...LOJA_2, vitrines: 1, indisponivel: null }], foraDoRecorte: [],
+    selecionado: periodoDaRedeDeUmDia(DIA_DO_PERIODO, [['loja-1', vendasDaRede(5, 12345, 1)], ['loja-2', vendasDaRede(40, 400000)]]),
+    anterior: periodoDaRedeDeUmDia(DIA_ANTERIOR, [['loja-1', vendasDaRede(4, 2000)], ['loja-2', null]]),
+  } });
+  for (const [indice, html] of (await paginasDoPeriodo()).entries()) {
+    const rede = painelDaRede(html);
+    // Depois da troca de loja e antes da loja aberta.
+    expect(html.indexOf('aria-label="Consultar outra loja"')).toBeLessThan(html.indexOf('id="consultoria-rede-periodo"'));
+    for (const trecho of ['Rede no período', 'Casa de teste › 2 lojas · iFood Analytics · TEST · America/Sao_Paulo',
+      'R$ 4.123,45', '45', 'Completo', '1 de 1 dias com número em todas as lojas', 'Sem cobertura', 'Sem total: falta número em 1 de 1 dia.',
+      'Dia a dia da rede no período selecionado', 'Conferir os dias da rede no período anterior', 'Sem número: Loja vizinha']) expect(rede).toContain(trecho);
+    // A loja aberta não tem link; a outra abre com loja, início e fim, sem marca nem vitrines (a seleção é da loja aberta).
+    expect(linhasPorLoja(rede).map(([selecionado]) => selecionado)).toEqual([
+      'Loja de teste 3 vitrines somadas Aberta abaixo Selecionado 1 de 1 dias com número 5 R$ 123,45 1',
+      'Loja vizinha 1 vitrine somada Abrir loja · Loja vizinha Selecionado 1 de 1 dias com número 40 R$ 4.000,00 0',
+    ]);
+    expect(linksAbrirLoja(rede)).toEqual([`${BASES[indice]}?loja=loja-2&inicio=${DIA_DO_PERIODO}&fim=${DIA_DO_PERIODO}`]);
+    // Sem participação nem variação: mudar o recorte não é crescimento.
+    expect(texto(rede)).not.toMatch(/%|Variação|Participação|Crescimento/);
+    expect(rede).not.toContain('Fora da Consultoria');
+  }
+});
+
+it('rede no período: sem dado nos totais e na barra, zero confirmado como número e o dia sem número com o nome da loja', () => {
+  const dias = ['2026-11-25', '2026-11-26'], antes = ['2026-11-23', '2026-11-24'];
+  const html = renderToStaticMarkup(RedeNoPeriodo({
+    resultado: { ok: true, foraDoRecorte: [],
+      lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null }, { ...LOJA_2, vitrines: 1, indisponivel: null }],
+      selecionado: { inicio: dias[0], fim: dias[1], diasEsperados: 2, diasCompletos: 1, totais: null, dias: [
+        { dia: dias[0], lojasComNumero: 2, semNumero: [], revisaoPendente: false, vendas: vendasDaRede(7, 4500, 1) },
+        { dia: dias[1], lojasComNumero: 1, semNumero: ['loja-2'], revisaoPendente: false, vendas: null },
+      ], porLoja: [
+        { lojaId: 'loja-1', diasCompletos: 2, revisaoPendente: false, totais: vendasDaRede(5, 3000, 1) },
+        { lojaId: 'loja-2', diasCompletos: 1, revisaoPendente: false, totais: null },
+      ] },
+      // Zero confirmado pelo iFood em todas as lojas e dias é número, não falta.
+      anterior: { inicio: antes[0], fim: antes[1], diasEsperados: 2, diasCompletos: 2, totais: vendasDaRede(0, 0),
+        dias: antes.map(dia => ({ dia, lojasComNumero: 2, semNumero: [], revisaoPendente: false, vendas: vendasDaRede(0, 0) })),
+        porLoja: ['loja-1', 'loja-2'].map(lojaId => ({ lojaId, diasCompletos: 2, revisaoPendente: false, totais: vendasDaRede(0, 0) })) },
+    }, base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'PRODUCAO',
+  }));
+  const selecionado = texto(cartao(html, 'consultoria-rede-periodo-selecionado'));
+  expect(selecionado).toBe('Período selecionado 25/11/2026 a 26/11/2026 Parcial 1 de 2 dias com número em todas as lojas ' +
+    'GMV de pedidos concluídos Sem dado Pedidos concluídos Sem dado Cancelados Sem dado Sem total: falta número em 1 de 2 dias. O dia a dia mostra quais lojas faltam.');
+  expect(texto(cartao(html, 'consultoria-rede-periodo-anterior'))).toBe('Período anterior 23/11/2026 a 24/11/2026 Completo 2 de 2 dias com número em todas as lojas ' +
+    'GMV de pedidos concluídos R$ 0,00 Pedidos concluídos 0 Cancelados 0');
+  // A loja sem total não desenha barra e diz "Sem dado"; a outra tem barra com o valor escrito ao lado.
+  expect(barrasPorLoja(html)).toEqual([['Loja de teste 2 de 2 dias com número R$ 30,00', true], ['Loja vizinha 1 de 2 dias com número Sem dado', false]]);
+  expect(linhasPorLoja(html)).toEqual([
+    ['Loja de teste 2 vitrines somadas Aberta abaixo Selecionado 2 de 2 dias com número 5 R$ 30,00 1', 'Anterior 2 de 2 dias com número 0 R$ 0,00 0'],
+    ['Loja vizinha 1 vitrine somada Abrir loja · Loja vizinha Selecionado 1 de 2 dias com número Sem dado Sem dado Sem dado', 'Anterior 2 de 2 dias com número 0 R$ 0,00 0'],
+  ]);
+  // O dia sem número é lacuna no gráfico e na tabela, com o nome da loja que faltou.
+  for (const trecho of ['Sem dado: 1 de 2 lojas com número. Falta: Loja vizinha', 'Sem número: Loja vizinha', 'GMV concluído por dia · Rede · 25/11/2026 a 26/11/2026',
+    'qua 25/11', 'qui 26/11', 'R$ 45,00']) expect(html).toContain(trecho);
+  const diaADia = html.match(/<table[^>]*>\s*<caption[^>]*>Dia a dia da rede no período selecionado[\s\S]*?<\/table>/)?.[0] ?? '';
+  expect([...diaADia.matchAll(/<tr class="align-top">([\s\S]*?)<\/tr>/g)].map(([, linha]) => texto(linha))).toEqual([
+    'qua 25/11 2 de 2 7 R$ 45,00 1', 'qui 26/11 1 de 2 Sem número: Loja vizinha Sem dado Sem dado Sem dado',
+  ]);
+  for (const trecho of ['scope="rowgroup" rowSpan="2"', 'scope="row"', 'scope="col"', '<caption class="sr-only">Por loja:']) expect(tabelaPorLoja(html)).toContain(trecho);
+  expect(html).toMatch(/role="region" aria-label="Por loja nos dois períodos" tabindex="0" class="overflow-x-auto/);
+  expect(texto(html)).not.toMatch(/%|Variação|Participação|Fora da Consultoria|O iFood revisa/);
+});
+
+it('rede no período: loja indisponível, revisão pendente, lojas fora da Consultoria e a rede indisponível', () => {
+  const dia = '2026-11-26', anterior = '2026-11-25';
+  const tela = (resultado: object, aberta = LOJA_2) => renderToStaticMarkup(RedeNoPeriodo({
+    resultado: resultado as never, base: '/rodolfo/erp/casa-de-teste/consultoria-delivery', parceiro: 'Parceiro', aberta, ambiente: 'TEST',
+  }));
+  const html = tela({ ok: true,
+    lojas: [{ ...LOJA_FECHADA, vitrines: 1, indisponivel: 'A loja está inativa.' }, { ...LOJA_1, vitrines: 2, indisponivel: null }, { ...LOJA_2, vitrines: 1, indisponivel: null }],
+    foraDoRecorte: [{ id: 'loja-4', nome: 'Loja sem marca' }, { id: 'loja-5', nome: 'Quiosque' }],
+    selecionado: { inicio: dia, fim: dia, diasEsperados: 1, diasCompletos: 0, totais: null,
+      dias: [{ dia, lojasComNumero: 2, semNumero: ['loja-3'], revisaoPendente: true, vendas: null }],
+      porLoja: [
+        { lojaId: 'loja-3', diasCompletos: 0, revisaoPendente: false, totais: null },
+        { lojaId: 'loja-1', diasCompletos: 1, revisaoPendente: true, totais: vendasDaRede(3, null) },
+        { lojaId: 'loja-2', diasCompletos: 1, revisaoPendente: false, totais: vendasDaRede(0, 0) },
+      ] },
+    anterior: { inicio: anterior, fim: anterior, diasEsperados: 1, diasCompletos: 0, totais: null,
+      dias: [{ dia: anterior, lojasComNumero: 0, semNumero: ['loja-3', 'loja-1', 'loja-2'], revisaoPendente: false, vendas: null }],
+      porLoja: ['loja-3', 'loja-1', 'loja-2'].map(lojaId => ({ lojaId, diasCompletos: 0, revisaoPendente: false, totais: null })) },
+  });
+  // A loja indisponível fica sem número, com a explicação, e continua podendo ser aberta como no seletor de lojas.
+  expect(linhasPorLoja(html)).toEqual([
+    ['Loja fechada 1 vitrine somada A loja está inativa. Abrir loja · Loja fechada Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado',
+      'Anterior 0 de 1 dias com número Sem dado Sem dado Sem dado'],
+    ['Loja de teste 2 vitrines somadas Abrir loja · Loja de teste Selecionado 1 de 1 dias com número Revisão do iFood em andamento 3 Sem dado 0',
+      'Anterior 0 de 1 dias com número Sem dado Sem dado Sem dado'],
+    ['Loja vizinha 1 vitrine somada Aberta abaixo Selecionado 1 de 1 dias com número 0 R$ 0,00 0', 'Anterior 0 de 1 dias com número Sem dado Sem dado Sem dado'],
+  ]);
+  expect(linksAbrirLoja(html)).toEqual([`/rodolfo/erp/casa-de-teste/consultoria-delivery?loja=loja-3&inicio=${dia}&fim=${dia}`,
+    `/rodolfo/erp/casa-de-teste/consultoria-delivery?loja=loja-1&inicio=${dia}&fim=${dia}`]);
+  expect(barrasPorLoja(html)).toEqual([['Loja fechada A loja está inativa. Sem dado', false],
+    ['Loja de teste O iFood não informou o GMV de um ou mais dias. Sem dado', false], ['Loja vizinha 1 de 1 dias com número R$ 0,00', false]]);
+  // Revisão pendente: cobertura parcial, como na loja.
+  const selecionado = texto(cartao(html, 'consultoria-rede-periodo-selecionado'));
+  for (const trecho of ['Parcial', 'O iFood revisa um ou mais dias: o total usa a última publicação confirmada.', 'Sem total: falta número em 1 de 1 dia.'])
+    expect(selecionado).toContain(trecho);
+  expect(texto(cartao(html, 'consultoria-rede-periodo-anterior'))).toContain('Sem cobertura');
+  for (const trecho of ['Parceiro › 3 lojas · iFood Analytics · TEST', 'Sem número: Loja fechada', 'Sem número: Loja fechada, Loja de teste, Loja vizinha',
+    'Revisão do iFood em andamento', 'Nenhum dia do período tem o GMV de todas as lojas.']) expect(html).toContain(trecho);
+  // Lojas ativas fora da Consultoria: pelo nome, para o total não ser lido como a rede inteira.
+  const fora = cartao(html, 'consultoria-rede-periodo-fora');
+  expect(texto(fora)).toBe('Fora da Consultoria Estas lojas ativas não têm marca liberada na Consultoria e não entram na soma. O total acima não é a rede inteira. Loja sem marca Quiosque');
+  expect(html.indexOf('id="consultoria-rede-periodo-fora"')).toBeLessThan(html.indexOf('GMV concluído por loja'));
+  const uma = tela({ ok: true, lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null }, { ...LOJA_2, vitrines: 1, indisponivel: null }],
+    foraDoRecorte: [{ id: 'loja-4', nome: 'Loja sem marca' }],
+    selecionado: periodoDaRedeDeUmDia(dia, [['loja-1', vendasDaRede(1, 100)], ['loja-2', vendasDaRede(1, 100)]]),
+    anterior: periodoDaRedeDeUmDia(anterior, [['loja-1', vendasDaRede(1, 100)], ['loja-2', vendasDaRede(1, 100)]]) });
+  expect(texto(cartao(uma, 'consultoria-rede-periodo-fora'))).toBe('Fora da Consultoria Esta loja ativa não tem marca liberada na Consultoria e não entra na soma. O total acima não é a rede inteira. Loja sem marca');
+
+  // Rede indisponível: a mensagem e mais nada.
+  const indisponivel = tela({ ok: false, mensagem: 'Escolha um período válido para comparar a rede.' });
+  expect(texto(indisponivel)).toBe('Rede no período Indisponível Escolha um período válido para comparar a rede.');
+  expect(indisponivel).not.toMatch(/<table|<a |R\$|Sem dado/);
 });

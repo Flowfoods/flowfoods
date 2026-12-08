@@ -13,6 +13,7 @@ import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type IndicadoresAnalytics, type
 import type { ReactNode } from 'react';
 import { CompararPeriodos } from './consultoria-periodos';
 import { LojaNoPeriodo } from './consultoria-periodos-loja';
+import { RedeNoPeriodo } from './consultoria-rede';
 import { PedidosPorCanalESituacao } from './consultoria-canal-situacao';
 import { HistoricoDePublicacoes } from './consultoria-historico-publicacoes';
 import { BotaoImprimir } from './compras/botao-imprimir';
@@ -187,6 +188,9 @@ export function TelaConsultoriaDelivery({ resultado, base, baseFinanceiro, parce
         <SelecaoDaLoja resultado={resultado} base={base} />
         {resultado.mesa && <MesaDeFechamentoDoDia resultado={resultado.mesa} base={base} baseFinanceiro={baseFinanceiro} parceiro={parceiro}
           loja={resultado.loja} fonte={resultado.fonte.chave} dia={resultado.dia} ambiente={resultado.ambiente} />}
+        {/* No modo período, com a rede inteira e mais de uma loja no recorte, a rede vem antes da loja aberta. */}
+        {resultado.comparacao && 'comparacaoDaRede' in resultado && resultado.comparacaoDaRede && <RedeNoPeriodo
+          resultado={resultado.comparacaoDaRede} base={base} parceiro={parceiro} aberta={resultado.loja} ambiente={resultado.ambiente} />}
         {/* No modo período, a loja inteira ocupa o lugar da mesa do dia, acima da marca aberta. */}
         {resultado.comparacao && 'comparacaoDaLoja' in resultado && <LojaNoPeriodo resultado={resultado.comparacaoDaLoja} base={base}
           parceiro={parceiro} loja={resultado.loja} fonte={resultado.fonte.chave} ambiente={resultado.ambiente} intervalo={resultado.comparacao.selecionado} />}

@@ -80,7 +80,7 @@ async function conferirHistorico(page: Page, esperadas: { geracao: string; concl
   }
 }
 
-test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na comparação, e a dona troca de loja no recorte', async ({ page, browser, baseURL }) => {
+test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na comparação, e a dona troca de loja e vê a rede no período', async ({ page, browser, baseURL }) => {
   for (const url of [process.env.DATABASE_URL, baseURL]) {
     if (!url || !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('A prova exige ERP e banco locais.');
   }
@@ -379,6 +379,12 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect.poll(() => page.locator('main#conteudo').getByText(/vizinha/i)
         .evaluateAll(els => els.map(e => e.outerHTML.slice(0, 500))), { timeout: 5_000 }).toEqual([]);
     });
+    await test.step('A gerente só da primeira loja não vê a rede no período', async () => {
+      await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-18', fim: DIA })}`);
+      await expect(page.locator('#consultoria-loja-periodo').getByText(/^Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines/)).toBeVisible();
+      await expect(page.locator('#consultoria-rede-periodo')).toHaveCount(0);
+      await expect(page.getByText(/Rede no período|Abrir loja|vizinha/i)).toHaveCount(0);
+    });
 
     const contextoDaDona = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile, hasTouch });
     try {
@@ -454,6 +460,91 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
         await expect(lojaDaDonaNoPeriodo.getByText('Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
         await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['76', '33']);
         await expect(totalDaLojaDaDona('GMV de pedidos concluídos')).toHaveText(['R$ 765,75', 'R$ 330,00']);
+      });
+      await test.step('Rede no período: as duas lojas somadas, abrir a vizinha pelo link e voltar', async () => {
+        const rede = dona.locator('#consultoria-rede-periodo');
+        const totalDaRede = (periodo: string, rotulo: string) => rede.getByRole('region', { name: periodo, exact: true })
+          .locator('dt', { hasText: new RegExp(`^${rotulo}$`) }).locator('..').locator('dd');
+        const porLoja = rede.getByRole('table', { name: /^Por loja/ });
+        const daLoja = (nome: string) => porLoja.locator('tbody').filter({ hasText: nome });
+        const conferirLoja = async (nome: string, selecionado: string[], anterior: string[]) => {
+          const linhas = daLoja(nome).getByRole('row');
+          await expect(linhas).toHaveCount(2);
+          await expect(linhas.nth(0).getByRole('cell')).toHaveText(selecionado);
+          await expect(linhas.nth(1).getByRole('cell')).toHaveText(anterior);
+        };
+        const abrirLoja = (nome: string) => porLoja.getByRole('link', { name: `Abrir loja · ${nome}` });
+        const hrefDaLoja = (lojaId: string) => `${rota}?${new URLSearchParams({ loja: lojaId, inicio: '2026-10-18', fim: DIA })}`;
+        const conferirRede = async (aberta: string, outra: { nome: string; id: string }) => {
+          await expect(rede.getByRole('heading', { name: 'Rede no período', exact: true })).toBeVisible();
+          await expect(rede.getByText('Parceiro sintético de Consultoria › 2 lojas · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+          // Acima da loja aberta: a rede é o contexto, a loja é o detalhe.
+          const [caixaDaRede, caixaDaLoja] = await Promise.all([rede.boundingBox(), lojaDaDonaNoPeriodo.boundingBox()]);
+          expect(caixaDaRede!.y + caixaDaRede!.height).toBeLessThanOrEqual(caixaDaLoja!.y);
+          await expect(rede.getByText('2 de 2 dias com número em todas as lojas')).toHaveCount(2);
+          await expect(totalDaRede('Período selecionado', 'GMV de pedidos concluídos')).toHaveText('R$ 7.765,75');
+          await expect(totalDaRede('Período selecionado', 'Pedidos concluídos')).toHaveText('776');
+          await expect(totalDaRede('Período selecionado', 'Cancelados')).toHaveText('1');
+          await expect(totalDaRede('Período anterior', 'GMV de pedidos concluídos')).toHaveText('R$ 3.330,00');
+          await expect(totalDaRede('Período anterior', 'Pedidos concluídos')).toHaveText('333');
+          await expect(totalDaRede('Período anterior', 'Cancelados')).toHaveText('0');
+          // A barra de cada loja tem o valor escrito ao lado; sem participação nem variação.
+          await expect(rede.getByRole('list', { name: 'GMV concluído por loja · 18/10/2026 a 19/10/2026' }).getByRole('listitem'))
+            .toHaveText([/^Loja de teste.*R\$ 765,75$/, /^Loja vizinha.*R\$ 7\.000,00$/]);
+          expect(await rede.innerText()).not.toMatch(/%|Variação|Participação/);
+          await conferirLoja('Loja de teste', ['2 de 2 dias com número', '76', 'R$ 765,75', '1'], ['2 de 2 dias com número', '33', 'R$ 330,00', '0']);
+          await conferirLoja('Loja vizinha', ['2 de 2 dias com número', '700', 'R$ 7.000,00', '0'], ['2 de 2 dias com número', '300', 'R$ 3.000,00', '0']);
+          await expect(daLoja(aberta).getByText('Aberta abaixo', { exact: true })).toBeVisible();
+          await expect(daLoja(aberta).getByRole('link')).toHaveCount(0);
+          await expect(abrirLoja(outra.nome)).toHaveAttribute('href', hrefDaLoja(outra.id));
+          const dias = rede.getByRole('table', { name: /^Dia a dia da rede no período selecionado/ }).locator('tbody tr');
+          await expect(dias).toHaveCount(2);
+          await expect(dias.nth(0).getByRole('rowheader')).toHaveText('dom 18/10');
+          await expect(dias.nth(0).getByRole('cell')).toHaveText(['2 de 2', '333', 'R$ 3.330,00', '0']);
+          await expect(dias.nth(1).getByRole('cell')).toHaveText(['2 de 2', '443', 'R$ 4.435,75', '1']);
+          // As duas lojas ativas do parceiro estão na Consultoria: nada fora da soma.
+          await expect(rede.getByRole('heading', { name: 'Fora da Consultoria' })).toHaveCount(0);
+        };
+        await conferirRede('Loja de teste', { nome: 'Loja vizinha', id: vizinha.id });
+        // No celular, a tabela por loja rola de lado dentro da própria região; a página não.
+        expect(await dona.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+        const regiao = rede.getByRole('region', { name: 'Por loja nos dois períodos' });
+        expect(await regiao.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(test.info().project.name === 'celular');
+        if (hasTouch) expect((await abrirLoja('Loja vizinha').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        const projeto = test.info().project.name;
+        // Só na captura: a barra do topo e as abas do celular ficam por cima da seção quando ela é mais alta que a tela.
+        const semMolduraFixa = 'header.ff-material, [data-barra-de-abas], .fixed.bg-acento { visibility: hidden !important; }';
+        if (projeto !== 'tablet') {
+          for (const colorScheme of ['light', 'dark'] as const) {
+            await dona.emulateMedia({ colorScheme });
+            await dona.evaluate(() => Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)));
+            await rede.screenshot({ path: test.info().outputPath(`rede-no-periodo-${projeto}-${colorScheme === 'light' ? 'claro' : 'escuro'}.png`), style: semMolduraFixa });
+          }
+          if (projeto === 'celular') {
+            // A tabela por loja rolada até os últimos números, como a pessoa vê ao arrastar de lado.
+            await regiao.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+            await regiao.screenshot({ path: test.info().outputPath('rede-no-periodo-celular-escuro-por-loja-rolada.png'), style: semMolduraFixa });
+            await regiao.evaluate(el => { el.scrollLeft = 0; });
+          }
+          await dona.emulateMedia({ colorScheme: null });
+        }
+
+        await acionar(abrirLoja('Loja vizinha'));
+        await expect(dona).toHaveURL(url => url.pathname === rota && url.searchParams.get('loja') === vizinha.id &&
+          url.searchParams.get('inicio') === '2026-10-18' && url.searchParams.get('fim') === DIA &&
+          !url.searchParams.has('fonte') && !url.searchParams.has('vitrines') && !url.searchParams.has('dia'));
+        await expect(lojaParaConsultar).toHaveValue(vizinha.id);
+        await expect(lojaDaDonaNoPeriodo.getByText('Parceiro sintético de Consultoria › Loja vizinha › 1 de 1 vitrine · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+        // A mesma rede, agora com a vizinha aberta abaixo.
+        await conferirRede('Loja vizinha', { nome: 'Loja de teste', id: loja.id });
+
+        await acionar(abrirLoja('Loja de teste'));
+        await expect(dona).toHaveURL(url => url.searchParams.get('loja') === loja.id && url.searchParams.get('inicio') === '2026-10-18' &&
+          url.searchParams.get('fim') === DIA && !url.searchParams.has('fonte') && !url.searchParams.has('vitrines'));
+        await expect(lojaParaConsultar).toHaveValue(loja.id);
+        await expect(marcaDaDona).toHaveValue(principal.id);
+        await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['76', '33']);
+        await expect(daLoja('Loja de teste').getByText('Aberta abaixo', { exact: true })).toBeVisible();
       });
     } finally {
       await contextoDaDona.close();
