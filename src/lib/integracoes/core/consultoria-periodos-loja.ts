@@ -31,6 +31,17 @@ export interface DiaDaLoja {
   vendas: VendasDaFonteAnalytics | null;
 }
 
+/** Parte de uma vitrine incluída no período. Cada vitrine tem a sua própria cobertura. */
+export interface ComposicaoDaVitrine {
+  chave: string;
+  /** Dias do período com leitura publicada ou zero confirmado desta vitrine. */
+  diasLidos: number;
+  /** Algum dia lido tem revisão do iFood ainda não publicada. */
+  revisaoPendente: boolean;
+  /** Soma da vitrine no período; nula enquanto algum dia dela estiver sem leitura. */
+  totais: VendasDaFonteAnalytics | null;
+}
+
 export interface PeriodoDaLoja {
   inicio: string;
   fim: string;
@@ -40,6 +51,8 @@ export interface PeriodoDaLoja {
   dias: DiaDaLoja[];
   /** Soma do período; nula enquanto algum dia estiver sem número. */
   totais: VendasDaFonteAnalytics | null;
+  /** Uma linha por vitrine incluída, na ordem do recorte. Com todas completas, a soma das linhas é `totais`. */
+  composicao: ComposicaoDaVitrine[];
 }
 
 /**
@@ -61,13 +74,14 @@ function valor(medida: MedidaAnalytics<string>): string | null {
 /**
  * `incluidas`: vitrines incluídas, na ordem do recorte, com o merchant lido (nulo quando a vitrine não tem coleta).
  * `painel`: leitura do Analytics só dos merchants com coleta; nulo quando nenhuma incluída tem coleta.
- * O total do dia vem da série do painel, que só tem número com todos os merchants lidos.
+ * O total do dia vem da série do painel, que só tem número com todos os merchants lidos. A composição vem das
+ * vendas por merchant e dia (`vendasPorFonteEDia`); sem elas, nenhuma vitrine tem total.
  */
 export function resumirPeriodoDaLoja(
   intervalo: { inicio: string; fim: string },
   dias: readonly string[],
   incluidas: ReadonlyArray<{ chave: string; merchant: string | null }>,
-  painel: Pick<PainelAnalytics, 'cobertura' | 'serie'> | null,
+  painel: Pick<PainelAnalytics, 'cobertura' | 'serie' | 'vendasPorFonteEDia'> | null,
 ): PeriodoDaLoja {
   const coberturaPorDia = new Map((painel?.cobertura.dias ?? []).map(d => [d.dia, new Map(d.fontes.map(f => [f.chave, f]))]));
   const seriePorDia = new Map((painel?.serie ?? []).map(d => [d.dia, d]));
@@ -92,9 +106,21 @@ export function resumirPeriodoDaLoja(
     return { dia, lidas, semLeitura, revisaoPendente, vendas };
   });
   const completos = resumo.filter(d => d.vendas !== null);
+  const composicao = incluidas.map((v): ComposicaoDaVitrine => {
+    const lidos = dias.flatMap(dia => {
+      const fonte = v.merchant === null ? undefined : coberturaPorDia.get(dia)?.get(v.merchant);
+      const vendas = v.merchant === null ? undefined : painel?.vendasPorFonteEDia?.[dia]?.[v.merchant];
+      return fonte && LIDA.has(fonte.estado) && vendas ? [{ vendas, revisaoPendente: fonte.revisaoPendente }] : [];
+    });
+    return {
+      chave: v.chave, diasLidos: lidos.length, revisaoPendente: lidos.some(l => l.revisaoPendente),
+      totais: dias.length > 0 && lidos.length === dias.length ? somarVendas(lidos.map(l => l.vendas)) : null,
+    };
+  });
   return {
     inicio: intervalo.inicio, fim: intervalo.fim, incluidas: incluidas.length,
     diasEsperados: dias.length, diasCompletos: completos.length, dias: resumo,
     totais: dias.length > 0 && completos.length === dias.length ? somarVendas(completos.map(d => d.vendas!)) : null,
+    composicao,
   };
 }

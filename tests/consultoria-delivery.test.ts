@@ -260,6 +260,12 @@ const painelDaLoja = (html: string) => {
   return html.slice(inicio, fim);
 };
 const formulario = (html: string, rotulo: string) => html.match(new RegExp(`<form[^>]*aria-label="${rotulo}"[\\s\\S]*?</form>`))?.[0] ?? '';
+/** A tabela "Por vitrine" do painel da loja e, por vitrine (tbody), o texto de cada linha. */
+const tabelaPorVitrine = (html: string) => html.match(/<table[^>]*>\s*<caption[^>]*>Por vitrine[\s\S]*?<\/table>/)?.[0] ?? '';
+const texto = (trecho: string) => trecho.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const linhasPorVitrine = (html: string) => [...tabelaPorVitrine(html).matchAll(/<tbody[^>]*>([\s\S]*?)<\/tbody>/g)]
+  .map(([, corpo]) => [...corpo.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map(([, linha]) => texto(linha)));
+const linksAbrir = (html: string) => [...tabelaPorVitrine(html).matchAll(/<a[^>]*href="([^"]*)"[^>]*>Abrir no período/g)].map(([, href]) => href.replaceAll('&amp;', '&'));
 
 it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da origem selecionada', async () => {
   const dia = DIA_DO_PERIODO, anterior = DIA_ANTERIOR;
@@ -269,11 +275,20 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
     vitrines: [vitrine('fonte-1', 'Marca de teste', true), vitrine('fonte-2', 'Outra marca', true),
       vitrine('fonte-3', 'Marca pausada', false, 'sem-autorizacao', 'A coleta desta vitrine está pausada.')],
     selecionado: { inicio: dia, fim: dia, incluidas: 2, diasEsperados: 1, diasCompletos: 1, totais: { concluidos: '5', gmvConcluido: '12345', cancelados: '1' },
-      dias: [{ dia, lidas: 2, semLeitura: [], revisaoPendente: true, vendas: { concluidos: '5', gmvConcluido: '12345', cancelados: '1' } }] },
+      dias: [{ dia, lidas: 2, semLeitura: [], revisaoPendente: true, vendas: { concluidos: '5', gmvConcluido: '12345', cancelados: '1' } }],
+      composicao: [
+        { chave: 'fonte-1', diasLidos: 1, revisaoPendente: true, totais: { concluidos: '2', gmvConcluido: '4500', cancelados: '1' } },
+        { chave: 'fonte-2', diasLidos: 1, revisaoPendente: false, totais: { concluidos: '3', gmvConcluido: '7845', cancelados: '0' } },
+      ] },
     anterior: { inicio: anterior, fim: anterior, incluidas: 2, diasEsperados: 1, diasCompletos: 0, totais: null,
-      dias: [{ dia: anterior, lidas: 1, semLeitura: ['fonte-2'], revisaoPendente: false, vendas: null }] },
+      dias: [{ dia: anterior, lidas: 1, semLeitura: ['fonte-2'], revisaoPendente: false, vendas: null }],
+      composicao: [
+        { chave: 'fonte-1', diasLidos: 1, revisaoPendente: false, totais: { concluidos: '4', gmvConcluido: '2000', cancelados: '0' } },
+        { chave: 'fonte-2', diasLidos: 0, revisaoPendente: false, totais: null },
+      ] },
   }, ['fonte-1', 'fonte-2']));
-  for (const html of await paginasDoPeriodo()) {
+  const bases = ['/erp/consultoria-delivery', '/rodolfo/erp/casa-de-teste/consultoria-delivery'];
+  for (const [indice, html] of (await paginasDoPeriodo()).entries()) {
     expect(html).not.toContain('Imprimir ou salvar em PDF');
     const seletor = formulario(html, 'Consultar outra marca');
     for (const trecho of ['Marca para consultar', 'Ver marca', 'name="inicio"', 'name="fim"', 'name="loja"', 'Outra marca', dia]) expect(seletor).toContain(trecho);
@@ -305,6 +320,21 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
       expect(vitrines).toContain(trecho);
     const marcadas = [...vitrines.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map(([input]) => [input.match(/value="([^"]+)"/)?.[1], input.includes('checked=""')]);
     expect(marcadas).toEqual([['fonte-1', true], ['fonte-2', true], ['fonte-3', false]]);
+
+    // Por vitrine: só as incluídas, na ordem do recorte; a marca aberta não tem link e a outra abre no mesmo período e seleção.
+    expect(loja).toContain('>Por vitrine</h3>');
+    expect(linhasPorVitrine(loja)).toEqual([
+      ['Marca de teste Aberta abaixo Selecionado 1 de 1 dias com leitura Revisão do iFood em andamento 2 R$ 45,00 1',
+        'Anterior 1 de 1 dias com leitura 4 R$ 20,00 0'],
+      ['Outra marca Abrir no período · Outra marca Selecionado 1 de 1 dias com leitura 3 R$ 78,45 0',
+        'Anterior 0 de 1 dias com leitura Sem dado Sem dado Sem dado'],
+    ]);
+    expect(linksAbrir(loja)).toEqual([`${bases[indice]}?loja=loja-1&fonte=fonte-2&inicio=${dia}&fim=${dia}&vitrines=fonte-1&vitrines=fonte-2`]);
+    expect(tabelaPorVitrine(loja)).not.toContain('Marca pausada');
+    expect(loja).toContain('Fora da soma: Marca pausada.');
+    // O painel vem antes da evolução: o total, quem o compõe, depois o tempo.
+    expect(loja.indexOf('Totais da loja nos dois períodos')).toBeLessThan(loja.indexOf('>Por vitrine</h3>'));
+    expect(loja.indexOf('>Por vitrine</h3>')).toBeLessThan(loja.indexOf('Evolução do período selecionado'));
   }
   expect(caso.ler.mock.calls.map(chamada => chamada[3])).toEqual(Array(2).fill({
     lojaId: 'loja-1', fonteId: 'fonte-1', dia: undefined, inicio: dia, fim: dia,
@@ -314,7 +344,7 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
 it('a loja no período marca o dia sem leitura no gráfico, sem zero, e nomeia homônimos e identificação a conferir', () => {
   const vendas = { concluidos: '0', gmvConcluido: '0', cancelados: '0' };
   const periodo = (inicio: string, fim: string, dias: object[], diasCompletos: number, totais: object | null) =>
-    ({ inicio, fim, incluidas: 2, diasEsperados: dias.length, diasCompletos, dias, totais });
+    ({ inicio, fim, incluidas: 2, diasEsperados: dias.length, diasCompletos, dias, totais, composicao: [] });
   const vitrines = [
     { chave: 'conexao-aaaa1111', nome: 'Burger', marca: null, incluida: true, leitura: 'com-coleta', explicacao: null },
     { chave: 'conexao-bbbb2222', nome: 'Burger', marca: null, incluida: true, leitura: 'identificacao-a-conferir', explicacao: 'A identificação desta fonte precisa ser conferida.' },
@@ -349,6 +379,57 @@ it('a loja no período marca o dia sem leitura no gráfico, sem zero, e nomeia h
   expect(uma).toContain('O provedor não informou todos os valores necessários.');
   expect(uma).toContain('O iFood revisa um ou mais dias: o total usa a última publicação confirmada.');
   expect(uma).not.toMatch(/Vitrines no total|Atualizar vitrines|<form/);
+});
+
+it('por vitrine: cobertura própria, sem dado em vez de zero e abrir cada vitrine com coleta no mesmo período e seleção', () => {
+  const vitrine = (chave: string, nome: string, incluida: boolean, leitura = 'com-coleta', explicacao: string | null = null, marca: string | null = null) =>
+    ({ chave, nome, marca, incluida, leitura, explicacao });
+  const parte = (chave: string, diasLidos: number, totais: object | null, revisaoPendente = false) => ({ chave, diasLidos, revisaoPendente, totais });
+  const periodo = (inicio: string, fim: string, composicao: object[]) => ({ inicio, fim, incluidas: composicao.length, diasEsperados: 2,
+    diasCompletos: 0, dias: [inicio, fim].map(dia => ({ dia, lidas: 0, semLeitura: [], revisaoPendente: false, vendas: null })), totais: null, composicao });
+  const tela = (vitrines: object[], selecionado: object, anterior: object, base = '/erp/consultoria-delivery') => renderToStaticMarkup(LojaNoPeriodo({
+    resultado: { ok: true, vitrines, selecionado, anterior } as never, base, parceiro: 'Parceiro',
+    loja: { id: 'loja-1', nome: 'Loja Delivery' }, fonte: 'conexao-norte', ambiente: 'PRODUCAO', intervalo: { inicio: '2026-11-25', fim: '2026-11-26' },
+  }));
+  const vitrines = [
+    vitrine('conexao-norte', 'Norte Centro', true, 'com-coleta', null, 'Marca Norte'),
+    vitrine('conexao-sul', 'Marca Sul', true),
+    vitrine('conexao-leste', 'Marca Leste', true, 'sem-autorizacao', 'A coleta desta vitrine está pausada.'),
+    vitrine('conexao-oeste', 'Marca Oeste', false),
+  ];
+  const html = tela(vitrines,
+    periodo('2026-11-25', '2026-11-26', [parte('conexao-norte', 2, { concluidos: '7', gmvConcluido: '1234567', cancelados: '2' }),
+      parte('conexao-sul', 2, { concluidos: '3', gmvConcluido: null, cancelados: '0' }, true), parte('conexao-leste', 0, null)]),
+    periodo('2026-11-23', '2026-11-24', [parte('conexao-norte', 2, { concluidos: '0', gmvConcluido: '0', cancelados: '0' }),
+      parte('conexao-sul', 1, null, true), parte('conexao-leste', 0, null)]));
+  expect(linhasPorVitrine(html)).toEqual([
+    ['Marca Norte · Norte Centro Aberta abaixo Selecionado 2 de 2 dias com leitura 7 R$ 12.345,67 2',
+      // Zero confirmado em todos os dias é número; não é a falta de leitura.
+      'Anterior 2 de 2 dias com leitura 0 R$ 0,00 0'],
+    ['Marca Sul Abrir no período · Marca Sul Selecionado 2 de 2 dias com leitura Revisão do iFood em andamento 3 Sem dado 0',
+      'Anterior 1 de 2 dias com leitura Revisão do iFood em andamento Sem dado Sem dado Sem dado'],
+    ['Marca Leste Coleta não ativa. A coleta desta vitrine está pausada. Selecionado 0 de 2 dias com leitura Sem dado Sem dado Sem dado',
+      'Anterior 0 de 2 dias com leitura Sem dado Sem dado Sem dado'],
+  ]);
+  // Só a vitrine com coleta que não é a marca aberta tem link; a seleção (três de quatro) e o período seguem na URL.
+  expect(linksAbrir(html)).toEqual(['/erp/consultoria-delivery?loja=loja-1&fonte=conexao-sul&inicio=2026-11-25&fim=2026-11-26' +
+    '&vitrines=conexao-norte&vitrines=conexao-sul&vitrines=conexao-leste']);
+  expect(html).toContain('Fora da soma: Marca Oeste.');
+  expect(tabelaPorVitrine(html)).not.toContain('Marca Oeste');
+  const tabela = tabelaPorVitrine(html);
+  for (const trecho of ['<caption class="sr-only">Por vitrine:', '25/11/2026 a 26/11/2026', '23/11/2026 a 24/11/2026',
+    'scope="rowgroup" rowSpan="2"', 'scope="row"', 'scope="col"']) expect(tabela).toContain(trecho);
+  expect(html).toMatch(/role="region" aria-label="Por vitrine nos dois períodos" tabindex="0" class="overflow-x-auto/);
+  // Sem participação nem variação: incluir ou retirar uma vitrine muda o recorte.
+  expect(tabela).not.toMatch(/%|Variação|Participação/);
+
+  // Com todas incluídas, a seleção não vai à URL (a consulta volta a incluir todas), como nos formulários; o Barney usa a própria rota.
+  const todas = tela(vitrines.slice(0, 2).map(v => ({ ...v, incluida: true })),
+    periodo('2026-11-25', '2026-11-26', [parte('conexao-norte', 2, null), parte('conexao-sul', 2, null)]),
+    periodo('2026-11-23', '2026-11-24', [parte('conexao-norte', 2, null), parte('conexao-sul', 2, null)]),
+    '/rodolfo/erp/casa-de-teste/consultoria-delivery');
+  expect(linksAbrir(todas)).toEqual(['/rodolfo/erp/casa-de-teste/consultoria-delivery?loja=loja-1&fonte=conexao-sul&inicio=2026-11-25&fim=2026-11-26']);
+  expect(todas).not.toContain('Fora da soma');
 });
 
 it('a seleção indisponível na loja deixa só a comparação da loja indisponível e oferece incluir todas', async () => {

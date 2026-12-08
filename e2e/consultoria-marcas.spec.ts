@@ -226,6 +226,29 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     const totalDaLoja = (indicador: string) => lojaNoPeriodo.getByRole('table', { name: 'Totais da loja nos dois períodos' }).getByRole('row')
       .filter({ has: page.getByRole('rowheader', { name: indicador, exact: true }) }).getByRole('cell');
     const diasDaLoja = lojaNoPeriodo.getByRole('table', { name: /^Dia a dia do período selecionado/ }).locator('tbody tr');
+    // Por vitrine: um grupo por vitrine incluída, com a linha do período selecionado e a do anterior.
+    const porVitrine = lojaNoPeriodo.getByRole('table', { name: /^Por vitrine/ });
+    const daVitrine = (nome: string) => porVitrine.locator('tbody').filter({ hasText: nome });
+    const conferirVitrine = async (nome: string, selecionado: string[], anterior: string[]) => {
+      const linhas = daVitrine(nome).getByRole('row');
+      await expect(linhas).toHaveCount(2);
+      await expect(linhas.nth(0).getByRole('cell')).toHaveText(selecionado);
+      await expect(linhas.nth(1).getByRole('cell')).toHaveText(anterior);
+    };
+    const abrirNoPeriodo = (nome: string) => lojaNoPeriodo.getByRole('link', { name: `Abrir no período · ${nome}` });
+    const hrefDaMarca = (fonte: string, inicio: string, fim: string, vitrines: string[]) =>
+      `${rota}?${new URLSearchParams([['loja', loja.id], ['fonte', fonte], ['inicio', inicio], ['fim', fim], ...vitrines.map(v => ['vitrines', v])])}`;
+    await test.step('Ver quanto cada vitrine fez no período, com a marca aberta indicada', async () => {
+      await expect(lojaNoPeriodo.getByRole('heading', { name: 'Por vitrine' })).toBeVisible();
+      await expect(porVitrine.locator('tbody')).toHaveCount(2);
+      await conferirVitrine('Marca Norte', ['2 de 2 dias com leitura', '6', 'R$ 65,75', '1'], ['2 de 2 dias com leitura', '3', 'R$ 30,00', '0']);
+      await conferirVitrine('Marca Sul', ['2 de 2 dias com leitura', '70', 'R$ 700,00', '0'], ['2 de 2 dias com leitura', '30', 'R$ 300,00', '0']);
+      // A marca aberta abaixo é a Marca Sul: sem link para ela; a outra abre no mesmo período, com todas incluídas.
+      await expect(daVitrine('Marca Sul').getByText('Aberta abaixo', { exact: true })).toBeVisible();
+      await expect(daVitrine('Marca Sul').getByRole('link')).toHaveCount(0);
+      await expect(abrirNoPeriodo('Marca Norte')).toHaveAttribute('href', hrefDaMarca(principal.id, '2026-10-18', DIA, []));
+      await expect(lojaNoPeriodo.getByText(/^Fora da soma/)).toHaveCount(0);
+    });
     await test.step('Somar a loja no período e retirar uma vitrine do total', async () => {
       await expect(lojaNoPeriodo.getByRole('heading', { name: 'Loja no período' })).toBeVisible();
       await expect(lojaNoPeriodo.getByText('Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
@@ -250,8 +273,20 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(diasDaLoja.nth(1).getByRole('cell')).toHaveText(['1 de 1', '3', 'R$ 35,75', '1']);
       await expect(lojaNoPeriodo.getByRole('checkbox', { name: 'Marca Sul' })).not.toBeChecked();
       await expect(linha.getByRole('cell')).toHaveText(['70', '30']);
+      // A vitrine retirada sai da tabela e aparece fora da soma; a marca aberta continua a Marca Sul.
+      await expect(porVitrine.locator('tbody')).toHaveCount(1);
+      await conferirVitrine('Marca Norte', ['2 de 2 dias com leitura', '6', 'R$ 65,75', '1'], ['2 de 2 dias com leitura', '3', 'R$ 30,00', '0']);
+      await expect(lojaNoPeriodo.getByText('Fora da soma: Marca Sul.', { exact: true })).toBeVisible();
     });
-    await trocar(principal.id);
+    await test.step('Abrir a Marca Norte pelo Por vitrine, mantendo período e seleção', async () => {
+      const abrir = abrirNoPeriodo('Marca Norte');
+      await expect(abrir).toHaveAttribute('href', hrefDaMarca(principal.id, '2026-10-18', DIA, [principal.id]));
+      await acionar(abrir);
+      await expect(page).toHaveURL(url => url.pathname === rota && url.searchParams.get('fonte') === principal.id);
+      await expect(seletor).toHaveValue(principal.id);
+      await expect(daVitrine('Marca Norte').getByText('Aberta abaixo', { exact: true })).toBeVisible();
+      await expect(abrirNoPeriodo('Marca Norte')).toHaveCount(0);
+    });
     const filtros = new URL(page.url()).searchParams;
     expect([filtros.get('inicio'), filtros.get('fim'), filtros.get('loja')]).toEqual(['2026-10-18', DIA, loja.id]);
     expect(filtros.getAll('vitrines')).toEqual([principal.id]);
@@ -272,9 +307,15 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-14', fim: DIA_VAZIO, loja: loja.id, fonte: principal.id })}`);
       await expect(totalDaLoja('Concluídos')).toHaveText(['Cobertura incompleta', 'Cobertura incompleta']);
       await expect(lojaNoPeriodo.getByText('Sem cobertura', { exact: true })).toHaveCount(1);
-      await expect(diasDaLoja.nth(0).getByRole('cell')).toHaveText([/^0 de 2\s*Sem leitura: Marca Norte, Marca Sul$/, 'Sem dado', 'Sem dado', 'Sem dado']);
+      await expect(diasDaLoja.nth(0).getByRole('cell')).toHaveText([/^1 de 2\s*Sem leitura: Marca Norte$/, 'Sem dado', 'Sem dado', 'Sem dado']);
       // Zero confirmado pelo iFood em todas as vitrines é número; o dia sem leitura, não.
       await expect(diasDaLoja.nth(1).getByRole('cell')).toHaveText(['2 de 2', '0', 'R$ 0,00', '0']);
+      // Por vitrine: a Marca Sul leu os dois dias e tem total; a Marca Norte, sem leitura em 14/10, fica sem dado.
+      await conferirVitrine('Marca Norte', ['1 de 2 dias com leitura', 'Sem dado', 'Sem dado', 'Sem dado'],
+        ['0 de 2 dias com leitura', 'Sem dado', 'Sem dado', 'Sem dado']);
+      await conferirVitrine('Marca Sul', ['2 de 2 dias com leitura', '5', 'R$ 50,00', '0'],
+        ['0 de 2 dias com leitura', 'Sem dado', 'Sem dado', 'Sem dado']);
+      await expect(abrirNoPeriodo('Marca Sul')).toHaveAttribute('href', hrefDaMarca(segunda.id, '2026-10-14', DIA_VAZIO, []));
     });
 
     const verDia = (dia: string) => page.goto(`${rota}?${new URLSearchParams({ dia, loja: loja.id, fonte: principal.id })}`);
