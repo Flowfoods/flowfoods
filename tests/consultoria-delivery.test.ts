@@ -39,6 +39,7 @@ import ConsultoriaNoERP from '@/app/erp/consultoria-delivery/page';
 import ConsultoriaNoBarney from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-delivery/page';
 import { acaoLiberarConsultoria, acaoPausarConsultoria } from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-delivery/actions';
 import { periodosDaConsultoria } from '@/lib/integracoes/core/consultoria-periodos';
+import { LojaNoPeriodo } from '@/components/erp/telas/consultoria-periodos-loja';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -229,30 +230,142 @@ it('compara dias civis inclusivos, com limite de 31 e referência válida antes 
   }
 });
 
-it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da origem selecionada', async () => {
-  const dia = '2026-11-26', anterior = '2026-11-25';
-  const busca = { inicio: dia, fim: dia, loja: 'loja-1', fonte: 'fonte-1' };
+const DIA_DO_PERIODO = '2026-11-26', DIA_ANTERIOR = '2026-11-25';
+const BUSCA_DO_PERIODO = { inicio: DIA_DO_PERIODO, fim: DIA_DO_PERIODO, loja: 'loja-1', fonte: 'fonte-1' };
+
+/** Resultado de período com a marca aberta (fonte-1) e a comparação da loja informada. */
+function resultadoDoPeriodo(comparacaoDaLoja: unknown, vitrinesDaMesa: string[]) {
+  const dia = DIA_DO_PERIODO, anterior = DIA_ANTERIOR;
   const zero = { estado: 'disponivel', valor: '0' };
-  caso.ler.mockResolvedValue({ ok: true, dia, ambiente: 'TEST', loja: { id: 'loja-1', nome: 'Loja de teste' },
-    fontesLiberadas: [{ chave: 'fonte-1', nome: 'Marca de teste', marca: null }, { chave: 'fonte-2', nome: 'Outra marca', marca: null }], vitrinesDaMesa: [],
+  return { ok: true, dia, ambiente: 'TEST', loja: { id: 'loja-1', nome: 'Loja de teste' },
+    fontesLiberadas: [{ chave: 'fonte-1', nome: 'Marca de teste', marca: null }, { chave: 'fonte-2', nome: 'Outra marca', marca: null },
+      { chave: 'fonte-3', nome: 'Marca pausada', marca: null }], vitrinesDaMesa,
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }, comparacao: {
       selecionado: { inicio: dia, fim: dia, diasEsperados: 1, diasCobertos: 1, dias: [{ dia, estado: 'vazio-oficial', publicadaEm: '2026-11-27T12:00:00Z', revisaoPendente: true }],
         indicadores: { gmvConcluido: zero, pedidos: zero, concluidos: zero, cancelados: zero, ticketConcluidos: { estado: 'sem-dado', motivo: 'sem-pedidos' } } },
       anterior: { inicio: anterior, fim: anterior, diasEsperados: 1, diasCobertos: 0, dias: [{ dia: anterior, estado: 'ausente', publicadaEm: null, revisaoPendente: false, falhaDaTentativa: 'A leitura recebida precisa ser conferida.' }], indicadores: null },
-    } });
-  for (const pagina of [
-    await ConsultoriaNoERP({ searchParams: Promise.resolve(busca) }),
-    await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve(busca) }),
-  ]) {
-    const html = renderToStaticMarkup(pagina);
+    }, comparacaoDaLoja };
+}
+
+const paginasDoPeriodo = async () => [
+  renderToStaticMarkup(await ConsultoriaNoERP({ searchParams: Promise.resolve(BUSCA_DO_PERIODO) })),
+  renderToStaticMarkup(await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve(BUSCA_DO_PERIODO) })),
+];
+
+/** Só o painel da loja: ele vem acima da seleção de marca. */
+const painelDaLoja = (html: string) => {
+  const inicio = html.indexOf('id="consultoria-loja-periodo"'), fim = html.indexOf('aria-label="Consultar outra marca"');
+  expect(inicio).toBeGreaterThan(-1);
+  expect(fim).toBeGreaterThan(inicio);
+  return html.slice(inicio, fim);
+};
+const formulario = (html: string, rotulo: string) => html.match(new RegExp(`<form[^>]*aria-label="${rotulo}"[\\s\\S]*?</form>`))?.[0] ?? '';
+
+it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da origem selecionada', async () => {
+  const dia = DIA_DO_PERIODO, anterior = DIA_ANTERIOR;
+  const vitrine = (chave: string, nome: string, incluida: boolean, leitura = 'com-coleta', explicacao: string | null = null) =>
+    ({ chave, nome, marca: null, incluida, leitura, explicacao });
+  caso.ler.mockResolvedValue(resultadoDoPeriodo({ ok: true,
+    vitrines: [vitrine('fonte-1', 'Marca de teste', true), vitrine('fonte-2', 'Outra marca', true),
+      vitrine('fonte-3', 'Marca pausada', false, 'sem-autorizacao', 'A coleta desta vitrine está pausada.')],
+    selecionado: { inicio: dia, fim: dia, incluidas: 2, diasEsperados: 1, diasCompletos: 1, totais: { concluidos: '5', gmvConcluido: '12345', cancelados: '1' },
+      dias: [{ dia, lidas: 2, semLeitura: [], revisaoPendente: true, vendas: { concluidos: '5', gmvConcluido: '12345', cancelados: '1' } }] },
+    anterior: { inicio: anterior, fim: anterior, incluidas: 2, diasEsperados: 1, diasCompletos: 0, totais: null,
+      dias: [{ dia: anterior, lidas: 1, semLeitura: ['fonte-2'], revisaoPendente: false, vendas: null }] },
+  }, ['fonte-1', 'fonte-2']));
+  for (const html of await paginasDoPeriodo()) {
     expect(html).not.toContain('Imprimir ou salvar em PDF');
-    const seletor = html.match(/<form[^>]*aria-label="Consultar outra marca"[\s\S]*?<\/form>/)?.[0];
+    const seletor = formulario(html, 'Consultar outra marca');
     for (const trecho of ['Marca para consultar', 'Ver marca', 'name="inicio"', 'name="fim"', 'name="loja"', 'Outra marca', dia]) expect(seletor).toContain(trecho);
     for (const trecho of ['Comparação de períodos', '26/11/2026', '25/11/2026', 'Marca de teste', '1 de 1 dias', '0 de 1 dias',
       'Revisão pendente', 'Zero confirmado', 'Sem leitura', 'R$ 0,00', 'Cobertura incompleta',
       'Falha na leitura', 'Falha na última tentativa.', 'A leitura recebida precisa ser conferida.']) expect(html).toContain(trecho);
+
+    // A seleção da mesa (duas de três vitrines) segue em todos os formulários e no retorno ao dia.
+    const selecao = '<input type="hidden" name="vitrines" value="fonte-1"/><input type="hidden" name="vitrines" value="fonte-2"/>';
+    expect(seletor).toContain(selecao);
+    expect(formulario(html, 'Comparar períodos')).toContain(selecao);
+    expect(html).toMatch(/href="[^"]*\?loja=loja-1&amp;fonte=fonte-1&amp;dia=2026-11-26&amp;vitrines=fonte-1&amp;vitrines=fonte-2"/);
+
+    const loja = painelDaLoja(html);
+    for (const trecho of ['Loja no período', 'Casa de teste › Loja de teste › 2 de 3 vitrines · iFood Analytics · TEST · America/Sao_Paulo',
+      'Vitrines no total', 'Atualizar vitrines', 'Com coleta', 'Coleta não ativa. A coleta desta vitrine está pausada.',
+      'Totais da loja nos dois períodos', 'R$ 123,45', 'R$ 24,69', 'Cobertura incompleta', 'Parcial', 'Sem cobertura',
+      '1 de 1 dias com todas as vitrines lidas', '0 de 1 dias com todas as vitrines lidas',
+      'O iFood revisa um ou mais dias: o total usa a última publicação confirmada.',
+      'Os dois períodos usam as mesmas vitrines. Incluir ou retirar uma vitrine muda o recorte, não é crescimento.',
+      'Evolução do período selecionado', 'GMV concluído', 'Dia a dia do período selecionado', 'qui 26/11',
+      'Conferir os dias do período anterior', 'qua 25/11', '1 de 2', 'Sem dado', 'Sem leitura: Outra marca']) expect(loja).toContain(trecho);
+    // Como na comparação da marca, revisão pendente deixa a cobertura parcial mesmo com todos os dias lidos.
+    expect(loja).not.toContain('>Completo<');
+    // Sem variação nem percentual entre os períodos; o dia sem leitura nunca vira zero.
+    expect(loja).not.toMatch(/R\$ 0,00|%|Variação|Crescimento/);
+    const vitrines = formulario(loja, 'Vitrines da loja no período');
+    for (const trecho of ['name="loja" value="loja-1"', 'name="fonte" value="fonte-1"', `name="inicio" value="${dia}"`, `name="fim" value="${dia}"`])
+      expect(vitrines).toContain(trecho);
+    const marcadas = [...vitrines.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map(([input]) => [input.match(/value="([^"]+)"/)?.[1], input.includes('checked=""')]);
+    expect(marcadas).toEqual([['fonte-1', true], ['fonte-2', true], ['fonte-3', false]]);
   }
   expect(caso.ler.mock.calls.map(chamada => chamada[3])).toEqual(Array(2).fill({
     lojaId: 'loja-1', fonteId: 'fonte-1', dia: undefined, inicio: dia, fim: dia,
   }));
+});
+
+it('a loja no período marca o dia sem leitura no gráfico, sem zero, e nomeia homônimos e identificação a conferir', () => {
+  const vendas = { concluidos: '0', gmvConcluido: '0', cancelados: '0' };
+  const periodo = (inicio: string, fim: string, dias: object[], diasCompletos: number, totais: object | null) =>
+    ({ inicio, fim, incluidas: 2, diasEsperados: dias.length, diasCompletos, dias, totais });
+  const vitrines = [
+    { chave: 'conexao-aaaa1111', nome: 'Burger', marca: null, incluida: true, leitura: 'com-coleta', explicacao: null },
+    { chave: 'conexao-bbbb2222', nome: 'Burger', marca: null, incluida: true, leitura: 'identificacao-a-conferir', explicacao: 'A identificação desta fonte precisa ser conferida.' },
+  ] as const;
+  const tela = (selecionado: object, anterior: object, lista: readonly object[] = vitrines) => renderToStaticMarkup(LojaNoPeriodo({
+    resultado: { ok: true, vitrines: lista, selecionado, anterior } as never, base: '/erp/consultoria-delivery', parceiro: 'Parceiro',
+    loja: { id: 'loja-1', nome: 'Loja Delivery' }, fonte: 'conexao-aaaa1111', ambiente: 'PRODUCAO', intervalo: { inicio: '2026-11-25', fim: '2026-11-26' },
+  }));
+  const html = tela(
+    periodo('2026-11-25', '2026-11-26', [
+      { dia: '2026-11-25', lidas: 2, semLeitura: [], revisaoPendente: false, vendas: { concluidos: '3', gmvConcluido: '4500', cancelados: '0' } },
+      { dia: '2026-11-26', lidas: 1, semLeitura: ['conexao-bbbb2222'], revisaoPendente: false, vendas: null },
+    ], 1, null),
+    // Zero confirmado em todas as vitrines é número: o ticket fica sem dado por falta de pedidos, nunca R$ 0,00.
+    periodo('2026-11-23', '2026-11-24', ['2026-11-23', '2026-11-24'].map(dia => ({ dia, lidas: 2, semLeitura: [], revisaoPendente: false, vendas })), 2, vendas),
+  );
+  for (const trecho of ['Parceiro › Loja Delivery › 2 de 2 vitrines · iFood Analytics · Produção · America/Sao_Paulo',
+    'Burger · origem final aaaa1111', 'Burger · origem final bbbb2222', 'Identificação a conferir. A identificação desta fonte precisa ser conferida.',
+    'Parcial', '1 de 2 dias com todas as vitrines lidas', 'Completo', 'Cobertura incompleta', 'Não há pedidos no denominador desta medida.',
+    'Sem dado: 1 de 2 vitrines com leitura', '>Sem dado<', 'Sem leitura: Burger · origem final bbbb2222', 'R$ 45,00', 'qua 25/11', 'qui 26/11']) expect(html).toContain(trecho);
+  expect(html).toContain('R$ 0,00');
+  expect(html).not.toMatch(/O iFood revisa/);
+
+  const vazio = tela(periodo('2026-11-26', '2026-11-26', [{ dia: '2026-11-26', lidas: 0, semLeitura: ['conexao-aaaa1111', 'conexao-bbbb2222'], revisaoPendente: false, vendas: null }], 0, null),
+    periodo('2026-11-25', '2026-11-25', [{ dia: '2026-11-25', lidas: 0, semLeitura: ['conexao-aaaa1111', 'conexao-bbbb2222'], revisaoPendente: false, vendas: null }], 0, null));
+  for (const trecho of ['Sem cobertura', 'Nenhum dia do período tem o GMV de todas as vitrines incluídas.', '0 de 2']) expect(vazio).toContain(trecho);
+  expect(vazio).not.toMatch(/R\$|role="img"/);
+
+  const uma = tela(periodo('2026-11-26', '2026-11-26', [{ dia: '2026-11-26', lidas: 1, semLeitura: [], revisaoPendente: true, vendas: { concluidos: '1', gmvConcluido: null, cancelados: '0' } }], 1,
+    { concluidos: '1', gmvConcluido: null, cancelados: '0' }), periodo('2026-11-25', '2026-11-25', [], 0, null), [vitrines[0]]);
+  expect(uma).toContain('1 de 1 vitrine ·');
+  expect(uma).toContain('O provedor não informou todos os valores necessários.');
+  expect(uma).toContain('O iFood revisa um ou mais dias: o total usa a última publicação confirmada.');
+  expect(uma).not.toMatch(/Vitrines no total|Atualizar vitrines|<form/);
+});
+
+it('a seleção indisponível na loja deixa só a comparação da loja indisponível e oferece incluir todas', async () => {
+  caso.ler.mockResolvedValue(resultadoDoPeriodo({ ok: false, mensagem: 'As vitrines escolhidas não estão disponíveis nesta loja.', selecaoIndisponivel: true }, []));
+  const [erp, barney] = await paginasDoPeriodo();
+  const todas = `?loja=loja-1&amp;fonte=fonte-1&amp;inicio=${DIA_DO_PERIODO}&amp;fim=${DIA_DO_PERIODO}"`;
+  for (const [html, base] of [[erp, '/erp/consultoria-delivery'], [barney, '/rodolfo/erp/casa-de-teste/consultoria-delivery']]) {
+    const loja = painelDaLoja(html);
+    for (const trecho of ['Loja no período', 'Indisponível', 'As vitrines escolhidas não estão disponíveis nesta loja.',
+      'Incluir todas as vitrines liberadas', `href="${base}${todas}`]) expect(loja).toContain(trecho);
+    expect(loja).not.toMatch(/Atualizar vitrines|Totais da loja|R\$/);
+    // A comparação da marca continua, e nenhum formulário leva a seleção recusada.
+    expect(html).toContain('Indicadores dos dois períodos da mesma origem');
+    expect(html).not.toContain('name="vitrines"');
+  }
+  caso.ler.mockResolvedValue(resultadoDoPeriodo({ ok: false, mensagem: 'Não foi possível conferir as vitrines desta loja.' }, []));
+  const [semLink] = await paginasDoPeriodo();
+  expect(painelDaLoja(semLink)).toContain('Não foi possível conferir as vitrines desta loja.');
+  expect(painelDaLoja(semLink)).not.toContain('Incluir todas as vitrines liberadas');
 });
