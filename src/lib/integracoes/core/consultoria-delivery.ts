@@ -219,6 +219,8 @@ export type ResultadoConsultoriaDelivery =
       dia: string;
       ambiente: 'TEST' | 'PRODUCAO';
       loja: LojaDaConsultoria;
+      /** Lojas do recorte que a pessoa abre, a aberta primeiro. Uma só quando o recorte é de uma loja. */
+      lojasDoRecorte: LojaDaConsultoria[];
       fonte: FonteDaConsultoria;
       vozDoCliente: EstadoVozDoCliente;
       fontesLiberadas: FonteDaConsultoria[];
@@ -238,6 +240,21 @@ export type ResultadoConsultoriaDelivery =
     ));
 
 const consultaRecusada = (mensagem: string): ResultadoConsultoriaDelivery => ({ ok: false, motivo: 'consulta', mensagem });
+
+/**
+ * Lojas do recorte que esta pessoa pode abrir (as três leituras na loja), para trocar de loja sem sair da Consultoria.
+ * A loja aberta vem primeiro; as demais, por nome. Loja fora do alcance não aparece, nem pelo nome.
+ */
+async function lojasQueAPessoaAbre(
+  tx: ClienteDoParceiro, alcance: Alcance, lojas: readonly string[], aberta: LojaDaConsultoria,
+): Promise<LojaDaConsultoria[]> {
+  const permitidas = lojas.filter(lojaId => lojaId !== aberta.id && (['consultoria.ver', 'integracao.ver', 'faturamento.ver'] as const)
+    .every(permissao => pode(alcance, permissao, { lojaId })));
+  const outras = permitidas.length ? await tx.loja.findMany({
+    where: { id: { in: permitidas } }, select: { id: true, nome: true }, orderBy: [{ nome: 'asc' }, { id: 'asc' }],
+  }) : [];
+  return [{ id: aberta.id, nome: aberta.nome }, ...outras];
+}
 const resumirFonte = ({ chave, nome, marca }: FonteDaSituacaoAnalytics): FonteDaConsultoria => ({ chave, nome, marca });
 
 export async function lerConsultoriaDelivery(
@@ -254,13 +271,18 @@ export async function lerConsultoriaDelivery(
       if (!recorte?.liberado || !recorte.consultoriaLojaId || !recorte.consultoriaConexaoId) {
         return { ok: false, motivo: 'bloqueada', mensagem: 'A prévia da Consultoria está bloqueada neste parceiro.' };
       }
-      const lojaId = recorte.consultoriaLojaId;
-      const fonteId = filtros.fonteId === undefined ? recorte.consultoriaConexaoId : filtros.fonteId;
-      const liberadas = new Set([recorte.consultoriaConexaoId, ...recorte.conexoesAdicionais]);
-      const selecaoDaMesaNaUrl = selecaoDaMesa(filtros.vitrines, [...liberadas]);
-      if ((filtros.lojaId !== undefined && filtros.lojaId !== lojaId) ||
-          typeof fonteId !== 'string' || !liberadas.has(fonteId) || !selecaoDaMesaNaUrl ||
-          !pode(alcance, 'consultoria.ver', { lojaId })) {
+      // O recorte pode ter marcas de mais de uma loja. Sem loja na URL, abre a primeira que a pessoa alcança (a da principal
+      // vem primeiro); a loja pedida precisa estar no recorte. Cada loja confere as permissões de novo, e as marcas e a
+      // seleção da mesa valem só dentro da loja aberta.
+      const lojaDoRecorte = filtros.lojaId === undefined
+        ? recorte.lojas.find(l => pode(alcance, 'consultoria.ver', { lojaId: l.lojaId })) ?? recorte.lojas[0]
+        : recorte.lojas.find(l => l.lojaId === filtros.lojaId);
+      if (!lojaDoRecorte) return consultaRecusada('Esta loja ou marca não está incluída no recorte liberado para o seu acesso.');
+      const lojaId = lojaDoRecorte.lojaId;
+      const liberadas = new Set(lojaDoRecorte.conexoes);
+      const selecaoDaMesaNaUrl = selecaoDaMesa(filtros.vitrines, lojaDoRecorte.conexoes);
+      if ((filtros.fonteId !== undefined && (typeof filtros.fonteId !== 'string' || !liberadas.has(filtros.fonteId))) ||
+          !selecaoDaMesaNaUrl || !pode(alcance, 'consultoria.ver', { lojaId })) {
         return consultaRecusada('Esta loja ou marca não está incluída no recorte liberado para o seu acesso.');
       }
       if (!pode(alcance, 'integracao.ver', { lojaId }) || !pode(alcance, 'faturamento.ver', { lojaId })) {
@@ -274,6 +296,9 @@ export async function lerConsultoriaDelivery(
       const leitura = await lerSituacaoAnalyticsDaLoja(tx, alcance, contexto, { lojaId, dia: periodos?.selecionado.fim ?? filtros.dia });
       if (!leitura.ok) return consultaRecusada(leitura.mensagem);
       const { situacao, ambiente, dia } = leitura;
+      // Na loja da principal, a principal abre primeiro; nas outras lojas, a primeira marca liberada na ordem da loja.
+      const fonteId = typeof filtros.fonteId === 'string' ? filtros.fonteId
+        : lojaId === recorte.consultoriaLojaId ? recorte.consultoriaConexaoId : situacao?.fontes.find(f => liberadas.has(f.chave))?.chave;
       const fonte = situacao?.fontes.find(f => f.chave === fonteId);
       if (!situacao || situacao.loja.id !== lojaId || !fonte) {
         return consultaRecusada('A origem liberada está indisponível. Confira o vínculo desta loja.');
@@ -298,6 +323,7 @@ export async function lerConsultoriaDelivery(
       const selecaoIndisponivel = mesa?.ok === false && mesa.selecaoIndisponivel;
       const base = {
         ok: true, dia, ambiente, loja: { id: loja.id, nome: loja.nome }, fonte: resumirFonte(fonte),
+        lojasDoRecorte: await lojasQueAPessoaAbre(tx, alcance, recorte.lojas.map(l => l.lojaId), loja),
         vozDoCliente: estadoVozDoCliente(!!conexao && !origemRepetida, ambiente, review?.estado),
         fontesLiberadas: fontesDaLoja.map(resumirFonte),
         // Seleção que não serve nesta loja não volta aos formulários: a próxima consulta inclui todas.
