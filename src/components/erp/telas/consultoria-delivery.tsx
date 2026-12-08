@@ -95,6 +95,28 @@ function SelecaoDaMarca({ resultado, base }: { resultado: ConsultaLiberada; base
   </form>;
 }
 
+/**
+ * Troca de loja quando o recorte tem marcas de mais de uma loja (só as lojas que a pessoa abre). Mantém o dia ou o período;
+ * marca e vitrines pertencem à loja, então não seguem: a outra loja abre com a própria marca e todas as vitrines liberadas.
+ */
+function SelecaoDaLoja({ resultado, base }: { resultado: ConsultaLiberada; base: string }) {
+  const { loja, lojasDoRecorte, dia, comparacao } = resultado;
+  if (lojasDoRecorte.length < 2) return null;
+  const intervalo = comparacao?.selecionado;
+  return <form action={base} method="get" className="flex flex-wrap items-end gap-3" aria-label="Consultar outra loja">
+    {intervalo ? <>
+      <input type="hidden" name="inicio" value={intervalo.inicio} />
+      <input type="hidden" name="fim" value={intervalo.fim} />
+    </> : <input type="hidden" name="dia" value={dia} />}
+    <Campo id="consultoria-loja" rotulo="Loja para consultar">
+      <select key={loja.id} name="loja" id="consultoria-loja" className={CAMPO} defaultValue={loja.id}>
+        {lojasDoRecorte.map(l => <option value={l.id} key={l.id}>{l.nome}</option>)}
+      </select>
+    </Campo>
+    <button type="submit" className={classeDeBotao('secundario')}>Ver loja</button>
+  </form>;
+}
+
 function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultoriaDelivery, { visaoGeral: VisaoGeralConsultoria }>; base: string }) {
   const { dia, loja, fonte, visaoGeral, ambiente } = resultado;
   const estado = ESTADOS[visaoGeral.estado];
@@ -162,6 +184,7 @@ export function TelaConsultoriaDelivery({ resultado, base, baseFinanceiro, parce
       <PageHeader icone="consultoria" cor={COR.consultoria} titulo="Consultoria de Delivery" subtitulo={teste ? 'Prévia por loja · TEST' : 'Prévia por loja'} />
       {administracao}
       {resultado.ok ? <>
+        <SelecaoDaLoja resultado={resultado} base={base} />
         {resultado.mesa && <MesaDeFechamentoDoDia resultado={resultado.mesa} base={base} baseFinanceiro={baseFinanceiro} parceiro={parceiro}
           loja={resultado.loja} fonte={resultado.fonte.chave} dia={resultado.dia} ambiente={resultado.ambiente} />}
         {/* No modo período, a loja inteira ocupa o lugar da mesa do dia, acima da marca aberta. */}

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { DIA, DIA_VAZIO, limparMarcas, prepararMarcas } from './consultoria-marcas-apoio';
+import { DIA, DIA_VAZIO, emailDaDona, limparMarcas, prepararMarcas } from './consultoria-marcas-apoio';
 
 const rota = '/erp/consultoria-delivery';
 
@@ -80,7 +80,7 @@ async function conferirHistorico(page: Page, esperadas: { geracao: string; concl
   }
 }
 
-test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na comparação', async ({ page, browser, baseURL }) => {
+test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na comparação, e a dona troca de loja no recorte', async ({ page, browser, baseURL }) => {
   for (const url of [process.env.DATABASE_URL, baseURL]) {
     if (!url || !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('A prova exige ERP e banco locais.');
   }
@@ -147,8 +147,10 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
         'America/Sao_Paulo', '1/1 fontes com leitura no dia', 'R$ 35,75', 'EMBEDDED_UBER', 'Sem dado'], ['Marca Sul', 'R$ 400,00']);
     }
 
-    const liberacoes = admin.getByRole('group', { name: 'Outras marcas da mesma loja' });
+    const liberacoes = admin.getByRole('group', { name: 'Outras marcas desta loja' });
+    const deOutrasLojas = admin.getByRole('group', { name: 'Marcas de outras lojas' });
     await expect(liberacoes.getByRole('checkbox', { name: new RegExp(externa.nome) })).toHaveCount(0);
+    await expect(deOutrasLojas.getByRole('checkbox', { name: new RegExp(externa.nome) })).not.toBeChecked();
     const outraMarca = liberacoes.getByRole('checkbox', { name: new RegExp(segunda.nome) });
     await expect(outraMarca).not.toBeChecked();
     await acionar(outraMarca);
@@ -345,6 +347,112 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(page.getByRole('heading', { name: 'Voz do Cliente', exact: true })).toHaveCount(0);
       await expect(resumoDoHistorico(page)).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Imprimir ou salvar em PDF' })).toHaveCount(0);
+    }
+    await test.step('Liberar no Barney a marca de outra loja do parceiro', async () => {
+      await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
+      await expect(liberacoes.getByRole('checkbox', { name: new RegExp(segunda.nome) })).toBeChecked();
+      await expect(deOutrasLojas.getByText('Cada loja do recorte abre separada na Consultoria, com as próprias marcas.')).toBeVisible();
+      // Trocar a principal limpa as marcadas e reagrupa pela loja da nova principal; sem salvar, nada muda.
+      await recorte.selectOption(externa.id);
+      await expect(liberacoes).toHaveCount(0);
+      await expect(deOutrasLojas.getByRole('checkbox')).toHaveCount(3);
+      for (const caixa of await deOutrasLojas.getByRole('checkbox').all()) await expect(caixa).not.toBeChecked();
+      await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
+      await expect(recorte).toHaveValue(principal.id);
+      const daVizinha = deOutrasLojas.getByRole('checkbox', { name: new RegExp(externa.nome) });
+      await expect(daVizinha).not.toBeChecked();
+      await acionar(daVizinha);
+      await acionar(admin.getByRole('button', { name: 'Atualizar recorte' }));
+      await expect(admin.getByText('Liberada para 3 origens em 2 lojas')).toBeVisible();
+      // No Barney (nível 1) a mesma tela já oferece as duas lojas, a da principal primeiro.
+      await expect(admin.getByRole('combobox', { name: 'Loja para consultar' }).locator('option')).toHaveText(['Loja de teste', 'Loja vizinha']);
+    });
+    await test.step('A gerente só da primeira loja não vê a troca de loja', async () => {
+      await page.goto(`${rota}?dia=${DIA}`);
+      await expect(pedidosDoDia).toHaveText('4');
+      await expect(page.locator('#consultoria-mesa').getByText(/^Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines liberadas/)).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Loja para consultar' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Ver loja' })).toHaveCount(0);
+      await expect(page.getByText(/vizinha/i)).toHaveCount(0);
+    });
+
+    const contextoDaDona = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile, hasTouch });
+    try {
+      contextoDaDona.setDefaultTimeout(12_000);
+      contextoDaDona.setDefaultNavigationTimeout(15_000);
+      const dona = await contextoDaDona.newPage();
+      await entrar(dona, '/entrar', emailDaDona(email), senha);
+      await dona.goto(`${rota}?dia=${DIA}`);
+      const lojaParaConsultar = dona.getByRole('combobox', { name: 'Loja para consultar' });
+      const verLoja = dona.getByRole('button', { name: 'Ver loja' });
+      const marcaDaDona = dona.getByRole('combobox', { name: 'Marca para consultar' });
+      const pedidosDaDona = dona.locator('dt', { hasText: /^Pedidos$/ }).locator('..').locator('dd');
+      const mesaDaDona = dona.locator('#consultoria-mesa');
+      const totalDaMesa = mesaDaDona.getByRole('row').filter({ has: dona.getByRole('rowheader', { name: 'Total das vitrines incluídas' }) }).getByRole('cell');
+      const lojaDaDonaNoPeriodo = dona.locator('#consultoria-loja-periodo');
+      const totalDaLojaDaDona = (indicador: string) => lojaDaDonaNoPeriodo.getByRole('table', { name: 'Totais da loja nos dois períodos' }).getByRole('row')
+        .filter({ has: dona.getByRole('rowheader', { name: indicador, exact: true }) }).getByRole('cell');
+      await test.step('A dona abre a loja da principal e vê as duas lojas do recorte', async () => {
+        await expect(lojaParaConsultar).toHaveValue(loja.id);
+        await expect(lojaParaConsultar.locator('option')).toHaveText(['Loja de teste', 'Loja vizinha']);
+        await expect(marcaDaDona).toHaveValue(principal.id);
+        await expect(pedidosDaDona).toHaveText('4');
+        await expect(totalDaMesa).toHaveText(['43', 'R$ 435,75', '1']);
+        // A troca de loja vem antes da mesa do dia, e o toque tem pelo menos 44 px no celular e no tablet.
+        const [troca, mesa] = await Promise.all([lojaParaConsultar.boundingBox(), mesaDaDona.boundingBox()]);
+        expect(troca!.y).toBeLessThan(mesa!.y);
+        if (hasTouch) {
+          for (const alvo of [lojaParaConsultar, verLoja]) expect((await alvo.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+      });
+      await test.step('Trocar para a loja vizinha no mesmo dia e ver os números dela', async () => {
+        await lojaParaConsultar.selectOption(vizinha.id);
+        await acionar(verLoja);
+        await expect(dona).toHaveURL(url => url.pathname === rota && url.searchParams.get('loja') === vizinha.id &&
+          url.searchParams.get('dia') === DIA && !url.searchParams.has('fonte') && !url.searchParams.has('vitrines'));
+        await expect(lojaParaConsultar).toHaveValue(vizinha.id);
+        await expect(mesaDaDona.getByText(/^Parceiro sintético de Consultoria › Loja vizinha › 1 de 1 vitrine liberada/)).toBeVisible();
+        await expect(totalDaMesa).toHaveText(['400', 'R$ 4.000,00', '0']);
+        await expect(pedidosDaDona).toHaveText('400');
+        // Uma marca só nesta loja: sem seleção de marca, e nada da outra loja na mesa nem na Visão geral (o cabeçalho do ERP é da rede).
+        await expect(marcaDaDona).toHaveCount(0);
+        const visaoGeral = dona.locator('#consultoria-relatorio-diario');
+        await expect(visaoGeral.getByText('Marca da loja vizinha', { exact: true })).toBeVisible();
+        for (const area of [mesaDaDona, visaoGeral]) await expect(area.getByText(/Marca Norte|Marca Sul/)).toHaveCount(0);
+        await conferirDinheiro(dona, ['Marca da loja vizinha'],
+          `/erp/integracoes/financial?${new URLSearchParams({ loja: vizinha.id, competencia: DIA.slice(0, 7), conexao: externa.id })}`);
+        await lojaParaConsultar.scrollIntoViewIfNeeded();
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await dona.emulateMedia({ colorScheme });
+          // A troca de tema anima as cores: a captura espera as transições terminarem.
+          await dona.evaluate(() => Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)));
+          await dona.screenshot({ path: test.info().outputPath(`troca-de-loja-${colorScheme === 'light' ? 'claro' : 'escuro'}.png`) });
+        }
+        await dona.emulateMedia({ colorScheme: null });
+      });
+      await test.step('No período, trocar de loja mantém o intervalo e volta à loja da principal', async () => {
+        const periodo = dona.getByRole('form', { name: 'Comparar períodos' });
+        await periodo.getByLabel('De', { exact: true }).fill('2026-10-18');
+        await periodo.getByLabel('Até', { exact: true }).fill(DIA);
+        await acionar(periodo.getByRole('button', { name: 'Comparar períodos' }));
+        const noIntervalo = (url: URL, lojaId: string) => url.searchParams.get('loja') === lojaId &&
+          url.searchParams.get('inicio') === '2026-10-18' && url.searchParams.get('fim') === DIA && !url.searchParams.has('dia');
+        await expect(dona).toHaveURL(url => noIntervalo(url, vizinha.id));
+        await expect(lojaDaDonaNoPeriodo.getByText('Parceiro sintético de Consultoria › Loja vizinha › 1 de 1 vitrine · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+        await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['700', '300']);
+        await expect(totalDaLojaDaDona('GMV de pedidos concluídos')).toHaveText(['R$ 7.000,00', 'R$ 3.000,00']);
+        await expect(lojaParaConsultar).toHaveValue(vizinha.id);
+        await lojaParaConsultar.selectOption(loja.id);
+        await acionar(verLoja);
+        await expect(dona).toHaveURL(url => noIntervalo(url, loja.id) && !url.searchParams.has('fonte') && !url.searchParams.has('vitrines'));
+        await expect(lojaParaConsultar).toHaveValue(loja.id);
+        await expect(marcaDaDona).toHaveValue(principal.id);
+        await expect(lojaDaDonaNoPeriodo.getByText('Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+        await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['76', '33']);
+        await expect(totalDaLojaDaDona('GMV de pedidos concluídos')).toHaveText(['R$ 765,75', 'R$ 330,00']);
+      });
+    } finally {
+      await contextoDaDona.close();
     }
     await page.goto('/rodolfo/erp/' + slug + '/crm-clube/voz-do-cliente?loja=' + loja.id + '&exemplo=1');
     await expect(page).toHaveURL(/\/rodolfo\/login(?:\?|$)/);

@@ -41,6 +41,9 @@ import { acaoLiberarConsultoria, acaoPausarConsultoria } from '@/app/rodolfo/(pa
 import { periodosDaConsultoria } from '@/lib/integracoes/core/consultoria-periodos';
 import { LojaNoPeriodo } from '@/components/erp/telas/consultoria-periodos-loja';
 
+/** A loja aberta, primeira das lojas do recorte que a pessoa abre. */
+const LOJA_1 = { id: 'loja-1', nome: 'Loja de teste' };
+
 beforeEach(() => {
   vi.clearAllMocks();
   caso.ctx.alcance.permissoes = new Set(['consultoria.ver']);
@@ -48,7 +51,7 @@ beforeEach(() => {
   caso.ctx.podeEscrever = true;
   caso.ctx.bloqueio = null;
   caso.ler.mockResolvedValue({ ok: false, motivo: 'consulta', mensagem: 'Fonte em preparação.' });
-  caso.recorte.mockResolvedValue({ liberado: false, consultoriaConexaoId: null, conexoesAdicionais: [], versaoRecorte: 'versao-inicial' });
+  caso.recorte.mockResolvedValue({ liberado: false, consultoriaConexaoId: null, conexoesAdicionais: [], lojas: [], versaoRecorte: 'versao-inicial' });
   caso.opcoes.mockResolvedValue([{ id: 'conexao-autorizada', lojaId: 'loja-1', rotulo: 'Loja · Marca' }]);
   caso.moduloLiberado.mockResolvedValue(true);
   caso.mudar.mockResolvedValue({ ok: true, mudou: true, liberado: true });
@@ -86,7 +89,7 @@ it('as duas rotas mostram o parceiro do contexto e abrem a conferência financei
   const vitrine = { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste', incluida: true, leitura: 'ausente', explicacao: null,
     publicadaEm: null, revisaoPendente: false, falhaDaTentativa: null, vendas: null, releitura: null };
   caso.ler.mockResolvedValue({
-    ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', vozDoCliente: 'sem-vinculo', loja: { id: 'loja-1', nome: 'Loja de teste' }, fonte, fontesLiberadas: [fonte], vitrinesDaMesa: [],
+    ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', vozDoCliente: 'sem-vinculo', loja: { id: 'loja-1', nome: 'Loja de teste' }, lojasDoRecorte: [LOJA_1], fonte, fontesLiberadas: [fonte], vitrinesDaMesa: [],
     visaoGeral: { estado: 'sem-dados', mensagem: 'Sem leitura.', publicadaEm: null, revisaoPendente: false, ultimaLeituraAnterior: null,
       cobertura: null, indicadores: null, canalSituacao: null, historicoPublicacoes: null },
     mesa: { ok: true, mesa: { situacao: 'parcial', vitrines: [vitrine], cobertura: { esperadas: 1, incluidas: 1, lidas: 0 }, totais: null, ultimaPublicacao: null },
@@ -171,7 +174,7 @@ it('o formulário versionado salva as marcas marcadas e permite remover a últim
 it('identifica a última publicação do dia e mantém a revisão como parcial na tela', async () => {
   const dois = { estado: 'disponivel', valor: '2' };
   caso.ler.mockResolvedValue({
-    ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', vozDoCliente: 'sem-vinculo', loja: { id: 'loja-1', nome: 'Loja de teste' },
+    ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', vozDoCliente: 'sem-vinculo', loja: { id: 'loja-1', nome: 'Loja de teste' }, lojasDoRecorte: [LOJA_1],
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' },
     fontesLiberadas: [{ chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }], vitrinesDaMesa: [],
     visaoGeral: {
@@ -205,7 +208,7 @@ it('mantém a demonstração TEST e a falta de cobertura no relatório diário',
   caso.ctx.parceiro.homologacaoDeIntegracao = true;
   const fonte = { chave: 'teste', nome: 'Fonte de teste', marca: null };
   caso.ler.mockResolvedValue({
-    ok: true, ambiente: 'TEST', vozDoCliente: 'homologacao', dia: '2026-11-26', loja: { id: 'loja-1', nome: 'Loja de teste' }, fonte, fontesLiberadas: [fonte], vitrinesDaMesa: [],
+    ok: true, ambiente: 'TEST', vozDoCliente: 'homologacao', dia: '2026-11-26', loja: { id: 'loja-1', nome: 'Loja de teste' }, lojasDoRecorte: [LOJA_1], fonte, fontesLiberadas: [fonte], vitrinesDaMesa: [],
     visaoGeral: { estado: 'demonstracao', mensagem: 'Leitura de demonstração.', cobertura: null, indicadores: null,
       publicadaEm: null, revisaoPendente: false, ultimaLeituraAnterior: null, historicoPublicacoes: null, canalSituacao: null },
   });
@@ -234,10 +237,10 @@ const DIA_DO_PERIODO = '2026-11-26', DIA_ANTERIOR = '2026-11-25';
 const BUSCA_DO_PERIODO = { inicio: DIA_DO_PERIODO, fim: DIA_DO_PERIODO, loja: 'loja-1', fonte: 'fonte-1' };
 
 /** Resultado de período com a marca aberta (fonte-1) e a comparação da loja informada. */
-function resultadoDoPeriodo(comparacaoDaLoja: unknown, vitrinesDaMesa: string[]) {
+function resultadoDoPeriodo(comparacaoDaLoja: unknown, vitrinesDaMesa: string[], lojasDoRecorte = [LOJA_1]) {
   const dia = DIA_DO_PERIODO, anterior = DIA_ANTERIOR;
   const zero = { estado: 'disponivel', valor: '0' };
-  return { ok: true, dia, ambiente: 'TEST', loja: { id: 'loja-1', nome: 'Loja de teste' },
+  return { ok: true, dia, ambiente: 'TEST', loja: { id: 'loja-1', nome: 'Loja de teste' }, lojasDoRecorte,
     fontesLiberadas: [{ chave: 'fonte-1', nome: 'Marca de teste', marca: null }, { chave: 'fonte-2', nome: 'Outra marca', marca: null },
       { chave: 'fonte-3', nome: 'Marca pausada', marca: null }], vitrinesDaMesa,
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }, comparacao: {
@@ -449,4 +452,118 @@ it('a seleção indisponível na loja deixa só a comparação da loja indispon�
   const [semLink] = await paginasDoPeriodo();
   expect(painelDaLoja(semLink)).toContain('Não foi possível conferir as vitrines desta loja.');
   expect(painelDaLoja(semLink)).not.toContain('Incluir todas as vitrines liberadas');
+});
+
+const LOJA_2 = { id: 'loja-2', nome: 'Loja vizinha' };
+const BASES = ['/erp/consultoria-delivery', '/rodolfo/erp/casa-de-teste/consultoria-delivery'];
+
+/** Dia com duas marcas na loja aberta e uma vitrine selecionada na mesa: o formulário de marca leva a seleção; o de loja, não. */
+function resultadoDoDia(lojasDoRecorte: { id: string; nome: string }[]) {
+  const marca = (chave: string, nome: string) => ({ chave, nome, marca: null });
+  const vitrine = (chave: string, nome: string, incluida: boolean) => ({ chave, nome, marca: null, incluida, leitura: 'ausente', explicacao: null,
+    publicadaEm: null, revisaoPendente: false, falhaDaTentativa: null, vendas: null, releitura: null });
+  return {
+    ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', vozDoCliente: 'sem-vinculo', loja: LOJA_1, lojasDoRecorte,
+    fonte: marca('fonte-1', 'Marca Norte'), fontesLiberadas: [marca('fonte-1', 'Marca Norte'), marca('fonte-2', 'Marca Sul')], vitrinesDaMesa: ['fonte-1'],
+    visaoGeral: { estado: 'sem-dados', mensagem: 'Sem leitura.', publicadaEm: null, revisaoPendente: false, ultimaLeituraAnterior: null,
+      cobertura: null, indicadores: null, canalSituacao: null, historicoPublicacoes: null },
+    mesa: { ok: true, mesa: { situacao: 'parcial', vitrines: [vitrine('fonte-1', 'Marca Norte', true), vitrine('fonte-2', 'Marca Sul', false)],
+      cobertura: { esperadas: 2, incluidas: 1, lidas: 0 }, totais: null, ultimaPublicacao: null } },
+  };
+}
+
+const paginasDoDia = async () => [
+  renderToStaticMarkup(await ConsultoriaNoERP({ searchParams: Promise.resolve({ dia: '2026-11-26', vitrines: 'fonte-1' }) })),
+  renderToStaticMarkup(await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve({ dia: '2026-11-26', vitrines: 'fonte-1' }) })),
+];
+const opcoesDoSelect = (html: string) => [...html.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)]
+  .map(([, atributos, rotulo]) => [atributos.match(/value="([^"]*)"/)?.[1], rotulo, atributos.includes('selected=""')]);
+
+it('com marcas de mais de uma loja no recorte, ERP e Barney trocam de loja no topo e mantêm o dia, sem levar marca nem vitrines', async () => {
+  caso.ler.mockResolvedValue(resultadoDoDia([LOJA_1, LOJA_2]));
+  for (const [indice, html] of (await paginasDoDia()).entries()) {
+    const loja = formulario(html, 'Consultar outra loja');
+    expect(loja).toContain(`action="${BASES[indice]}"`);
+    expect(loja).toContain('method="get"');
+    expect(loja).toMatch(/<label for="consultoria-loja"[^>]*>Loja para consultar<\/label>/);
+    expect(loja).toContain('<select name="loja" id="consultoria-loja"');
+    expect(opcoesDoSelect(loja)).toEqual([['loja-1', 'Loja de teste', true], ['loja-2', 'Loja vizinha', false]]);
+    expect(loja).toContain('<input type="hidden" name="dia" value="2026-11-26"/>');
+    expect(loja).toMatch(/<button type="submit"[^>]*>Ver loja<\/button>/);
+    // Marca e seleção da mesa pertencem à loja aberta: a outra loja abre com a própria marca e todas as vitrines.
+    expect(loja).not.toMatch(/name="(fonte|vitrines|inicio|fim)"/);
+    expect(formulario(html, 'Consultar outra marca')).toContain('<input type="hidden" name="vitrines" value="fonte-1"/>');
+    // No topo do conteúdo liberado: antes da mesa do dia, da seleção de marca e da Visão geral.
+    const posicao = html.indexOf('aria-label="Consultar outra loja"');
+    for (const depois of ['id="consultoria-mesa"', 'aria-label="Consultar outra marca"', 'id="consultoria-relatorio-diario"'])
+      expect(posicao).toBeLessThan(html.indexOf(depois));
+    // A troca de loja fica fora do relatório impresso.
+    expect(html.slice(html.indexOf('id="consultoria-relatorio-diario"'))).not.toContain('Loja para consultar');
+  }
+});
+
+it('com uma loja só no recorte, a tela não mostra a troca de loja', async () => {
+  caso.ler.mockResolvedValue(resultadoDoDia([LOJA_1]));
+  for (const html of await paginasDoDia()) {
+    expect(html).not.toMatch(/Consultar outra loja|Loja para consultar|Ver loja|name="loja" id=/);
+    expect(html).toContain('Marca para consultar');
+  }
+  caso.ler.mockResolvedValue(resultadoDoPeriodo({ ok: false, mensagem: 'Sem vitrines.' }, []));
+  for (const html of await paginasDoPeriodo()) expect(html).not.toContain('Loja para consultar');
+});
+
+it('no período, a troca de loja mantém início e fim e vem antes da loja no período', async () => {
+  caso.ler.mockResolvedValue(resultadoDoPeriodo({ ok: false, mensagem: 'Sem vitrines.' }, ['fonte-1', 'fonte-2'], [LOJA_1, LOJA_2]));
+  for (const [indice, html] of (await paginasDoPeriodo()).entries()) {
+    const loja = formulario(html, 'Consultar outra loja');
+    expect(loja).toContain(`action="${BASES[indice]}"`);
+    expect(opcoesDoSelect(loja)).toEqual([['loja-1', 'Loja de teste', true], ['loja-2', 'Loja vizinha', false]]);
+    for (const campo of [`name="inicio" value="${DIA_DO_PERIODO}"`, `name="fim" value="${DIA_DO_PERIODO}"`]) expect(loja).toContain(campo);
+    expect(loja).not.toMatch(/name="(fonte|vitrines|dia)"/);
+    expect(html.indexOf('aria-label="Consultar outra loja"')).toBeLessThan(html.indexOf('id="consultoria-loja-periodo"'));
+  }
+});
+
+/** Fieldset do formulário do recorte pelo título (legend). */
+const grupo = (html: string, legenda: string) => html.match(new RegExp(`<fieldset[^>]*>\\s*<legend[^>]*>${legenda}</legend>[\\s\\S]*?</fieldset>`))?.[0] ?? '';
+const caixas = (trecho: string) => [...trecho.matchAll(/<label[^>]*><input([^>]*)\/><span[^>]*>([^<]*)<\/span><\/label>/g)]
+  .map(([, atributos, rotulo]) => [atributos.match(/value="([^"]*)"/)?.[1], rotulo, atributos.includes('checked=""')]);
+
+it('o Barney separa as marcas da loja da principal das marcas de outras lojas e conta as lojas do recorte', async () => {
+  caso.opcoes.mockResolvedValue([
+    { id: 'norte', lojaId: 'loja-1', rotulo: 'Loja de teste · Marca Norte' },
+    { id: 'sul', lojaId: 'loja-1', rotulo: 'Loja de teste · Marca Sul' },
+    { id: 'vizinha', lojaId: 'loja-2', rotulo: 'Loja vizinha · Marca da loja vizinha' },
+    { id: 'centro', lojaId: 'loja-3', rotulo: 'Loja centro · Marca Centro' },
+  ]);
+  caso.recorte.mockResolvedValue({ liberado: true, consultoriaConexaoId: 'norte', conexoesAdicionais: ['sul', 'vizinha'], versaoRecorte: 'v1',
+    lojas: [{ lojaId: 'loja-1', conexoes: ['norte', 'sul'] }, { lojaId: 'loja-2', conexoes: ['vizinha'] }] });
+  const barney = () => ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }) }).then(renderToStaticMarkup);
+  const html = await barney();
+  expect(html).toContain('Liberada para 3 origens em 2 lojas');
+  expect(html).not.toContain('Outras marcas da mesma loja');
+  expect(caixas(grupo(html, 'Outras marcas desta loja'))).toEqual([['sul', 'Loja de teste · Marca Sul', true]]);
+  const outras = grupo(html, 'Marcas de outras lojas');
+  expect(caixas(outras)).toEqual([['vizinha', 'Loja vizinha · Marca da loja vizinha', true], ['centro', 'Loja centro · Marca Centro', false]]);
+  expect(outras).toContain('Cada loja do recorte abre separada na Consultoria, com as próprias marcas.');
+  expect(outras).toMatch(/<fieldset[^>]*aria-describedby="consultoria-outras-lojas-ajuda"/);
+  expect(html).not.toMatch(/soma da rede|somad[ao]s? entre lojas/i);
+
+  // Uma loja só: o texto de hoje e nenhum grupo de outras lojas quando o parceiro não tem outra loja com Analytics.
+  caso.opcoes.mockResolvedValue([{ id: 'norte', lojaId: 'loja-1', rotulo: 'Loja de teste · Marca Norte' }, { id: 'sul', lojaId: 'loja-1', rotulo: 'Loja de teste · Marca Sul' }]);
+  caso.recorte.mockResolvedValue({ liberado: true, consultoriaConexaoId: 'norte', conexoesAdicionais: ['sul'], versaoRecorte: 'v2',
+    lojas: [{ lojaId: 'loja-1', conexoes: ['norte', 'sul'] }] });
+  const umaLoja = await barney();
+  expect(umaLoja).toContain('Liberada para 2 origens da mesma loja');
+  expect(caixas(grupo(umaLoja, 'Outras marcas desta loja'))).toEqual([['sul', 'Loja de teste · Marca Sul', true]]);
+  expect(umaLoja).not.toMatch(/Marcas de outras lojas|Cada loja do recorte/);
+  caso.recorte.mockResolvedValue({ liberado: true, consultoriaConexaoId: 'norte', conexoesAdicionais: [], versaoRecorte: 'v3',
+    lojas: [{ lojaId: 'loja-1', conexoes: ['norte'] }] });
+  expect(await barney()).toContain('Liberada para a origem selecionada');
+
+  // Sem principal escolhida, nenhum grupo de marcas adicionais aparece.
+  caso.recorte.mockResolvedValue({ liberado: false, consultoriaConexaoId: null, conexoesAdicionais: [], lojas: [], versaoRecorte: 'v4' });
+  const bloqueada = await barney();
+  expect(bloqueada).toContain('Bloqueada neste parceiro');
+  expect(bloqueada).not.toMatch(/Outras marcas desta loja|Marcas de outras lojas/);
 });
