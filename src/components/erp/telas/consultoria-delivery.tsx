@@ -15,7 +15,7 @@ import { CompararPeriodos } from './consultoria-periodos';
 import { PedidosPorCanalESituacao } from './consultoria-canal-situacao';
 import { HistoricoDePublicacoes } from './consultoria-historico-publicacoes';
 import { BotaoImprimir } from './compras/botao-imprimir';
-import { CamposDaSelecaoDaMesa, MesaDeFechamentoDoDia, vitrinesDaMesaNaUrl } from './consultoria-mesa';
+import { CamposDaSelecaoDaMesa, MesaDeFechamentoDoDia } from './consultoria-mesa';
 
 const ESTADOS = {
   disponivel: { rotulo: 'Disponível', tom: 'ok' },
@@ -84,7 +84,7 @@ function SelecaoDaMarca({ resultado, base }: { resultado: ConsultaLiberada; base
       <input type="hidden" name="fim" value={intervalo.fim} />
     </> : <>
       <input type="hidden" name="dia" value={dia} />
-      <CamposDaSelecaoDaMesa vitrines={vitrinesDaMesaNaUrl(resultado.mesa)} />
+      <CamposDaSelecaoDaMesa vitrines={resultado.vitrinesDaMesa} />
     </>}
     <Campo id="consultoria-marca" rotulo="Marca para consultar">
       <select key={fonte.chave} name="fonte" id="consultoria-marca" className={CAMPO} defaultValue={fonte.chave}>
@@ -116,7 +116,7 @@ function VisaoGeral({ resultado, base }: { resultado: Extract<ResultadoConsultor
             <form key={dia} action={base} method="get" className="flex flex-wrap items-end gap-3" aria-label="Consultar dia da Visão geral">
               <input type="hidden" name="loja" value={loja.id} />
               <input type="hidden" name="fonte" value={fonte.chave} />
-              <CamposDaSelecaoDaMesa vitrines={vitrinesDaMesaNaUrl(resultado.mesa)} />
+              <CamposDaSelecaoDaMesa vitrines={resultado.vitrinesDaMesa} />
               <Campo id="consultoria-dia" rotulo="Consultar dia">
                 <input id="consultoria-dia" name="dia" type="date" required max={ontemDoPainelAnalytics()} defaultValue={dia} className={CAMPO} />
               </Campo>

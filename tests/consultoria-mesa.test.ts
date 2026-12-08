@@ -1,7 +1,7 @@
 /** Mesa de fechamento: contrato puro e tela. Dados sintéticos; sem banco nem rede. */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { MesaDeFechamentoDoDia, vitrinesDaMesaNaUrl } from '@/components/erp/telas/consultoria-mesa';
+import { MesaDeFechamentoDoDia } from '@/components/erp/telas/consultoria-mesa';
 import {
   contribuicoesForaDaSelecao, montarMesaDeFechamento, selecaoDaMesa, somarVendas, type VitrineDaMesa,
 } from '@/lib/integracoes/core/consultoria-mesa';
@@ -11,6 +11,7 @@ const vitrine = (chave: string, o: Partial<VitrineDaMesa> = {}): VitrineDaMesa =
   publicadaEm: '2026-12-02T12:30:00.000Z', revisaoPendente: false, falhaDaTentativa: null,
   vendas: { concluidos: '10', gmvConcluido: '100000', cancelados: '1' }, releitura: null, ...o,
 });
+const RELEITURA = { geracaoAnterior: 1, geracaoAtual: 2, concluidosAnterior: '9', gmvConcluidoAnterior: '90000', canceladosAnterior: '0' };
 const recorte = { base: '/erp/consultoria-delivery', loja: { id: 'loja-1', nome: 'Loja Delivery' }, fonte: 'a', dia: '2026-12-01', ambiente: 'PRODUCAO' as const };
 const tela = (vitrines: VitrineDaMesa[]) => renderToStaticMarkup(
   MesaDeFechamentoDoDia({ ...recorte, resultado: { ok: true, mesa: montarMesaDeFechamento(vitrines) } }));
@@ -56,9 +57,12 @@ describe('situação da mesa', () => {
     const semLiberacao = montarMesaDeFechamento([vitrine('a', { leitura: 'sem-autorizacao', vendas: null })]);
     expect(semLiberacao).toMatchObject({ situacao: 'parcial', totais: null, ultimaPublicacao: null });
   });
-  it('diferença: vínculo ou identidade a conferir e revisão pendente', () => {
+  it('diferença: vínculo ou identidade a conferir, revisão pendente e releitura publicada', () => {
     expect(montarMesaDeFechamento([vitrine('a'), vitrine('b', { leitura: 'vinculo-ambiguo', vendas: null })]).situacao).toBe('diferenca');
     expect(montarMesaDeFechamento([vitrine('a', { revisaoPendente: true })])).toMatchObject({ situacao: 'diferenca', totais: { concluidos: '10' } });
+    // Releitura já publicada mudou os números: o total usa a atual, mas o fechamento não fica "pronto".
+    expect(montarMesaDeFechamento([vitrine('a', { releitura: RELEITURA })])).toMatchObject({ situacao: 'diferenca', totais: { concluidos: '10' } });
+    expect(montarMesaDeFechamento([vitrine('a'), vitrine('b', { incluida: false, releitura: RELEITURA })]).situacao).toBe('pronto');
     // Fora da seleção, uma pendência não bloqueia o fechamento do recorte escolhido.
     expect(montarMesaDeFechamento([vitrine('a'), vitrine('b', { incluida: false, leitura: 'identidade-incompativel', vendas: null })]).situacao).toBe('pronto');
   });
@@ -71,9 +75,6 @@ describe('situação da mesa', () => {
     expect(contribuicoesForaDaSelecao(mesa).map(c => [c.vitrine.chave, c.vendas])).toEqual([
       ['e', { concluidos: '24', gmvConcluido: '106795', cancelados: '3' }], ['f', null],
     ]);
-    expect(vitrinesDaMesaNaUrl({ ok: true, mesa })).toEqual(['a']);
-    expect(vitrinesDaMesaNaUrl({ ok: true, mesa: montarMesaDeFechamento([vitrine('a')]) })).toEqual([]);
-    expect(vitrinesDaMesaNaUrl({ ok: false, mensagem: 'x' })).toEqual([]);
   });
 });
 
@@ -93,26 +94,52 @@ describe('tela', () => {
 
   it('parcial oferece conferir só as lidas, preservando loja, marca e dia', () => {
     const html = tela([vitrine('a'), vitrine('b'), vitrine('c', { leitura: 'ausente', vendas: null, publicadaEm: null })]);
-    expect(html).toContain('Cobertura parcial');
+    expect(html).toContain('Cobertura parcial · 2/3 vitrines');
     expect(html).toContain('2 de 3 vitrines incluídas têm leitura');
     expect(html).toContain('Sem dado · cobertura parcial');
-    expect(html).toContain('Marca c · Vitrine c</span>: Sem leitura publicada.');
+    expect(html).toContain('Marca c · Vitrine c</span>: Sem leitura.');
     expect(html).toContain('href="/erp/consultoria-delivery?loja=loja-1&amp;fonte=a&amp;dia=2026-12-01&amp;vitrines=a&amp;vitrines=b"');
     expect(html).not.toMatch(/R\$ 0,00/);
   });
 
   it('explica a mudança de seleção, a releitura e a revisão pendente', () => {
     const html = tela([
-      vitrine('a', { revisaoPendente: true, releitura: { geracaoAnterior: 1, geracaoAtual: 2, concluidosAnterior: '9', gmvConcluidoAnterior: '90000' } }),
+      vitrine('a', { revisaoPendente: true, releitura: RELEITURA }),
       vitrine('e', { incluida: false, vendas: { concluidos: '24', gmvConcluido: '106795', cancelados: '3' } }),
     ]);
     expect(html).toContain('Diferença a explicar');
     expect(html).toContain('Há uma releitura em revisão');
-    expect(html).toContain('A releitura (geração 2) substituiu a geração 1: 9 concluídos e R$ 900,00 antes.');
+    expect(html).toContain('Releitura publicada (geração 2). Antes, na geração 1: 9 concluídos, R$ 900,00, 0 cancelados.');
     expect(html).toContain('O que muda no total?');
-    expect(html).toContain('+24 concluídos · +R$ 1.067,95 de GMV · +3 cancelados');
+    expect(html).toContain('+24 concluídos · +R$ 1.067,95 de GMV · +3 cancelados. O total iria de 10 para 34 concluídos e de R$ 1.000,00 para R$ 2.067,95.');
     expect(html).toContain('Fora da seleção');
     expect(html).toMatch(/name="vitrines" value="e"(?![^>]*checked)/);
+  });
+
+  it('releitura publicada vira pendência com o antes; estados de cobertura têm nomes distintos', () => {
+    const html = tela([
+      vitrine('a', { releitura: RELEITURA }),
+      vitrine('z', { leitura: 'vazio-oficial', vendas: { concluidos: '0', gmvConcluido: '0', cancelados: '0' } }),
+      vitrine('p', { incluida: false, leitura: 'sem-autorizacao', vendas: null }),
+      vitrine('v', { incluida: false, leitura: 'vinculo-ambiguo', vendas: null }),
+      vitrine('s', { incluida: false, leitura: 'ausente', vendas: null }),
+    ]);
+    expect(html).toContain('Diferença a explicar');
+    expect(html).toContain('A releitura publicada (geração 2) mudou os números do dia; antes, na geração 1: 9 concluídos, R$ 900,00, 0 cancelados. Confirme qual versão foi conferida.');
+    expect(html).toContain('Leitura confirmada: zero');
+    expect(html).toContain('Ao incluir Marca p · Vitrine p</span>: Sem autorização no dia; o total ficaria sem dado.');
+    expect(html).toContain('Ao incluir Marca v · Vitrine v</span>: Vínculo a conferir; incluir abriria uma diferença a explicar.');
+    expect(html).toContain('Ao incluir Marca s · Vitrine s</span>: Sem leitura no dia; o total ficaria sem dado.');
+    expect(html).not.toContain('Vazio oficial publicado');
+  });
+
+  it('com cobertura parcial, a inclusão não inventa um total de comparação', () => {
+    const html = tela([
+      vitrine('a', { leitura: 'ausente', vendas: null }),
+      vitrine('e', { incluida: false, vendas: { concluidos: '24', gmvConcluido: '106795', cancelados: '3' } }),
+    ]);
+    expect(html).toContain('+24 concluídos · +R$ 1.067,95 de GMV · +3 cancelados. O total atual está sem dado');
+    expect(html).not.toContain('O total iria de');
   });
 
   it('indisponível mostra o motivo sem números', () => {

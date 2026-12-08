@@ -146,7 +146,9 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await test.step('Fechar o dia das duas marcas, abrir a origem e manter a seleção ao trocar a marca', async () => {
       const mesa = page.locator('#consultoria-mesa');
       const total = mesa.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Total das vitrines incluídas' }) });
-      await expect(mesa.getByText('Pronto para conferir', { exact: true })).toBeVisible();
+      // A Marca Norte tem releitura publicada que mudou o dia: soma a versão atual e pede explicação da anterior.
+      await expect(mesa.getByText('Diferença a explicar', { exact: true })).toBeVisible();
+      await expect(mesa.getByText(/Releitura publicada \(geração 2\)\. Antes, na geração 1: 2 concluídos, R\$\s22,22, 0 cancelados\./)).toBeVisible();
       await expect(total.getByRole('cell')).toHaveText(['43', 'R$ 435,75', '1']);
       const concluidos = mesa.locator('summary').filter({ hasText: /^Concluídos/ });
       await acionar(concluidos);

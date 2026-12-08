@@ -7,12 +7,13 @@ import type { EstadoCoberturaAnalytics, VendasDaFonteAnalytics } from '../ifood/
 /** Estados do Analytics e dois motivos próprios da Consultoria para uma vitrine sem leitura utilizável. */
 export type LeituraDaVitrine = EstadoCoberturaAnalytics | 'sem-autorizacao' | 'identificacao-a-conferir';
 
-/** Totais da publicação anterior do mesmo dia quando a releitura mudou concluídos ou GMV. */
+/** Totais da publicação anterior mais recente do mesmo dia com números diferentes da atual (concluídos, GMV ou cancelados). */
 export interface ReleituraDaVitrine {
   geracaoAnterior: number;
   geracaoAtual: number;
   concluidosAnterior: string | null;
   gmvConcluidoAnterior: string | null;
+  canceladosAnterior: string | null;
 }
 
 export interface VitrineDaMesa {
@@ -50,6 +51,12 @@ const INTEIRO = /^(?:0|[1-9]\d*|-[1-9]\d*)$/;
 
 export const vitrineLida = (v: Pick<VitrineDaMesa, 'leitura' | 'vendas'>): boolean => LIDAS.has(v.leitura) && v.vendas !== null;
 export const vitrineAConferir = (v: Pick<VitrineDaMesa, 'leitura'>): boolean => A_CONFERIR.has(v.leitura);
+/**
+ * Diferença a explicar: identificação a conferir, releitura em revisão ou releitura publicada que mudou os números
+ * do dia. A publicação mais recente compõe o total; a anterior fica visível para não apagar o que já foi conferido.
+ */
+export const vitrineComDiferenca = (v: Pick<VitrineDaMesa, 'leitura' | 'vendas' | 'revisaoPendente' | 'releitura'>): boolean =>
+  vitrineAConferir(v) || (vitrineLida(v) && (v.revisaoPendente || v.releitura !== null));
 
 /**
  * Seleção vinda da URL. Ausente: todas as liberadas. Qualquer chave fora do recorte recusa a consulta inteira.
@@ -83,7 +90,7 @@ export function somarVendas(vendas: readonly VendasDaFonteAnalytics[]): VendasDa
 export function montarMesaDeFechamento(vitrines: VitrineDaMesa[]): MesaDeFechamento {
   const incluidas = vitrines.filter(v => v.incluida);
   const lidas = incluidas.filter(vitrineLida);
-  const diferenca = incluidas.some(v => vitrineAConferir(v) || (vitrineLida(v) && v.revisaoPendente));
+  const diferenca = incluidas.some(vitrineComDiferenca);
   const completa = incluidas.length > 0 && lidas.length === incluidas.length;
   const publicacoes = lidas.map(v => v.publicadaEm).filter((p): p is string => p !== null).sort();
   return {

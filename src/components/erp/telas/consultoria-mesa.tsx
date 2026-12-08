@@ -5,15 +5,18 @@ import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Painel, Selo, type Tom } from '@/components/erp/ui/superficies';
 import { rotularOrigensDaConsultoria } from '@/lib/erp/consultoria-rotulos';
 import {
-  contribuicoesForaDaSelecao, vitrineAConferir, vitrineLida,
+  contribuicoesForaDaSelecao, somarVendas, vitrineAConferir, vitrineComDiferenca, vitrineLida,
   type LeituraDaVitrine, type MesaDeFechamento, type ResultadoDaMesa, type SituacaoDaMesa, type VitrineDaMesa,
 } from '@/lib/integracoes/core/consultoria-mesa';
 import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type VendasDaFonteAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import { APRESENTACAO_DA_COBERTURA, diaAnalytics, dinheiroAnalytics, instanteAnalytics, quantidadeAnalytics } from './integracoes/formato-analytics';
 
+/** Na mesa, os quatro estados de cobertura do plano têm nomes distintos: sem autorização, sem leitura, zero confirmado. */
 const LEITURA: Record<LeituraDaVitrine, { texto: string; tom: Tom }> = {
   ...APRESENTACAO_DA_COBERTURA,
-  'sem-autorizacao': { texto: 'Sem leitura liberada', tom: 'neutro' },
+  'vazio-oficial': { texto: 'Leitura confirmada: zero', tom: 'ok' },
+  ausente: { texto: 'Sem leitura', tom: 'neutro' },
+  'sem-autorizacao': { texto: 'Sem autorização', tom: 'neutro' },
   'identificacao-a-conferir': { texto: 'Identificação a conferir', tom: 'alerta' },
 };
 
@@ -32,12 +35,6 @@ function rotulosDaMesa(vitrines: VitrineDaMesa[]): Map<string, string> {
   }))).map(o => [o.id, o.rotulo]));
 }
 
-/** Seleção a preservar nos outros formulários. Todas incluídas é o padrão e não precisa ir na URL. */
-export function vitrinesDaMesaNaUrl(mesa: ResultadoDaMesa | undefined): string[] {
-  if (!mesa?.ok || mesa.mesa.vitrines.every(v => v.incluida)) return [];
-  return mesa.mesa.vitrines.filter(v => v.incluida).map(v => v.chave);
-}
-
 export function CamposDaSelecaoDaMesa({ vitrines }: { vitrines: string[] }) {
   return <>{vitrines.map(chave => <input key={chave} type="hidden" name="vitrines" value={chave} />)}</>;
 }
@@ -46,8 +43,21 @@ function hrefDoRecorte({ base, loja, fonte, dia }: Recorte, vitrines: string[]) 
   return `${base}?${new URLSearchParams([['loja', loja.id], ['fonte', fonte], ['dia', dia], ...vitrines.map(v => ['vitrines', v])])}`;
 }
 
+const pedidos = (valor: string | null) => valor === null ? 'sem total' : `${quantidadeAnalytics(valor)} concluídos`;
+
+/** Números da publicação anterior que a releitura substituiu, para comparar com o que já foi conferido. */
+function antesDaReleitura(r: NonNullable<VitrineDaMesa['releitura']>): string {
+  const partes = [pedidos(r.concluidosAnterior)];
+  if (r.gmvConcluidoAnterior !== null) partes.push(dinheiroAnalytics(r.gmvConcluidoAnterior));
+  if (r.canceladosAnterior !== null) partes.push(`${quantidadeAnalytics(r.canceladosAnterior)} cancelados`);
+  return partes.join(', ');
+}
+
 function motivoDaPendencia(v: VitrineDaMesa): string {
-  if (vitrineLida(v)) return 'Há uma releitura em revisão. Os valores são da última publicação confirmada.';
+  if (vitrineLida(v) && v.revisaoPendente) return 'Há uma releitura em revisão. Os valores são da última publicação confirmada.';
+  if (vitrineLida(v) && v.releitura) {
+    return `A releitura publicada (geração ${v.releitura.geracaoAtual}) mudou os números do dia; antes, na geração ${v.releitura.geracaoAnterior}: ${antesDaReleitura(v.releitura)}. Confirme qual versão foi conferida.`;
+  }
   const leitura = LEITURA[v.leitura].texto;
   return v.explicacao ? `${leitura}. ${v.explicacao}` : `${leitura}.`;
 }
@@ -55,7 +65,7 @@ function motivoDaPendencia(v: VitrineDaMesa): string {
 function OQuePossoConferir({ mesa, rotulos, recorte }: { mesa: MesaDeFechamento; rotulos: Map<string, string>; recorte: Recorte }) {
   const incluidas = mesa.vitrines.filter(v => v.incluida);
   const lidas = incluidas.filter(vitrineLida);
-  const pendentes = incluidas.filter(v => !vitrineLida(v) || v.revisaoPendente);
+  const pendentes = incluidas.filter(v => !vitrineLida(v) || vitrineComDiferenca(v));
   const { cobertura } = mesa;
   return <section aria-labelledby="mesa-agora" className="space-y-2 rounded-lg border border-linha p-3">
     <h3 id="mesa-agora" className="text-sm font-semibold text-texto">O que posso conferir agora?</h3>
@@ -67,7 +77,7 @@ function OQuePossoConferir({ mesa, rotulos, recorte }: { mesa: MesaDeFechamento;
       {cobertura.lidas} de {cobertura.incluidas} vitrines incluídas têm leitura. Sem leitura não é zero: o total fica sem dado até a cobertura fechar.
     </p>}
     {mesa.situacao === 'diferenca' && <p className="text-sm leading-relaxed text-texto">
-      Antes de fechar, confira as bases e encaminhe {pendentes.length === 1 ? 'a diferença abaixo' : 'as diferenças abaixo'} ao responsável pela integração.
+      Antes de fechar, confira {pendentes.length === 1 ? 'a pendência abaixo' : 'as pendências abaixo'}. Encaminhe as diferenças ao responsável pela integração; vitrine sem leitura fica sem dado até a cobertura fechar.
     </p>}
     {pendentes.length > 0 && <ul className="space-y-1 text-sm text-suave">{pendentes.map(v => <li key={v.chave} className="break-words">
       <span className="font-medium text-texto">{rotulos.get(v.chave)}</span>: {motivoDaPendencia(v)}
@@ -129,6 +139,20 @@ function TotaisDoFechamento({ mesa, rotulos, dia }: { mesa: MesaDeFechamento; ro
   </div>;
 }
 
+/** "De 323 para 347 concluídos": o total do recorte atual e o que ele seria com a vitrine incluída. */
+function totalComInclusao(totais: VendasDaFonteAnalytics | null, vendas: VendasDaFonteAnalytics): string {
+  if (!totais) return 'O total atual está sem dado; a cobertura do recorte precisa fechar antes da comparação.';
+  const novo = somarVendas([totais, vendas]);
+  const gmvDe = totais.gmvConcluido === null || novo.gmvConcluido === null ? ''
+    : ` e de ${dinheiroAnalytics(totais.gmvConcluido)} para ${dinheiroAnalytics(novo.gmvConcluido)}`;
+  return `O total iria de ${quantidadeAnalytics(totais.concluidos)} para ${quantidadeAnalytics(novo.concluidos)} concluídos${gmvDe}.`;
+}
+
+function semLeituraFora(v: VitrineDaMesa): string {
+  if (vitrineAConferir(v)) return `${LEITURA[v.leitura].texto}; incluir abriria uma diferença a explicar`;
+  return `${LEITURA[v.leitura].texto} no dia; o total ficaria sem dado`;
+}
+
 function OQueMudaNoTotal({ mesa, rotulos }: { mesa: MesaDeFechamento; rotulos: Map<string, string> }) {
   const fora = contribuicoesForaDaSelecao(mesa);
   if (!fora.length) return null;
@@ -137,8 +161,8 @@ function OQueMudaNoTotal({ mesa, rotulos }: { mesa: MesaDeFechamento; rotulos: M
     <p className="text-sm text-suave">Vitrines liberadas fora da seleção. Incluir muda o recorte; não indica crescimento.</p>
     <ul className="space-y-1 text-sm">{fora.map(({ vitrine, vendas }) => <li key={vitrine.chave} className="break-words">
       <span className="font-medium">Ao incluir {rotulos.get(vitrine.chave)}</span>: {vendas
-        ? `+${quantidadeAnalytics(vendas.concluidos)} concluídos · ${vendas.gmvConcluido === null ? 'GMV sem dado' : `+${dinheiroAnalytics(vendas.gmvConcluido)} de GMV`} · +${quantidadeAnalytics(vendas.cancelados)} cancelados`
-        : 'sem leitura no dia; o total ficaria sem dado'}.
+        ? `+${quantidadeAnalytics(vendas.concluidos)} concluídos · ${vendas.gmvConcluido === null ? 'GMV sem dado' : `+${dinheiroAnalytics(vendas.gmvConcluido)} de GMV`} · +${quantidadeAnalytics(vendas.cancelados)} cancelados. ${totalComInclusao(mesa.totais, vendas)}`
+        : `${semLeituraFora(vitrine)}.`}
     </li>)}</ul>
   </section>;
 }
@@ -148,9 +172,7 @@ function DetalheDaLeitura({ v }: { v: VitrineDaMesa }) {
     {v.publicadaEm && <span className="block text-xs text-suave">Publicada em {instanteAnalytics(v.publicadaEm)}</span>}
     {v.revisaoPendente && <span className="block text-xs text-suave">Revisão pendente</span>}
     {v.releitura && <span className="block text-xs text-suave">
-      A releitura (geração {v.releitura.geracaoAtual}) substituiu a geração {v.releitura.geracaoAnterior}:{' '}
-      {v.releitura.concluidosAnterior === null ? 'sem total' : `${quantidadeAnalytics(v.releitura.concluidosAnterior)} concluídos`}
-      {v.releitura.gmvConcluidoAnterior !== null && ` e ${dinheiroAnalytics(v.releitura.gmvConcluidoAnterior)}`} antes.
+      Releitura publicada (geração {v.releitura.geracaoAtual}). Antes, na geração {v.releitura.geracaoAnterior}: {antesDaReleitura(v.releitura)}.
     </span>}
     {v.falhaDaTentativa && <span className="block text-xs text-suave">Última tentativa falhou. {v.falhaDaTentativa}</span>}
     {!vitrineLida(v) && v.explicacao && <span className="block text-xs text-suave">{v.explicacao}</span>}
@@ -171,7 +193,7 @@ function ComposicaoDoFechamento({ mesa, rotulos, dia }: { mesa: MesaDeFechamento
         <th scope="row" className="break-words py-2 pr-3 font-medium">{rotulos.get(v.chave)}</th>
         <td className="p-2">{v.incluida ? 'Incluída' : 'Fora da seleção'}</td>
         <td className="p-2">
-          <Selo tom={vitrineAConferir(v) ? 'alerta' : LEITURA[v.leitura].tom}>{LEITURA[v.leitura].texto}</Selo>
+          <Selo tom={vitrineComDiferenca(v) ? 'alerta' : LEITURA[v.leitura].tom}>{LEITURA[v.leitura].texto}</Selo>
           <DetalheDaLeitura v={v} />
         </td>
         {v.vendas && vitrineLida(v) ? <>
@@ -205,7 +227,7 @@ export function MesaDeFechamentoDoDia({ resultado, ...recorte }: Recorte & { res
   const situacao = SITUACAO[mesa.situacao];
   return <Painel id="consultoria-mesa" titulo="Fechamento do dia"
     subtitulo="Somente leitura: o que já dá para conferir, o que está parcial e o que não bate."
-    acessorio={<Selo tom={situacao.tom}>{situacao.rotulo}{ambiente === 'TEST' ? ' · TEST' : ''}</Selo>}>
+    acessorio={<Selo tom={situacao.tom}>{situacao.rotulo}{mesa.situacao === 'parcial' ? ` · ${mesa.cobertura.lidas}/${mesa.cobertura.incluidas} vitrines` : ''}{ambiente === 'TEST' ? ' · TEST' : ''}</Selo>}>
     <div className="space-y-5">
       <p className="break-words text-sm text-texto">
         {loja.nome} › {mesa.cobertura.incluidas} de {mesa.cobertura.esperadas} {mesa.cobertura.esperadas === 1 ? 'vitrine liberada' : 'vitrines liberadas'} · {diaAnalytics(dia)} · iFood · todos os canais{ambiente === 'TEST' ? ' · TEST' : ''}

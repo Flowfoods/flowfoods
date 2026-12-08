@@ -11,7 +11,7 @@ import { mensagemDaTentativaAnalytics, type ContextoServidorAnalytics, type Font
 
 type FonteDaConsultoria = Pick<FonteDaSituacaoAnalytics, 'chave' | 'nome' | 'marca'>;
 type LojaDaConsultoria = { id: string; nome: string };
-type VersaoPublicada = { geracao: number; publicadaEm: string; concluidos: string | null; gmvConcluido: string | null };
+type VersaoPublicada = { geracao: number; publicadaEm: string; concluidos: string | null; gmvConcluido: string | null; cancelados: string | null };
 type HistoricoPublicacoes = { versoes: VersaoPublicada[]; temMais: boolean };
 type EstadoVozDoCliente = 'origem-indisponivel' | 'sem-vinculo' | 'aguardando-publicacao' | 'homologacao';
 
@@ -34,9 +34,10 @@ async function lerHistoricoPublicacoes(tx: ClienteDoParceiro, moduloId: string, 
   const ids = visiveis.map(v => v.id);
   // Cada linha do snapshot é uma partição disjunta do dia. SUM(bigint) fica em numeric até a saída em texto.
   const somas = ids.length ? await tx.sql<{
-    snapshotId: string; grupos: bigint; pedidos: string; concluidos: string; gmvConcluido: string | null;
+    snapshotId: string; grupos: bigint; pedidos: string; concluidos: string; gmvConcluido: string | null; cancelados: string;
   }>`SELECT k."snapshotId", COUNT(*) AS grupos, SUM(k.pedidos)::text AS pedidos,
       COALESCE(SUM(k.pedidos) FILTER (WHERE k."orderStatus" = 'CONCLUDED'), 0)::text AS concluidos,
+      COALESCE(SUM(k.pedidos) FILTER (WHERE k."orderStatus" = 'CANCELLED'), 0)::text AS cancelados,
       CASE WHEN COUNT(*) FILTER (WHERE k."orderStatus" = 'CONCLUDED' AND k.gmv IS NULL) = 0
         THEN COALESCE(SUM(k.gmv) FILTER (WHERE k."orderStatus" = 'CONCLUDED'), 0)::text END AS "gmvConcluido"
     FROM "KpiIfoodDia" k WHERE k."parceiroId" = ${tx.parceiroId} AND k."snapshotId" = ANY(${ids}::text[])
@@ -52,12 +53,15 @@ async function lerHistoricoPublicacoes(tx: ClienteDoParceiro, moduloId: string, 
         geracao: v.geracao, publicadaEm: v.criadoEm.toISOString(),
         concluidos: completa ? soma.concluidos : vazio ? '0' : null,
         gmvConcluido: completa ? soma.gmvConcluido : vazio ? '0' : null,
+        cancelados: completa ? soma.cancelados : vazio ? '0' : null,
       };
     }),
   };
 }
 
 const IDENTIFICACAO_A_CONFERIR = 'A identificação desta fonte precisa ser conferida.';
+const mesmosNumeros = (a: VersaoPublicada, b: VersaoPublicada) =>
+  a.concluidos === b.concluidos && a.gmvConcluido === b.gmvConcluido && a.cancelados === b.cancelados;
 
 /**
  * Mesa de fechamento: todas as vitrines liberadas da loja no mesmo dia e na mesma fotografia da consulta.
@@ -68,6 +72,10 @@ async function lerMesaDeFechamento(
   entrada: { lojaId: string; dia: string; ambiente: 'TEST' | 'PRODUCAO'; fontes: FonteDaSituacaoAnalytics[]; incluidas: ReadonlySet<string> },
 ): Promise<ResultadoDaMesa> {
   const { lojaId, dia, ambiente, fontes, incluidas } = entrada;
+  // Uma seleção válida no recorte, mas sem nenhuma vitrine presente nesta loja, não vira "0 de 0".
+  if (fontes.length && !fontes.some(f => incluidas.has(f.chave))) {
+    return { ok: false, mensagem: 'As vitrines escolhidas não estão disponíveis nesta loja. Volte a incluir todas as liberadas.' };
+  }
   const conexoes = fontes.length ? await tx.integracaoConexao.findMany({
     where: { id: { in: fontes.map(f => f.chave) }, lojaId, provedor: 'IFOOD', ambiente },
     select: { id: true, idExterno: true, modulos: { where: { modulo: 'ANALYTICS' }, select: { id: true, estado: true } } },
@@ -78,6 +86,8 @@ async function lerMesaDeFechamento(
   let painel = null;
   if (merchants.length) {
     const leitura = await lerPainelAnalytics(tx, alcance, contexto, { lojaId, inicio: dia, fim: dia, merchants }, 'fontes-do-dia');
+    // Tempo esgotado no banco deixa a transação inutilizável: a consulta inteira vira indisponível, sem erro 500.
+    if (!leitura.ok && leitura.motivo === 'leitura-indisponivel') throw new ErroDeRelatorio('tempo');
     if (!leitura.ok) return { ok: false, mensagem: leitura.mensagem };
     if (!leitura.painel?.vendasPorFonte) return { ok: false, mensagem: 'Não foi possível conferir as vitrines desta loja.' };
     painel = leitura.painel;
@@ -110,12 +120,14 @@ async function lerMesaDeFechamento(
       revisaoPendente: cobertura.revisaoPendente, vendas,
     };
     if (vendas) {
-      // A releitura publicada fica separada: a versão anterior explica uma diferença com o que já foi conferido.
-      const [atual, anterior] = (await lerHistoricoPublicacoes(tx, conexao.analytics.id, dia)).versoes;
-      if (atual && anterior && (atual.concluidos !== anterior.concluidos || atual.gmvConcluido !== anterior.gmvConcluido)) {
+      // A releitura publicada fica separada: a publicação anterior mais recente com outros números explica a
+      // diferença com o que já foi conferido, mesmo quando uma geração intermediária repetiu a atual.
+      const [atual, ...anteriores] = (await lerHistoricoPublicacoes(tx, conexao.analytics.id, dia)).versoes;
+      const anterior = atual && anteriores.find(v => !mesmosNumeros(v, atual));
+      if (atual && anterior) {
         vitrine.releitura = {
-          geracaoAnterior: anterior.geracao, geracaoAtual: atual.geracao,
-          concluidosAnterior: anterior.concluidos, gmvConcluidoAnterior: anterior.gmvConcluido,
+          geracaoAnterior: anterior.geracao, geracaoAtual: atual.geracao, concluidosAnterior: anterior.concluidos,
+          gmvConcluidoAnterior: anterior.gmvConcluido, canceladosAnterior: anterior.cancelados,
         };
       }
     }
@@ -146,6 +158,8 @@ export type ResultadoConsultoriaDelivery =
       fonte: FonteDaConsultoria;
       vozDoCliente: EstadoVozDoCliente;
       fontesLiberadas: FonteDaConsultoria[];
+      /** Seleção da mesa já validada no recorte; vazia quando inclui todas. Preservada mesmo se a mesa falhar. */
+      vitrinesDaMesa: string[];
     } & (
       | { visaoGeral: VisaoGeralConsultoria; comparacao?: never; mesa?: ResultadoDaMesa }
       | { visaoGeral?: never; comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria }; mesa?: never }
@@ -207,6 +221,7 @@ export async function lerConsultoriaDelivery(
         ok: true, dia, ambiente, loja: { id: loja.id, nome: loja.nome }, fonte: resumirFonte(fonte),
         vozDoCliente: estadoVozDoCliente(!!conexao && !origemRepetida, ambiente, review?.estado),
         fontesLiberadas: situacao.fontes.filter(f => liberadas.has(f.chave)).map(resumirFonte),
+        vitrinesDaMesa: selecaoDaMesaNaUrl.length === liberadas.size ? [] as string[] : selecaoDaMesaNaUrl,
       } as const;
 
       const estadoSemValores: VisaoGeralConsultoria = {
