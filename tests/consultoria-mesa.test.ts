@@ -12,7 +12,8 @@ const vitrine = (chave: string, o: Partial<VitrineDaMesa> = {}): VitrineDaMesa =
   vendas: { concluidos: '10', gmvConcluido: '100000', cancelados: '1' }, releitura: null, ...o,
 });
 const RELEITURA = { geracaoAnterior: 1, geracaoAtual: 2, concluidosAnterior: '9', gmvConcluidoAnterior: '90000', canceladosAnterior: '0' };
-const recorte = { base: '/erp/consultoria-delivery', loja: { id: 'loja-1', nome: 'Loja Delivery' }, fonte: 'a', dia: '2026-12-01', ambiente: 'PRODUCAO' as const };
+const recorte = { base: '/erp/consultoria-delivery', loja: { id: 'loja-1', nome: 'Loja Delivery' }, fonte: 'a', dia: '2026-12-01', ambiente: 'PRODUCAO' as const,
+  parceiro: 'Parceiro Delivery', baseFinanceiro: '/erp/integracoes/financial' };
 const tela = (vitrines: VitrineDaMesa[]) => renderToStaticMarkup(
   MesaDeFechamentoDoDia({ ...recorte, resultado: { ok: true, mesa: montarMesaDeFechamento(vitrines) } }));
 

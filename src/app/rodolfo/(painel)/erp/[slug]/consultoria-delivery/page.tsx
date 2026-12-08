@@ -28,7 +28,8 @@ export default async function ConsultoriaNoBarney(props: {
   const totalOrigens = 1 + recorte.conexoesAdicionais.length;
   const inicio = `/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}`;
   return <TelaConsultoriaDelivery
-    base={`${inicio}/consultoria-delivery`} inicio={inicio} resultado={resultado} teste={teste}
+    base={`${inicio}/consultoria-delivery`} inicio={inicio} resultado={resultado} teste={teste} parceiro={ctx.parceiro.nome}
+    baseFinanceiro={`/rodolfo/integracoes/${encodeURIComponent(ctx.parceiro.slug)}/financial`}
     linkDemonstracao={permiteDemonstracao ? `${inicio}/crm-clube/voz-do-cliente` : undefined}
     administracao={<Painel titulo="Acesso à prévia" subtitulo={ctx.parceiro.nome}>
       <div className="space-y-3">

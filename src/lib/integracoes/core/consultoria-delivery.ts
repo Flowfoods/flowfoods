@@ -6,6 +6,7 @@ import type { ConferenciaCanalSituacaoAnalytics, IndicadoresAnalytics } from '..
 import { lerPainelAnalytics } from './painel-analytics';
 import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
 import { montarMesaDeFechamento, selecaoDaMesa, type ResultadoDaMesa, type VitrineDaMesa } from './consultoria-mesa';
+import { lerDoPedidoAoDinheiro } from './consultoria-financeiro';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
 import { mensagemDaTentativaAnalytics, type ContextoServidorAnalytics, type FonteDaSituacaoAnalytics } from './situacao-analytics-campos';
 
@@ -133,7 +134,9 @@ async function lerMesaDeFechamento(
     }
     vitrines.push(vitrine);
   }
-  return { ok: true, mesa: montarMesaDeFechamento(vitrines) };
+  // Do pedido ao dinheiro: mesma fotografia, só as vitrines incluídas e a competência do dia.
+  const dinheiro = await lerDoPedidoAoDinheiro(tx, alcance, { lojaId, dia, ambiente, incluidas: vitrines.filter(v => v.incluida).map(v => v.chave) });
+  return { ok: true, mesa: montarMesaDeFechamento(vitrines), dinheiro };
 }
 
 export interface VisaoGeralConsultoria {

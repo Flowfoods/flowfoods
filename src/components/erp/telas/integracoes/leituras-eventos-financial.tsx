@@ -8,7 +8,7 @@ import { formatarCompetenciaFinancial, MedidaFinancial } from './medidas-confere
 
 type Consulta = Extract<ResultadoConferenciaFinancial, { ok: true }>;
 
-const pendenciasDaSoma = new Map<string, string>([
+export const pendenciasDaSoma = new Map<string, string>([
   ['MOEDA_NAO_COMPROVADA', 'A fonte não confirmou a moeda dos valores.'],
   ['IMPACTO_EVENTO_DESCONHECIDO', 'Há eventos sem indicação de impacto no repasse.'],
   ['VALOR_EVENTO_DESCONHECIDO', 'Falta o valor de um ou mais eventos com impacto no repasse.'],

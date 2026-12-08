@@ -80,6 +80,31 @@ it('as duas rotas encaminham a seleção de vitrines da mesa para a validação 
   ]);
 });
 
+it('as duas rotas mostram o parceiro do contexto e abrem a conferência financeira da própria superfície', async () => {
+  const fonte = { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' };
+  const vitrine = { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste', incluida: true, leitura: 'ausente', explicacao: null,
+    publicadaEm: null, revisaoPendente: false, falhaDaTentativa: null, vendas: null, releitura: null };
+  caso.ler.mockResolvedValue({
+    ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', vozDoCliente: 'sem-vinculo', loja: { id: 'loja-1', nome: 'Loja de teste' }, fonte, fontesLiberadas: [fonte], vitrinesDaMesa: [],
+    visaoGeral: { estado: 'sem-dados', mensagem: 'Sem leitura.', publicadaEm: null, revisaoPendente: false, ultimaLeituraAnterior: null,
+      cobertura: null, indicadores: null, canalSituacao: null, historicoPublicacoes: null },
+    mesa: { ok: true, mesa: { situacao: 'parcial', vitrines: [vitrine], cobertura: { esperadas: 1, incluidas: 1, lidas: 0 }, totais: null, ultimaPublicacao: null },
+      dinheiro: { competencia: '2026-11', coleta: { estado: 'leitura', vitrines: [{ chave: 'fonte-1', estado: 'sem-leitura' }] },
+        repasse: 'nao-verificado', credito: 'sem-extrato', conferencia: { loja: 'loja-1', competencia: '2026-11', conexao: 'fonte-1' } } },
+  });
+  const consulta = 'loja=loja-1&amp;competencia=2026-11&amp;conexao=fonte-1';
+  const erp = renderToStaticMarkup(await ConsultoriaNoERP({}));
+  expect(erp).toContain('Casa de teste › Loja de teste › 1 de 1 vitrine liberada');
+  expect(erp).toContain(`href="/erp/integracoes/financial?${consulta}"`);
+  const barney = renderToStaticMarkup(await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }) }));
+  expect(barney).toContain('Casa de teste › Loja de teste › 1 de 1 vitrine liberada');
+  expect(barney).toContain(`href="/rodolfo/integracoes/casa-de-teste/financial?${consulta}"`);
+  for (const html of [erp, barney]) {
+    expect(html).toContain('Sem leitura da competência');
+    expect(html).not.toContain('entram depois do recibo');
+  }
+});
+
 it('o Barney mantém o contexto TEST explícito e a administração na rota de nível 1', async () => {
   caso.ctx.parceiro.homologacaoDeIntegracao = true;
   const html = renderToStaticMarkup(await ConsultoriaNoBarney({

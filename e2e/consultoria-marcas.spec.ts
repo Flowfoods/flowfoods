@@ -27,6 +27,18 @@ async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: 
 
 const resumoDoHistorico = (page: Page) => page.locator('summary').filter({ hasText: 'Histórico de publicações' });
 
+/** Do pedido ao dinheiro sem coleta Financial na massa: etapas separadas, nenhum valor em reais e a conferência da superfície. */
+async function conferirDinheiro(tela: Page, vitrines: string[], conferencia: string) {
+  const bloco = tela.locator('#mesa-dinheiro');
+  await expect(bloco.getByRole('heading', { name: 'Do pedido ao dinheiro' })).toBeVisible();
+  await expect(bloco.getByRole('list', { name: 'Coleta Financial por vitrine' }).getByRole('listitem'))
+    .toHaveText(vitrines.map(v => `${v}: Sem leitura da competência.`));
+  await expect(bloco.getByText('Não verificado', { exact: true })).toBeVisible();
+  await expect(bloco.getByText('Sem extrato conferido', { exact: true })).toBeVisible();
+  expect(await bloco.innerText()).not.toContain('R$');
+  await expect(bloco.getByRole('link', { name: 'Abrir conferência financeira' })).toHaveAttribute('href', conferencia);
+}
+
 async function conferirPapel(page: Page, arquivo: string, esperados: string[], ausentes: string[]) {
   const imprimir = page.getByRole('button', { name: 'Imprimir ou salvar em PDF' });
   await expect(imprimir).toBeVisible();
@@ -126,6 +138,9 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await conferirPrincipal(page);
     await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
     await conferirPrincipal(admin);
+    await expect(admin.locator('#consultoria-mesa').getByText(/^Parceiro sintético de Consultoria › Loja de teste › 1 de 1 vitrine liberada/)).toBeVisible();
+    await conferirDinheiro(admin, ['Marca Norte'],
+      `/rodolfo/integracoes/${slug}/financial?${new URLSearchParams({ loja: loja.id, competencia: DIA.slice(0, 7), conexao: principal.id })}`);
     if (test.info().project.name === 'desktop') {
       await conferirPapel(admin, 'barney-diario.pdf', ['Consultoria de Delivery', 'Marca Norte', '19/10/2026',
         'America/Sao_Paulo', '1/1 fontes com leitura no dia', 'R$ 35,75', 'EMBEDDED_UBER', 'Sem dado'], ['Marca Sul', 'R$ 400,00']);
@@ -150,6 +165,10 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(mesa.getByText('Diferença a explicar', { exact: true })).toBeVisible();
       await expect(mesa.getByText(/Releitura publicada \(geração 2\)\. Antes, na geração 1: 2 concluídos, R\$\s22,22 de GMV, 0 cancelados\./)).toBeVisible();
       await expect(total.getByRole('cell')).toHaveText(['43', 'R$ 435,75', '1']);
+      await expect(mesa.getByText(/^Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines liberadas/)).toBeVisible();
+      const financeiro = (conexao?: string) => `/erp/integracoes/financial?${new URLSearchParams({
+        loja: loja.id, competencia: DIA.slice(0, 7), ...(conexao && { conexao }) })}`;
+      await conferirDinheiro(page, ['Marca Norte', 'Marca Sul'], financeiro());
       const concluidos = mesa.locator('summary').filter({ hasText: /^Concluídos/ });
       await acionar(concluidos);
       const composicao = mesa.getByRole('list', { name: 'Composição de Concluídos' });
@@ -159,6 +178,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(page).toHaveURL(url => url.searchParams.getAll('vitrines').join() === principal.id && url.searchParams.get('dia') === DIA);
       await expect(total.getByRole('cell')).toHaveText(['3', 'R$ 35,75', '1']);
       await expect(mesa.getByText('+40 concluídos · +R$ 400,00 de GMV · +0 cancelados')).toBeVisible();
+      await conferirDinheiro(page, ['Marca Norte'], financeiro(principal.id));
       await expect(mesa.getByRole('checkbox', { name: 'Marca Sul' })).not.toBeChecked();
       await seletor.selectOption(segunda.id);
       await acionar(page.getByRole('button', { name: 'Ver marca' }));

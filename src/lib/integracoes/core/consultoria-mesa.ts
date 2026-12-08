@@ -3,6 +3,7 @@
  * Contrato puro, sem banco. Inteiros decimais (pedidos e centavos) somam em BigInt; ausência nunca vira zero.
  */
 import type { EstadoCoberturaAnalytics, VendasDaFonteAnalytics } from '../ifood/painel-campos';
+import type { DoPedidoAoDinheiro } from './consultoria-financeiro';
 
 /** Estados do Analytics e dois motivos próprios da Consultoria para uma vitrine sem leitura utilizável. */
 export type LeituraDaVitrine = EstadoCoberturaAnalytics | 'sem-autorizacao' | 'identificacao-a-conferir';
@@ -43,8 +44,13 @@ export interface MesaDeFechamento {
   ultimaPublicacao: string | null;
 }
 
-/** `selecaoIndisponivel`: a seleção é válida no recorte, mas nenhuma vitrine dela existe nesta loja. */
-export type ResultadoDaMesa = { ok: true; mesa: MesaDeFechamento } | { ok: false; mensagem: string; selecaoIndisponivel?: boolean };
+/**
+ * `dinheiro`: do pedido ao dinheiro das vitrines incluídas (consultoria-financeiro).
+ * `selecaoIndisponivel`: a seleção é válida no recorte, mas nenhuma vitrine dela existe nesta loja.
+ */
+export type ResultadoDaMesa =
+  | { ok: true; mesa: MesaDeFechamento; dinheiro?: DoPedidoAoDinheiro }
+  | { ok: false; mensagem: string; selecaoIndisponivel?: boolean };
 
 const LIDAS = new Set<LeituraDaVitrine>(['publicado', 'vazio-oficial']);
 const A_CONFERIR = new Set<LeituraDaVitrine>(['vinculo-ambiguo', 'identidade-incompativel', 'identificacao-a-conferir']);
