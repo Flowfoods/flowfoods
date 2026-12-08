@@ -109,7 +109,7 @@ describe('tela', () => {
     ]);
     expect(html).toContain('Diferença a explicar');
     expect(html).toContain('Há uma releitura em revisão');
-    expect(html).toContain('Releitura publicada (geração 2). Antes, na geração 1: 9 concluídos, R$ 900,00, 0 cancelados.');
+    expect(html).toContain('Releitura publicada (geração 2). Antes, na geração 1: 9 concluídos, R$ 900,00 de GMV, 0 cancelados.');
     expect(html).toContain('O que muda no total?');
     expect(html).toContain('+24 concluídos · +R$ 1.067,95 de GMV · +3 cancelados. O total iria de 10 para 34 concluídos e de R$ 1.000,00 para R$ 2.067,95.');
     expect(html).toContain('Fora da seleção');
@@ -125,12 +125,38 @@ describe('tela', () => {
       vitrine('s', { incluida: false, leitura: 'ausente', vendas: null }),
     ]);
     expect(html).toContain('Diferença a explicar');
-    expect(html).toContain('A releitura publicada (geração 2) mudou os números do dia; antes, na geração 1: 9 concluídos, R$ 900,00, 0 cancelados. Confirme qual versão foi conferida.');
+    expect(html).toContain('O iFood revisou o dia depois da publicação anterior. O total usa a geração 2; antes, na geração 1: 9 concluídos, R$ 900,00 de GMV, 0 cancelados. Se o dia já foi conferido, compare com a versão anterior.');
+    // Revisão do iFood não é encaminhada como erro de integração.
+    expect(html).toContain('Revisão do iFood não é erro: o total usa a versão mais recente.');
+    expect(html).not.toContain('Encaminhe');
     expect(html).toContain('Leitura confirmada: zero');
-    expect(html).toContain('Ao incluir Marca p · Vitrine p</span>: Sem autorização no dia; o total ficaria sem dado.');
+    expect(html).toContain('Ao incluir Marca p · Vitrine p</span>: Coleta não ativa; o total ficaria sem dado.');
     expect(html).toContain('Ao incluir Marca v · Vitrine v</span>: Vínculo a conferir; incluir abriria uma diferença a explicar.');
-    expect(html).toContain('Ao incluir Marca s · Vitrine s</span>: Sem leitura no dia; o total ficaria sem dado.');
+    expect(html).toContain('Ao incluir Marca s · Vitrine s</span>: Sem leitura; o total ficaria sem dado.');
     expect(html).not.toContain('Vazio oficial publicado');
+  });
+
+  it('identificação a conferir é encaminhada; com cobertura incompleta, a diferença mostra a contagem', () => {
+    const html = tela([vitrine('a'), vitrine('b', { leitura: 'vinculo-ambiguo', vendas: null, publicadaEm: null })]);
+    expect(html).toContain('Diferença a explicar · 1/2 vitrines');
+    expect(html).toContain('Encaminhe a identificação a conferir ao responsável pela integração.');
+    expect(html).not.toContain('Revisão do iFood não é erro');
+    expect(html).toContain('1 de 2 vitrines incluídas têm leitura');
+  });
+
+  it('fora da seleção, vitrine revisada avisa que incluir abre uma diferença', () => {
+    const html = tela([vitrine('a'), vitrine('r', { incluida: false, releitura: RELEITURA })]);
+    expect(html).toContain('Pronto para conferir');
+    expect(html).toContain('O total iria de 10 para 20 concluídos e de R$ 1.000,00 para R$ 2.000,00. Incluir abriria uma diferença a explicar: o iFood revisou este dia.');
+  });
+
+  it('seleção indisponível na loja oferece incluir todas, sem repetir a seleção', () => {
+    const html = renderToStaticMarkup(MesaDeFechamentoDoDia({ ...recorte,
+      resultado: { ok: false, mensagem: 'As vitrines escolhidas não estão disponíveis nesta loja.', selecaoIndisponivel: true } }));
+    expect(html).toContain('As vitrines escolhidas não estão disponíveis nesta loja.');
+    expect(html).toContain('href="/erp/consultoria-delivery?loja=loja-1&amp;fonte=a&amp;dia=2026-12-01">Incluir todas as vitrines liberadas');
+    expect(renderToStaticMarkup(MesaDeFechamentoDoDia({ ...recorte, resultado: { ok: false, mensagem: 'Indisponível.' } })))
+      .not.toContain('Incluir todas as vitrines liberadas');
   });
 
   it('com cobertura parcial, a inclusão não inventa um total de comparação', () => {

@@ -74,7 +74,7 @@ async function lerMesaDeFechamento(
   const { lojaId, dia, ambiente, fontes, incluidas } = entrada;
   // Uma seleção válida no recorte, mas sem nenhuma vitrine presente nesta loja, não vira "0 de 0".
   if (fontes.length && !fontes.some(f => incluidas.has(f.chave))) {
-    return { ok: false, mensagem: 'As vitrines escolhidas não estão disponíveis nesta loja. Volte a incluir todas as liberadas.' };
+    return { ok: false, mensagem: 'As vitrines escolhidas não estão disponíveis nesta loja.', selecaoIndisponivel: true };
   }
   const conexoes = fontes.length ? await tx.integracaoConexao.findMany({
     where: { id: { in: fontes.map(f => f.chave) }, lojaId, provedor: 'IFOOD', ambiente },
@@ -86,8 +86,8 @@ async function lerMesaDeFechamento(
   let painel = null;
   if (merchants.length) {
     const leitura = await lerPainelAnalytics(tx, alcance, contexto, { lojaId, inicio: dia, fim: dia, merchants }, 'fontes-do-dia');
-    // Tempo esgotado no banco deixa a transação inutilizável: a consulta inteira vira indisponível, sem erro 500.
-    if (!leitura.ok && leitura.motivo === 'leitura-indisponivel') throw new ErroDeRelatorio('tempo');
+    // Tempo esgotado já sobe como erro e torna a consulta inteira indisponível. Uma fotografia inconsistente
+    // ('leitura-indisponivel') bloqueia só a mesa: a visão da marca escolhida continua legível.
     if (!leitura.ok) return { ok: false, mensagem: leitura.mensagem };
     if (!leitura.painel?.vendasPorFonte) return { ok: false, mensagem: 'Não foi possível conferir as vitrines desta loja.' };
     painel = leitura.painel;
@@ -217,11 +217,17 @@ export async function lerConsultoriaDelivery(
       const origemRepetida = conexao && situacao.cobertura === 'vinculo-ambiguo' && await tx.integracaoConexao.findFirst({
         where: { provedor: 'IFOOD', ambiente, idExterno: conexao.idExterno, id: { not: fonte.chave } }, select: { id: true },
       });
+      // A mesa é da loja e do dia: independe de a marca aberta abaixo estar disponível.
+      const mesa = periodos || !loja.ativa ? undefined : await lerMesaDeFechamento(tx, alcance, contexto, {
+        lojaId: loja.id, dia, ambiente, fontes: situacao.fontes.filter(f => liberadas.has(f.chave)), incluidas: new Set(selecaoDaMesaNaUrl),
+      });
       const base = {
         ok: true, dia, ambiente, loja: { id: loja.id, nome: loja.nome }, fonte: resumirFonte(fonte),
         vozDoCliente: estadoVozDoCliente(!!conexao && !origemRepetida, ambiente, review?.estado),
         fontesLiberadas: situacao.fontes.filter(f => liberadas.has(f.chave)).map(resumirFonte),
-        vitrinesDaMesa: selecaoDaMesaNaUrl.length === liberadas.size ? [] as string[] : selecaoDaMesaNaUrl,
+        // Seleção que não serve nesta loja não volta aos formulários: a próxima consulta inclui todas.
+        vitrinesDaMesa: selecaoDaMesaNaUrl.length === liberadas.size || (mesa?.ok === false && mesa.selecaoIndisponivel)
+          ? [] as string[] : selecaoDaMesaNaUrl,
       } as const;
 
       const estadoSemValores: VisaoGeralConsultoria = {
@@ -233,10 +239,6 @@ export async function lerConsultoriaDelivery(
         return periodos ? consultaRecusada('A loja deste recorte está inativa.')
           : { ...base, visaoGeral: { ...estadoSemValores, mensagem: 'A loja deste recorte está inativa.' } };
       }
-      // A mesa é da loja e do dia: independe de a marca aberta abaixo estar disponível.
-      const mesa = periodos ? undefined : await lerMesaDeFechamento(tx, alcance, contexto, {
-        lojaId: loja.id, dia, ambiente, fontes: situacao.fontes.filter(f => liberadas.has(f.chave)), incluidas: new Set(selecaoDaMesaNaUrl),
-      });
       const indisponivel = (visaoGeral: VisaoGeralConsultoria): ResultadoConsultoriaDelivery =>
         periodos ? consultaRecusada(visaoGeral.mensagem) : { ...base, visaoGeral, mesa };
       if (!fonte.vinculada) return indisponivel(estadoSemValores);

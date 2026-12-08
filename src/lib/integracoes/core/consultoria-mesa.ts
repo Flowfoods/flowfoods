@@ -43,7 +43,8 @@ export interface MesaDeFechamento {
   ultimaPublicacao: string | null;
 }
 
-export type ResultadoDaMesa = { ok: true; mesa: MesaDeFechamento } | { ok: false; mensagem: string };
+/** `selecaoIndisponivel`: a seleção é válida no recorte, mas nenhuma vitrine dela existe nesta loja. */
+export type ResultadoDaMesa = { ok: true; mesa: MesaDeFechamento } | { ok: false; mensagem: string; selecaoIndisponivel?: boolean };
 
 const LIDAS = new Set<LeituraDaVitrine>(['publicado', 'vazio-oficial']);
 const A_CONFERIR = new Set<LeituraDaVitrine>(['vinculo-ambiguo', 'identidade-incompativel', 'identificacao-a-conferir']);
