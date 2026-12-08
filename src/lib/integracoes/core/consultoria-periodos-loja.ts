@@ -45,7 +45,8 @@ export interface PeriodoDaLoja {
 /**
  * `vitrines`: todas as liberadas da loja, incluídas ou não, para a tela mostrar o recorte.
  * `selecaoIndisponivel`: a seleção é válida no recorte, mas nenhuma vitrine dela existe nesta loja.
- * Uma falha aqui deixa só a comparação da loja indisponível; a da marca continua.
+ * Leitura indisponível, recorte grande ou filtro recusado deixa só a comparação da loja indisponível; a da marca continua.
+ * Tempo esgotado no banco aborta a transação e torna a consulta inteira indisponível, como na mesa.
  */
 export type ComparacaoDaLoja =
   | { ok: true; vitrines: VitrineDoPeriodo[]; selecionado: PeriodoDaLoja; anterior: PeriodoDaLoja }

@@ -5,7 +5,7 @@ import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { diasDoPainel, type ConferenciaCanalSituacaoAnalytics, type IndicadoresAnalytics } from '../ifood/painel-campos';
 import { lerPainelAnalytics } from './painel-analytics';
 import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
-import { resumirPeriodoDaLoja, type ComparacaoDaLoja, type PeriodoDaLoja, type VitrineDoPeriodo } from './consultoria-periodos-loja';
+import { resumirPeriodoDaLoja, type ComparacaoDaLoja, type VitrineDoPeriodo } from './consultoria-periodos-loja';
 import { montarMesaDeFechamento, selecaoDaMesa, type ResultadoDaMesa, type VitrineDaMesa } from './consultoria-mesa';
 import { lerDoPedidoAoDinheiro } from './consultoria-financeiro';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
@@ -109,20 +109,24 @@ async function lerComparacaoDaLoja(
     chave: v.chave, merchant: v.leitura === 'com-coleta' ? conexoes.get(v.chave)!.idExterno : null,
   }));
   const merchants = [...new Set(lidas.flatMap(v => v.merchant === null ? [] : [v.merchant]))];
-  const ler = async (periodo: { inicio: string; fim: string }): Promise<PeriodoDaLoja | string> => {
-    const dias = diasDoPainel(periodo.inicio, periodo.fim);
-    if (!dias) return 'Escolha um período válido para comparar a loja.';
-    if (!merchants.length) return resumirPeriodoDaLoja(periodo, dias, lidas, null);
-    const leitura = await lerPainelAnalytics(tx, alcance, contexto, { lojaId, merchants, ...periodo });
-    if (!leitura.ok) return leitura.mensagem;
-    if (!leitura.painel) return 'Não foi possível conferir as vitrines desta loja.';
-    return resumirPeriodoDaLoja(periodo, dias, lidas, leitura.painel);
+  const diasSelecionados = diasDoPainel(periodos.selecionado.inicio, periodos.selecionado.fim);
+  const diasAnteriores = diasDoPainel(periodos.anterior.inicio, periodos.anterior.fim);
+  if (!diasSelecionados || !diasAnteriores) return { ok: false, mensagem: 'Escolha um período válido para comparar a loja.' };
+  // Os períodos são contíguos (o anterior termina na véspera do selecionado): uma leitura só cobre os dois.
+  let painel = null;
+  if (merchants.length) {
+    const leitura = await lerPainelAnalytics(tx, alcance, contexto, {
+      lojaId, merchants, inicio: periodos.anterior.inicio, fim: periodos.selecionado.fim,
+    });
+    if (!leitura.ok) return { ok: false, mensagem: leitura.mensagem };
+    if (!leitura.painel) return { ok: false, mensagem: 'Não foi possível conferir as vitrines desta loja.' };
+    painel = leitura.painel;
+  }
+  return {
+    ok: true, vitrines,
+    selecionado: resumirPeriodoDaLoja(periodos.selecionado, diasSelecionados, lidas, painel),
+    anterior: resumirPeriodoDaLoja(periodos.anterior, diasAnteriores, lidas, painel),
   };
-  const selecionado = await ler(periodos.selecionado);
-  if (typeof selecionado === 'string') return { ok: false, mensagem: selecionado };
-  const anterior = await ler(periodos.anterior);
-  if (typeof anterior === 'string') return { ok: false, mensagem: anterior };
-  return { ok: true, vitrines, selecionado, anterior };
 }
 
 /**
@@ -226,8 +230,8 @@ export type ResultadoConsultoriaDelivery =
           visaoGeral?: never; mesa?: never;
           comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria };
           /**
-           * Soma das vitrines incluídas (seleção da mesa) nos mesmos dois períodos. Lida antes da marca, mas só volta com
-           * ela: marca aberta sem coleta recusa a consulta de período inteira, como antes desta comparação existir.
+           * Soma das vitrines incluídas (seleção da mesa) nos mesmos dois períodos. Lida depois da marca aberta: marca sem
+           * coleta recusa a consulta de período inteira, como antes desta comparação existir.
            */
           comparacaoDaLoja: ComparacaoDaLoja;
         }
@@ -285,17 +289,13 @@ export async function lerConsultoriaDelivery(
       const origemRepetida = conexao && situacao.cobertura === 'vinculo-ambiguo' && await tx.integracaoConexao.findFirst({
         where: { provedor: 'IFOOD', ambiente, idExterno: conexao.idExterno, id: { not: fonte.chave } }, select: { id: true },
       });
-      // A mesa é da loja e do dia: independe de a marca aberta abaixo estar disponível. A comparação da loja soma
-      // as mesmas vitrines; no período, a recusa da marca aberta ainda recusa a consulta inteira.
+      // A mesa é da loja e do dia: independe de a marca aberta abaixo estar disponível. No período, a comparação da
+      // loja soma as mesmas vitrines, mas só depois de a marca aberta passar.
       const fontesDaLoja = situacao.fontes.filter(f => liberadas.has(f.chave));
       const mesa = periodos || !loja.ativa ? undefined : await lerMesaDeFechamento(tx, alcance, contexto, {
         lojaId: loja.id, dia, ambiente, fontes: fontesDaLoja, incluidas: new Set(selecaoDaMesaNaUrl),
       });
-      const comparacaoDaLoja = periodos && loja.ativa ? await lerComparacaoDaLoja(tx, alcance, contexto, {
-        lojaId: loja.id, ambiente, fontes: fontesDaLoja, incluidas: new Set(selecaoDaMesaNaUrl), periodos,
-      }) : undefined;
-      const selecaoIndisponivel = (mesa?.ok === false && mesa.selecaoIndisponivel) ||
-        (comparacaoDaLoja?.ok === false && comparacaoDaLoja.selecaoIndisponivel);
+      const selecaoIndisponivel = mesa?.ok === false && mesa.selecaoIndisponivel;
       const base = {
         ok: true, dia, ambiente, loja: { id: loja.id, nome: loja.nome }, fonte: resumirFonte(fonte),
         vozDoCliente: estadoVozDoCliente(!!conexao && !origemRepetida, ambiente, review?.estado),
@@ -345,10 +345,19 @@ export async function lerConsultoriaDelivery(
         const falhasPorDia = new Map(falhas.map(f => [
           f.dia.toISOString().slice(0, 10), mensagemDaTentativaAnalytics('FALHA', f.ultimoErro, nivel1).explicacao,
         ]));
-        return { ...base, comparacao: {
-          selecionado: resumirPeriodoDaConsultoria(selecionado.painel, falhasPorDia),
-          anterior: resumirPeriodoDaConsultoria(anterior.painel, falhasPorDia),
-        }, comparacaoDaLoja: comparacaoDaLoja! };
+        // A loja só é lida depois de a marca aberta passar: uma recusa da marca não gasta leituras da loja.
+        const comparacaoDaLoja = await lerComparacaoDaLoja(tx, alcance, contexto, {
+          lojaId: loja.id, ambiente, fontes: fontesDaLoja, incluidas: new Set(selecaoDaMesaNaUrl), periodos,
+        });
+        return {
+          ...base,
+          vitrinesDaMesa: comparacaoDaLoja.ok === false && comparacaoDaLoja.selecaoIndisponivel ? [] : base.vitrinesDaMesa,
+          comparacao: {
+            selecionado: resumirPeriodoDaConsultoria(selecionado.painel, falhasPorDia),
+            anterior: resumirPeriodoDaConsultoria(anterior.painel, falhasPorDia),
+          },
+          comparacaoDaLoja,
+        };
       }
       const resultado = await lerPainelAnalytics(tx, alcance, contexto, {
         lojaId: loja.id, inicio: dia, fim: dia, merchants: conexao.idExterno,

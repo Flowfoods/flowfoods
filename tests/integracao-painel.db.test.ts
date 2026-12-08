@@ -344,6 +344,41 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { dia: DIA })).not.toHaveProperty('comparacaoDaLoja');
   });
 
+  it('Consultoria: comparação da loja usa a publicação confirmada com revisão pendente; marca aberta sem coleta recusa o período', async () => {
+    const principal = await massa();
+    const segunda = await massaFinanceira(db, inventario, { cliente: principal.cliente, lojaId: principal.lojaId });
+    await liberarRecorte(principal);
+    expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+      ambiente: principal.ambiente, conexaoId: principal.conexaoId, conexoesAdicionais: [segunda.conexaoId],
+      versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,
+    })).toMatchObject({ ok: true, mudou: true });
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 2)]);
+    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20)]);
+    vi.setSystemTime(new Date(`${deslocarDiaDoPainel(DIA, 1)}T13:00:00Z`));
+    try {
+      const comparar = (fonteId?: string) => lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { inicio: DIA, fim: DIA, fonteId });
+      await principal.cliente.transacao(tx => criarPeriodoFechadoDeTeste(tx, { nome: 'QA revisão loja', inicio: '2026-10-01', fim: '2026-10-31' }));
+      await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(90, 20)], { ciclo: '2026-10-23' });
+      // A revisão ainda não publicada marca o dia; o número continua o da publicação confirmada.
+      expect(await comparar()).toMatchObject({ ok: true, comparacaoDaLoja: { ok: true, selecionado: {
+        diasCompletos: 1, totais: { concluidos: '22', gmvConcluido: '11000', cancelados: '0' },
+        dias: [{ dia: DIA, lidas: 2, semLeitura: [], revisaoPendente: true, vendas: { concluidos: '22', gmvConcluido: '11000' } }],
+      } } });
+
+      // Marca aberta pausada: a consulta de período é recusada inteira, sem comparação da loja.
+      expect(await mudarModulo(segunda.cliente, segunda.moduloId, 'pausar', inventario.autor)).toMatchObject({ ok: true });
+      const recusada = await comparar(segunda.conexaoId);
+      expect(recusada).toMatchObject({ ok: false });
+      expect(recusada).not.toHaveProperty('comparacaoDaLoja');
+      // Com a marca principal aberta, a pausada segue incluída e sem coleta: o dia fica sem número.
+      expect(await comparar()).toMatchObject({ ok: true, comparacaoDaLoja: { ok: true, selecionado: {
+        diasCompletos: 0, totais: null, dias: [{ lidas: 1, semLeitura: [segunda.conexaoId], vendas: null }],
+      } } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('Consultoria: leitura anterior fica separada e zero confirmado de TEST é Demonstração', async () => {
     const m = await massaFinanceira(db, inventario, { ambiente: 'TEST' });
     expect(await liberarRecorte(m)).toMatchObject({ ok: true });
