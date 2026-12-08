@@ -70,6 +70,16 @@ it('o ERP encaminha dia e origem sem aceitar parceiro ou ambiente da URL', async
     { parceiroId: 'parceiro-servidor', homologacaoDeIntegracao: false }, { lojaId: undefined, fonteId: 'fonte-1', dia: '2026-01-01' });
 });
 
+it('as duas rotas encaminham a seleção de vitrines da mesa para a validação no servidor', async () => {
+  const vitrines = ['vitrine-1', 'vitrine-2'];
+  await ConsultoriaNoERP({ searchParams: Promise.resolve({ dia: '2026-01-01', vitrines }) });
+  await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve({ vitrines: 'vitrine-1' }) });
+  expect(caso.ler.mock.calls.map(chamada => chamada[3])).toEqual([
+    { lojaId: undefined, fonteId: undefined, dia: '2026-01-01', inicio: undefined, fim: undefined, vitrines },
+    { lojaId: undefined, fonteId: undefined, dia: undefined, inicio: undefined, fim: undefined, vitrines: 'vitrine-1' },
+  ]);
+});
+
 it('o Barney mantém o contexto TEST explícito e a administração na rota de nível 1', async () => {
   caso.ctx.parceiro.homologacaoDeIntegracao = true;
   const html = renderToStaticMarkup(await ConsultoriaNoBarney({
@@ -137,7 +147,7 @@ it('identifica a última publicação do dia e mantém a revisão como parcial n
   caso.ler.mockResolvedValue({
     ok: true, dia: '2026-11-26', ambiente: 'PRODUCAO', vozDoCliente: 'sem-vinculo', loja: { id: 'loja-1', nome: 'Loja de teste' },
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' },
-    fontesLiberadas: [{ chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }],
+    fontesLiberadas: [{ chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }], vitrinesDaMesa: [],
     visaoGeral: {
       estado: 'parcial', mensagem: 'A revisão deste dia está pendente.', publicadaEm: '2026-11-27T12:15:00Z',
       revisaoPendente: true, ultimaLeituraAnterior: null, cobertura: { fontesCobertas: 1, fontesEsperadas: 1 },
@@ -169,7 +179,7 @@ it('mantém a demonstração TEST e a falta de cobertura no relatório diário',
   caso.ctx.parceiro.homologacaoDeIntegracao = true;
   const fonte = { chave: 'teste', nome: 'Fonte de teste', marca: null };
   caso.ler.mockResolvedValue({
-    ok: true, ambiente: 'TEST', vozDoCliente: 'homologacao', dia: '2026-11-26', loja: { id: 'loja-1', nome: 'Loja de teste' }, fonte, fontesLiberadas: [fonte],
+    ok: true, ambiente: 'TEST', vozDoCliente: 'homologacao', dia: '2026-11-26', loja: { id: 'loja-1', nome: 'Loja de teste' }, fonte, fontesLiberadas: [fonte], vitrinesDaMesa: [],
     visaoGeral: { estado: 'demonstracao', mensagem: 'Leitura de demonstração.', cobertura: null, indicadores: null,
       publicadaEm: null, revisaoPendente: false, ultimaLeituraAnterior: null, historicoPublicacoes: null, canalSituacao: null },
   });
@@ -199,7 +209,7 @@ it('ERP e Barney encaminham o intervalo e exibem indicadores e cobertura da orig
   const busca = { inicio: dia, fim: dia, loja: 'loja-1', fonte: 'fonte-1' };
   const zero = { estado: 'disponivel', valor: '0' };
   caso.ler.mockResolvedValue({ ok: true, dia, ambiente: 'TEST', loja: { id: 'loja-1', nome: 'Loja de teste' },
-    fontesLiberadas: [{ chave: 'fonte-1', nome: 'Marca de teste', marca: null }, { chave: 'fonte-2', nome: 'Outra marca', marca: null }],
+    fontesLiberadas: [{ chave: 'fonte-1', nome: 'Marca de teste', marca: null }, { chave: 'fonte-2', nome: 'Outra marca', marca: null }], vitrinesDaMesa: [],
     fonte: { chave: 'fonte-1', nome: 'Origem de teste', marca: 'Marca de teste' }, comparacao: {
       selecionado: { inicio: dia, fim: dia, diasEsperados: 1, diasCobertos: 1, dias: [{ dia, estado: 'vazio-oficial', publicadaEm: '2026-11-27T12:00:00Z', revisaoPendente: true }],
         indicadores: { gmvConcluido: zero, pedidos: zero, concluidos: zero, cancelados: zero, ticketConcluidos: { estado: 'sem-dado', motivo: 'sem-pedidos' } } },

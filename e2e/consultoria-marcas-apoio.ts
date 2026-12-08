@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hash } from 'bcryptjs';
 import type { PrismaClient } from '@prisma/client';
 import { expect } from '@playwright/test';
+import { encerrarSessao, entrarComSenha, gravarPreferenciaDeAjuda } from '@/lib/erp/credenciais';
 import { doParceiro } from '@/lib/erp/tenant';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
 import { ligarConexao, mudarModulo, prepararModulo } from '@/lib/integracoes/core/conexoes';
@@ -33,7 +34,16 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
   const gerente = await db.usuarioErp.create({ data: { email, nome: 'Gerente sintética', senhaHash, senhaDefinidaEm: new Date() } });
   await db.acessoParceiro.create({ data: { usuarioId: gerente.id, parceiroId: p.id, perfilBase: 'GERENTE',
     redeInteira: false, lojaIds: [loja.id], permissoesExtras: ['consultoria.ver', 'integracao.ver', 'faturamento.ver'] } });
-  const app = await db.integracaoApp.upsert({
+  // A gerente já desligou as dicas no primeiro acesso: o card da tela não abre sozinho nem rola a página no meio da jornada.
+  const sessao = await entrarComSenha({ email, senha, ip: '127.0.0.1' }, { base: db });
+  if (!sessao.ok) throw new Error('Não foi possível iniciar a sessão de preparação da gerente.');
+  try {
+    const resposta = await gravarPreferenciaDeAjuda(sessao.token, { tipo: 'dicas', ligadas: false }, { base: db });
+    if (!resposta.ok) throw new Error('A escolha de dicas da gerente não foi gravada.');
+  } finally {
+    await encerrarSessao(sessao.token, { base: db });
+  }
+  const app =await db.integracaoApp.upsert({
     where: { provedor_ambiente_clientId: { provedor: 'IFOOD', ambiente: 'PRODUCAO', clientId: appDeTeste } }, update: {},
     create: { nome: AUTOR, provedor: 'IFOOD', ambiente: 'PRODUCAO', categoria: 'BI', clientId: appDeTeste,
       nomeDoSegredo: 'IFOOD_BI_CLIENT_SECRET', modulos: ['ANALYTICS'], estadoHomologacao: 'HOMOLOGADO', criadoPorNome: AUTOR },

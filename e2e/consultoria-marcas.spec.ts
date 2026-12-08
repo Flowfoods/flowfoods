@@ -51,7 +51,7 @@ async function conferirPapel(page: Page, arquivo: string, esperados: string[], a
   }
 }
 
-async function conferirHistorico(page: Page, esperadas: { geracao: string; concluidos: string; gmv: string }[]) {
+async function conferirHistorico(page: Page, esperadas: { geracao: string; concluidos: string; gmv: string; cancelados: string }[]) {
   const tabela = page.getByRole('table', { name: 'Versões publicadas da marca no dia' });
   await expect(tabela).toBeHidden();
   await acionar(resumoDoHistorico(page));
@@ -63,7 +63,7 @@ async function conferirHistorico(page: Page, esperadas: { geracao: string; concl
     expect(iso).toBeTruthy();
     const horaPaulista = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
     await expect(linha.getByRole('rowheader')).toHaveText(versao.geracao);
-    await expect(linha.getByRole('cell')).toHaveText([horaPaulista.format(new Date(iso!)), versao.concluidos, versao.gmv]);
+    await expect(linha.getByRole('cell')).toHaveText([horaPaulista.format(new Date(iso!)), versao.concluidos, versao.gmv, versao.cancelados]);
   }
 }
 
@@ -118,7 +118,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(linha('iFood', 'Concluídos').getByRole('cell')).toHaveText(['Concluídos', '2', 'R$ 20,00', 'R$ 18,00']);
       await expect(linha('EMBEDDED_UBER', 'Concluídos').getByRole('cell')).toHaveText(['Concluídos', '1', 'R$ 15,75', 'R$ 14,00']);
       await expect(linha('iFood', 'Cancelados').getByRole('cell')).toHaveText(['Cancelados', '1', 'R$ 0,00', 'Sem dado']);
-      await conferirHistorico(tela, [{ geracao: '2', concluidos: '3', gmv: 'R$ 35,75' }, { geracao: '1', concluidos: '2', gmv: 'R$ 22,22' }]);
+      await conferirHistorico(tela, [{ geracao: '2', concluidos: '3', gmv: 'R$ 35,75', cancelados: '1' }, { geracao: '1', concluidos: '2', gmv: 'R$ 22,22', cancelados: '0' }]);
     };
     await expect(pedidosDoDia).toHaveText('4');
     await expect(seletor).toHaveCount(0);
@@ -143,6 +143,34 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(seletor).toHaveValue(principal.id);
     await expect(seletor.getByRole('option')).toHaveCount(2);
     expect(await seletor.locator('option').evaluateAll(opcoes => opcoes.map(o => o.getAttribute('value')).sort())).toEqual([principal.id, segunda.id].sort());
+    await test.step('Fechar o dia das duas marcas, abrir a origem e manter a seleção ao trocar a marca', async () => {
+      const mesa = page.locator('#consultoria-mesa');
+      const total = mesa.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Total das vitrines incluídas' }) });
+      // A Marca Norte tem releitura publicada que mudou o dia: soma a versão atual e mostra a anterior para comparação.
+      await expect(mesa.getByText('Diferença a explicar', { exact: true })).toBeVisible();
+      await expect(mesa.getByText(/Releitura publicada \(geração 2\)\. Antes, na geração 1: 2 concluídos, R\$\s22,22 de GMV, 0 cancelados\./)).toBeVisible();
+      await expect(total.getByRole('cell')).toHaveText(['43', 'R$ 435,75', '1']);
+      const concluidos = mesa.locator('summary').filter({ hasText: /^Concluídos/ });
+      await acionar(concluidos);
+      const composicao = mesa.getByRole('list', { name: 'Composição de Concluídos' });
+      await expect(composicao.getByRole('listitem')).toHaveText(['Marca Norte3', 'Marca Sul40']);
+      await acionar(mesa.getByRole('checkbox', { name: 'Marca Sul' }));
+      await acionar(mesa.getByRole('button', { name: 'Atualizar fechamento' }));
+      await expect(page).toHaveURL(url => url.searchParams.getAll('vitrines').join() === principal.id && url.searchParams.get('dia') === DIA);
+      await expect(total.getByRole('cell')).toHaveText(['3', 'R$ 35,75', '1']);
+      await expect(mesa.getByText('+40 concluídos · +R$ 400,00 de GMV · +0 cancelados')).toBeVisible();
+      await expect(mesa.getByRole('checkbox', { name: 'Marca Sul' })).not.toBeChecked();
+      await seletor.selectOption(segunda.id);
+      await acionar(page.getByRole('button', { name: 'Ver marca' }));
+      await expect(page).toHaveURL(url => url.searchParams.get('fonte') === segunda.id && url.searchParams.getAll('vitrines').join() === principal.id);
+      await expect(total.getByRole('cell')).toHaveText(['3', 'R$ 35,75', '1']);
+      await expect(pedidosDoDia).toHaveText('40');
+      await page.goto(`${rota}?${new URLSearchParams({ dia: DIA, loja: loja.id, fonte: principal.id, vitrines: restrita.id })}`);
+      await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
+      await expect(page.locator('#consultoria-mesa')).toHaveCount(0);
+      await page.goto(`${rota}?dia=${DIA}`);
+      await expect(seletor).toHaveValue(principal.id);
+    });
     const trocar = async (idFonte: string) => {
       await test.step('Confirmar a marca consultada na URL e no seletor', async () => {
         await seletor.selectOption(idFonte);
@@ -157,7 +185,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(pedidosDoDia).toHaveText('40');
     await expect(tabelaDeCanais(page).getByRole('row')).toHaveCount(2);
     await expect(tabelaDeCanais(page).getByRole('cell')).toHaveText(['Concluídos', '40', 'R$ 400,00', 'R$ 400,00']);
-    await conferirHistorico(page, [{ geracao: '1', concluidos: '40', gmv: 'R$ 400,00' }]);
+    await conferirHistorico(page, [{ geracao: '1', concluidos: '40', gmv: 'R$ 400,00', cancelados: '0' }]);
     if (test.info().project.name === 'desktop') {
       await conferirPapel(page, 'erp-diario.pdf', ['Consultoria de Delivery', 'Marca Sul', 'Loja de teste',
         '19/10/2026', '1/1 fontes com leitura no dia', 'R$ 400,00', 'Concluídos 40', 'Cancelados 0'], ['Marca Norte', 'R$ 35,75']);
@@ -184,7 +212,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await verDia(DIA_VAZIO);
     await expect(page.getByText('O iFood confirmou zero pedidos para esta marca no dia.')).toBeVisible();
     await expect(tabelaDeCanais(page)).toHaveCount(0);
-    await conferirHistorico(page, [{ geracao: '1', concluidos: '0', gmv: 'R$ 0,00' }]);
+    await conferirHistorico(page, [{ geracao: '1', concluidos: '0', gmv: 'R$ 0,00', cancelados: '0' }]);
     await verDia('2026-10-14');
     await expect(page.getByText('A distribuição desta marca por canal e situação está indisponível para o dia.')).toBeVisible();
     await expect(tabelaDeCanais(page)).toHaveCount(0);
