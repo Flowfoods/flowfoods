@@ -2,9 +2,10 @@ import { recorteDaConsultoria } from '@/lib/erp/liberacao';
 import type { EstadoDoModuloDeIntegracao } from '@prisma/client';
 import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
-import type { ConferenciaCanalSituacaoAnalytics, IndicadoresAnalytics } from '../ifood/painel-campos';
+import { diasDoPainel, type ConferenciaCanalSituacaoAnalytics, type IndicadoresAnalytics } from '../ifood/painel-campos';
 import { lerPainelAnalytics } from './painel-analytics';
 import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
+import { resumirPeriodoDaLoja, type ComparacaoDaLoja, type PeriodoDaLoja, type VitrineDoPeriodo } from './consultoria-periodos-loja';
 import { montarMesaDeFechamento, selecaoDaMesa, type ResultadoDaMesa, type VitrineDaMesa } from './consultoria-mesa';
 import { lerDoPedidoAoDinheiro } from './consultoria-financeiro';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
@@ -61,8 +62,68 @@ async function lerHistoricoPublicacoes(tx: ClienteDoParceiro, moduloId: string, 
 }
 
 const IDENTIFICACAO_A_CONFERIR = 'A identificação desta fonte precisa ser conferida.';
+const SELECAO_INDISPONIVEL = 'As vitrines escolhidas não estão disponíveis nesta loja.';
 const mesmosNumeros = (a: VersaoPublicada, b: VersaoPublicada) =>
   a.concluidos === b.concluidos && a.gmvConcluido === b.gmvConcluido && a.cancelados === b.cancelados;
+
+/** Conexões das vitrines nesta loja e ambiente, com o módulo Analytics quando há exatamente um. */
+async function lerConexoesDasVitrines(
+  tx: ClienteDoParceiro, lojaId: string, ambiente: 'TEST' | 'PRODUCAO', fontes: readonly FonteDaSituacaoAnalytics[],
+) {
+  const conexoes = fontes.length ? await tx.integracaoConexao.findMany({
+    where: { id: { in: fontes.map(f => f.chave) }, lojaId, provedor: 'IFOOD', ambiente },
+    select: { id: true, idExterno: true, modulos: { where: { modulo: 'ANALYTICS' }, select: { id: true, estado: true } } },
+  }) : [];
+  return new Map(conexoes.map(c => [c.id, { idExterno: c.idExterno, analytics: c.modulos.length === 1 ? c.modulos[0] : null }]));
+}
+type ConexoesDasVitrines = Awaited<ReturnType<typeof lerConexoesDasVitrines>>;
+
+/** Mesma regra da mesa: só entra na soma a vitrine vinculada, com conexão nesta loja e Analytics ATIVO. */
+function vitrineDoPeriodo(fonte: FonteDaSituacaoAnalytics, conexoes: ConexoesDasVitrines, incluida: boolean): VitrineDoPeriodo {
+  const base = { chave: fonte.chave, nome: fonte.nome, marca: fonte.marca, incluida };
+  const conexao = conexoes.get(fonte.chave);
+  if (!fonte.vinculada) return { ...base, leitura: 'sem-autorizacao', explicacao: fonte.acesso.explicacao };
+  if (!conexao || !conexao.analytics) return { ...base, leitura: 'identificacao-a-conferir', explicacao: IDENTIFICACAO_A_CONFERIR };
+  if (conexao.analytics.estado !== 'ATIVO') return { ...base, leitura: 'sem-autorizacao', explicacao: fonte.acesso.explicacao };
+  return { ...base, leitura: 'com-coleta', explicacao: null };
+}
+
+/**
+ * Comparação da loja: as vitrines incluídas somadas nos dois períodos, na mesma fotografia da consulta.
+ * Uma vitrine incluída sem coleta deixa os dias sem número; a soma nunca a trata como zero.
+ */
+async function lerComparacaoDaLoja(
+  tx: ClienteDoParceiro, alcance: Alcance, contexto: ContextoServidorAnalytics,
+  entrada: {
+    lojaId: string; ambiente: 'TEST' | 'PRODUCAO'; fontes: FonteDaSituacaoAnalytics[]; incluidas: ReadonlySet<string>;
+    periodos: { selecionado: { inicio: string; fim: string }; anterior: { inicio: string; fim: string } };
+  },
+): Promise<ComparacaoDaLoja> {
+  const { lojaId, ambiente, fontes, incluidas, periodos } = entrada;
+  if (fontes.length && !fontes.some(f => incluidas.has(f.chave))) {
+    return { ok: false, mensagem: SELECAO_INDISPONIVEL, selecaoIndisponivel: true };
+  }
+  const conexoes = await lerConexoesDasVitrines(tx, lojaId, ambiente, fontes);
+  const vitrines = fontes.map(f => vitrineDoPeriodo(f, conexoes, incluidas.has(f.chave)));
+  const lidas = vitrines.filter(v => v.incluida).map(v => ({
+    chave: v.chave, merchant: v.leitura === 'com-coleta' ? conexoes.get(v.chave)!.idExterno : null,
+  }));
+  const merchants = [...new Set(lidas.flatMap(v => v.merchant === null ? [] : [v.merchant]))];
+  const ler = async (periodo: { inicio: string; fim: string }): Promise<PeriodoDaLoja | string> => {
+    const dias = diasDoPainel(periodo.inicio, periodo.fim);
+    if (!dias) return 'Escolha um período válido para comparar a loja.';
+    if (!merchants.length) return resumirPeriodoDaLoja(periodo, dias, lidas, null);
+    const leitura = await lerPainelAnalytics(tx, alcance, contexto, { lojaId, merchants, ...periodo });
+    if (!leitura.ok) return leitura.mensagem;
+    if (!leitura.painel) return 'Não foi possível conferir as vitrines desta loja.';
+    return resumirPeriodoDaLoja(periodo, dias, lidas, leitura.painel);
+  };
+  const selecionado = await ler(periodos.selecionado);
+  if (typeof selecionado === 'string') return { ok: false, mensagem: selecionado };
+  const anterior = await ler(periodos.anterior);
+  if (typeof anterior === 'string') return { ok: false, mensagem: anterior };
+  return { ok: true, vitrines, selecionado, anterior };
+}
 
 /**
  * Mesa de fechamento: todas as vitrines liberadas da loja no mesmo dia e na mesma fotografia da consulta.
@@ -75,13 +136,9 @@ async function lerMesaDeFechamento(
   const { lojaId, dia, ambiente, fontes, incluidas } = entrada;
   // Uma seleção válida no recorte, mas sem nenhuma vitrine presente nesta loja, não vira "0 de 0".
   if (fontes.length && !fontes.some(f => incluidas.has(f.chave))) {
-    return { ok: false, mensagem: 'As vitrines escolhidas não estão disponíveis nesta loja.', selecaoIndisponivel: true };
+    return { ok: false, mensagem: SELECAO_INDISPONIVEL, selecaoIndisponivel: true };
   }
-  const conexoes = fontes.length ? await tx.integracaoConexao.findMany({
-    where: { id: { in: fontes.map(f => f.chave) }, lojaId, provedor: 'IFOOD', ambiente },
-    select: { id: true, idExterno: true, modulos: { where: { modulo: 'ANALYTICS' }, select: { id: true, estado: true } } },
-  }) : [];
-  const porConexao = new Map(conexoes.map(c => [c.id, { idExterno: c.idExterno, analytics: c.modulos.length === 1 ? c.modulos[0] : null }]));
+  const porConexao = await lerConexoesDasVitrines(tx, lojaId, ambiente, fontes);
   const legiveis = fontes.filter(f => f.vinculada && porConexao.get(f.chave)?.analytics?.estado === 'ATIVO');
   const merchants = [...new Set(legiveis.map(f => porConexao.get(f.chave)!.idExterno))];
   let painel = null;
@@ -165,7 +222,12 @@ export type ResultadoConsultoriaDelivery =
       vitrinesDaMesa: string[];
     } & (
       | { visaoGeral: VisaoGeralConsultoria; comparacao?: never; mesa?: ResultadoDaMesa }
-      | { visaoGeral?: never; comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria }; mesa?: never }
+      | {
+          visaoGeral?: never; mesa?: never;
+          comparacao: { selecionado: PeriodoDaConsultoria; anterior: PeriodoDaConsultoria };
+          /** Soma das vitrines incluídas (seleção da mesa) nos mesmos dois períodos; independe da marca aberta. */
+          comparacaoDaLoja: ComparacaoDaLoja;
+        }
     ));
 
 const consultaRecusada = (mensagem: string): ResultadoConsultoriaDelivery => ({ ok: false, motivo: 'consulta', mensagem });
@@ -220,17 +282,22 @@ export async function lerConsultoriaDelivery(
       const origemRepetida = conexao && situacao.cobertura === 'vinculo-ambiguo' && await tx.integracaoConexao.findFirst({
         where: { provedor: 'IFOOD', ambiente, idExterno: conexao.idExterno, id: { not: fonte.chave } }, select: { id: true },
       });
-      // A mesa é da loja e do dia: independe de a marca aberta abaixo estar disponível.
+      // A mesa e a comparação da loja são da loja: independem de a marca aberta abaixo estar disponível.
+      const fontesDaLoja = situacao.fontes.filter(f => liberadas.has(f.chave));
       const mesa = periodos || !loja.ativa ? undefined : await lerMesaDeFechamento(tx, alcance, contexto, {
-        lojaId: loja.id, dia, ambiente, fontes: situacao.fontes.filter(f => liberadas.has(f.chave)), incluidas: new Set(selecaoDaMesaNaUrl),
+        lojaId: loja.id, dia, ambiente, fontes: fontesDaLoja, incluidas: new Set(selecaoDaMesaNaUrl),
       });
+      const comparacaoDaLoja = periodos && loja.ativa ? await lerComparacaoDaLoja(tx, alcance, contexto, {
+        lojaId: loja.id, ambiente, fontes: fontesDaLoja, incluidas: new Set(selecaoDaMesaNaUrl), periodos,
+      }) : undefined;
+      const selecaoIndisponivel = (mesa?.ok === false && mesa.selecaoIndisponivel) ||
+        (comparacaoDaLoja?.ok === false && comparacaoDaLoja.selecaoIndisponivel);
       const base = {
         ok: true, dia, ambiente, loja: { id: loja.id, nome: loja.nome }, fonte: resumirFonte(fonte),
         vozDoCliente: estadoVozDoCliente(!!conexao && !origemRepetida, ambiente, review?.estado),
-        fontesLiberadas: situacao.fontes.filter(f => liberadas.has(f.chave)).map(resumirFonte),
+        fontesLiberadas: fontesDaLoja.map(resumirFonte),
         // Seleção que não serve nesta loja não volta aos formulários: a próxima consulta inclui todas.
-        vitrinesDaMesa: selecaoDaMesaNaUrl.length === liberadas.size || (mesa?.ok === false && mesa.selecaoIndisponivel)
-          ? [] as string[] : selecaoDaMesaNaUrl,
+        vitrinesDaMesa: selecaoDaMesaNaUrl.length === liberadas.size || selecaoIndisponivel ? [] as string[] : selecaoDaMesaNaUrl,
       } as const;
 
       const estadoSemValores: VisaoGeralConsultoria = {
@@ -277,7 +344,7 @@ export async function lerConsultoriaDelivery(
         return { ...base, comparacao: {
           selecionado: resumirPeriodoDaConsultoria(selecionado.painel, falhasPorDia),
           anterior: resumirPeriodoDaConsultoria(anterior.painel, falhasPorDia),
-        } };
+        }, comparacaoDaLoja: comparacaoDaLoja! };
       }
       const resultado = await lerPainelAnalytics(tx, alcance, contexto, {
         lojaId: loja.id, inicio: dia, fim: dia, merchants: conexao.idExterno,

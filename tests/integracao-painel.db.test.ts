@@ -260,6 +260,90 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       contexto(principal), { dia: DIA })).toMatchObject({ ok: false });
   });
 
+  it('Consultoria: comparação da loja soma as vitrines incluídas por dia, sem tratar falta de leitura como zero', async () => {
+    const principal = await massa();
+    const mesmaLoja = { cliente: principal.cliente, lojaId: principal.lojaId };
+    const segunda = await massaFinanceira(db, inventario, mesmaLoja);
+    const terceira = await massaFinanceira(db, inventario, mesmaLoja);
+    const naoLiberada = await massaFinanceira(db, inventario, mesmaLoja);
+    await liberarRecorte(principal);
+    expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+      ambiente: principal.ambiente, conexaoId: principal.conexaoId, conexoesAdicionais: [segunda.conexaoId, terceira.conexaoId],
+      versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,
+    })).toMatchObject({ ok: true, mudou: true });
+    const ontem = deslocarDiaDoPainel(DIA, -1);
+    const [inicioAnterior, fimAnterior] = [deslocarDiaDoPainel(DIA, -3), deslocarDiaDoPainel(DIA, -2)];
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 1)], { dia: ontem });
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 2)]);
+    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20)], { dia: ontem });
+    await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20), bucketFinanceiro(30, 1, { orderStatus: 'CANCELLED' })]);
+    await publicarFinanceiro(terceira, lider.posse, [], { dia: ontem });
+    await publicarFinanceiro(naoLiberada, lider.posse, [bucketFinanceiro(999, 99)]);
+    const comparar = async (vitrines?: unknown, acesso = todas) => {
+      const r = await lerConsultoriaDelivery(principal.cliente, acesso, contexto(principal), { inicio: ontem, fim: DIA, vitrines });
+      if (!r.ok || !r.comparacao) throw new Error(`Comparação esperada: ${JSON.stringify(r)}`);
+      return r;
+    };
+
+    // Padrão: as três liberadas. Em DIA a terceira não tem leitura: o dia e o período ficam sem número.
+    const padrao = await comparar();
+    expect(padrao).toMatchObject({ vitrinesDaMesa: [], comparacao: { selecionado: { indicadores: { pedidos: d('3') } } }, comparacaoDaLoja: {
+      ok: true, selecionado: { inicio: ontem, fim: DIA, incluidas: 3, diasEsperados: 2, diasCompletos: 1, totais: null, dias: [
+        { dia: ontem, lidas: 3, semLeitura: [], vendas: { concluidos: '21', gmvConcluido: '11000', cancelados: '0' } },
+        { dia: DIA, lidas: 2, semLeitura: [terceira.conexaoId], vendas: null },
+      ] },
+      anterior: { inicio: inicioAnterior, fim: fimAnterior, diasCompletos: 0, totais: null },
+    } });
+    if (!padrao.comparacaoDaLoja.ok) throw new Error('Comparação da loja esperada.');
+    expect(padrao.comparacaoDaLoja.vitrines.map(v => [v.chave, v.incluida, v.leitura])).toEqual([
+      [principal.conexaoId, true, 'com-coleta'], [segunda.conexaoId, true, 'com-coleta'], [terceira.conexaoId, true, 'com-coleta'],
+    ]);
+    for (const segredo of [principal.merchantId, segunda.merchantId, naoLiberada.conexaoId, naoLiberada.merchantId]) {
+      expect(JSON.stringify(padrao)).not.toContain(segredo);
+    }
+
+    // Só as duas lidas: total exato do período; a seleção volta para os formulários.
+    const duas = await comparar([segunda.conexaoId, principal.conexaoId]);
+    expect(duas).toMatchObject({ vitrinesDaMesa: [principal.conexaoId, segunda.conexaoId], comparacaoDaLoja: { ok: true, selecionado: {
+      incluidas: 2, diasCompletos: 2, totais: { concluidos: '43', gmvConcluido: '22000', cancelados: '1' },
+      dias: [{ vendas: { concluidos: '21' } }, { vendas: { concluidos: '22', gmvConcluido: '11000', cancelados: '1' } }],
+    } } });
+    if (!duas.comparacaoDaLoja.ok) throw new Error('Comparação da loja esperada.');
+    expect(duas.comparacaoDaLoja.vitrines.map(v => v.incluida)).toEqual([true, true, false]);
+
+    // Zero confirmado nos dois dias anteriores é zero; antes disso, o anterior era sem dado.
+    for (const dia of [inicioAnterior, fimAnterior]) {
+      await publicarFinanceiro(principal, lider.posse, [], { dia });
+      await publicarFinanceiro(segunda, lider.posse, [], { dia });
+    }
+    expect(await comparar([principal.conexaoId, segunda.conexaoId])).toMatchObject({ comparacaoDaLoja: { anterior: {
+      diasCompletos: 2, totais: { concluidos: '0', gmvConcluido: '0', cancelados: '0' },
+    } } });
+
+    // Analytics pausado na segunda: a vitrine segue incluída, sem coleta, e nenhum dia tem número.
+    expect(await mudarModulo(segunda.cliente, segunda.moduloId, 'pausar', inventario.autor)).toMatchObject({ ok: true });
+    const pausada = await comparar([principal.conexaoId, segunda.conexaoId]);
+    expect(pausada).toMatchObject({ comparacaoDaLoja: { ok: true, selecionado: {
+      diasCompletos: 0, totais: null, dias: [{ lidas: 1, semLeitura: [segunda.conexaoId], vendas: null }, { lidas: 1, vendas: null }],
+    }, anterior: { totais: null } } });
+    if (!pausada.comparacaoDaLoja.ok) throw new Error('Comparação da loja esperada.');
+    expect(pausada.comparacaoDaLoja.vitrines[1]).toMatchObject({ leitura: 'sem-autorizacao', explicacao: expect.any(String) });
+    // Só a vitrine pausada: nenhuma leitura de Analytics, nenhum total.
+    expect(await comparar([segunda.conexaoId])).toMatchObject({ comparacaoDaLoja: { ok: true, selecionado: {
+      incluidas: 1, diasCompletos: 0, totais: null, dias: [{ lidas: 0, semLeitura: [segunda.conexaoId] }, { lidas: 0 }],
+    } } });
+
+    // URL direta com vitrine não liberada recusa a consulta; gerente de outra loja e acesso sem Faturamento também.
+    expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { inicio: ontem, fim: DIA, vitrines: [naoLiberada.conexaoId] }))
+      .toMatchObject({ ok: false, motivo: 'consulta' });
+    const outraLoja = await massa();
+    for (const acesso of [al(outraLoja.lojaId, ['consultoria.ver', 'integracao.ver', 'faturamento.ver']), al(principal.lojaId, ['consultoria.ver', 'integracao.ver'])]) {
+      expect(await lerConsultoriaDelivery(principal.cliente, acesso, contexto(principal), { inicio: ontem, fim: DIA })).toMatchObject({ ok: false });
+    }
+    // O dia da mesa não traz a comparação da loja.
+    expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { dia: DIA })).not.toHaveProperty('comparacaoDaLoja');
+  });
+
   it('Consultoria: leitura anterior fica separada e zero confirmado de TEST é Demonstração', async () => {
     const m = await massaFinanceira(db, inventario, { ambiente: 'TEST' });
     expect(await liberarRecorte(m)).toMatchObject({ ok: true });
