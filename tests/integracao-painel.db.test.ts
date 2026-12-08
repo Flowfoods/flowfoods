@@ -178,6 +178,14 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       expect(JSON.stringify(doGerente)).not.toContain(principal.lojaId);
       expect(JSON.stringify(doGerente)).not.toContain(nome(principal.lojaId));
       expect(await ler(gerente2, { lojaId: principal.lojaId })).toMatchObject({ ok: false });
+      // Gerente só da loja da principal: no dia e no período, nada da segunda loja (id, nome e conexões).
+      const daSegunda = [loja2.lojaId, nome(loja2.lojaId), loja2.conexaoId, loja2b.conexaoId];
+      const gerente1 = al(principal.lojaId, leitura);
+      for (const filtros of [{}, { inicio: deslocarDiaDoPainel(DIA, -1), fim: DIA }]) {
+        const doGerente1 = await ler(gerente1, filtros);
+        expect(doGerente1).toMatchObject({ ok: true, loja: { id: principal.lojaId }, lojasDoRecorte: [{ id: principal.lojaId }] });
+        for (const segredo of daSegunda) expect(JSON.stringify(doGerente1), segredo).not.toContain(segredo);
+      }
       // Quem alcança as duas lojas troca entre elas; sem Faturamento, nenhuma abre.
       expect(await ler({ nivel: 'LOJA', lojas: [loja2.lojaId, principal.lojaId], permissoes: new Set(leitura) }))
         .toMatchObject({ ok: true, loja: { id: principal.lojaId }, lojasDoRecorte: [{ id: principal.lojaId }, { id: loja2.lojaId }] });
