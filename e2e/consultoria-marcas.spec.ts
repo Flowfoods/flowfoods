@@ -221,13 +221,61 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(linha.getByRole('cell')).toHaveText(['70', '30']);
     await expect(tabelaDeCanais(page)).toHaveCount(0);
     await expect(resumoDoHistorico(page)).toHaveCount(0);
+    // A loja no período soma as vitrines incluídas; a seleção é a mesma da mesa do dia e não muda a marca aberta.
+    const lojaNoPeriodo = page.locator('#consultoria-loja-periodo');
+    const totalDaLoja = (indicador: string) => lojaNoPeriodo.getByRole('table', { name: 'Totais da loja nos dois períodos' }).getByRole('row')
+      .filter({ has: page.getByRole('rowheader', { name: indicador, exact: true }) }).getByRole('cell');
+    const diasDaLoja = lojaNoPeriodo.getByRole('table', { name: /^Dia a dia do período selecionado/ }).locator('tbody tr');
+    await test.step('Somar a loja no período e retirar uma vitrine do total', async () => {
+      await expect(lojaNoPeriodo.getByRole('heading', { name: 'Loja no período' })).toBeVisible();
+      await expect(lojaNoPeriodo.getByText('Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+      await expect(lojaNoPeriodo.getByText('2 de 2 dias com todas as vitrines lidas')).toHaveCount(2);
+      await expect(totalDaLoja('Concluídos')).toHaveText(['76', '33']);
+      await expect(totalDaLoja('GMV de pedidos concluídos')).toHaveText(['R$ 765,75', 'R$ 330,00']);
+      await expect(totalDaLoja('Cancelados')).toHaveText(['1', '0']);
+      await expect(lojaNoPeriodo.getByRole('img', { name: /^GMV concluído por dia/ })).toBeVisible();
+      await expect(diasDaLoja).toHaveCount(2);
+      await expect(diasDaLoja.nth(1).getByRole('rowheader')).toHaveText('seg 19/10');
+      await expect(diasDaLoja.nth(1).getByRole('cell')).toHaveText(['2 de 2', '43', 'R$ 435,75', '1']);
+      const marcaSul = lojaNoPeriodo.getByRole('checkbox', { name: 'Marca Sul' });
+      await expect(marcaSul).toBeChecked();
+      await acionar(marcaSul);
+      await acionar(lojaNoPeriodo.getByRole('button', { name: 'Atualizar vitrines' }));
+      await expect(page).toHaveURL(url => url.searchParams.getAll('vitrines').join() === principal.id && url.searchParams.get('fonte') === segunda.id &&
+        url.searchParams.get('inicio') === '2026-10-18' && url.searchParams.get('fim') === DIA);
+      await expect(lojaNoPeriodo.getByText(/› 1 de 2 vitrines ·/)).toBeVisible();
+      await expect(totalDaLoja('Concluídos')).toHaveText(['6', '3']);
+      await expect(totalDaLoja('GMV de pedidos concluídos')).toHaveText(['R$ 65,75', 'R$ 30,00']);
+      await expect(totalDaLoja('Cancelados')).toHaveText(['1', '0']);
+      await expect(diasDaLoja.nth(1).getByRole('cell')).toHaveText(['1 de 1', '3', 'R$ 35,75', '1']);
+      await expect(lojaNoPeriodo.getByRole('checkbox', { name: 'Marca Sul' })).not.toBeChecked();
+      await expect(linha.getByRole('cell')).toHaveText(['70', '30']);
+    });
     await trocar(principal.id);
     const filtros = new URL(page.url()).searchParams;
     expect([filtros.get('inicio'), filtros.get('fim'), filtros.get('loja')]).toEqual(['2026-10-18', DIA, loja.id]);
+    expect(filtros.getAll('vitrines')).toEqual([principal.id]);
     await expect(linha.getByRole('cell')).toHaveText(['7', '3']);
+    await expect(totalDaLoja('Concluídos')).toHaveText(['6', '3']);
     await acionar(page.getByRole('link', { name: 'Consultar o último dia do período' }));
     await expect(pedidosDoDia).toHaveText('4');
     await expect(seletor).toHaveValue(principal.id);
+    await test.step('Voltar ao dia com a mesma seleção de vitrines na mesa', async () => {
+      await expect(page).toHaveURL(url => url.searchParams.get('dia') === DIA && url.searchParams.getAll('vitrines').join() === principal.id);
+      const mesa = page.locator('#consultoria-mesa');
+      await expect(mesa.getByRole('checkbox', { name: 'Marca Sul' })).not.toBeChecked();
+      await expect(mesa.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Total das vitrines incluídas' }) }).getByRole('cell'))
+        .toHaveText(['3', 'R$ 35,75', '1']);
+      await expect(lojaNoPeriodo).toHaveCount(0);
+    });
+    await test.step('Período com um dia sem leitura: sem dado na loja, nunca zero', async () => {
+      await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-14', fim: DIA_VAZIO, loja: loja.id, fonte: principal.id })}`);
+      await expect(totalDaLoja('Concluídos')).toHaveText(['Cobertura incompleta', 'Cobertura incompleta']);
+      await expect(lojaNoPeriodo.getByText('Sem cobertura', { exact: true })).toHaveCount(1);
+      await expect(diasDaLoja.nth(0).getByRole('cell')).toHaveText([/^0 de 2\s*Sem leitura: Marca Norte, Marca Sul$/, 'Sem dado', 'Sem dado', 'Sem dado']);
+      // Zero confirmado pelo iFood em todas as vitrines é número; o dia sem leitura, não.
+      await expect(diasDaLoja.nth(1).getByRole('cell')).toHaveText(['2 de 2', '0', 'R$ 0,00', '0']);
+    });
 
     const verDia = (dia: string) => page.goto(`${rota}?${new URLSearchParams({ dia, loja: loja.id, fonte: principal.id })}`);
     await verDia(DIA_VAZIO);

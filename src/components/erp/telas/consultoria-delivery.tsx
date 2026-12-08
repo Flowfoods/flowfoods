@@ -12,6 +12,7 @@ import type { ResultadoConsultoriaDelivery, VisaoGeralConsultoria } from '@/lib/
 import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type IndicadoresAnalytics, type MedidaAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import type { ReactNode } from 'react';
 import { CompararPeriodos } from './consultoria-periodos';
+import { LojaNoPeriodo } from './consultoria-periodos-loja';
 import { PedidosPorCanalESituacao } from './consultoria-canal-situacao';
 import { HistoricoDePublicacoes } from './consultoria-historico-publicacoes';
 import { BotaoImprimir } from './compras/botao-imprimir';
@@ -82,10 +83,9 @@ function SelecaoDaMarca({ resultado, base }: { resultado: ConsultaLiberada; base
     {intervalo ? <>
       <input type="hidden" name="inicio" value={intervalo.inicio} />
       <input type="hidden" name="fim" value={intervalo.fim} />
-    </> : <>
-      <input type="hidden" name="dia" value={dia} />
-      <CamposDaSelecaoDaMesa vitrines={resultado.vitrinesDaMesa} />
-    </>}
+    </> : <input type="hidden" name="dia" value={dia} />}
+    {/* A seleção de vitrines é da loja: a mesa do dia e a loja no período somam o mesmo recorte ao trocar a marca. */}
+    <CamposDaSelecaoDaMesa vitrines={resultado.vitrinesDaMesa} />
     <Campo id="consultoria-marca" rotulo="Marca para consultar">
       <select key={fonte.chave} name="fonte" id="consultoria-marca" className={CAMPO} defaultValue={fonte.chave}>
         {opcoes.map(o => <option value={o.id} key={o.id}>{o.rotulo}</option>)}
@@ -164,6 +164,9 @@ export function TelaConsultoriaDelivery({ resultado, base, baseFinanceiro, parce
       {resultado.ok ? <>
         {resultado.mesa && <MesaDeFechamentoDoDia resultado={resultado.mesa} base={base} baseFinanceiro={baseFinanceiro} parceiro={parceiro}
           loja={resultado.loja} fonte={resultado.fonte.chave} dia={resultado.dia} ambiente={resultado.ambiente} />}
+        {/* No modo período, a loja inteira ocupa o lugar da mesa do dia, acima da marca aberta. */}
+        {resultado.comparacao && 'comparacaoDaLoja' in resultado && <LojaNoPeriodo resultado={resultado.comparacaoDaLoja} base={base}
+          parceiro={parceiro} loja={resultado.loja} fonte={resultado.fonte.chave} ambiente={resultado.ambiente} intervalo={resultado.comparacao.selecionado} />}
         <SelecaoDaMarca resultado={resultado} base={base} />
         {resultado.visaoGeral && <VisaoGeral resultado={resultado} base={base} />}
         <CompararPeriodos resultado={resultado} base={base} />

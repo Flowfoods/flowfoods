@@ -32,8 +32,8 @@ const SITUACAO: Record<SituacaoDaMesa, { rotulo: string; tom: Tom }> = {
 
 type Recorte = { base: string; loja: { id: string; nome: string }; fonte: string; dia: string; ambiente: 'TEST' | 'PRODUCAO' };
 
-/** Mesmo rótulo da seleção de marca, inclusive para homônimos. */
-function rotulosDaMesa(vitrines: VitrineDaMesa[]): Map<string, string> {
+/** Mesmo rótulo da seleção de marca, inclusive para homônimos. A comparação da loja no período usa o mesmo. */
+export function rotulosDaMesa(vitrines: ReadonlyArray<Pick<VitrineDaMesa, 'chave' | 'nome' | 'marca'>>): Map<string, string> {
   return new Map(rotularOrigensDaConsultoria(vitrines.map(v => ({
     id: v.chave, rotulo: v.marca && v.marca !== v.nome ? `${v.marca} · ${v.nome}` : v.nome,
   }))).map(o => [o.id, o.rotulo]));
