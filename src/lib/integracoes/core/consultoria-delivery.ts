@@ -167,17 +167,23 @@ async function lerComparacaoDaRede(
   if (grandeDemais) return { ok: false, mensagem: grandeDemais, marcas };
   const lidas: Array<{ loja: LojaDaRede; comparacao: ComparacaoDaLoja | null }> = [];
   for (const { lojaId, conexoes, vitrinesDaMarca } of filtro.lojas) {
-    const daMarca = vitrinesDaMarca ? { vitrinesDaMarca } : {};
+    // Com a marca, cada vitrine dela diz se esta consulta confirmou a coleta: "Abrir loja" abre a marca por uma que tenha.
+    const daMarca = (comColeta: ReadonlySet<string>) => vitrinesDaMarca
+      ? { vitrinesDaMarca: vitrinesDaMarca.map(v => ({ ...v, comColeta: comColeta.has(v.chave) })) } : {};
     const semNumero = (nome: string, indisponivel: string) => lidas.push({
-      loja: { id: lojaId, nome, vitrines: conexoes.length, indisponivel, semColeta: 0, ...daMarca }, comparacao: null,
+      loja: { id: lojaId, nome, vitrines: conexoes.length, indisponivel, semColeta: 0, ...daMarca(new Set()) }, comparacao: null,
     });
-    const daLoja = (nome: string, comparacao: ComparacaoDaLoja) => lidas.push({
-      loja: {
-        id: lojaId, nome, vitrines: conexoes.length, indisponivel: comparacao.ok ? null : comparacao.mensagem,
-        semColeta: comparacao.ok ? comparacao.vitrines.filter(v => v.incluida && v.leitura !== 'com-coleta').length : 0, ...daMarca,
-      },
-      comparacao,
-    });
+    const daLoja = (nome: string, comparacao: ComparacaoDaLoja) => {
+      const incluidas = comparacao.ok ? comparacao.vitrines.filter(v => v.incluida) : [];
+      lidas.push({
+        loja: {
+          id: lojaId, nome, vitrines: conexoes.length, indisponivel: comparacao.ok ? null : comparacao.mensagem,
+          semColeta: incluidas.filter(v => v.leitura !== 'com-coleta').length,
+          ...daMarca(new Set(incluidas.filter(v => v.leitura === 'com-coleta').map(v => v.chave))),
+        },
+        comparacao,
+      });
+    };
     if (lojaId === aberta.lojaId && mesmasVitrines(aberta.incluidas, conexoes)) {
       daLoja(aberta.nome, aberta.comparacao);
       continue;

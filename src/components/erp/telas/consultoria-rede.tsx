@@ -11,8 +11,9 @@ import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { GraficoDeColunas, type PontoDoGrafico } from '@/components/erp/ui/grafico-colunas';
 import { Painel, Selo } from '@/components/erp/ui/superficies';
 import { rotularOrigensDaConsultoria } from '@/lib/erp/consultoria-rotulos';
-import type {
-  ComparacaoDaRede, DiaDaRede, LojaDaRede, MarcaDaRede, MarcasDaRede, ParteDaLojaNaRede, PeriodoDaRede,
+import {
+  MARCA_FORA_DO_RECORTE, type ComparacaoDaRede, type DiaDaRede, type LojaDaRede, type MarcaDaRede, type MarcasDaRede,
+  type ParteDaLojaNaRede, type PeriodoDaRede,
 } from '@/lib/integracoes/core/consultoria-rede';
 import { FUSO_DO_PAINEL } from '@/lib/integracoes/ifood/painel-campos';
 import { CamposDaSelecaoDaMesa } from './consultoria-mesa';
@@ -48,15 +49,23 @@ export function CampoDaMarcaDaRede({ marca }: { marca?: string }) {
 
 /**
  * Mesma rota e período. Sem marca, só a loja: marca para consultar e vitrines pertencem à loja, como na troca "Loja para
- * consultar". Com a marca da rede, a loja abre somando só as vitrines da marca (a primeira como marca para consultar), e a
- * marca segue.
+ * consultar". Com a marca da rede, a loja abre somando só as vitrines da marca, e a marca segue. A marca para consultar é a
+ * primeira vitrine da marca com coleta: o período de uma vitrine sem coleta é recusado. Sem nenhuma com coleta, a loja abre
+ * pela sua marca padrão, e a soma da loja mostra por que as vitrines da marca estão sem número.
  */
 function hrefDaLoja(base: string, loja: LojaDaRede, intervalo: Intervalo, marca: MarcaDaRede | null) {
   const vitrines = marca ? loja.vitrinesDaMarca ?? [] : [];
+  const abrir = vitrines.find(v => v.comColeta);
   return `${base}?${new URLSearchParams([
-    ['loja', loja.id], ...(vitrines.length ? [['fonte', vitrines[0].chave]] : []), ['inicio', intervalo.inicio], ['fim', intervalo.fim],
+    ['loja', loja.id], ...(abrir ? [['fonte', abrir.chave]] : []), ['inicio', intervalo.inicio], ['fim', intervalo.fim],
     ...vitrines.map(v => ['vitrines', v.chave]), ...(marca ? [['marca', marca.id]] : []),
   ])}`;
+}
+
+/** A mesma página sem a marca da rede: a soma de todas as vitrines de cada loja, com a loja aberta como estava. */
+function hrefSemAMarca(base: string, loja: string, { fonte, vitrines, intervalo }: PaginaDaRede) {
+  return `${base}?${new URLSearchParams([['loja', loja], ['fonte', fonte], ['inicio', intervalo.inicio], ['fim', intervalo.fim],
+    ...vitrines.map(v => ['vitrines', v])])}`;
 }
 
 /** Há o que mostrar sobre marcas: o seletor, quando há marca vinculada no recorte, ou a nota de que não há vínculo. */
@@ -342,8 +351,11 @@ export function RedeNoPeriodo({ resultado, base, parceiro, aberta, ambiente, pag
   const { marcas } = resultado;
   const seletor = marcas && temMarcasParaMostrar(marcas) && <MarcaNaRede marcas={marcas} base={base} loja={aberta.id} pagina={pagina} />;
   if (!resultado.ok) {
+    // A recusa da marca oferece a soma de todas: o link leva a ela mesmo quando não há seletor (nenhuma marca vinculada).
     return <Painel id={ID} titulo={TITULO} acessorio={<Selo>Indisponível</Selo>}>
       <p className="text-sm text-suave">{resultado.mensagem}</p>
+      {resultado.mensagem === MARCA_FORA_DO_RECORTE && <Link href={hrefSemAMarca(base, aberta.id, pagina)} prefetch={false}
+        className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Ver a soma de todas as marcas</Link>}
       {seletor && <div className="mt-4">{seletor}</div>}
     </Painel>;
   }

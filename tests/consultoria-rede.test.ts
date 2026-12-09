@@ -77,7 +77,7 @@ describe('teto de lojas da rede', () => {
     expect(recusaDaRede(2)).toBeNull();
     expect(recusaDaRede(MAX_LOJAS_DA_REDE)).toBeNull();
     expect(recusaDaRede(MAX_LOJAS_DA_REDE + 1)).toBe(
-      `A soma da rede lê até ${MAX_LOJAS_DA_REDE} lojas por consulta, e este recorte tem ${MAX_LOJAS_DA_REDE + 1}. Abra cada loja pelo seletor.`);
+      `A soma da rede lê até ${MAX_LOJAS_DA_REDE} lojas por consulta, e esta soma teria ${MAX_LOJAS_DA_REDE + 1}. Abra cada loja pelo seletor.`);
   });
 });
 
@@ -136,6 +136,10 @@ describe('marca na rede', () => {
       ok: true, vitrinesSemMarca: 1, opcoes: [{ id: 'marca-burger-2', nome: 'Burger', lojas: 1 }],
     });
     expect(filtrarMarcaDaRede(LOJAS, vitrines, 'marca-gourmet')).toMatchObject({ ok: false, mensagem: MARCA_FORA_DO_RECORTE });
+    // Na soma da marca, só a vitrine com o vínculo gravado: a de nome igual ao da marca, sem o vínculo, fica de fora.
+    expect(filtrarMarcaDaRede(LOJAS, vitrines, 'marca-burger-2')).toMatchObject({
+      ok: true, lojas: [{ lojaId: 'barra', conexoes: ['b-burger'] }], semAMarca: ['centro'],
+    });
   });
 
   it('recorte sem nenhuma marca vinculada não oferece marca e conta as vitrines sem marca', () => {

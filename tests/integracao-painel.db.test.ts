@@ -394,8 +394,10 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       if (!soBurger.comparacaoDaRede?.ok) throw new Error(`Rede esperada: ${JSON.stringify(soBurger.comparacaoDaRede)}`);
       expect(soBurger.comparacaoDaRede.marcas).toEqual({ opcoes, escolhida: opcoes[0], semAMarca: [], vitrinesSemMarca: 1 });
       expect(soBurger.comparacaoDaRede.lojas).toEqual([
-        { id: loja2.lojaId, nome: barra, vitrines: 1, indisponivel: null, semColeta: 0, vitrinesDaMarca: [{ chave: loja2.conexaoId, nome: 'Merchant sintético' }] },
-        { id: principal.lojaId, nome: centro, vitrines: 1, indisponivel: null, semColeta: 0, vitrinesDaMarca: [{ chave: principal.conexaoId, nome: 'Merchant sintético' }] },
+        { id: loja2.lojaId, nome: barra, vitrines: 1, indisponivel: null, semColeta: 0,
+          vitrinesDaMarca: [{ chave: loja2.conexaoId, nome: 'Merchant sintético', comColeta: true }] },
+        { id: principal.lojaId, nome: centro, vitrines: 1, indisponivel: null, semColeta: 0,
+          vitrinesDaMarca: [{ chave: principal.conexaoId, nome: 'Merchant sintético', comColeta: true }] },
       ]);
       expect(soBurger.comparacaoDaRede.selecionado).toMatchObject({ diasCompletos: 2, totais: vendas(8, 10000), porLoja: [
         { lojaId: loja2.lojaId, totais: vendas(6, 7000) }, { lojaId: principal.lojaId, totais: vendas(2, 3000) },
@@ -409,6 +411,15 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       const burgerSelecionada = await comparar({ marca: burger.id, vitrines: [principal.conexaoId] });
       expect(burgerSelecionada.comparacaoDaRede).toMatchObject({ ok: true, selecionado: { totais: vendas(8, 10000) } });
       expect(vi.mocked(lerSituacaoAnalyticsDaLoja).mock.calls.map(([, , , filtros]) => filtros?.lojaId)).toEqual([principal.lojaId, loja2.lojaId]);
+      // Mesmo tamanho, outro conjunto: com a loja aberta só na Gourmet, a rede da Burger não reaproveita a leitura dela.
+      vi.mocked(lerSituacaoAnalyticsDaLoja).mockClear();
+      const gourmetAberta = await comparar({ marca: burger.id, vitrines: [segunda.conexaoId] });
+      expect(gourmetAberta.comparacaoDaLoja).toMatchObject({ ok: true, selecionado: { totais: vendas(40, 19000) } });
+      expect(gourmetAberta.comparacaoDaRede).toMatchObject({ ok: true, selecionado: { totais: vendas(8, 10000), porLoja: [
+        { lojaId: loja2.lojaId, totais: vendas(6, 7000) }, { lojaId: principal.lojaId, totais: vendas(2, 3000) },
+      ] } });
+      expect(vi.mocked(lerSituacaoAnalyticsDaLoja).mock.calls.map(([, , , filtros]) => filtros?.lojaId))
+        .toEqual([principal.lojaId, principal.lojaId, loja2.lojaId]);
 
       // Gourmet só existe na Centro: a Barra fica fora da soma, pelo nome, e não vira zero.
       const soGourmet = await comparar({ marca: gourmet.id });
@@ -436,6 +447,15 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       const noDia = await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { marca: burger.id });
       expect(noDia).toMatchObject({ ok: true });
       expect(noDia).not.toHaveProperty('comparacaoDaRede');
+
+      // Vitrine da marca sem coleta (Analytics pausado): a loja fica sem número e a vitrine é marcada, para "Abrir loja"
+      // não abrir a marca por ela.
+      await db.integracaoConexaoModulo.updateMany({ where: { conexaoId: loja2.conexaoId, modulo: 'ANALYTICS' }, data: { estado: 'PAUSADO' } });
+      const burgerSemColeta = await comparar({ marca: burger.id });
+      expect(burgerSemColeta.comparacaoDaRede).toMatchObject({ ok: true, lojas: [
+        { id: loja2.lojaId, semColeta: 1, vitrinesDaMarca: [{ chave: loja2.conexaoId, comColeta: false }] },
+        { id: principal.lojaId, semColeta: 0, vitrinesDaMarca: [{ chave: principal.conexaoId, comColeta: true }] },
+      ] });
 
       // Nenhum identificador do merchant sai do servidor.
       for (const segredo of [principal.merchantId, segunda.merchantId, loja2.merchantId, loja2b.merchantId]) {

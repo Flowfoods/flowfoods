@@ -1,7 +1,8 @@
 /**
- * Rede no período: soma das lojas do recorte da Consultoria, cada uma com todas as suas vitrines liberadas, nos mesmos
- * dois períodos da comparação da loja. Contrato puro, sem banco. Um dia da rede só tem número quando todas as lojas do
- * recorte têm número no dia; o período só tem total quando todos os dias têm. Loja sem leitura nunca vira zero.
+ * Rede no período: soma das lojas do recorte da Consultoria, cada uma com todas as suas vitrines liberadas ou, com uma
+ * marca comercial escolhida, só com as vitrines dela, nos mesmos dois períodos da comparação da loja. Contrato puro, sem
+ * banco. Um dia da rede só tem número quando todas as lojas somadas têm número no dia; o período só tem total quando
+ * todos os dias têm. Loja sem leitura nunca vira zero.
  */
 import type { LojaDoRecorte } from '@/lib/erp/liberacao';
 import type { VendasDaFonteAnalytics } from '../ifood/painel-campos';
@@ -11,23 +12,27 @@ import type { PeriodoDaLoja } from './consultoria-periodos-loja';
 export interface LojaDaRede {
   id: string;
   nome: string;
-  /** Vitrines liberadas da loja que entram na soma (todas as do recorte nesta loja). */
+  /** Vitrines liberadas da loja que entram na soma: todas as do recorte nesta loja ou, com uma marca escolhida, só as dela. */
   vitrines: number;
   /** Explicação quando a leitura desta loja não pôde ser feita: a loja fica sem número nos dois períodos. */
   indisponivel: string | null;
   /** Vitrines liberadas da loja sem coleta (Analytics fora de ATIVO, sem vínculo ou a conferir): a loja fica sem número. */
   semColeta: number;
-  /** Só com uma marca escolhida: as vitrines da marca nesta loja, as únicas somadas, na ordem do recorte. */
-  vitrinesDaMarca?: Array<{ chave: string; nome: string }>;
+  /**
+   * Só com uma marca escolhida: as vitrines da marca nesta loja, as únicas somadas, na ordem do recorte. `comColeta`: a
+   * leitura desta consulta confirmou a coleta da vitrine (falso sem leitura da loja). "Abrir loja" abre a marca por uma
+   * vitrine com coleta, porque o período de uma vitrine sem coleta é recusado.
+   */
+  vitrinesDaMarca?: Array<{ chave: string; nome: string; comColeta: boolean }>;
 }
 
 /** Teto de lojas lidas numa consulta da rede: cada loja custa leituras na mesma transação do relatório. */
 export const MAX_LOJAS_DA_REDE = 10;
 
-/** Recusa da rede antes de ler qualquer loja, quando o recorte passa do teto; nulo quando cabe. */
+/** Recusa da rede antes de ler qualquer loja, quando as lojas a somar (as da marca, se houver) passam do teto; nulo quando cabe. */
 export function recusaDaRede(lojas: number): string | null {
   return lojas > MAX_LOJAS_DA_REDE
-    ? `A soma da rede lê até ${MAX_LOJAS_DA_REDE} lojas por consulta, e este recorte tem ${lojas}. Abra cada loja pelo seletor.`
+    ? `A soma da rede lê até ${MAX_LOJAS_DA_REDE} lojas por consulta, e esta soma teria ${lojas}. Abra cada loja pelo seletor.`
     : null;
 }
 
@@ -142,7 +147,7 @@ export interface PeriodoDaRede {
 }
 
 /**
- * `lojas`: as lojas do recorte, na ordem da rede. `foraDoRecorte`: lojas ativas do parceiro sem marca liberada na
+ * `lojas`: as lojas somadas, na ordem da rede. `foraDoRecorte`: lojas ativas do parceiro sem vitrine liberada na
  * Consultoria; ficam fora da soma e aparecem pelo nome, para o total não ser lido como a rede inteira.
  */
 export type ComparacaoDaRede =
