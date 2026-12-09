@@ -56,15 +56,19 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
     create: { nome: AUTOR, provedor: 'IFOOD', ambiente: 'PRODUCAO', categoria: 'BI', clientId: appDeTeste,
       nomeDoSegredo: 'IFOOD_BI_CLIENT_SECRET', modulos: ['ANALYTICS'], estadoHomologacao: 'HOMOLOGADO', criadoPorNome: AUTOR },
   });
-  async function origem(lojaId: string, nome: string) {
-    const marca = await tx.marca.create({ data: { parceiroId: p.id, nome } });
-    const c = await ligarConexao(tx, { provedor: 'IFOOD', ambiente: 'PRODUCAO', lojaId, marcaId: marca.id,
+  /**
+   * Vitrine sintética com o vínculo de marca gravado na conexão (o do Barney). Sem `marcaId`, nasce uma marca com o nome da
+   * vitrine; com ele, a vitrine reaproveita a marca de outra, como a mesma marca comercial em mais de uma loja.
+   */
+  async function origem(lojaId: string, nome: string, marcaId?: string) {
+    const marca = marcaId ?? (await tx.marca.create({ data: { parceiroId: p.id, nome } })).id;
+    const c = await ligarConexao(tx, { provedor: 'IFOOD', ambiente: 'PRODUCAO', lojaId, marcaId: marca,
       idExterno: randomUUID(), nomeExterno: nome }, { nome: AUTOR });
     if (!c.ok) throw new Error('A origem sintética não foi criada.');
     const m = await prepararModulo(tx, c.id, app.id, 'ANALYTICS', AUTOR);
     if (!m.ok) throw new Error('O módulo sintético não foi preparado.');
     for (const acao of ['solicitar', 'autorizar', 'ativar'] as const) expect(await mudarModulo(tx, m.id, acao, AUTOR)).toMatchObject({ ok: true });
-    return { id: c.id, moduloId: m.id, nome };
+    return { id: c.id, moduloId: m.id, nome, marcaId: marca };
   }
   const principal = await origem(loja.id, 'Marca Norte'), segunda = await origem(loja.id, 'Marca Sul');
   const idAppAvaliacoes = '00000000-0000-4000-8000-000000000085';
@@ -76,7 +80,9 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
   const review = await prepararModulo(tx, segunda.id, avaliacoes.id, 'REVIEW', AUTOR);
   if (!review.ok) throw new Error('A origem de avaliações da segunda marca não foi preparada.');
   for (const acao of ['solicitar', 'autorizar'] as const) expect(await mudarModulo(tx, review.id, acao, AUTOR)).toMatchObject({ ok: true });
-  const restrita = await origem(loja.id, 'Marca reservada'), externa = await origem(vizinha.id, 'Marca da loja vizinha');
+  // A vitrine da loja vizinha é da mesma marca comercial da Marca Sul (vínculo da conexão, não o nome): a Marca Sul existe nas
+  // duas lojas, e a Marca Norte só na primeira.
+  const restrita = await origem(loja.id, 'Marca reservada'), externa = await origem(vizinha.id, 'Marca da loja vizinha', segunda.marcaId);
   expect(await mudarLiberacao(tx, 'integracao', true, AUTOR)).toMatchObject({ ok: true });
   const publicado = await comPosseAnalytics(process.env.DATABASE_URL!, async posse => {
     await registrarDonoAnalytics(posse);
