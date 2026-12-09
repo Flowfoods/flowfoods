@@ -459,7 +459,7 @@ const LOJA_2 = { id: 'loja-2', nome: 'Loja vizinha' };
 const BASES = ['/erp/consultoria-delivery', '/rodolfo/erp/casa-de-teste/consultoria-delivery'];
 
 /** Dia com duas marcas na loja aberta e uma vitrine selecionada na mesa: o formulário de marca leva a seleção; o de loja, não. */
-function resultadoDoDia(lojasDoRecorte: { id: string; nome: string }[]) {
+function resultadoDoDia(lojasDoRecorte: { id: string; nome: string; inativa?: true }[]) {
   const marca = (chave: string, nome: string) => ({ chave, nome, marca: null });
   const vitrine = (chave: string, nome: string, incluida: boolean) => ({ chave, nome, marca: null, incluida, leitura: 'ausente', explicacao: null,
     publicadaEm: null, revisaoPendente: false, falhaDaTentativa: null, vendas: null, releitura: null });
@@ -500,6 +500,17 @@ it('com marcas de mais de uma loja no recorte, ERP e Barney trocam de loja no to
       expect(posicao).toBeLessThan(html.indexOf(depois));
     // A troca de loja fica fora do relatório impresso.
     expect(html.slice(html.indexOf('id="consultoria-relatorio-diario"'))).not.toContain('Loja para consultar');
+  }
+});
+
+it('uma loja do recorte desativada depois da liberação aparece no seletor com "(inativa)", na aberta e nas outras', async () => {
+  caso.ler.mockResolvedValue(resultadoDoDia([LOJA_1, { ...LOJA_2, inativa: true }]));
+  for (const html of await paginasDoDia()) {
+    expect(opcoesDoSelect(formulario(html, 'Consultar outra loja'))).toEqual([['loja-1', 'Loja de teste', true], ['loja-2', 'Loja vizinha (inativa)', false]]);
+  }
+  caso.ler.mockResolvedValue(resultadoDoDia([{ ...LOJA_1, inativa: true }, LOJA_2]));
+  for (const html of await paginasDoDia()) {
+    expect(opcoesDoSelect(formulario(html, 'Consultar outra loja'))).toEqual([['loja-1', 'Loja de teste (inativa)', true], ['loja-2', 'Loja vizinha', false]]);
   }
 });
 
