@@ -313,6 +313,16 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       for (const qual of ['selecionado', 'anterior'] as const) {
         expect(inativa.comparacaoDaRede[qual]).toMatchObject({ totais: null, porLoja: [{ lojaId: loja2.lojaId, diasCompletos: 0, totais: null }, { lojaId: principal.lojaId }] });
       }
+      // Aberta, a loja inativa vem marcada no seletor. No dia, mostra só a explicação, sem números nem mesa; no período, recusa.
+      const lojaInativaNoDia = await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { lojaId: loja2.lojaId, dia: DIA });
+      expect(lojaInativaNoDia).toMatchObject({
+        ok: true, loja: { id: loja2.lojaId }, lojasDoRecorte: [{ id: loja2.lojaId, inativa: true }, { id: principal.lojaId }],
+        visaoGeral: { mensagem: 'A loja deste recorte está inativa.', cobertura: null, indicadores: null, canalSituacao: null, historicoPublicacoes: null },
+      });
+      expect(lojaInativaNoDia.ok && lojaInativaNoDia.lojasDoRecorte[1]).not.toHaveProperty('inativa');
+      expect(lojaInativaNoDia).not.toHaveProperty('mesa');
+      expect(await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { lojaId: loja2.lojaId, inicio: ontem, fim: DIA }))
+        .toEqual({ ok: false, motivo: 'consulta', mensagem: 'A loja deste recorte está inativa.' });
       await principal.cliente.loja.update({ where: { id: loja2.lojaId }, data: { ativa: true } });
 
       // Recorte de volta a uma loja só: a loja já é o total, sem soma da rede.
