@@ -13,7 +13,8 @@ import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
 import { mensagemDaTentativaAnalytics, type ContextoServidorAnalytics, type FonteDaSituacaoAnalytics } from './situacao-analytics-campos';
 
 type FonteDaConsultoria = Pick<FonteDaSituacaoAnalytics, 'chave' | 'nome' | 'marca'>;
-type LojaDaConsultoria = { id: string; nome: string };
+/** `inativa` só aparece quando a loja do recorte foi desativada depois da liberação: o seletor avisa antes de abrir. */
+type LojaDaConsultoria = { id: string; nome: string; inativa?: true };
 type VersaoPublicada = { geracao: number; publicadaEm: string; concluidos: string | null; gmvConcluido: string | null; cancelados: string | null };
 type HistoricoPublicacoes = { versoes: VersaoPublicada[]; temMais: boolean };
 type EstadoVozDoCliente = 'origem-indisponivel' | 'sem-vinculo' | 'aguardando-publicacao' | 'homologacao';
@@ -313,14 +314,16 @@ const consultaRecusada = (mensagem: string): ResultadoConsultoriaDelivery => ({ 
  * A loja aberta vem primeiro; as demais, por nome. Loja fora do alcance não aparece, nem pelo nome.
  */
 async function lojasQueAPessoaAbre(
-  tx: ClienteDoParceiro, alcance: Alcance, lojas: readonly string[], aberta: LojaDaConsultoria,
+  tx: ClienteDoParceiro, alcance: Alcance, lojas: readonly string[], aberta: { id: string; nome: string; ativa: boolean },
 ): Promise<LojaDaConsultoria[]> {
   const permitidas = lojas.filter(lojaId => lojaId !== aberta.id && (['consultoria.ver', 'integracao.ver', 'faturamento.ver'] as const)
     .every(permissao => pode(alcance, permissao, { lojaId })));
   const outras = permitidas.length ? await tx.loja.findMany({
-    where: { id: { in: permitidas } }, select: { id: true, nome: true }, orderBy: [{ nome: 'asc' }, { id: 'asc' }],
+    where: { id: { in: permitidas } }, select: { id: true, nome: true, ativa: true }, orderBy: [{ nome: 'asc' }, { id: 'asc' }],
   }) : [];
-  return [{ id: aberta.id, nome: aberta.nome }, ...outras];
+  const daLista = ({ id, nome, ativa }: { id: string; nome: string; ativa: boolean }): LojaDaConsultoria =>
+    ativa ? { id, nome } : { id, nome, inativa: true };
+  return [daLista(aberta), ...outras.map(daLista)];
 }
 const resumirFonte = ({ chave, nome, marca }: FonteDaSituacaoAnalytics): FonteDaConsultoria => ({ chave, nome, marca });
 

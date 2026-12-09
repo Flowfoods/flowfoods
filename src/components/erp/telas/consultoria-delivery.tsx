@@ -111,7 +111,7 @@ function SelecaoDaLoja({ resultado, base }: { resultado: ConsultaLiberada; base:
     </> : <input type="hidden" name="dia" value={dia} />}
     <Campo id="consultoria-loja" rotulo="Loja para consultar">
       <select key={loja.id} name="loja" id="consultoria-loja" className={CAMPO} defaultValue={loja.id}>
-        {lojasDoRecorte.map(l => <option value={l.id} key={l.id}>{l.nome}</option>)}
+        {lojasDoRecorte.map(l => <option value={l.id} key={l.id}>{l.inativa ? `${l.nome} (inativa)` : l.nome}</option>)}
       </select>
     </Campo>
     <button type="submit" className={classeDeBotao('secundario')}>Ver loja</button>
