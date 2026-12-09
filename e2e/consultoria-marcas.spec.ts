@@ -383,7 +383,8 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-18', fim: DIA })}`);
       await expect(page.locator('#consultoria-loja-periodo').getByText(/^Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines/)).toBeVisible();
       await expect(page.locator('#consultoria-rede-periodo')).toHaveCount(0);
-      await expect(page.getByText(/Rede no período|Abrir loja|vizinha/i)).toHaveCount(0);
+      // Só o conteúdo: o cabeçalho lista as marcas do parceiro (ver a conferência acima).
+      await expect(page.locator('main#conteudo').getByText(/Rede no período|Abrir loja|vizinha/i)).toHaveCount(0);
     });
 
     const contextoDaDona = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile, hasTouch });
