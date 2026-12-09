@@ -642,7 +642,7 @@ it('a rede no período só aparece quando o servidor a envia, acima da loja no p
 it('rede no período: sem dado nos totais e na barra, zero confirmado como número e o dia sem número com o nome da loja', () => {
   const dias = ['2026-11-25', '2026-11-26'], antes = ['2026-11-23', '2026-11-24'];
   const html = renderToStaticMarkup(RedeNoPeriodo({
-    resultado: { ok: true, foraDoRecorte: [],
+    resultado: { ok: true, marcas: { opcoes: [], escolhida: null, semAMarca: [], vitrinesSemMarca: 0 }, foraDoRecorte: [],
       lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
       selecionado: { inicio: dias[0], fim: dias[1], diasEsperados: 2, diasCompletos: 1, totais: null, dias: [
         { dia: dias[0], lojasComNumero: 2, semNumero: [], revisaoPendente: false, vendas: vendasDaRede(7, 4500, 1) },

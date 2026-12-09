@@ -19,7 +19,7 @@ export default async function ConsultoriaNoBarney(props: {
   const teste = ctx.parceiro.homologacaoDeIntegracao;
   const [resultado, recorte, opcoes, permiteDemonstracao] = await Promise.all([
     lerConsultoriaDelivery(ctx.cliente, ctx.alcance, { parceiroId: ctx.parceiro.id, homologacaoDeIntegracao: teste },
-      { lojaId: filtros?.loja, fonteId: filtros?.fonte, dia: filtros?.dia, inicio: filtros?.inicio, fim: filtros?.fim, vitrines: filtros?.vitrines }),
+      { lojaId: filtros?.loja, fonteId: filtros?.fonte, dia: filtros?.dia, inicio: filtros?.inicio, fim: filtros?.fim, vitrines: filtros?.vitrines, marca: filtros?.marca }),
     recorteDaConsultoria(ctx.cliente),
     ctx.podeEscrever ? opcoesDeRecorteDaConsultoria(ctx.cliente, teste ? 'TEST' : 'PRODUCAO') : [],
     teste && moduloLiberado(ctx.cliente, 'integracao'),
