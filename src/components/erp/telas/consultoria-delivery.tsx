@@ -13,7 +13,7 @@ import { FUSO_DO_PAINEL, ontemDoPainelAnalytics, type IndicadoresAnalytics, type
 import type { ReactNode } from 'react';
 import { CompararPeriodos } from './consultoria-periodos';
 import { LojaNoPeriodo } from './consultoria-periodos-loja';
-import { RedeNoPeriodo } from './consultoria-rede';
+import { CampoDaMarcaDaRede, marcaDaRede, RedeNoPeriodo } from './consultoria-rede';
 import { PedidosPorCanalESituacao } from './consultoria-canal-situacao';
 import { HistoricoDePublicacoes } from './consultoria-historico-publicacoes';
 import { BotaoImprimir } from './compras/botao-imprimir';
@@ -74,7 +74,8 @@ function opcoesDaMarca(fontes: ConsultaLiberada['fontesLiberadas']) {
   })));
 }
 
-function SelecaoDaMarca({ resultado, base }: { resultado: ConsultaLiberada; base: string }) {
+/** `marca`: a marca da rede escolhida no período, que segue ao trocar a marca para consultar. */
+function SelecaoDaMarca({ resultado, base, marca }: { resultado: ConsultaLiberada; base: string; marca?: string }) {
   const { loja, fonte, fontesLiberadas, dia, comparacao } = resultado;
   if (fontesLiberadas.length < 2) return null;
   const intervalo = comparacao?.selecionado;
@@ -87,6 +88,7 @@ function SelecaoDaMarca({ resultado, base }: { resultado: ConsultaLiberada; base
     </> : <input type="hidden" name="dia" value={dia} />}
     {/* A seleção de vitrines é da loja: a mesa do dia e a loja no período somam o mesmo recorte ao trocar a marca. */}
     <CamposDaSelecaoDaMesa vitrines={resultado.vitrinesDaMesa} />
+    <CampoDaMarcaDaRede marca={marca} />
     <Campo id="consultoria-marca" rotulo="Marca para consultar">
       <select key={fonte.chave} name="fonte" id="consultoria-marca" className={CAMPO} defaultValue={fonte.chave}>
         {opcoes.map(o => <option value={o.id} key={o.id}>{o.rotulo}</option>)}
@@ -99,8 +101,9 @@ function SelecaoDaMarca({ resultado, base }: { resultado: ConsultaLiberada; base
 /**
  * Troca de loja quando o recorte tem marcas de mais de uma loja (só as lojas que a pessoa abre). Mantém o dia ou o período;
  * marca e vitrines pertencem à loja, então não seguem: a outra loja abre com a própria marca e todas as vitrines liberadas.
+ * No período, a marca da rede escolhida segue: ela filtra a rede, não a loja.
  */
-function SelecaoDaLoja({ resultado, base }: { resultado: ConsultaLiberada; base: string }) {
+function SelecaoDaLoja({ resultado, base, marca }: { resultado: ConsultaLiberada; base: string; marca?: string }) {
   const { loja, lojasDoRecorte, dia, comparacao } = resultado;
   if (lojasDoRecorte.length < 2) return null;
   const intervalo = comparacao?.selecionado;
@@ -109,6 +112,7 @@ function SelecaoDaLoja({ resultado, base }: { resultado: ConsultaLiberada; base:
       <input type="hidden" name="inicio" value={intervalo.inicio} />
       <input type="hidden" name="fim" value={intervalo.fim} />
     </> : <input type="hidden" name="dia" value={dia} />}
+    <CampoDaMarcaDaRede marca={marca} />
     <Campo id="consultoria-loja" rotulo="Loja para consultar">
       <select key={loja.id} name="loja" id="consultoria-loja" className={CAMPO} defaultValue={loja.id}>
         {lojasDoRecorte.map(l => <option value={l.id} key={l.id}>{l.inativa ? `${l.nome} (inativa)` : l.nome}</option>)}
@@ -179,24 +183,28 @@ export function TelaConsultoriaDelivery({ resultado, base, baseFinanceiro, parce
   administracao?: ReactNode; linkDemonstracao?: string;
 }) {
   const voz = resultado.ok ? SITUACAO_AVALIACOES[resultado.vozDoCliente] : null;
+  // A marca da rede só existe no período, para quem vê a rede: segue nos formulários e links que recarregam o período; no dia, nunca.
+  const marca = resultado.ok && resultado.comparacao && 'comparacaoDaRede' in resultado ? marcaDaRede(resultado.comparacaoDaRede) : undefined;
   return (
     <div className="space-y-6">
       <Voltar href={inicio}>Voltar para Áreas da Rede</Voltar>
       <PageHeader icone="consultoria" cor={COR.consultoria} titulo="Consultoria de Delivery" subtitulo={teste ? 'Prévia por loja · TEST' : 'Prévia por loja'} />
       {administracao}
       {resultado.ok ? <>
-        <SelecaoDaLoja resultado={resultado} base={base} />
+        <SelecaoDaLoja resultado={resultado} base={base} marca={marca} />
         {resultado.mesa && <MesaDeFechamentoDoDia resultado={resultado.mesa} base={base} baseFinanceiro={baseFinanceiro} parceiro={parceiro}
           loja={resultado.loja} fonte={resultado.fonte.chave} dia={resultado.dia} ambiente={resultado.ambiente} />}
         {/* No modo período, com a rede inteira e mais de uma loja no recorte, a rede vem antes da loja aberta. */}
         {resultado.comparacao && 'comparacaoDaRede' in resultado && resultado.comparacaoDaRede && <RedeNoPeriodo
-          resultado={resultado.comparacaoDaRede} base={base} parceiro={parceiro} aberta={resultado.loja} ambiente={resultado.ambiente} />}
+          resultado={resultado.comparacaoDaRede} base={base} parceiro={parceiro} aberta={resultado.loja} ambiente={resultado.ambiente}
+          pagina={{ fonte: resultado.fonte.chave, vitrines: resultado.vitrinesDaMesa, intervalo: resultado.comparacao.selecionado }} />}
         {/* No modo período, a loja inteira ocupa o lugar da mesa do dia, acima da marca aberta. */}
         {resultado.comparacao && 'comparacaoDaLoja' in resultado && <LojaNoPeriodo resultado={resultado.comparacaoDaLoja} base={base}
-          parceiro={parceiro} loja={resultado.loja} fonte={resultado.fonte.chave} ambiente={resultado.ambiente} intervalo={resultado.comparacao.selecionado} />}
-        <SelecaoDaMarca resultado={resultado} base={base} />
+          parceiro={parceiro} loja={resultado.loja} fonte={resultado.fonte.chave} ambiente={resultado.ambiente} intervalo={resultado.comparacao.selecionado}
+          marca={marca} />}
+        <SelecaoDaMarca resultado={resultado} base={base} marca={marca} />
         {resultado.visaoGeral && <VisaoGeral resultado={resultado} base={base} />}
-        <CompararPeriodos resultado={resultado} base={base} />
+        <CompararPeriodos resultado={resultado} base={base} marca={marca} />
       </> : (
         <Aviso titulo={resultado.motivo === 'bloqueada' ? 'Prévia bloqueada' : 'Visão geral indisponível'}>
           {resultado.mensagem}

@@ -27,7 +27,7 @@ import { desligarConexao, mudarModulo, prepararModulo } from '@/lib/integracoes/
 import { pausarAnalytics } from '@/lib/integracoes/core/controle-analytics';
 import { lerConsultoriaDelivery } from '@/lib/integracoes/core/consultoria-delivery';
 import { somarVendas } from '@/lib/integracoes/core/consultoria-mesa';
-import { recusaDaRede } from '@/lib/integracoes/core/consultoria-rede';
+import { MARCA_FORA_DO_RECORTE, recusaDaRede } from '@/lib/integracoes/core/consultoria-rede';
 import { lerSituacaoAnalyticsDaLoja } from '@/lib/integracoes/core/situacao-analytics';
 import { lerPainelAnalytics } from '@/lib/integracoes/core/painel-analytics';
 import { deslocarDiaDoPainel } from '@/lib/integracoes/ifood/painel-campos';
@@ -293,7 +293,9 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
       vi.mocked(recusaDaRede).mockReturnValueOnce('Teto de lojas da rede (teste).');
       vi.mocked(lerSituacaoAnalyticsDaLoja).mockClear();
       const acimaDoTeto = await comparar();
-      expect(acimaDoTeto.comparacaoDaRede).toEqual({ ok: false, mensagem: 'Teto de lojas da rede (teste).' });
+      // As marcas continuam para escolher: nenhuma vitrine desta rede tem marca vinculada.
+      expect(acimaDoTeto.comparacaoDaRede).toEqual({ ok: false, mensagem: 'Teto de lojas da rede (teste).',
+        marcas: { opcoes: [], escolhida: null, semAMarca: [], vitrinesSemMarca: 4 } });
       expect(acimaDoTeto.comparacaoDaLoja).toMatchObject({ ok: true, selecionado: { totais: vendas(43, 22000) } });
       expect(vi.mocked(recusaDaRede)).toHaveBeenLastCalledWith(2);
       // O teto vem antes das leituras: só a loja aberta foi lida, nenhuma outra loja da rede.
@@ -336,6 +338,131 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     } finally {
       vi.useRealTimers();
       // Um valor pendente do teto não passa para o teste seguinte; a simulação volta a delegar ao real.
+      vi.mocked(recusaDaRede).mockReset();
+      vi.mocked(lerSituacaoAnalyticsDaLoja).mockClear();
+    }
+  });
+
+  it('Consultoria: marca na rede soma só as vitrines da marca em cada loja, pelo vínculo da conexão, nunca pelo nome', async () => {
+    const principal = await massa(), segunda = await massaFinanceira(db, inventario, { cliente: principal.cliente, lojaId: principal.lojaId });
+    const loja2 = await massaFinanceira(db, inventario, { cliente: principal.cliente });
+    const loja2b = await massaFinanceira(db, inventario, { cliente: principal.cliente, lojaId: loja2.lojaId });
+    const centro = `Unidade Centro ${randomUUID()}`, barra = `Unidade Barra ${randomUUID()}`;
+    await principal.cliente.loja.update({ where: { id: principal.lojaId }, data: { nome: centro } });
+    await principal.cliente.loja.update({ where: { id: loja2.lojaId }, data: { nome: barra } });
+    // Burger tem uma vitrine em cada loja; Gourmet (inativa) só na Centro; a segunda vitrine da Barra não tem marca.
+    const parceiroId = principal.cliente.parceiroId;
+    const burger = await db.marca.create({ data: { parceiroId, nome: `Burger ${randomUUID()}` } });
+    const gourmet = await db.marca.create({ data: { parceiroId, nome: `Gourmet ${randomUUID()}`, ativa: false } });
+    for (const [conexao, marca] of [[principal, burger], [loja2, burger], [segunda, gourmet]] as const) {
+      await db.integracaoConexao.update({ where: { id: conexao.conexaoId }, data: { marcaId: marca.id } });
+    }
+    expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+      conexaoId: principal.conexaoId, ambiente: principal.ambiente, versaoEsperada: (await recorteDaConsultoria(principal.cliente)).versaoRecorte,
+      conexoesAdicionais: [segunda.conexaoId, loja2.conexaoId, loja2b.conexaoId],
+    })).toMatchObject({ ok: true, mudou: true });
+    const ontem = deslocarDiaDoPainel(DIA, -1);
+    for (const dia of [ontem, DIA]) {
+      await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 1)], { dia });
+      await publicarFinanceiro(segunda, lider.posse, [bucketFinanceiro(90, 20)], { dia });
+      await publicarFinanceiro(loja2, lider.posse, [bucketFinanceiro(30, 3)], { dia });
+      await publicarFinanceiro(loja2b, lider.posse, [bucketFinanceiro(7, 7)], { dia });
+    }
+    vi.setSystemTime(new Date(`${deslocarDiaDoPainel(DIA, 1)}T13:00:00Z`));
+    try {
+      const comparar = async (filtros: Parameters<typeof lerConsultoriaDelivery>[3] = {}, acesso: Alcance = todas) => {
+        const r = await lerConsultoriaDelivery(principal.cliente, acesso, contexto(principal), { inicio: ontem, fim: DIA, ...filtros });
+        if (!r.ok || !r.comparacao) throw new Error(`Comparação esperada: ${JSON.stringify(r)}`);
+        return r;
+      };
+      const vendas = (concluidos: number, gmv: number, cancelados = 0) => ({ concluidos: String(concluidos), gmvConcluido: String(gmv), cancelados: String(cancelados) });
+      const opcoes = [
+        { id: burger.id, nome: burger.nome, lojas: 2 },
+        { id: gourmet.id, nome: gourmet.nome, inativa: true, lojas: 1 },
+      ];
+
+      // Sem marca: a rede de antes, com as marcas para escolher e a vitrine sem marca contada.
+      const todasAsVitrines = await comparar();
+      expect(todasAsVitrines.comparacaoDaRede).toMatchObject({ ok: true,
+        marcas: { opcoes, escolhida: null, semAMarca: [], vitrinesSemMarca: 1 }, selecionado: { totais: vendas(62, 31400) } });
+      expect(todasAsVitrines.comparacaoDaRede?.ok && todasAsVitrines.comparacaoDaRede.lojas.map(l => [l.id, l.vitrines, 'vitrinesDaMarca' in l]))
+        .toEqual([[loja2.lojaId, 2, false], [principal.lojaId, 2, false]]);
+
+      // Burger: cada loja soma só a sua vitrine da marca; a soma da marca é a soma dessas vitrines.
+      vi.mocked(lerSituacaoAnalyticsDaLoja).mockClear();
+      const soBurger = await comparar({ marca: burger.id });
+      if (!soBurger.comparacaoDaRede?.ok) throw new Error(`Rede esperada: ${JSON.stringify(soBurger.comparacaoDaRede)}`);
+      expect(soBurger.comparacaoDaRede.marcas).toEqual({ opcoes, escolhida: opcoes[0], semAMarca: [], vitrinesSemMarca: 1 });
+      expect(soBurger.comparacaoDaRede.lojas).toEqual([
+        { id: loja2.lojaId, nome: barra, vitrines: 1, indisponivel: null, semColeta: 0,
+          vitrinesDaMarca: [{ chave: loja2.conexaoId, nome: 'Merchant sintético', comColeta: true }] },
+        { id: principal.lojaId, nome: centro, vitrines: 1, indisponivel: null, semColeta: 0,
+          vitrinesDaMarca: [{ chave: principal.conexaoId, nome: 'Merchant sintético', comColeta: true }] },
+      ]);
+      expect(soBurger.comparacaoDaRede.selecionado).toMatchObject({ diasCompletos: 2, totais: vendas(8, 10000), porLoja: [
+        { lojaId: loja2.lojaId, totais: vendas(6, 7000) }, { lojaId: principal.lojaId, totais: vendas(2, 3000) },
+      ] });
+      // A loja aberta soma as suas duas vitrines: a rede da marca lê de novo só a vitrine Burger dela, e a loja aberta segue igual.
+      expect(soBurger.comparacaoDaLoja).toMatchObject({ ok: true, selecionado: { totais: vendas(42, 22000) } });
+      expect(vi.mocked(lerSituacaoAnalyticsDaLoja).mock.calls.map(([, , , filtros]) => filtros?.lojaId))
+        .toEqual([principal.lojaId, principal.lojaId, loja2.lojaId]);
+      // Com a seleção da loja aberta igual à vitrine da marca, a rede reaproveita a leitura dela.
+      vi.mocked(lerSituacaoAnalyticsDaLoja).mockClear();
+      const burgerSelecionada = await comparar({ marca: burger.id, vitrines: [principal.conexaoId] });
+      expect(burgerSelecionada.comparacaoDaRede).toMatchObject({ ok: true, selecionado: { totais: vendas(8, 10000) } });
+      expect(vi.mocked(lerSituacaoAnalyticsDaLoja).mock.calls.map(([, , , filtros]) => filtros?.lojaId)).toEqual([principal.lojaId, loja2.lojaId]);
+      // Mesmo tamanho, outro conjunto: com a loja aberta só na Gourmet, a rede da Burger não reaproveita a leitura dela.
+      vi.mocked(lerSituacaoAnalyticsDaLoja).mockClear();
+      const gourmetAberta = await comparar({ marca: burger.id, vitrines: [segunda.conexaoId] });
+      expect(gourmetAberta.comparacaoDaLoja).toMatchObject({ ok: true, selecionado: { totais: vendas(40, 19000) } });
+      expect(gourmetAberta.comparacaoDaRede).toMatchObject({ ok: true, selecionado: { totais: vendas(8, 10000), porLoja: [
+        { lojaId: loja2.lojaId, totais: vendas(6, 7000) }, { lojaId: principal.lojaId, totais: vendas(2, 3000) },
+      ] } });
+      expect(vi.mocked(lerSituacaoAnalyticsDaLoja).mock.calls.map(([, , , filtros]) => filtros?.lojaId))
+        .toEqual([principal.lojaId, principal.lojaId, loja2.lojaId]);
+
+      // Gourmet só existe na Centro: a Barra fica fora da soma, pelo nome, e não vira zero.
+      const soGourmet = await comparar({ marca: gourmet.id });
+      expect(soGourmet.comparacaoDaRede).toMatchObject({ ok: true,
+        marcas: { escolhida: opcoes[1], semAMarca: [{ id: loja2.lojaId, nome: barra }] },
+        lojas: [{ id: principal.lojaId, vitrines: 1, vitrinesDaMarca: [{ chave: segunda.conexaoId }] }],
+        selecionado: { totais: vendas(40, 19000), porLoja: [{ lojaId: principal.lojaId, totais: vendas(40, 19000) }] } });
+
+      // Marca de fora do recorte, repetida ou sem vitrine liberada: a rede explica e mantém as opções; a loja aberta continua.
+      const outra = await db.marca.create({ data: { parceiroId, nome: `Sem vitrine ${randomUUID()}` } });
+      for (const marca of [outra.id, [burger.id, burger.id], 'marca-inexistente']) {
+        const recusada = await comparar({ marca });
+        expect(recusada.comparacaoDaRede).toEqual({ ok: false, mensagem: MARCA_FORA_DO_RECORTE,
+          marcas: { opcoes, escolhida: null, semAMarca: [], vitrinesSemMarca: 1 } });
+        expect(recusada.comparacaoDaLoja).toMatchObject({ ok: true, selecionado: { totais: vendas(42, 22000) } });
+      }
+      // O teto conta as lojas da marca escolhida.
+      vi.mocked(recusaDaRede).mockReturnValueOnce('Teto de lojas da rede (teste).');
+      expect((await comparar({ marca: gourmet.id })).comparacaoDaRede).toMatchObject({ ok: false, marcas: { escolhida: opcoes[1] } });
+      expect(vi.mocked(recusaDaRede)).toHaveBeenLastCalledWith(1);
+
+      // A marca só vale para quem vê a rede e no período: sem a rede inteira ou no dia, ela não lê nada.
+      const leitura = ['consultoria.ver', 'integracao.ver', 'faturamento.ver'] as Permissao[];
+      expect(await comparar({ marca: burger.id }, al(principal.lojaId, leitura))).not.toHaveProperty('comparacaoDaRede');
+      const noDia = await lerConsultoriaDelivery(principal.cliente, todas, contexto(principal), { marca: burger.id });
+      expect(noDia).toMatchObject({ ok: true });
+      expect(noDia).not.toHaveProperty('comparacaoDaRede');
+
+      // Vitrine da marca sem coleta (Analytics pausado): a loja fica sem número e a vitrine é marcada, para "Abrir loja"
+      // não abrir a marca por ela.
+      await db.integracaoConexaoModulo.updateMany({ where: { conexaoId: loja2.conexaoId, modulo: 'ANALYTICS' }, data: { estado: 'PAUSADO' } });
+      const burgerSemColeta = await comparar({ marca: burger.id });
+      expect(burgerSemColeta.comparacaoDaRede).toMatchObject({ ok: true, lojas: [
+        { id: loja2.lojaId, semColeta: 1, vitrinesDaMarca: [{ chave: loja2.conexaoId, comColeta: false }] },
+        { id: principal.lojaId, semColeta: 0, vitrinesDaMarca: [{ chave: principal.conexaoId, comColeta: true }] },
+      ] });
+
+      // Nenhum identificador do merchant sai do servidor.
+      for (const segredo of [principal.merchantId, segunda.merchantId, loja2.merchantId, loja2b.merchantId]) {
+        expect(JSON.stringify([todasAsVitrines, soBurger, soGourmet])).not.toContain(segredo);
+      }
+    } finally {
+      vi.useRealTimers();
       vi.mocked(recusaDaRede).mockReset();
       vi.mocked(lerSituacaoAnalyticsDaLoja).mockClear();
     }

@@ -6,7 +6,7 @@ import { diasDoPainel, type ConferenciaCanalSituacaoAnalytics, type IndicadoresA
 import { lerPainelAnalytics } from './painel-analytics';
 import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria, type PeriodoDaConsultoria } from './consultoria-periodos';
 import { resumirPeriodoDaLoja, type ComparacaoDaLoja, type VitrineDoPeriodo } from './consultoria-periodos-loja';
-import { recusaDaRede, resumirPeriodoDaRede, type ComparacaoDaRede, type LojaDaRede } from './consultoria-rede';
+import { filtrarMarcaDaRede, recusaDaRede, resumirPeriodoDaRede, type ComparacaoDaRede, type LojaDaRede, type MarcasDaRede } from './consultoria-rede';
 import { montarMesaDeFechamento, selecaoDaMesa, type ResultadoDaMesa, type VitrineDaMesa } from './consultoria-mesa';
 import { lerDoPedidoAoDinheiro } from './consultoria-financeiro';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
@@ -131,37 +131,61 @@ async function lerComparacaoDaLoja(
   };
 }
 
+/** As duas listas vêm sem repetição: mesmo tamanho e todas as de uma na outra. */
+const mesmasVitrines = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(chave => b.includes(chave));
+
 /**
- * Rede no período: cada loja do recorte com todas as suas vitrines liberadas, nos mesmos dois períodos e na mesma
- * fotografia da consulta. Só para quem tem a rede inteira. Loja inativa, sem leitura ou com leitura recusada fica sem
- * número, com a explicação; nunca vira zero. A loja aberta reaproveita a sua comparação quando inclui todas as vitrines.
+ * Rede no período: cada loja do recorte com todas as suas vitrines liberadas ou, com uma marca escolhida, só com as
+ * vitrines dela, nos mesmos dois períodos e na mesma fotografia da consulta. Só para quem tem a rede inteira. Loja
+ * inativa, sem leitura ou com leitura recusada fica sem número, com a explicação; nunca vira zero. A loja aberta
+ * reaproveita a sua comparação quando a seleção dela é exatamente o conjunto a somar.
  */
 async function lerComparacaoDaRede(
   tx: ClienteDoParceiro, alcance: Alcance, contexto: ContextoServidorAnalytics,
   entrada: {
-    lojas: readonly LojaDoRecorte[]; ambiente: 'TEST' | 'PRODUCAO';
+    lojas: readonly LojaDoRecorte[]; ambiente: 'TEST' | 'PRODUCAO'; marca: unknown;
     periodos: { selecionado: { inicio: string; fim: string }; anterior: { inicio: string; fim: string } };
-    aberta: { lojaId: string; nome: string; comparacao: ComparacaoDaLoja | null };
+    aberta: { lojaId: string; nome: string; incluidas: readonly string[]; comparacao: ComparacaoDaLoja };
   },
 ): Promise<ComparacaoDaRede> {
   const { lojas, ambiente, periodos, aberta } = entrada;
   const diasSelecionados = diasDoPainel(periodos.selecionado.inicio, periodos.selecionado.fim);
   const diasAnteriores = diasDoPainel(periodos.anterior.inicio, periodos.anterior.fim);
   if (!diasSelecionados || !diasAnteriores) return { ok: false, mensagem: 'Escolha um período válido para comparar a rede.' };
-  const grandeDemais = recusaDaRede(lojas.length);
-  if (grandeDemais) return { ok: false, mensagem: grandeDemais };
-  const lidas: Array<{ loja: LojaDaRede; comparacao: ComparacaoDaLoja | null }> = [];
-  const daLoja = (lojaId: string, nome: string, vitrines: number, comparacao: ComparacaoDaLoja) => ({
-    loja: {
-      id: lojaId, nome, vitrines, indisponivel: comparacao.ok ? null : comparacao.mensagem,
-      semColeta: comparacao.ok ? comparacao.vitrines.filter(v => v.incluida && v.leitura !== 'com-coleta').length : 0,
-    },
-    comparacao,
+  // Uma consulta só, antes do teto e de qualquer loja: a marca de cada vitrine é o vínculo gravado na conexão, nunca o nome.
+  const conexoesDoRecorte = await tx.integracaoConexao.findMany({
+    where: { id: { in: lojas.flatMap(l => l.conexoes) }, provedor: 'IFOOD', ambiente },
+    select: { id: true, lojaId: true, nomeExterno: true, marca: { select: { id: true, nome: true, ativa: true } } },
   });
-  for (const { lojaId, conexoes } of lojas) {
-    const semNumero = (nome: string, indisponivel: string) => lidas.push({ loja: { id: lojaId, nome, vitrines: conexoes.length, indisponivel, semColeta: 0 }, comparacao: null });
-    if (lojaId === aberta.lojaId && aberta.comparacao) {
-      lidas.push(daLoja(lojaId, aberta.nome, conexoes.length, aberta.comparacao));
+  const filtro = filtrarMarcaDaRede(lojas, conexoesDoRecorte.map(c => ({ chave: c.id, lojaId: c.lojaId, nome: c.nomeExterno, marca: c.marca })), entrada.marca);
+  const semAMarca = filtro.ok && filtro.semAMarca.length ? await tx.loja.findMany({
+    where: { id: { in: filtro.semAMarca } }, select: { id: true, nome: true }, orderBy: [{ nome: 'asc' }, { id: 'asc' }],
+  }) : [];
+  const marcas: MarcasDaRede = { opcoes: filtro.opcoes, escolhida: filtro.ok ? filtro.escolhida : null, semAMarca, vitrinesSemMarca: filtro.vitrinesSemMarca };
+  if (!filtro.ok) return { ok: false, mensagem: filtro.mensagem, marcas };
+  const grandeDemais = recusaDaRede(filtro.lojas.length);
+  if (grandeDemais) return { ok: false, mensagem: grandeDemais, marcas };
+  const lidas: Array<{ loja: LojaDaRede; comparacao: ComparacaoDaLoja | null }> = [];
+  for (const { lojaId, conexoes, vitrinesDaMarca } of filtro.lojas) {
+    // Com a marca, cada vitrine dela diz se esta consulta confirmou a coleta: "Abrir loja" abre a marca por uma que tenha.
+    const daMarca = (comColeta: ReadonlySet<string>) => vitrinesDaMarca
+      ? { vitrinesDaMarca: vitrinesDaMarca.map(v => ({ ...v, comColeta: comColeta.has(v.chave) })) } : {};
+    const semNumero = (nome: string, indisponivel: string) => lidas.push({
+      loja: { id: lojaId, nome, vitrines: conexoes.length, indisponivel, semColeta: 0, ...daMarca(new Set()) }, comparacao: null,
+    });
+    const daLoja = (nome: string, comparacao: ComparacaoDaLoja) => {
+      const incluidas = comparacao.ok ? comparacao.vitrines.filter(v => v.incluida) : [];
+      lidas.push({
+        loja: {
+          id: lojaId, nome, vitrines: conexoes.length, indisponivel: comparacao.ok ? null : comparacao.mensagem,
+          semColeta: incluidas.filter(v => v.leitura !== 'com-coleta').length,
+          ...daMarca(new Set(incluidas.filter(v => v.leitura === 'com-coleta').map(v => v.chave))),
+        },
+        comparacao,
+      });
+    };
+    if (lojaId === aberta.lojaId && mesmasVitrines(aberta.incluidas, conexoes)) {
+      daLoja(aberta.nome, aberta.comparacao);
       continue;
     }
     const leitura = await lerSituacaoAnalyticsDaLoja(tx, alcance, contexto, { lojaId, dia: periodos.selecionado.fim });
@@ -172,11 +196,10 @@ async function lerComparacaoDaRede(
       continue;
     }
     if (!situacao.loja.ativa) { semNumero(situacao.loja.nome, 'A loja está inativa.'); continue; }
-    const liberadas = new Set(conexoes);
-    const comparacao = await lerComparacaoDaLoja(tx, alcance, contexto, {
-      lojaId, ambiente, fontes: situacao.fontes.filter(f => liberadas.has(f.chave)), incluidas: liberadas, periodos,
-    });
-    lidas.push(daLoja(lojaId, situacao.loja.nome, conexoes.length, comparacao));
+    const somadas = new Set(conexoes);
+    daLoja(situacao.loja.nome, await lerComparacaoDaLoja(tx, alcance, contexto, {
+      lojaId, ambiente, fontes: situacao.fontes.filter(f => somadas.has(f.chave)), incluidas: somadas, periodos,
+    }));
   }
   lidas.sort((a, b) => a.loja.nome.localeCompare(b.loja.nome, 'pt-BR') || (a.loja.id < b.loja.id ? -1 : 1));
   const foraDoRecorte = await tx.loja.findMany({
@@ -186,7 +209,7 @@ async function lerComparacaoDaRede(
     lojaId: l.loja.id, periodo: l.comparacao?.ok ? l.comparacao[qual] : null,
   }));
   return {
-    ok: true, lojas: lidas.map(l => l.loja), foraDoRecorte,
+    ok: true, marcas, lojas: lidas.map(l => l.loja), foraDoRecorte,
     selecionado: resumirPeriodoDaRede(periodos.selecionado, diasSelecionados, periodoDe('selecionado')),
     anterior: resumirPeriodoDaRede(periodos.anterior, diasAnteriores, periodoDe('anterior')),
   };
@@ -331,7 +354,7 @@ export async function lerConsultoriaDelivery(
   cliente: ClienteDoParceiro,
   alcance: Alcance,
   contexto: ContextoServidorAnalytics,
-  filtros: { lojaId?: unknown; fonteId?: unknown; dia?: unknown; inicio?: unknown; fim?: unknown; vitrines?: unknown },
+  filtros: { lojaId?: unknown; fonteId?: unknown; dia?: unknown; inicio?: unknown; fim?: unknown; vitrines?: unknown; marca?: unknown },
 ): Promise<ResultadoConsultoriaDelivery> {
   if (cliente.parceiroId !== contexto.parceiroId || typeof contexto.homologacaoDeIntegracao !== 'boolean' ||
       !pode(alcance, 'consultoria.ver')) return consultaRecusada('Esta consulta não está incluída no seu acesso.');
@@ -448,9 +471,10 @@ export async function lerConsultoriaDelivery(
         // A rede inteira só aparece para quem responde por todas as lojas; com uma loja no recorte, a loja já é o total.
         const verRede = alcance.lojas === 'todas' && recorte.lojas.length > 1 &&
           recorte.lojas.every(l => (['consultoria.ver', 'integracao.ver', 'faturamento.ver'] as const).every(p => pode(alcance, p, { lojaId: l.lojaId })));
+        // A marca da rede só vale aqui: sem a rede inteira ou fora do período, ela não lê nada.
         const comparacaoDaRede = verRede ? await lerComparacaoDaRede(tx, alcance, contexto, {
-          lojas: recorte.lojas, ambiente, periodos,
-          aberta: { lojaId: loja.id, nome: loja.nome, comparacao: selecaoDaMesaNaUrl.length === liberadas.size ? comparacaoDaLoja : null },
+          lojas: recorte.lojas, ambiente, periodos, marca: filtros.marca,
+          aberta: { lojaId: loja.id, nome: loja.nome, incluidas: selecaoDaMesaNaUrl, comparacao: comparacaoDaLoja },
         }) : undefined;
         return {
           ...base,

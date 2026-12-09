@@ -10,6 +10,7 @@ import {
 import { diaAnalytics, dinheiroAnalytics, instanteAnalytics, quantidadeAnalytics, ticketAnalytics } from './integracoes/formato-analytics';
 import { MedidaDoPainel } from './integracoes/painel-medidas';
 import { CamposDaSelecaoDaMesa } from './consultoria-mesa';
+import { CampoDaMarcaDaRede } from './consultoria-rede';
 
 const ESTADOS_DO_DIA: Record<EstadoCoberturaAnalytics, string> = {
   publicado: 'Leitura publicada', 'vazio-oficial': 'Zero confirmado', ausente: 'Sem leitura',
@@ -53,8 +54,9 @@ export function LinhaDosPeriodos<T>({ rotulo, selecionado, anterior, formatar }:
   </tr>;
 }
 
-export function CompararPeriodos({ resultado, base }: {
-  resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }>; base: string;
+/** `marca`: a marca da rede escolhida no período; segue ao trocar o período e não volta ao dia. */
+export function CompararPeriodos({ resultado, base, marca }: {
+  resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }>; base: string; marca?: string;
 }) {
   const { comparacao, loja, fonte, dia, ambiente, vitrinesDaMesa } = resultado;
   const datas = comparacao?.selecionado;
@@ -68,6 +70,7 @@ export function CompararPeriodos({ resultado, base }: {
         <input type="hidden" name="loja" value={loja.id} />
         <input type="hidden" name="fonte" value={fonte.chave} />
         <CamposDaSelecaoDaMesa vitrines={vitrinesDaMesa} />
+        <CampoDaMarcaDaRede marca={marca} />
         <Campo id="consultoria-inicio" rotulo="De">
           <input id="consultoria-inicio" name="inicio" type="date" required max={ultimaData} defaultValue={datas?.inicio ?? deslocarDiaDoPainel(dia, -6)} className={CAMPO} />
         </Campo>

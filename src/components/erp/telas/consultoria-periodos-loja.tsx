@@ -14,6 +14,7 @@ import type {
 import { FUSO_DO_PAINEL, type FracaoAnalytics, type MedidaAnalytics, type VendasDaFonteAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 import { rotulosDaMesa } from './consultoria-mesa';
 import { LinhaDosPeriodos } from './consultoria-periodos';
+import { CampoDaMarcaDaRede } from './consultoria-rede';
 import { dataCurta } from './faturamento/formato';
 import { diaAnalytics, dinheiroAnalytics, quantidadeAnalytics, ticketAnalytics } from './integracoes/formato-analytics';
 
@@ -27,12 +28,13 @@ const ID = 'consultoria-loja-periodo';
 const TITULO = 'Loja no período';
 
 type Intervalo = { inicio: string; fim: string };
-type Recorte = { base: string; loja: { id: string; nome: string }; intervalo: Intervalo };
+/** `marca`: a marca da rede escolhida no período, que segue em toda recarga do período. */
+type Recorte = { base: string; loja: { id: string; nome: string }; intervalo: Intervalo; marca?: string };
 
-/** Mesma rota, loja e período, com a marca aberta e a seleção de vitrines (vazia quando inclui todas). */
-function hrefDoPeriodo({ base, loja, intervalo }: Recorte, fonte: string, vitrines: readonly string[]) {
+/** Mesma rota, loja e período, com a marca aberta, a seleção de vitrines (vazia quando inclui todas) e a marca da rede. */
+function hrefDoPeriodo({ base, loja, intervalo, marca }: Recorte, fonte: string, vitrines: readonly string[]) {
   return `${base}?${new URLSearchParams([['loja', loja.id], ['fonte', fonte], ['inicio', intervalo.inicio], ['fim', intervalo.fim],
-    ...vitrines.map(v => ['vitrines', v])])}`;
+    ...vitrines.map(v => ['vitrines', v]), ...(marca ? [['marca', marca]] : [])])}`;
 }
 
 const disponivel = <T,>(valor: T): MedidaAnalytics<T> => ({ estado: 'disponivel', valor });
@@ -213,14 +215,14 @@ function PorVitrine({ vitrines, selecionado, anterior, rotulos, fonte, recorte }
 }
 
 /** Comparação da loja no período: renderizada no lugar da mesa do dia quando a consulta é de períodos. */
-export function LojaNoPeriodo({ resultado, base, parceiro, loja, fonte, ambiente, intervalo }: {
+export function LojaNoPeriodo({ resultado, base, parceiro, loja, fonte, ambiente, intervalo, marca }: {
   resultado: ComparacaoDaLoja; base: string; parceiro: string; loja: { id: string; nome: string }; fonte: string;
-  ambiente: 'TEST' | 'PRODUCAO'; intervalo: Intervalo;
+  ambiente: 'TEST' | 'PRODUCAO'; intervalo: Intervalo; marca?: string;
 }) {
   if (!resultado.ok) {
     return <Painel id={ID} titulo={TITULO} acessorio={<Selo>Indisponível</Selo>}>
       <p className="text-sm text-suave">{resultado.mensagem}</p>
-      {resultado.selecaoIndisponivel && <Link href={hrefDoPeriodo({ base, loja, intervalo }, fonte, [])} prefetch={false}
+      {resultado.selecaoIndisponivel && <Link href={hrefDoPeriodo({ base, loja, intervalo, marca }, fonte, [])} prefetch={false}
         className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Incluir todas as vitrines liberadas</Link>}
     </Painel>;
   }
@@ -239,6 +241,7 @@ export function LojaNoPeriodo({ resultado, base, parceiro, loja, fonte, ambiente
         <input type="hidden" name="fonte" value={fonte} />
         <input type="hidden" name="inicio" value={selecionado.inicio} />
         <input type="hidden" name="fim" value={selecionado.fim} />
+        <CampoDaMarcaDaRede marca={marca} />
         <fieldset className="min-w-0 space-y-1">
           <legend className={ROTULO}>Vitrines no total</legend>
           {vitrines.map((v, i) => <div key={v.chave} className="min-w-0">
@@ -277,7 +280,7 @@ export function LojaNoPeriodo({ resultado, base, parceiro, loja, fonte, ambiente
       </div>
       {/* Logo abaixo do total que compõe: quem fez o número vem antes da evolução no tempo. */}
       {selecionado.composicao.length > 0 && <PorVitrine vitrines={vitrines} selecionado={selecionado} anterior={anterior}
-        rotulos={rotulos} fonte={fonte} recorte={{ base, loja, intervalo: selecionado }} />}
+        rotulos={rotulos} fonte={fonte} recorte={{ base, loja, intervalo: selecionado, marca }} />}
       <section aria-labelledby={`${ID}-evolucao`} className="space-y-3">
         <h3 id={`${ID}-evolucao`} className="text-sm font-semibold text-texto">Evolução do período selecionado</h3>
         <EvolucaoDoPeriodo periodo={selecionado} loja={loja.nome} />

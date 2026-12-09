@@ -4,6 +4,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DIA, DIA_VAZIO, emailDaDona, limparMarcas, prepararMarcas } from './consultoria-marcas-apoio';
 
 const rota = '/erp/consultoria-delivery';
+// Só na captura: a barra do topo e as abas do celular ficam por cima da seção quando ela é mais alta que a tela.
+const semMolduraFixa = 'header.ff-material, [data-barra-de-abas], .fixed.bg-acento { visibility: hidden !important; }';
 
 async function acionar(controle: Locator) {
   await controle.scrollIntoViewIfNeeded();
@@ -80,7 +82,7 @@ async function conferirHistorico(page: Page, esperadas: { geracao: string; concl
   }
 }
 
-test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na comparação, e a dona troca de loja e vê a rede no período', async ({ page, browser, baseURL }) => {
+test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na comparação, e a dona troca de loja e vê a rede no período, também por marca', async ({ page, browser, baseURL }) => {
   for (const url of [process.env.DATABASE_URL, baseURL]) {
     if (!url || !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('A prova exige ERP e banco locais.');
   }
@@ -379,10 +381,16 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect.poll(() => page.locator('main#conteudo').getByText(/vizinha/i)
         .evaluateAll(els => els.map(e => e.outerHTML.slice(0, 500))), { timeout: 5_000 }).toEqual([]);
     });
-    await test.step('A gerente só da primeira loja não vê a rede no período', async () => {
-      await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-18', fim: DIA })}`);
-      await expect(page.locator('#consultoria-loja-periodo').getByText(/^Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines/)).toBeVisible();
+    await test.step('A gerente só da primeira loja não vê a rede no período nem o filtro de marca da rede', async () => {
+      // Nem com a marca da rede na URL: para quem não tem a rede, o filtro não vale e a loja soma as suas vitrines.
+      await page.goto(`${rota}?${new URLSearchParams({ inicio: '2026-10-18', fim: DIA, marca: segunda.marcaId })}`);
+      const daGerente = page.locator('#consultoria-loja-periodo');
+      await expect(daGerente.getByText(/^Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines/)).toBeVisible();
+      await expect(daGerente.getByRole('table', { name: 'Totais da loja nos dois períodos' }).getByRole('row')
+        .filter({ has: page.getByRole('rowheader', { name: 'Concluídos', exact: true }) }).getByRole('cell')).toHaveText(['76', '33']);
       await expect(page.locator('#consultoria-rede-periodo')).toHaveCount(0);
+      await expect(page.getByRole('combobox', { name: 'Marca na rede' })).toHaveCount(0);
+      await expect(page.locator('main#conteudo input[name="marca"]')).toHaveCount(0);
       // Só o conteúdo: o cabeçalho lista as marcas do parceiro (ver a conferência acima).
       await expect(page.locator('main#conteudo').getByText(/Rede no período|Abrir loja|vizinha/i)).toHaveCount(0);
     });
@@ -426,11 +434,16 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
         await expect(totalDaMesa).toHaveText(['400', 'R$ 4.000,00', '0']);
         await expect(pedidosDaDona).toHaveText('400');
         // Uma marca só nesta loja: sem seleção de marca, e nada da outra loja na mesa nem na Visão geral (o cabeçalho do ERP é da rede).
+        // A vitrine da vizinha é da Marca Sul, marca comercial que a outra loja também tem: o rótulo traz a marca e o nome da
+        // vitrine, e as vitrines da outra loja ("Marca Norte" e "Marca Sul") não aparecem.
         await expect(marcaDaDona).toHaveCount(0);
         const visaoGeral = dona.locator('#consultoria-relatorio-diario');
-        await expect(visaoGeral.getByText('Marca da loja vizinha', { exact: true })).toBeVisible();
-        for (const area of [mesaDaDona, visaoGeral]) await expect(area.getByText(/Marca Norte|Marca Sul/)).toHaveCount(0);
-        await conferirDinheiro(dona, ['Marca da loja vizinha'],
+        await expect(visaoGeral.getByText('Marca Sul · Marca da loja vizinha', { exact: true })).toBeVisible();
+        for (const area of [mesaDaDona, visaoGeral]) {
+          await expect(area.getByText(/Marca Norte/)).toHaveCount(0);
+          await expect(area.getByText('Marca Sul', { exact: true })).toHaveCount(0);
+        }
+        await conferirDinheiro(dona, ['Marca Sul · Marca da loja vizinha'],
           `/erp/integracoes/financial?${new URLSearchParams({ loja: vizinha.id, competencia: DIA.slice(0, 7), conexao: externa.id })}`);
         await lojaParaConsultar.scrollIntoViewIfNeeded();
         for (const colorScheme of ['light', 'dark'] as const) {
@@ -513,8 +526,6 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
         expect(await regiao.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(test.info().project.name === 'celular');
         if (hasTouch) expect((await abrirLoja('Loja vizinha').boundingBox())!.height).toBeGreaterThanOrEqual(44);
         const projeto = test.info().project.name;
-        // Só na captura: a barra do topo e as abas do celular ficam por cima da seção quando ela é mais alta que a tela.
-        const semMolduraFixa = 'header.ff-material, [data-barra-de-abas], .fixed.bg-acento { visibility: hidden !important; }';
         if (projeto !== 'tablet') {
           for (const colorScheme of ['light', 'dark'] as const) {
             await dona.emulateMedia({ colorScheme });
@@ -546,6 +557,185 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
         await expect(marcaDaDona).toHaveValue(principal.id);
         await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['76', '33']);
         await expect(daLoja('Loja de teste').getByText('Aberta abaixo', { exact: true })).toBeVisible();
+      });
+      await test.step('Por marca na rede: só as lojas e vitrines da marca, que segue ao abrir loja e trocar marca ou loja', async () => {
+        const projeto = test.info().project.name;
+        const rede = dona.locator('#consultoria-rede-periodo');
+        const marcaNaRede = rede.getByRole('combobox', { name: 'Marca na rede' });
+        const atualizarRede = rede.getByRole('button', { name: 'Atualizar rede' });
+        const titulo = (nome: string) => rede.getByRole('heading', { name: nome, exact: true });
+        const totalDaRede = (periodo: string, rotulo: string) => rede.getByRole('region', { name: periodo, exact: true })
+          .locator('dt', { hasText: new RegExp(`^${rotulo}$`) }).locator('..').locator('dd');
+        const conferirTotais = async (selecionado: [string, string, string], anterior: [string, string, string]) => {
+          for (const [periodo, valores] of [['Período selecionado', selecionado], ['Período anterior', anterior]] as const) {
+            for (const [indice, rotulo] of ['GMV de pedidos concluídos', 'Pedidos concluídos', 'Cancelados'].entries()) {
+              await expect(totalDaRede(periodo, rotulo)).toHaveText(valores[indice]);
+            }
+          }
+        };
+        const porLoja = rede.getByRole('table', { name: /^Por loja/ });
+        const daLoja = (nome: string) => porLoja.locator('tbody').filter({ hasText: nome });
+        // Com a marca, cada loja diz quais vitrines dela entram na soma.
+        const conferirLoja = async (nome: string, vitrines: string, selecionado: string[], anterior: string[]) => {
+          await expect(daLoja(nome).getByText(vitrines, { exact: true })).toBeVisible();
+          const linhas = daLoja(nome).getByRole('row');
+          await expect(linhas).toHaveCount(2);
+          await expect(linhas.nth(0).getByRole('cell')).toHaveText(selecionado);
+          await expect(linhas.nth(1).getByRole('cell')).toHaveText(anterior);
+        };
+        const dias = rede.getByRole('table', { name: /^Dia a dia da rede no período selecionado/ }).locator('tbody tr');
+        const abrirLoja = (nome: string) => porLoja.getByRole('link', { name: `Abrir loja · ${nome}` });
+        const intervalo = { inicio: '2026-10-18', fim: DIA };
+        // A marca e o período seguem; a loja aberta abaixo continua com a própria seleção.
+        const naMarca = (url: URL, marcaId: string, lojaId: string) => url.pathname === rota && url.searchParams.get('marca') === marcaId &&
+          url.searchParams.get('loja') === lojaId && url.searchParams.get('inicio') === intervalo.inicio &&
+          url.searchParams.get('fim') === intervalo.fim && !url.searchParams.has('dia');
+        // "Abrir loja" com a marca: a loja abre somando só a vitrine da marca nela, que é também a marca para consultar.
+        const hrefNaMarca = (lojaId: string, vitrine: string, marcaId: string) => `${rota}?${new URLSearchParams([['loja', lojaId],
+          ['fonte', vitrine], ['inicio', intervalo.inicio], ['fim', intervalo.fim], ['vitrines', vitrine], ['marca', marcaId]])}`;
+        // Cada formulário do período que recarrega a página leva a marca escolhida; o da própria rede usa o seletor.
+        const camposDaMarca = dona.locator('main#conteudo input[type="hidden"][name="marca"]');
+        const conferirCamposDaMarca = async (marcaId: string, formularios: string[]) => {
+          await expect(camposDaMarca).toHaveCount(formularios.length);
+          const lidos = await camposDaMarca.evaluateAll(campos => campos.map(c => `${c.closest('form')?.getAttribute('aria-label')}: ${(c as HTMLInputElement).value}`));
+          expect(lidos.sort()).toEqual(formularios.map(f => `${f}: ${marcaId}`).sort());
+        };
+        const capturar = async (nome: string) => {
+          if (projeto === 'tablet') return;
+          for (const colorScheme of ['light', 'dark'] as const) {
+            await dona.emulateMedia({ colorScheme });
+            await dona.evaluate(() => Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)));
+            await rede.screenshot({ path: test.info().outputPath(`${nome}-${projeto}-${colorScheme === 'light' ? 'claro' : 'escuro'}.png`), style: semMolduraFixa });
+          }
+          await dona.emulateMedia({ colorScheme: null });
+        };
+
+        // Todas as marcas por padrão; cada marca com o número de lojas em que tem vitrine liberada.
+        await expect(marcaNaRede).toHaveValue('');
+        await expect(marcaNaRede.locator('option')).toHaveText(['Todas as marcas', 'Marca Norte · 1 loja', 'Marca Sul · 2 lojas']);
+        await expect(camposDaMarca).toHaveCount(0);
+        if (hasTouch) for (const alvo of [marcaNaRede, atualizarRede]) expect((await alvo.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await marcaNaRede.selectOption(segunda.marcaId);
+        await acionar(atualizarRede);
+        await expect(dona).toHaveURL(url => naMarca(url, segunda.marcaId, loja.id) && url.searchParams.get('fonte') === principal.id &&
+          !url.searchParams.has('vitrines'));
+        await expect(marcaNaRede).toHaveValue(segunda.marcaId);
+        await expect(titulo('Rede no período · Marca Sul')).toBeVisible();
+        await expect(rede.getByText('Parceiro sintético de Consultoria › Marca Sul › 2 lojas · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+        await expect(rede.getByText(/^Cada loja entra só com as vitrines liberadas da marca Marca Sul,/)).toBeVisible();
+        // Só a vitrine Marca Sul da Loja de teste e a vitrine da vizinha, que é da mesma marca: a Marca Norte fica fora.
+        await conferirTotais(['R$ 7.700,00', '770', '0'], ['R$ 3.300,00', '330', '0']);
+        await expect(rede.getByRole('list', { name: 'GMV concluído da marca Marca Sul por loja · 18/10/2026 a 19/10/2026' }).getByRole('listitem'))
+          .toHaveText([/^Loja de teste.*R\$ 700,00$/, /^Loja vizinha.*R\$ 7\.000,00$/]);
+        await expect(porLoja.locator('tbody')).toHaveCount(2);
+        await conferirLoja('Loja de teste', '1 vitrine da marca somada: Marca Sul',
+          ['2 de 2 dias com número', '70', 'R$ 700,00', '0'], ['2 de 2 dias com número', '30', 'R$ 300,00', '0']);
+        await conferirLoja('Loja vizinha', '1 vitrine da marca somada: Marca da loja vizinha',
+          ['2 de 2 dias com número', '700', 'R$ 7.000,00', '0'], ['2 de 2 dias com número', '300', 'R$ 3.000,00', '0']);
+        await expect(dias.nth(0).getByRole('cell')).toHaveText(['2 de 2', '330', 'R$ 3.300,00', '0']);
+        await expect(dias.nth(1).getByRole('cell')).toHaveText(['2 de 2', '440', 'R$ 4.400,00', '0']);
+        await expect(rede.getByRole('img', { name: /^GMV concluído por dia · Rede · Marca Sul · / })).toBeVisible();
+        await expect(rede.getByRole('region', { name: 'Lojas sem a marca' })).toHaveCount(0);
+        expect(await rede.innerText()).not.toMatch(/%|Variação|Participação/);
+        await expect(daLoja('Loja de teste').getByText('Aberta abaixo', { exact: true })).toBeVisible();
+        await expect(abrirLoja('Loja vizinha')).toHaveAttribute('href', hrefNaMarca(vizinha.id, externa.id, segunda.marcaId));
+        // A loja aberta abaixo não muda com a marca da rede: continua somando as duas vitrines.
+        await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['76', '33']);
+        await expect(marcaDaDona).toHaveValue(principal.id);
+        await conferirCamposDaMarca(segunda.marcaId, ['Consultar outra loja', 'Consultar outra marca', 'Comparar períodos', 'Vitrines da loja no período']);
+        // O dia não tem rede: a volta ao último dia do período não leva a marca.
+        await expect(dona.getByRole('link', { name: 'Consultar o último dia do período' })).not.toHaveAttribute('href', /marca=/);
+        expect(await dona.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+        const regiao = rede.getByRole('region', { name: 'Por loja nos dois períodos' });
+        expect(await regiao.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(projeto === 'celular');
+        await capturar('rede-por-marca');
+
+        await test.step('Abrir a vizinha pela rede: a loja soma só a vitrine da marca, e a marca e o período seguem', async () => {
+          await acionar(abrirLoja('Loja vizinha'));
+          await expect(dona).toHaveURL(url => naMarca(url, segunda.marcaId, vizinha.id) && url.searchParams.get('fonte') === externa.id &&
+            url.searchParams.getAll('vitrines').join() === externa.id);
+          await expect(lojaParaConsultar).toHaveValue(vizinha.id);
+          await expect(lojaDaDonaNoPeriodo.getByText('Parceiro sintético de Consultoria › Loja vizinha › 1 de 1 vitrine · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+          await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['700', '300']);
+          await expect(marcaNaRede).toHaveValue(segunda.marcaId);
+          await expect(titulo('Rede no período · Marca Sul')).toBeVisible();
+          await expect(daLoja('Loja vizinha').getByText('Aberta abaixo', { exact: true })).toBeVisible();
+          await expect(abrirLoja('Loja de teste')).toHaveAttribute('href', hrefNaMarca(loja.id, segunda.id, segunda.marcaId));
+          // Uma vitrine só na vizinha: sem a marca para consultar nem a seleção de vitrines.
+          await conferirCamposDaMarca(segunda.marcaId, ['Consultar outra loja', 'Comparar períodos']);
+        });
+        await test.step('Voltar à Loja de teste pela rede: só a vitrine Marca Sul no total, a Marca Norte fora da soma', async () => {
+          await acionar(abrirLoja('Loja de teste'));
+          await expect(dona).toHaveURL(url => naMarca(url, segunda.marcaId, loja.id) && url.searchParams.get('fonte') === segunda.id &&
+            url.searchParams.getAll('vitrines').join() === segunda.id);
+          await expect(lojaParaConsultar).toHaveValue(loja.id);
+          await expect(marcaDaDona).toHaveValue(segunda.id);
+          await expect(lojaDaDonaNoPeriodo.getByText(/› Loja de teste › 1 de 2 vitrines ·/)).toBeVisible();
+          await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['70', '30']);
+          await expect(totalDaLojaDaDona('GMV de pedidos concluídos')).toHaveText(['R$ 700,00', 'R$ 300,00']);
+          await expect(lojaDaDonaNoPeriodo.getByText('Fora da soma: Marca Norte.', { exact: true })).toBeVisible();
+          await expect(daLoja('Loja de teste').getByText('Aberta abaixo', { exact: true })).toBeVisible();
+          await conferirCamposDaMarca(segunda.marcaId, ['Consultar outra loja', 'Consultar outra marca', 'Comparar períodos', 'Vitrines da loja no período']);
+        });
+        await test.step('Trocar a marca para consultar e a loja mantém a marca da rede', async () => {
+          await marcaDaDona.selectOption(principal.id);
+          await acionar(dona.getByRole('button', { name: 'Ver marca' }));
+          await expect(dona).toHaveURL(url => naMarca(url, segunda.marcaId, loja.id) && url.searchParams.get('fonte') === principal.id &&
+            url.searchParams.getAll('vitrines').join() === segunda.id);
+          await expect(marcaDaDona).toHaveValue(principal.id);
+          await expect(marcaNaRede).toHaveValue(segunda.marcaId);
+          await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['70', '30']);
+          // O link do Por vitrine também leva a marca da rede.
+          await expect(lojaDaDonaNoPeriodo.getByRole('link', { name: 'Abrir no período · Marca Sul' }))
+            .toHaveAttribute('href', hrefNaMarca(loja.id, segunda.id, segunda.marcaId));
+          await lojaParaConsultar.selectOption(vizinha.id);
+          await acionar(verLoja);
+          await expect(dona).toHaveURL(url => naMarca(url, segunda.marcaId, vizinha.id) && !url.searchParams.has('fonte') && !url.searchParams.has('vitrines'));
+          await expect(titulo('Rede no período · Marca Sul')).toBeVisible();
+          await expect(lojaDaDonaNoPeriodo.getByText(/› Loja vizinha › 1 de 1 vitrine ·/)).toBeVisible();
+        });
+        await test.step('Marca que a vizinha não tem: a loja sem a marca fica fora da soma, pelo nome, nunca zero', async () => {
+          await marcaNaRede.selectOption(principal.marcaId);
+          await acionar(atualizarRede);
+          await expect(dona).toHaveURL(url => naMarca(url, principal.marcaId, vizinha.id) && url.searchParams.get('fonte') === externa.id &&
+            !url.searchParams.has('vitrines'));
+          await expect(titulo('Rede no período · Marca Norte')).toBeVisible();
+          await expect(rede.getByText('Parceiro sintético de Consultoria › Marca Norte › 1 loja · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+          const semAMarca = rede.getByRole('region', { name: 'Lojas sem a marca' });
+          await expect(semAMarca.getByText('Esta loja da Consultoria não tem vitrine liberada da marca Marca Norte e fica fora da soma.')).toBeVisible();
+          await expect(semAMarca.getByRole('listitem')).toHaveText(['Loja vizinha']);
+          await conferirTotais(['R$ 65,75', '6', '1'], ['R$ 30,00', '3', '0']);
+          await expect(rede.getByRole('list', { name: /^GMV concluído da marca Marca Norte por loja · / }).getByRole('listitem'))
+            .toHaveText([/^Loja de teste.*R\$ 65,75$/]);
+          await expect(porLoja.locator('tbody')).toHaveCount(1);
+          await conferirLoja('Loja de teste', '1 vitrine da marca somada: Marca Norte',
+            ['2 de 2 dias com número', '6', 'R$ 65,75', '1'], ['2 de 2 dias com número', '3', 'R$ 30,00', '0']);
+          await expect(dias.nth(0).getByRole('cell')).toHaveText(['1 de 1', '3', 'R$ 30,00', '0']);
+          await expect(dias.nth(1).getByRole('cell')).toHaveText(['1 de 1', '3', 'R$ 35,75', '1']);
+          await expect(abrirLoja('Loja de teste')).toHaveAttribute('href', hrefNaMarca(loja.id, principal.id, principal.marcaId));
+          await expect(rede.getByRole('heading', { name: 'Fora da Consultoria' })).toHaveCount(0);
+          // A vizinha continua aberta abaixo, com os números dela.
+          await expect(totalDaLojaDaDona('Concluídos')).toHaveText(['700', '300']);
+          await capturar('rede-por-marca-sem-a-loja');
+        });
+        await test.step('Todas as marcas volta à soma das lojas com todas as vitrines', async () => {
+          await marcaNaRede.selectOption({ label: 'Todas as marcas' });
+          await acionar(atualizarRede);
+          await expect(dona).toHaveURL(url => naMarca(url, '', vizinha.id));
+          await expect(titulo('Rede no período')).toBeVisible();
+          await expect(rede.getByText('Parceiro sintético de Consultoria › 2 lojas · iFood Analytics · Produção · America/Sao_Paulo')).toBeVisible();
+          await conferirTotais(['R$ 7.765,75', '776', '1'], ['R$ 3.330,00', '333', '0']);
+          await expect(marcaNaRede).toHaveValue('');
+          await expect(camposDaMarca).toHaveCount(0);
+        });
+        await test.step('No dia, a marca da rede na URL não vale: sem rede, sem filtro e a mesa soma as vitrines', async () => {
+          await dona.goto(`${rota}?${new URLSearchParams({ dia: DIA, loja: loja.id, marca: segunda.marcaId })}`);
+          await expect(pedidosDaDona).toHaveText('4');
+          await expect(totalDaMesa).toHaveText(['43', 'R$ 435,75', '1']);
+          await expect(rede).toHaveCount(0);
+          await expect(dona.getByRole('combobox', { name: 'Marca na rede' })).toHaveCount(0);
+          await expect(camposDaMarca).toHaveCount(0);
+        });
       });
     } finally {
       await contextoDaDona.close();

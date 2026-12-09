@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { somarVendas } from '@/lib/integracoes/core/consultoria-mesa';
 import type { DiaDaLoja, PeriodoDaLoja } from '@/lib/integracoes/core/consultoria-periodos-loja';
-import { MAX_LOJAS_DA_REDE, recusaDaRede, resumirPeriodoDaRede } from '@/lib/integracoes/core/consultoria-rede';
+import {
+  filtrarMarcaDaRede, MARCA_FORA_DO_RECORTE, MAX_LOJAS_DA_REDE, recusaDaRede, resumirPeriodoDaRede, type VitrineDoRecorte,
+} from '@/lib/integracoes/core/consultoria-rede';
 import type { VendasDaFonteAnalytics } from '@/lib/integracoes/ifood/painel-campos';
 
 const DIAS = ['2026-11-01', '2026-11-02'];
@@ -75,6 +77,74 @@ describe('teto de lojas da rede', () => {
     expect(recusaDaRede(2)).toBeNull();
     expect(recusaDaRede(MAX_LOJAS_DA_REDE)).toBeNull();
     expect(recusaDaRede(MAX_LOJAS_DA_REDE + 1)).toBe(
-      `A soma da rede lê até ${MAX_LOJAS_DA_REDE} lojas por consulta, e este recorte tem ${MAX_LOJAS_DA_REDE + 1}. Abra cada loja pelo seletor.`);
+      `A soma da rede lê até ${MAX_LOJAS_DA_REDE} lojas por consulta, e esta soma teria ${MAX_LOJAS_DA_REDE + 1}. Abra cada loja pelo seletor.`);
+  });
+});
+
+describe('marca na rede', () => {
+  // Duas lojas do recorte: a Centro tem Burger e uma vitrine sem marca; a Barra tem Burger e Gourmet (inativa).
+  const BURGER = { id: 'marca-burger', nome: 'Burger', ativa: true };
+  const GOURMET = { id: 'marca-gourmet', nome: 'Gourmet', ativa: false };
+  const LOJAS = [{ lojaId: 'centro', conexoes: ['c-burger', 'c-sem'] }, { lojaId: 'barra', conexoes: ['b-gourmet', 'b-burger'] }];
+  const VITRINES: VitrineDoRecorte[] = [
+    { chave: 'c-burger', lojaId: 'centro', nome: 'Burger Centro', marca: BURGER },
+    { chave: 'c-sem', lojaId: 'centro', nome: 'Vitrine sem marca', marca: null },
+    { chave: 'b-gourmet', lojaId: 'barra', nome: 'Gourmet Barra', marca: GOURMET },
+    { chave: 'b-burger', lojaId: 'barra', nome: 'Burger Barra', marca: BURGER },
+  ];
+
+  it('sem marca escolhida soma todas as vitrines de cada loja e oferece as marcas por nome, com o número de lojas', () => {
+    for (const marca of [undefined, '']) {
+      expect(filtrarMarcaDaRede(LOJAS, VITRINES, marca)).toEqual({
+        ok: true, escolhida: null, vitrinesSemMarca: 1, semAMarca: [],
+        opcoes: [{ id: 'marca-burger', nome: 'Burger', lojas: 2 }, { id: 'marca-gourmet', nome: 'Gourmet', inativa: true, lojas: 1 }],
+        lojas: [{ lojaId: 'centro', conexoes: ['c-burger', 'c-sem'] }, { lojaId: 'barra', conexoes: ['b-gourmet', 'b-burger'] }],
+      });
+    }
+  });
+
+  it('com uma marca soma só as vitrines dela, na ordem do recorte; a loja sem a marca fica fora da soma, pelo id', () => {
+    expect(filtrarMarcaDaRede(LOJAS, VITRINES, 'marca-burger')).toMatchObject({
+      ok: true, escolhida: { id: 'marca-burger', lojas: 2 }, semAMarca: [], lojas: [
+        { lojaId: 'centro', conexoes: ['c-burger'], vitrinesDaMarca: [{ chave: 'c-burger', nome: 'Burger Centro' }] },
+        { lojaId: 'barra', conexoes: ['b-burger'], vitrinesDaMarca: [{ chave: 'b-burger', nome: 'Burger Barra' }] },
+      ],
+    });
+    expect(filtrarMarcaDaRede(LOJAS, VITRINES, 'marca-gourmet')).toMatchObject({
+      ok: true, escolhida: { id: 'marca-gourmet', inativa: true, lojas: 1 }, semAMarca: ['centro'],
+      lojas: [{ lojaId: 'barra', conexoes: ['b-gourmet'] }],
+    });
+  });
+
+  it('marca fora do recorte, repetida na URL ou de outro tipo é recusada, e as opções continuam para escolher outra', () => {
+    for (const marca of ['marca-de-outro-parceiro', ['marca-burger', 'marca-burger'], ['marca-burger'], 42, null]) {
+      const r = filtrarMarcaDaRede(LOJAS, VITRINES, marca);
+      expect(r).toEqual({ ok: false, mensagem: MARCA_FORA_DO_RECORTE, opcoes: expect.any(Array), vitrinesSemMarca: 1 });
+      expect(r.opcoes.map(o => o.id)).toEqual(['marca-burger', 'marca-gourmet']);
+    }
+  });
+
+  it('o vínculo é o da conexão na própria loja: nome igual não junta vitrines, e conexão ausente ou de outra loja não entra', () => {
+    const vitrines: VitrineDoRecorte[] = [
+      { chave: 'c-burger', lojaId: 'centro', nome: 'Burger', marca: null },
+      // Mesmo nome da marca, outra marca gravada: não se junta à Burger.
+      { chave: 'b-burger', lojaId: 'barra', nome: 'Burger', marca: { id: 'marca-burger-2', nome: 'Burger', ativa: true } },
+      // A conexão do recorte da Barra aparece ligada a outra loja: fica fora de qualquer marca.
+      { chave: 'b-gourmet', lojaId: 'centro', nome: 'Gourmet', marca: GOURMET },
+    ];
+    expect(filtrarMarcaDaRede(LOJAS, vitrines, undefined)).toMatchObject({
+      ok: true, vitrinesSemMarca: 1, opcoes: [{ id: 'marca-burger-2', nome: 'Burger', lojas: 1 }],
+    });
+    expect(filtrarMarcaDaRede(LOJAS, vitrines, 'marca-gourmet')).toMatchObject({ ok: false, mensagem: MARCA_FORA_DO_RECORTE });
+    // Na soma da marca, só a vitrine com o vínculo gravado: a de nome igual ao da marca, sem o vínculo, fica de fora.
+    expect(filtrarMarcaDaRede(LOJAS, vitrines, 'marca-burger-2')).toMatchObject({
+      ok: true, lojas: [{ lojaId: 'barra', conexoes: ['b-burger'] }], semAMarca: ['centro'],
+    });
+  });
+
+  it('recorte sem nenhuma marca vinculada não oferece marca e conta as vitrines sem marca', () => {
+    const semMarca = VITRINES.map(v => ({ ...v, marca: null }));
+    expect(filtrarMarcaDaRede(LOJAS, semMarca, undefined)).toMatchObject({ ok: true, opcoes: [], vitrinesSemMarca: 4 });
+    expect(filtrarMarcaDaRede(LOJAS, semMarca, 'marca-burger')).toMatchObject({ ok: false, opcoes: [], vitrinesSemMarca: 4 });
   });
 });

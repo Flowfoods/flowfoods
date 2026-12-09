@@ -39,6 +39,7 @@ import ConsultoriaNoERP from '@/app/erp/consultoria-delivery/page';
 import ConsultoriaNoBarney from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-delivery/page';
 import { acaoLiberarConsultoria, acaoPausarConsultoria } from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-delivery/actions';
 import { periodosDaConsultoria } from '@/lib/integracoes/core/consultoria-periodos';
+import { MARCA_FORA_DO_RECORTE } from '@/lib/integracoes/core/consultoria-rede';
 import { LojaNoPeriodo } from '@/components/erp/telas/consultoria-periodos-loja';
 import { RedeNoPeriodo } from '@/components/erp/telas/consultoria-rede';
 
@@ -584,6 +585,10 @@ it('o Barney separa as marcas da loja da principal das marcas de outras lojas e 
 const vendasDaRede = (concluidos: number, gmv: number | null, cancelados = 0) =>
   ({ concluidos: String(concluidos), gmvConcluido: gmv === null ? null : String(gmv), cancelados: String(cancelados) });
 const LOJA_FECHADA = { id: 'loja-3', nome: 'Loja fechada' };
+/** Rede sem marca vinculada nem vitrine sem marca: nenhum seletor nem nota de marca. */
+const SEM_MARCAS = { opcoes: [], escolhida: null, semAMarca: [], vitrinesSemMarca: 0 };
+/** O que a página tem aberto além da loja: o seletor de marca da rede mantém tudo isso. */
+const pagina = (inicio: string, fim: string, vitrines: string[] = []) => ({ fonte: 'fonte-1', vitrines, intervalo: { inicio, fim } });
 
 /** Período da rede de um dia (o mesmo intervalo do resultado de período), com cada loja completa. */
 function periodoDaRedeDeUmDia(dia: string, porLoja: Array<[string, ReturnType<typeof vendasDaRede> | null]>) {
@@ -605,8 +610,8 @@ const tabelaPorLoja = (html: string) => html.match(/<table[^>]*>\s*<caption[^>]*
 const linhasPorLoja = (html: string) => [...tabelaPorLoja(html).matchAll(/<tbody[^>]*>([\s\S]*?)<\/tbody>/g)]
   .map(([, corpo]) => [...corpo.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map(([, linha]) => texto(linha)));
 const linksAbrirLoja = (html: string) => [...tabelaPorLoja(html).matchAll(/<a[^>]*href="([^"]*)"[^>]*>Abrir loja/g)].map(([, href]) => href.replaceAll('&amp;', '&'));
-/** Cada barra por loja: o texto e se desenha a barra (largura). */
-const barrasPorLoja = (html: string) => [...(html.match(/<ul aria-label="GMV concluído por loja[^"]*"[\s\S]*?<\/ul>/)?.[0] ?? '')
+/** Cada barra por loja: o texto e se desenha a barra (largura). Com a marca da rede, o título da lista nomeia a marca. */
+const barrasPorLoja = (html: string, titulo = 'GMV concluído por loja') => [...(html.match(new RegExp(`<ul aria-label="${titulo}[^"]*"[\\s\\S]*?</ul>`))?.[0] ?? '')
   .matchAll(/<li>([\s\S]*?)<\/li>/g)].map(([, item]) => [texto(item), /style="width:/.test(item)]);
 const cartao = (html: string, id: string) => html.match(new RegExp(`<section aria-labelledby="${id}"[\\s\\S]*?</section>`))?.[0] ?? '';
 
@@ -616,7 +621,7 @@ it('a rede no período só aparece quando o servidor a envia, acima da loja no p
   for (const html of await paginasDoPeriodo()) expect(html).not.toMatch(/consultoria-rede-periodo|Rede no período|Abrir loja|Fora da Consultoria/);
 
   caso.ler.mockResolvedValue({ ...resultadoDoPeriodo({ ok: false, mensagem: 'Sem vitrines.' }, ['fonte-1'], [LOJA_1, LOJA_2]), comparacaoDaRede: {
-    ok: true, lojas: [{ ...LOJA_1, vitrines: 3, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }], foraDoRecorte: [],
+    ok: true, marcas: SEM_MARCAS, lojas: [{ ...LOJA_1, vitrines: 3, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }], foraDoRecorte: [],
     selecionado: periodoDaRedeDeUmDia(DIA_DO_PERIODO, [['loja-1', vendasDaRede(5, 12345, 1)], ['loja-2', vendasDaRede(40, 400000)]]),
     anterior: periodoDaRedeDeUmDia(DIA_ANTERIOR, [['loja-1', vendasDaRede(4, 2000)], ['loja-2', null]]),
   } });
@@ -642,7 +647,7 @@ it('a rede no período só aparece quando o servidor a envia, acima da loja no p
 it('rede no período: sem dado nos totais e na barra, zero confirmado como número e o dia sem número com o nome da loja', () => {
   const dias = ['2026-11-25', '2026-11-26'], antes = ['2026-11-23', '2026-11-24'];
   const html = renderToStaticMarkup(RedeNoPeriodo({
-    resultado: { ok: true, foraDoRecorte: [],
+    resultado: { ok: true, marcas: SEM_MARCAS, foraDoRecorte: [],
       lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
       selecionado: { inicio: dias[0], fim: dias[1], diasEsperados: 2, diasCompletos: 1, totais: null, dias: [
         { dia: dias[0], lojasComNumero: 2, semNumero: [], revisaoPendente: false, vendas: vendasDaRede(7, 4500, 1) },
@@ -655,7 +660,7 @@ it('rede no período: sem dado nos totais e na barra, zero confirmado como núme
       anterior: { inicio: antes[0], fim: antes[1], diasEsperados: 2, diasCompletos: 2, totais: vendasDaRede(0, 0),
         dias: antes.map(dia => ({ dia, lojasComNumero: 2, semNumero: [], revisaoPendente: false, vendas: vendasDaRede(0, 0) })),
         porLoja: ['loja-1', 'loja-2'].map(lojaId => ({ lojaId, diasCompletos: 2, revisaoPendente: false, totais: vendasDaRede(0, 0) })) },
-    }, base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'PRODUCAO',
+    }, base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'PRODUCAO', pagina: pagina(dias[0], dias[1]),
   }));
   const selecionado = texto(cartao(html, 'consultoria-rede-periodo-selecionado'));
   expect(selecionado).toBe('Período selecionado 25/11/2026 a 26/11/2026 Parcial 1 de 2 dias com número em todas as lojas ' +
@@ -684,8 +689,9 @@ it('rede no período: loja indisponível, revisão pendente, lojas fora da Consu
   const dia = '2026-11-26', anterior = '2026-11-25';
   const tela = (resultado: object, aberta = LOJA_2) => renderToStaticMarkup(RedeNoPeriodo({
     resultado: resultado as never, base: '/rodolfo/erp/casa-de-teste/consultoria-delivery', parceiro: 'Parceiro', aberta, ambiente: 'TEST',
+    pagina: pagina(dia, dia),
   }));
-  const html = tela({ ok: true,
+  const html = tela({ ok: true, marcas: SEM_MARCAS,
     lojas: [{ ...LOJA_FECHADA, vitrines: 1, indisponivel: 'A loja está inativa.', semColeta: 0 }, { ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
     foraDoRecorte: [{ id: 'loja-4', nome: 'Loja sem marca' }, { id: 'loja-5', nome: 'Quiosque' }],
     selecionado: { inicio: dia, fim: dia, diasEsperados: 1, diasCompletos: 0, totais: null,
@@ -720,13 +726,13 @@ it('rede no período: loja indisponível, revisão pendente, lojas fora da Consu
     'Revisão do iFood em andamento', 'Nenhum dia do período tem o GMV de todas as lojas.']) expect(html).toContain(trecho);
   // Lojas ativas fora da Consultoria: pelo nome, para o total não ser lido como a rede inteira.
   const fora = cartao(html, 'consultoria-rede-periodo-fora');
-  expect(texto(fora)).toBe('Fora da Consultoria Estas lojas ativas não têm marca liberada na Consultoria e não entram na soma. O total acima não é a rede inteira. Loja sem marca Quiosque');
+  expect(texto(fora)).toBe('Fora da Consultoria Estas lojas ativas não têm vitrine liberada na Consultoria e não entram na soma. O total acima não é a rede inteira. Loja sem marca Quiosque');
   expect(html.indexOf('id="consultoria-rede-periodo-fora"')).toBeLessThan(html.indexOf('GMV concluído por loja'));
-  const uma = tela({ ok: true, lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
+  const uma = tela({ ok: true, marcas: SEM_MARCAS, lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
     foraDoRecorte: [{ id: 'loja-4', nome: 'Loja sem marca' }],
     selecionado: periodoDaRedeDeUmDia(dia, [['loja-1', vendasDaRede(1, 100)], ['loja-2', vendasDaRede(1, 100)]]),
     anterior: periodoDaRedeDeUmDia(anterior, [['loja-1', vendasDaRede(1, 100)], ['loja-2', vendasDaRede(1, 100)]]) });
-  expect(texto(cartao(uma, 'consultoria-rede-periodo-fora'))).toBe('Fora da Consultoria Esta loja ativa não tem marca liberada na Consultoria e não entra na soma. O total acima não é a rede inteira. Loja sem marca');
+  expect(texto(cartao(uma, 'consultoria-rede-periodo-fora'))).toBe('Fora da Consultoria Esta loja ativa não tem vitrine liberada na Consultoria e não entra na soma. O total acima não é a rede inteira. Loja sem marca');
 
   // Rede indisponível: a mensagem e mais nada.
   const indisponivel = tela({ ok: false, mensagem: 'Escolha um período válido para comparar a rede.' });
@@ -741,9 +747,9 @@ it('rede no período: vitrine sem coleta deixa a loja sem número e diz por quê
     porLoja: [{ lojaId: 'loja-1', diasCompletos: 0, revisaoPendente: false, totais: null },
       { lojaId: 'loja-2', diasCompletos: 1, revisaoPendente: false, totais: vendasDaRede(1, 100) }] });
   const html = renderToStaticMarkup(RedeNoPeriodo({
-    resultado: { ok: true, lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 1 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
+    resultado: { ok: true, marcas: SEM_MARCAS, lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 1 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
       foraDoRecorte: [], selecionado: semTotal(dia), anterior: semTotal(anterior) } as never,
-    base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_2, ambiente: 'TEST',
+    base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_2, ambiente: 'TEST', pagina: pagina(dia, dia),
   }));
   expect(linhasPorLoja(html)[0][0]).toBe('Loja de teste 2 vitrines liberadas 1 vitrine sem coleta: abra a loja para ver o motivo. Abrir loja · Loja de teste '
     + 'Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado');
@@ -751,11 +757,250 @@ it('rede no período: vitrine sem coleta deixa a loja sem número e diz por quê
   expect(html).not.toContain('R$ 0,00');
   // Na loja aberta, o motivo já está logo abaixo.
   const aberta = renderToStaticMarkup(RedeNoPeriodo({
-    resultado: { ok: true, lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 1 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
+    resultado: { ok: true, marcas: SEM_MARCAS, lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 1 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
       foraDoRecorte: [], selecionado: semTotal(dia), anterior: semTotal(anterior) } as never,
-    base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'TEST',
+    base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'TEST', pagina: pagina(dia, dia),
   }));
   expect(linhasPorLoja(aberta)[0][0]).toBe('Loja de teste 2 vitrines liberadas 1 vitrine sem coleta: veja o motivo abaixo. Aberta abaixo '
     + 'Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado');
   expect(barrasPorLoja(aberta)[0]).toEqual(['Loja de teste 1 vitrine sem coleta: veja o motivo abaixo. Sem dado', false]);
+});
+
+// Marca na rede (Fatia H): a marca comercial do parceiro, pelo vínculo da vitrine no Barney, filtra a Rede no período.
+const BURGER = { id: 'marca-burger', nome: 'Burger', lojas: 2 };
+const GOURMET = { id: 'marca-gourmet', nome: 'Gourmet', inativa: true as const, lojas: 1 };
+const OCULTO = '<input type="hidden" name="marca" value="marca-burger"/>';
+/** Os campos ocultos da marca da rede em toda a página. */
+const ocultos = (html: string) => html.match(/<input type="hidden" name="marca"[^>]*>/g) ?? [];
+
+/** Loja no período com as duas vitrines incluídas: o formulário de vitrines e o "Abrir no período" aparecem. */
+function lojaComDuasVitrines() {
+  const periodo = (dia: string) => ({ inicio: dia, fim: dia, incluidas: 2, diasEsperados: 1, diasCompletos: 1, totais: vendasDaRede(3, 3000),
+    dias: [{ dia, lidas: 2, semLeitura: [], revisaoPendente: false, vendas: vendasDaRede(3, 3000) }],
+    composicao: [{ chave: 'fonte-1', diasLidos: 1, revisaoPendente: false, totais: vendasDaRede(1, 1000) },
+      { chave: 'fonte-2', diasLidos: 1, revisaoPendente: false, totais: vendasDaRede(2, 2000) }] });
+  const vitrine = (chave: string, nome: string) => ({ chave, nome, marca: null, incluida: true, leitura: 'com-coleta', explicacao: null });
+  return { ok: true, vitrines: [vitrine('fonte-1', 'Marca de teste'), vitrine('fonte-2', 'Outra marca')],
+    selecionado: periodo(DIA_DO_PERIODO), anterior: periodo(DIA_ANTERIOR) };
+}
+
+/** Rede da marca Burger nas duas lojas: a vitrine fonte-2 na loja aberta e uma vitrine na vizinha. */
+const redeDaBurger = () => ({ ok: true, marcas: { opcoes: [BURGER, GOURMET], escolhida: BURGER, semAMarca: [], vitrinesSemMarca: 0 }, foraDoRecorte: [],
+  lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null, semColeta: 0, vitrinesDaMarca: [{ chave: 'fonte-2', nome: 'Outra marca', comColeta: true }] },
+    { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0, vitrinesDaMarca: [{ chave: 'conexao-vizinha', nome: 'Burger da vizinha', comColeta: true }] }],
+  selecionado: periodoDaRedeDeUmDia(DIA_DO_PERIODO, [['loja-1', vendasDaRede(2, 2000)], ['loja-2', vendasDaRede(9, 9000)]]),
+  anterior: periodoDaRedeDeUmDia(DIA_ANTERIOR, [['loja-1', vendasDaRede(1, 1000)], ['loja-2', vendasDaRede(3, 3000)]]) });
+
+/** Período com a loja aberta somando duas de três vitrines (fonte-1 e fonte-2), duas lojas no recorte e a rede informada. */
+const periodoComRede = (comparacaoDaRede: object, comparacaoDaLoja: unknown = lojaComDuasVitrines()) =>
+  ({ ...resultadoDoPeriodo(comparacaoDaLoja, ['fonte-1', 'fonte-2'], [LOJA_1, LOJA_2]), comparacaoDaRede });
+
+it('marca na rede: o seletor oferece "Todas as marcas" e cada marca com as lojas e "(inativa)", mantendo loja, marca para consultar, período e vitrines', async () => {
+  caso.ler.mockResolvedValue(periodoComRede({ ok: true, marcas: { opcoes: [BURGER, GOURMET], escolhida: null, semAMarca: [], vitrinesSemMarca: 1 },
+    foraDoRecorte: [], lojas: [{ ...LOJA_1, vitrines: 2, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
+    selecionado: periodoDaRedeDeUmDia(DIA_DO_PERIODO, [['loja-1', vendasDaRede(3, 3000)], ['loja-2', vendasDaRede(9, 9000)]]),
+    anterior: periodoDaRedeDeUmDia(DIA_ANTERIOR, [['loja-1', vendasDaRede(3, 3000)], ['loja-2', vendasDaRede(3, 3000)]]) }));
+  for (const [indice, html] of (await paginasDoPeriodo()).entries()) {
+    const rede = painelDaRede(html);
+    const filtro = formulario(rede, 'Filtrar a rede por marca');
+    expect(filtro).toContain(`action="${BASES[indice]}"`);
+    expect(filtro).toContain('method="get"');
+    // Rótulo visível ligado ao campo; a nota das vitrines sem marca é a descrição do campo.
+    expect(filtro).toMatch(/<label for="consultoria-rede-periodo-marca"[^>]*>Marca na rede<\/label>/);
+    expect(filtro).toContain('<select name="marca" id="consultoria-rede-periodo-marca"');
+    expect(filtro).toContain('aria-describedby="consultoria-rede-periodo-marca-nota"');
+    expect(rede).toMatch(/<p id="consultoria-rede-periodo-marca-nota"[^>]*>1 vitrine liberada sem marca vinculada no Barney não entra em nenhuma marca.<\/p>/);
+    expect(opcoesDoSelect(filtro)).toEqual([['', 'Todas as marcas', true], ['marca-burger', 'Burger · 2 lojas', false], ['marca-gourmet', 'Gourmet (inativa) · 1 loja', false]]);
+    // Mantém a loja aberta, a marca para consultar, o período e a seleção de vitrines; a marca vai no campo escolhido.
+    for (const campo of ['name="loja" value="loja-1"', 'name="fonte" value="fonte-1"', `name="inicio" value="${DIA_DO_PERIODO}"`,
+      `name="fim" value="${DIA_DO_PERIODO}"`, 'name="vitrines" value="fonte-1"', 'name="vitrines" value="fonte-2"']) expect(filtro).toContain(`<input type="hidden" ${campo}/>`);
+    expect(filtro).toMatch(/<button type="submit"[^>]*>Atualizar rede<\/button>/);
+    // O filtro vem logo depois do contexto da rede e antes dos totais.
+    expect(rede.indexOf('Casa de teste › 2 lojas · iFood Analytics · TEST')).toBeLessThan(rede.indexOf('aria-label="Filtrar a rede por marca"'));
+    expect(rede.indexOf('aria-label="Filtrar a rede por marca"')).toBeLessThan(rede.indexOf('id="consultoria-rede-periodo-selecionado"'));
+    // Sem marca escolhida: a rede de antes, e nenhum formulário nem link leva marca.
+    expect(rede).toMatch(/<h2[^>]*>Rede no período<\/h2>/);
+    expect(ocultos(html)).toEqual([]);
+    expect(linksAbrirLoja(rede)).toEqual([`${BASES[indice]}?loja=loja-2&inicio=${DIA_DO_PERIODO}&fim=${DIA_DO_PERIODO}`]);
+    expect(linksAbrir(painelDaLoja(html))).toEqual([`${BASES[indice]}?loja=loja-1&fonte=fonte-2&inicio=${DIA_DO_PERIODO}&fim=${DIA_DO_PERIODO}`]);
+  }
+});
+
+it('marca na rede escolhida: segue oculta nos formulários e links que recarregam o período; recusada, some; no dia, nunca', async () => {
+  caso.ler.mockResolvedValue(periodoComRede(redeDaBurger()));
+  const busca = { ...BUSCA_DO_PERIODO, vitrines: ['fonte-1', 'fonte-2'], marca: 'marca-burger' };
+  const paginas = [
+    renderToStaticMarkup(await ConsultoriaNoERP({ searchParams: Promise.resolve(busca) })),
+    renderToStaticMarkup(await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve(busca) })),
+  ];
+  // As duas rotas encaminham a marca da URL; é o servidor quem decide se ela vale.
+  expect(caso.ler.mock.calls.map(chamada => chamada[3].marca)).toEqual(['marca-burger', 'marca-burger']);
+  for (const [indice, html] of paginas.entries()) {
+    for (const rotulo of ['Consultar outra loja', 'Consultar outra marca', 'Comparar períodos', 'Vitrines da loja no período']) {
+      expect(formulario(html, rotulo)).toContain(OCULTO);
+    }
+    expect(ocultos(html)).toEqual(Array(4).fill(OCULTO));
+    // O seletor da própria rede leva a marca no campo escolhido, não num campo oculto repetido.
+    const filtro = formulario(html, 'Filtrar a rede por marca');
+    expect(filtro).not.toContain('type="hidden" name="marca"');
+    expect(opcoesDoSelect(filtro)).toEqual([['', 'Todas as marcas', false], ['marca-burger', 'Burger · 2 lojas', true], ['marca-gourmet', 'Gourmet (inativa) · 1 loja', false]]);
+    // Abrir outra vitrine no período mantém a marca; voltar ao dia, não.
+    expect(linksAbrir(painelDaLoja(html))).toEqual([`${BASES[indice]}?loja=loja-1&fonte=fonte-2&inicio=${DIA_DO_PERIODO}&fim=${DIA_DO_PERIODO}&marca=marca-burger`]);
+    expect(html).toContain(`href="${BASES[indice]}?loja=loja-1&amp;fonte=fonte-1&amp;dia=${DIA_DO_PERIODO}&amp;vitrines=fonte-1&amp;vitrines=fonte-2"`);
+    // Abrir a vizinha pela rede leva só as vitrines da marca nela, a primeira como marca para consultar, e a marca.
+    expect(linksAbrirLoja(painelDaRede(html))).toEqual([`${BASES[indice]}?loja=loja-2&fonte=conexao-vizinha&inicio=${DIA_DO_PERIODO}&fim=${DIA_DO_PERIODO}` +
+      '&vitrines=conexao-vizinha&marca=marca-burger']);
+  }
+
+  // A seleção indisponível na loja: "Incluir todas" mantém a marca da rede.
+  caso.ler.mockResolvedValue(periodoComRede(redeDaBurger(), { ok: false, mensagem: 'As vitrines escolhidas não estão disponíveis nesta loja.', selecaoIndisponivel: true }));
+  for (const [indice, html] of (await paginasDoPeriodo()).entries()) {
+    expect(painelDaLoja(html)).toContain(`href="${BASES[indice]}?loja=loja-1&amp;fonte=fonte-1&amp;inicio=${DIA_DO_PERIODO}&amp;fim=${DIA_DO_PERIODO}&amp;marca=marca-burger"`);
+  }
+
+  // Teto com a marca escolhida: a rede explica, o seletor continua e a marca segue nos formulários.
+  const marcas = { opcoes: [BURGER, GOURMET], semAMarca: [], vitrinesSemMarca: 0 };
+  caso.ler.mockResolvedValue(periodoComRede({ ok: false, mensagem: 'Teto da rede (teste).', marcas: { ...marcas, escolhida: BURGER } }));
+  for (const html of await paginasDoPeriodo()) {
+    expect(painelDaRede(html)).toContain('Teto da rede (teste).');
+    expect(ocultos(html)).toEqual(Array(4).fill(OCULTO));
+    expect(opcoesDoSelect(formulario(html, 'Filtrar a rede por marca'))[1]).toEqual(['marca-burger', 'Burger · 2 lojas', true]);
+  }
+  // Marca fora do recorte: a rede recusa e devolve a escolha; nenhum formulário leva a marca recusada.
+  caso.ler.mockResolvedValue(periodoComRede({ ok: false, mensagem: MARCA_FORA_DO_RECORTE, marcas: { ...marcas, escolhida: null } }));
+  for (const html of await paginasDoPeriodo()) {
+    expect(painelDaRede(html)).toContain(MARCA_FORA_DO_RECORTE);
+    expect(ocultos(html)).toEqual([]);
+    expect(opcoesDoSelect(formulario(html, 'Filtrar a rede por marca'))[0]).toEqual(['', 'Todas as marcas', true]);
+  }
+  // No dia não há rede: nenhum formulário leva marca, mesmo com a marca na URL.
+  caso.ler.mockResolvedValue(resultadoDoDia([LOJA_1, LOJA_2]));
+  const busca2 = { dia: '2026-11-26', marca: 'marca-burger' };
+  for (const html of [renderToStaticMarkup(await ConsultoriaNoERP({ searchParams: Promise.resolve(busca2) })),
+    renderToStaticMarkup(await ConsultoriaNoBarney({ params: Promise.resolve({ slug: 'casa-de-teste' }), searchParams: Promise.resolve(busca2) }))]) {
+    expect(html).not.toMatch(/name="marca"|Marca na rede/);
+  }
+});
+
+it('marca na rede: título, contexto, barras e tabela só com as vitrines da marca, lojas sem a marca pelo nome e abrir loja com a marca', () => {
+  const dia = '2026-11-26', anterior = '2026-11-25';
+  const barra = [{ chave: 'conexao-bbbb1111', nome: 'Burger Barra', comColeta: true }, { chave: 'conexao-bbbb2222', nome: 'Burger Barra', comColeta: true }];
+  const html = renderToStaticMarkup(RedeNoPeriodo({
+    resultado: { ok: true, marcas: { opcoes: [BURGER, GOURMET], escolhida: BURGER, semAMarca: [LOJA_FECHADA], vitrinesSemMarca: 2 }, foraDoRecorte: [],
+      lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null, semColeta: 0, vitrinesDaMarca: [{ chave: 'fonte-2', nome: 'Burger Centro', comColeta: true }] },
+        { ...LOJA_2, vitrines: 2, indisponivel: null, semColeta: 0, vitrinesDaMarca: barra }],
+      selecionado: periodoDaRedeDeUmDia(dia, [['loja-1', vendasDaRede(2, 3000)], ['loja-2', vendasDaRede(6, 7000)]]),
+      anterior: periodoDaRedeDeUmDia(anterior, [['loja-1', vendasDaRede(1, 1000)], ['loja-2', null]]),
+    }, base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'PRODUCAO', pagina: pagina(dia, dia),
+  }));
+  // Título, subtítulo, contexto e o aviso do recorte dizem que é só a marca.
+  expect(html).toMatch(/<h2[^>]*>Rede no período · Burger<\/h2>/);
+  for (const trecho of ['Soma só das vitrines da marca Burger em cada loja da Consultoria, no período escolhido e no anterior.',
+    'Parceiro › Burger › 2 lojas · iFood Analytics · Produção · America/Sao_Paulo',
+    'Cada loja entra só com as vitrines liberadas da marca Burger, mesmo quando a loja aberta abaixo soma outras vitrines. Os dois períodos usam as ' +
+      'mesmas lojas e vitrines: liberar ou retirar uma loja ou vitrine, ou trocar a marca de uma vitrine, muda o recorte, não é crescimento.',
+    '2 vitrines liberadas sem marca vinculada no Barney não entram em nenhuma marca.',
+    'A parte da marca Burger em cada loja, só com as vitrines dela e a sua própria cobertura. Loja com algum dia sem número fica sem dado, nunca zero.',
+    '<caption class="sr-only">Por loja, só a marca Burger: vitrines,', 'GMV concluído por dia · Rede · Burger · 26/11/2026 a 26/11/2026',
+    'Dia a dia da rede no período selecionado, só a marca Burger: 26/11/2026 a 26/11/2026']) expect(html).toContain(trecho);
+  expect(texto(cartao(html, 'consultoria-rede-periodo-selecionado'))).toContain('GMV de pedidos concluídos R$ 100,00 Pedidos concluídos 8 Cancelados 0');
+  // A loja sem a marca fica fora da soma, pelo nome: sem barra, sem linha, nunca zero.
+  expect(texto(cartao(html, 'consultoria-rede-periodo-sem-a-marca'))).toBe(
+    'Lojas sem a marca Esta loja da Consultoria não tem vitrine liberada da marca Burger e fica fora da soma. Loja fechada');
+  expect(html.indexOf('id="consultoria-rede-periodo-sem-a-marca"')).toBeLessThan(html.indexOf('GMV concluído da marca Burger por loja'));
+  expect(html).toContain('GMV concluído da marca Burger por loja no período selecionado');
+  expect(barrasPorLoja(html, 'GMV concluído da marca Burger por loja · 26/11/2026 a 26/11/2026')).toEqual([
+    ['Loja de teste 1 de 1 dias com número R$ 30,00', true], ['Loja vizinha 1 de 1 dias com número R$ 70,00', true]]);
+  // Por loja: as vitrines da marca em cada loja, pelo nome (homônimas com a referência da origem).
+  expect(linhasPorLoja(html)).toEqual([
+    ['Loja de teste 1 vitrine da marca somada: Burger Centro Aberta abaixo Selecionado 1 de 1 dias com número 2 R$ 30,00 0',
+      'Anterior 1 de 1 dias com número 1 R$ 10,00 0'],
+    ['Loja vizinha 2 vitrines da marca somadas: Burger Barra · origem final bbbb1111, Burger Barra · origem final bbbb2222 Abrir loja · Loja vizinha ' +
+      'Selecionado 1 de 1 dias com número 6 R$ 70,00 0', 'Anterior 0 de 1 dias com número Sem dado Sem dado Sem dado'],
+  ]);
+  // Abrir loja leva as vitrines da marca, a primeira como marca para consultar, e a marca da rede.
+  expect(linksAbrirLoja(html)).toEqual(['/erp/consultoria-delivery?loja=loja-2&fonte=conexao-bbbb1111&inicio=2026-11-26&fim=2026-11-26' +
+    '&vitrines=conexao-bbbb1111&vitrines=conexao-bbbb2222&marca=marca-burger']);
+  expect(tabelaPorLoja(html)).not.toContain('Loja fechada');
+  expect(html).not.toContain('R$ 0,00');
+  // A primeira vitrine da marca sem coleta: "Abrir loja" abre pela que tem coleta, porque o período de uma vitrine sem coleta é
+  // recusado. As duas continuam na soma da loja, que mostra por que a primeira está sem número.
+  const umaSemColeta = renderToStaticMarkup(RedeNoPeriodo({
+    resultado: { ok: true, marcas: { opcoes: [BURGER, GOURMET], escolhida: BURGER, semAMarca: [], vitrinesSemMarca: 0 }, foraDoRecorte: [],
+      lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null, semColeta: 0, vitrinesDaMarca: [{ chave: 'fonte-2', nome: 'Burger Centro', comColeta: true }] },
+        { ...LOJA_2, vitrines: 2, indisponivel: null, semColeta: 1, vitrinesDaMarca: [{ ...barra[0], comColeta: false }, barra[1]] }],
+      selecionado: periodoDaRedeDeUmDia(dia, [['loja-1', vendasDaRede(2, 3000)], ['loja-2', null]]),
+      anterior: periodoDaRedeDeUmDia(anterior, [['loja-1', vendasDaRede(1, 1000)], ['loja-2', null]]),
+    }, base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'PRODUCAO', pagina: pagina(dia, dia),
+  }));
+  expect(linksAbrirLoja(umaSemColeta)).toEqual(['/erp/consultoria-delivery?loja=loja-2&fonte=conexao-bbbb2222&inicio=2026-11-26&fim=2026-11-26' +
+    '&vitrines=conexao-bbbb1111&vitrines=conexao-bbbb2222&marca=marca-burger']);
+  expect(texto(html)).not.toMatch(/%|Variação|Participação|Fora da Consultoria/);
+
+  // Marca inativa, a loja da marca indisponível e duas lojas sem a marca (a aberta entre elas): nada vira zero.
+  const inativa = renderToStaticMarkup(RedeNoPeriodo({
+    resultado: { ok: true, marcas: { opcoes: [BURGER, GOURMET], escolhida: GOURMET, semAMarca: [LOJA_1, LOJA_2], vitrinesSemMarca: 0 }, foraDoRecorte: [],
+      lojas: [{ ...LOJA_FECHADA, vitrines: 1, indisponivel: 'A loja está inativa.', semColeta: 0,
+        vitrinesDaMarca: [{ chave: 'conexao-gourmet', nome: 'Gourmet Centro', comColeta: false }] }],
+      selecionado: periodoDaRedeDeUmDia(dia, [['loja-3', null]]), anterior: periodoDaRedeDeUmDia(anterior, [['loja-3', null]]),
+    }, base: '/rodolfo/erp/casa-de-teste/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'TEST', pagina: pagina(dia, dia),
+  }));
+  expect(inativa).toMatch(/<h2[^>]*>Rede no período · Gourmet \(inativa\)<\/h2>/);
+  expect(inativa).toContain('Parceiro › Gourmet (inativa) › 1 loja · iFood Analytics · TEST');
+  expect(texto(cartao(inativa, 'consultoria-rede-periodo-sem-a-marca'))).toBe('Lojas sem a marca Estas lojas da Consultoria não têm vitrine ' +
+    'liberada da marca Gourmet (inativa) e ficam fora da soma. Loja de teste Loja vizinha');
+  expect(linhasPorLoja(inativa)).toEqual([[
+    'Loja fechada 1 vitrine da marca: Gourmet Centro A loja está inativa. Abrir loja · Loja fechada Selecionado 0 de 1 dias com número Sem dado Sem dado Sem dado',
+    'Anterior 0 de 1 dias com número Sem dado Sem dado Sem dado']]);
+  // Sem leitura da loja, nenhuma vitrine da marca tem coleta confirmada: a loja abre pela sua marca padrão, com as vitrines da marca.
+  expect(linksAbrirLoja(inativa)).toEqual(['/rodolfo/erp/casa-de-teste/consultoria-delivery?loja=loja-3&inicio=2026-11-26' +
+    '&fim=2026-11-26&vitrines=conexao-gourmet&marca=marca-gourmet']);
+  expect(opcoesDoSelect(inativa)).toEqual([['', 'Todas as marcas', false], ['marca-burger', 'Burger · 2 lojas', false], ['marca-gourmet', 'Gourmet (inativa) · 1 loja', true]]);
+  expect(inativa).not.toMatch(/R\$|vinculada no Barney/);
+});
+
+it('marca na rede: sem marca vinculada só a nota, sem inferir pelo nome; recusada pelo filtro ou pelo teto, o seletor continua, e a recusa da marca leva à soma de todas', () => {
+  const dia = '2026-11-26', anterior = '2026-11-25';
+  const tela = (resultado: object) => renderToStaticMarkup(RedeNoPeriodo({
+    resultado: resultado as never, base: '/erp/consultoria-delivery', parceiro: 'Parceiro', aberta: LOJA_1, ambiente: 'TEST',
+    pagina: pagina(dia, dia, ['fonte-1']),
+  }));
+  const rede = (marcas: object) => tela({ ok: true, marcas, foraDoRecorte: [],
+    lojas: [{ ...LOJA_1, vitrines: 1, indisponivel: null, semColeta: 0 }, { ...LOJA_2, vitrines: 1, indisponivel: null, semColeta: 0 }],
+    selecionado: periodoDaRedeDeUmDia(dia, [['loja-1', vendasDaRede(1, 100)], ['loja-2', vendasDaRede(1, 100)]]),
+    anterior: periodoDaRedeDeUmDia(anterior, [['loja-1', vendasDaRede(1, 100)], ['loja-2', vendasDaRede(1, 100)]]) });
+  const NOTA = 'Nenhuma vitrine da Consultoria tem marca vinculada no Barney. A visão por marca aparece quando houver o vínculo.';
+
+  // Nenhuma vitrine do recorte com marca vinculada: a nota, sem seletor; a rede segue somando todas as vitrines.
+  const semVinculo = rede({ ...SEM_MARCAS, vitrinesSemMarca: 3 });
+  expect(semVinculo).toContain(NOTA);
+  expect(semVinculo).not.toMatch(/<form|<select|Marca na rede|Todas as marcas/);
+  expect(semVinculo).toMatch(/<h2[^>]*>Rede no período<\/h2>/);
+  expect(linksAbrirLoja(semVinculo)).toEqual(['/erp/consultoria-delivery?loja=loja-2&inicio=2026-11-26&fim=2026-11-26']);
+  // A marca vem do vínculo, nunca do nome da vitrine.
+  expect(NOTA).not.toMatch(/nome/i);
+  // Sem marca e sem vitrine para explicar, nada sobre marca.
+  expect(rede(SEM_MARCAS)).not.toMatch(/<form|marca vinculada|Marca na rede/);
+
+  // Marca fora do recorte: a mensagem e o seletor, com a soma de todas escolhida e o estado da página mantido.
+  const marcas = { opcoes: [BURGER], semAMarca: [], vitrinesSemMarca: 0 };
+  const recusada = tela({ ok: false, mensagem: MARCA_FORA_DO_RECORTE, marcas: { ...marcas, escolhida: null } });
+  expect(texto(recusada)).toBe(`Rede no período Indisponível ${MARCA_FORA_DO_RECORTE} Ver a soma de todas as marcas Marca na rede Todas as marcas ` +
+    'Burger · 2 lojas Atualizar rede');
+  // A soma de todas: a mesma página, com a loja aberta como estava e sem a marca.
+  const somaDeTodas = (html: string) => [...html.matchAll(/<a[^>]*href="([^"]*)"[^>]*>Ver a soma de todas as marcas/g)].map(([, href]) => href.replaceAll('&amp;', '&'));
+  expect(somaDeTodas(recusada)).toEqual(['/erp/consultoria-delivery?loja=loja-1&fonte=fonte-1&inicio=2026-11-26&fim=2026-11-26&vitrines=fonte-1']);
+  expect(opcoesDoSelect(recusada)).toEqual([['', 'Todas as marcas', true], ['marca-burger', 'Burger · 2 lojas', false]]);
+  for (const campo of ['name="loja" value="loja-1"', 'name="fonte" value="fonte-1"', 'name="inicio" value="2026-11-26"', 'name="fim" value="2026-11-26"',
+    'name="vitrines" value="fonte-1"']) expect(formulario(recusada, 'Filtrar a rede por marca')).toContain(`<input type="hidden" ${campo}/>`);
+  expect(recusada).not.toMatch(/<table|R\$|Sem dado/);
+  // Teto com a marca escolhida: o seletor mostra a marca, para trocar por uma com menos lojas.
+  const teto = tela({ ok: false, mensagem: 'Teto da rede (teste).', marcas: { ...marcas, escolhida: BURGER } });
+  expect(opcoesDoSelect(teto)).toEqual([['', 'Todas as marcas', false], ['marca-burger', 'Burger · 2 lojas', true]]);
+  expect(somaDeTodas(teto)).toEqual([]);
+  // Recusa sem nenhuma marca vinculada (um link salvo depois de o vínculo sair no Barney): a mensagem, o link para a soma de
+  // todas, que não tem seletor para escolher, e a nota.
+  const semSeletor = tela({ ok: false, mensagem: MARCA_FORA_DO_RECORTE, marcas: { ...SEM_MARCAS, vitrinesSemMarca: 2 } });
+  expect(texto(semSeletor)).toBe(`Rede no período Indisponível ${MARCA_FORA_DO_RECORTE} Ver a soma de todas as marcas ${NOTA}`);
+  expect(somaDeTodas(semSeletor)).toEqual(['/erp/consultoria-delivery?loja=loja-1&fonte=fonte-1&inicio=2026-11-26&fim=2026-11-26&vitrines=fonte-1']);
 });
