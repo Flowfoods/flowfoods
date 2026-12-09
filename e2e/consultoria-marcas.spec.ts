@@ -373,8 +373,11 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(page.locator('#consultoria-mesa').getByText(/^Parceiro sintético de Consultoria › Loja de teste › 2 de 2 vitrines liberadas/)).toBeVisible();
       await expect(page.getByRole('combobox', { name: 'Loja para consultar' })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Ver loja' })).toHaveCount(0);
-      // Nada da loja vizinha na tela da gerente. Na falha, a mensagem traz o elemento encontrado.
-      await expect.poll(() => page.getByText(/vizinha/i).evaluateAll(els => els.map(e => e.outerHTML.slice(0, 500))), { timeout: 5_000 }).toEqual([]);
+      // Nada da loja vizinha na Consultoria da gerente. O cabeçalho fica de fora: a "Marca no cabeçalho" lista as marcas do
+      // parceiro (a Marca é do parceiro, não da loja; decisões 535/536) e a primeira depende da ordenação do banco.
+      // Na falha, a mensagem traz o elemento encontrado.
+      await expect.poll(() => page.locator('main#conteudo').getByText(/vizinha/i)
+        .evaluateAll(els => els.map(e => e.outerHTML.slice(0, 500))), { timeout: 5_000 }).toEqual([]);
     });
 
     const contextoDaDona = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile, hasTouch });
