@@ -15,7 +15,7 @@ vi.mock('@/lib/db', async () => {
   return { prisma: real.travarTenant(new Cliente({ datasources: { db: { url: process.env.ERP_DB_TESTE ?? 'postgresql://sem-banco/x' } } })) };
 });
 
-describe.skipIf(!url)('Consultoria · marcas liberadas na mesma loja', { timeout: 90_000 }, () => {
+describe.skipIf(!url)('Consultoria · marcas liberadas no recorte', { timeout: 90_000 }, () => {
   let db: PrismaClient, perfil: PerfilDoBanco;
   const inventario = { parceiros: [] as string[], apps: [] as string[], autor: 'QA marcas ' + randomUUID() };
   const modulo = 'consultoria-de-delivery';
@@ -71,7 +71,7 @@ describe.skipIf(!url)('Consultoria · marcas liberadas na mesma loja', { timeout
     expect(h[1]).toMatchObject({ autorNome: inventario.autor, antes: { conexoesAdicionais: [] }, depois: { conexoesAdicionais: varias.conexoesAdicionais } });
   });
 
-  it('só habilita as origens Analytics ativas do parceiro, ambiente e loja selecionados', async () => {
+  it('só habilita as origens Analytics ativas do parceiro e ambiente selecionados', async () => {
     const a = await massa(), b = await massa(a), outra = await massa();
     const outraLoja = await massaFinanceira(db, inventario, { cliente: a.cliente, ambiente: 'TEST' });
     const inicial = await estado(a);
@@ -85,7 +85,7 @@ describe.skipIf(!url)('Consultoria · marcas liberadas na mesma loja', { timeout
     expect(colisao.map(o => o.rotulo)).toEqual(['Marca · origem QA-A-12345678', 'Marca · origem QA-B-12345678']);
     expect(opcoes.map(o => o.id)).not.toContain(outra.conexaoId);
     expect(await opcoesDeRecorteDaConsultoria(a.cliente, 'PRODUCAO')).toEqual([]);
-    for (const negado of [[outra], [outraLoja], [b, b], [a]]) {
+    for (const negado of [[outra], [b, b], [a]]) {
       expect(await mudar(a, inicial.versaoRecorte, ...negado)).toMatchObject({ ok: false });
     }
     expect(await mudarLiberacao(a.cliente, modulo, true, inventario.autor,
@@ -101,6 +101,49 @@ describe.skipIf(!url)('Consultoria · marcas liberadas na mesma loja', { timeout
     await mudarLiberacao(a.cliente, 'integracao', false, inventario.autor);
     expect(await mudar(a, inicial.versaoRecorte, religada)).toMatchObject({ ok: false });
     expect(await estado(a)).toEqual(inicial);
+  });
+
+  it('aceita marcas de outra loja do parceiro, agrupa por loja e registra as outras lojas no histórico', async () => {
+    const a = await massa(), b = await massa(a);
+    const loja2 = await massaFinanceira(db, inventario, { cliente: a.cliente, ambiente: 'TEST' });
+    const loja2b = await massaFinanceira(db, inventario, { cliente: a.cliente, ambiente: 'TEST', lojaId: loja2.lojaId });
+    await legado(a);
+    const inicial = await estado(a);
+    expect(inicial.lojas).toEqual([{ lojaId: a.lojaId, conexoes: [a.conexaoId] }]);
+    expect(await mudar(a, inicial.versaoRecorte, loja2b, b, loja2)).toMatchObject({ ok: true, mudou: true });
+    const varias = await estado(a);
+    expect(varias).toMatchObject({ liberado: true, consultoriaLojaId: a.lojaId, consultoriaConexaoId: a.conexaoId });
+    expect(varias.conexoesAdicionais).toEqual([b.conexaoId, loja2.conexaoId, loja2b.conexaoId].sort());
+    expect(varias.lojas).toEqual([
+      { lojaId: a.lojaId, conexoes: [a.conexaoId, b.conexaoId] },
+      { lojaId: loja2.lojaId, conexoes: [loja2.conexaoId, loja2b.conexaoId].sort() },
+    ]);
+    expect(await mudar(a, varias.versaoRecorte, b, loja2, loja2b)).toMatchObject({ ok: true, mudou: false });
+    const gravadas = await a.cliente.consultoriaFonteAdicional.findMany({ select: { conexaoId: true, lojaId: true, principalLojaId: true }, orderBy: { conexaoId: 'asc' } });
+    expect(gravadas).toEqual([
+      { conexaoId: b.conexaoId, lojaId: a.lojaId, principalLojaId: a.lojaId },
+      { conexaoId: loja2.conexaoId, lojaId: loja2.lojaId, principalLojaId: a.lojaId },
+      { conexaoId: loja2b.conexaoId, lojaId: loja2.lojaId, principalLojaId: a.lojaId },
+    ].sort((x, y) => x.conexaoId < y.conexaoId ? -1 : 1));
+    const h = await historico(a);
+    expect(h.at(-1)).toMatchObject({ acao: 'ALTEROU', antes: { lojaId: a.lojaId, conexoesAdicionais: [] }, depois: { lojaId: a.lojaId, outrasLojas: [loja2.lojaId] } });
+    expect(h.at(-1)?.antes).not.toHaveProperty('outrasLojas');
+
+    // Loja inativa e Analytics pausado em outra loja não entram (a repetição do merchant segue no teste das origens).
+    const inativa = await massaFinanceira(db, inventario, { cliente: a.cliente, ambiente: 'TEST' });
+    await a.cliente.loja.update({ where: { id: inativa.lojaId }, data: { ativa: false } });
+    expect(await mudar(a, varias.versaoRecorte, b, loja2, loja2b, inativa)).toMatchObject({ ok: false });
+    expect(await mudarModulo(loja2b.cliente, loja2b.moduloId, 'pausar', inventario.autor)).toMatchObject({ ok: true });
+    expect(await mudar(a, varias.versaoRecorte, b, loja2)).toMatchObject({ ok: true, mudou: true });
+    expect((await estado(a)).lojas).toEqual([
+      { lojaId: a.lojaId, conexoes: [a.conexaoId, b.conexaoId] }, { lojaId: loja2.lojaId, conexoes: [loja2.conexaoId] },
+    ]);
+    // A principal pode passar para a outra loja; as marcas da loja antiga continuam como adicionais.
+    const atual = await estado(a);
+    expect(await mudar(loja2, atual.versaoRecorte, a, b)).toMatchObject({ ok: true, mudou: true });
+    expect((await estado(a)).lojas).toEqual([
+      { lojaId: loja2.lojaId, conexoes: [loja2.conexaoId] }, { lojaId: a.lojaId, conexoes: [a.conexaoId, b.conexaoId].sort() },
+    ]);
   });
 
   it('serializa duas escolhas do mesmo formulário e impede reuso da versão após A→B→A', async () => {
@@ -124,10 +167,12 @@ describe.skipIf(!url)('Consultoria · marcas liberadas na mesma loja', { timeout
     const inicial = await estado(a);
     expect(await mudar(a, inicial.versaoRecorte, b)).toMatchObject({ ok: true });
     const atual = await estado(a);
-    const tentar = (conexaoId: string) => a.cliente.consultoriaFonteAdicional.create({
-      data: { parceiroId: a.cliente.parceiroId, lojaId: a.lojaId, principalId: a.conexaoId, conexaoId },
+    const tentar = (conexaoId: string, lojaId = a.lojaId, principalLojaId = a.lojaId) => a.cliente.consultoriaFonteAdicional.create({
+      data: { parceiroId: a.cliente.parceiroId, lojaId, principalLojaId, principalId: a.conexaoId, conexaoId },
     });
     for (const proibida of [a, b, outra, outraLoja]) await expect(tentar(proibida.conexaoId)).rejects.toThrow();
+    // A conexão de outra loja só entra apontando o recorte pela loja da principal.
+    await expect(tentar(outraLoja.conexaoId, outraLoja.lojaId, outraLoja.lojaId)).rejects.toThrow();
     expect(await outra.cliente.consultoriaFonteAdicional.count()).toBe(0);
     expect(await a.cliente.consultoriaFonteAdicional.count()).toBe(1);
     await expect(a.cliente.transacao(async tx => {

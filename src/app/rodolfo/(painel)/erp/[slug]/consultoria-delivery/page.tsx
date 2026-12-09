@@ -26,6 +26,7 @@ export default async function ConsultoriaNoBarney(props: {
   ]);
   const liberada = recorte.liberado;
   const totalOrigens = 1 + recorte.conexoesAdicionais.length;
+  const totalLojas = recorte.lojas.length;
   const inicio = `/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}`;
   return <TelaConsultoriaDelivery
     base={`${inicio}/consultoria-delivery`} inicio={inicio} resultado={resultado} teste={teste} parceiro={ctx.parceiro.nome}
@@ -35,7 +36,8 @@ export default async function ConsultoriaNoBarney(props: {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-suave">{liberada
-            ? (totalOrigens === 1 ? 'Liberada para a origem selecionada' : `Liberada para ${totalOrigens} origens da mesma loja`)
+            ? (totalLojas > 1 ? `Liberada para ${totalOrigens} origens em ${totalLojas} lojas`
+              : totalOrigens === 1 ? 'Liberada para a origem selecionada' : `Liberada para ${totalOrigens} origens da mesma loja`)
             : 'Bloqueada neste parceiro'}</p>
           {ctx.podeEscrever && liberada && <BotaoAcao
             acao={acaoPausarConsultoria.bind(null, ctx.parceiro.slug, recorte.versaoRecorte)}

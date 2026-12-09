@@ -14,6 +14,8 @@ import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
 export const DIA = '2026-10-19';
 export const DIA_VAZIO = '2026-10-15';
 export const DIA_SO_DA_SEGUNDA = '2026-10-14';
+/** A dona da rede entra com um e-mail derivado do da gerente; a limpeza apaga as duas pessoas. */
+export const emailDaDona = (email: string) => 'dona-' + email;
 const AUTOR = 'QA local de Consultoria';
 const appDeTeste = 'a6e97da2-6ef7-4775-a5ab-5bc2fc48cec3';
 
@@ -35,14 +37,19 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
   const gerente = await db.usuarioErp.create({ data: { email, nome: 'Gerente sintética', senhaHash, senhaDefinidaEm: new Date() } });
   await db.acessoParceiro.create({ data: { usuarioId: gerente.id, parceiroId: p.id, perfilBase: 'GERENTE',
     redeInteira: false, lojaIds: [loja.id], permissoesExtras: ['consultoria.ver', 'integracao.ver', 'faturamento.ver'] } });
-  // A gerente já desligou as dicas no primeiro acesso: o card da tela não abre sozinho nem rola a página no meio da jornada.
-  const sessao = await entrarComSenha({ email, senha, ip: '127.0.0.1' }, { base: db });
-  if (!sessao.ok) throw new Error('Não foi possível iniciar a sessão de preparação da gerente.');
-  try {
-    const resposta = await gravarPreferenciaDeAjuda(sessao.token, { tipo: 'dicas', ligadas: false }, { base: db });
-    if (!resposta.ok) throw new Error('A escolha de dicas da gerente não foi gravada.');
-  } finally {
-    await encerrarSessao(sessao.token, { base: db });
+  // A dona alcança a rede inteira: abre as duas lojas do recorte quando a marca da vizinha entra nele.
+  const dona = await db.usuarioErp.create({ data: { email: emailDaDona(email), nome: 'Dona sintética', senhaHash, senhaDefinidaEm: new Date() } });
+  await db.acessoParceiro.create({ data: { usuarioId: dona.id, parceiroId: p.id, perfilBase: 'DONO', redeInteira: true } });
+  // As duas já desligaram as dicas no primeiro acesso: o card da tela não abre sozinho nem rola a página no meio da jornada.
+  for (const [quem, entrada] of [['gerente', email], ['dona', emailDaDona(email)]] as const) {
+    const sessao = await entrarComSenha({ email: entrada, senha, ip: '127.0.0.1' }, { base: db });
+    if (!sessao.ok) throw new Error(`Não foi possível iniciar a sessão de preparação da ${quem}.`);
+    try {
+      const resposta = await gravarPreferenciaDeAjuda(sessao.token, { tipo: 'dicas', ligadas: false }, { base: db });
+      if (!resposta.ok) throw new Error(`A escolha de dicas da ${quem} não foi gravada.`);
+    } finally {
+      await encerrarSessao(sessao.token, { base: db });
+    }
   }
   const app =await db.integracaoApp.upsert({
     where: { provedor_ambiente_clientId: { provedor: 'IFOOD', ambiente: 'PRODUCAO', clientId: appDeTeste } }, update: {},
@@ -83,7 +90,8 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
         corpoOriginal: JSON.stringify({ data: grupos, currentPage: 1, size: grupos.length, totalItems: grupos.length, totalPages: grupos.length ? 1 : 0 }) });
       expect(await repositorio.publicar(tarefa)).toBe(grupos.length ? 'publicada' : 'vazia');
     }
-    for (const [fonte, multiplicador] of [[principal, 1], [segunda, 10]] as const) {
+    // A marca da loja vizinha tem leitura própria (cem vezes a principal): ao trocar de loja, os números mudam por inteiro.
+    for (const [fonte, multiplicador] of [[principal, 1], [segunda, 10], [externa, 100]] as const) {
       for (const [indice, dia] of ['2026-10-16', '2026-10-17', '2026-10-18', DIA, DIA_VAZIO].entries()) {
         const pedidos = (indice + 1) * multiplicador;
         if (dia === DIA && fonte === principal) {
@@ -110,6 +118,6 @@ export async function limparMarcas(db: PrismaClient, slug: string, email: string
     await db.$transaction([db.sessaoErp.deleteMany({ where }), db.acessoParceiro.deleteMany({ where })]);
     await limparParceiros(db, await perfilDoBanco(db), [parceiro.id]);
   }
-  await db.usuarioErp.deleteMany({ where: { email } });
+  await db.usuarioErp.deleteMany({ where: { email: { in: [email, emailDaDona(email)] } } });
   await db.user.deleteMany({ where: { email } });
 }

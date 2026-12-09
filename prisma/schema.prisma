@@ -4001,13 +4001,15 @@ model LiberacaoDeModulo {
   @@unique([parceiroId, consultoriaLojaId, consultoriaConexaoId], map: "LiberacaoDeModulo_recorte_key")
 }
 
-// A principal permanece em LiberacaoDeModulo. Cada linha amplia explicitamente esse mesmo recorte.
+// A principal permanece em LiberacaoDeModulo. Cada linha amplia explicitamente esse mesmo recorte, com uma marca da loja
+// principal ou de outra loja do parceiro. `principalLojaId` aponta o recorte; `lojaId` é a loja da própria conexão.
 model ConsultoriaFonteAdicional {
   parceiroId String
   lojaId     String
+  principalLojaId String
   principalId String
   conexaoId  String
-  liberacao LiberacaoDeModulo @relation(fields: [parceiroId, lojaId, principalId], references: [parceiroId, consultoriaLojaId, consultoriaConexaoId], onDelete: Restrict, onUpdate: Restrict, map: "ConsultoriaFonteAdicional_recorte_fkey")
+  liberacao LiberacaoDeModulo @relation(fields: [parceiroId, principalLojaId, principalId], references: [parceiroId, consultoriaLojaId, consultoriaConexaoId], onDelete: Restrict, onUpdate: Restrict, map: "ConsultoriaFonteAdicional_recorte_fkey")
   conexao   IntegracaoConexao @relation(fields: [parceiroId, lojaId, conexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict, map: "ConsultoriaFonteAdicional_conexao_fkey")
 
   @@id([parceiroId, conexaoId])

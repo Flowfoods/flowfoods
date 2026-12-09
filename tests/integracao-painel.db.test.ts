@@ -114,6 +114,85 @@ describe.skipIf(!URL_TESTE)('INT-1.8B · indicadores persistidos e fotografia re
     }
   });
 
+  it('Consultoria: recorte com duas lojas abre cada loja só para quem a alcança, com marcas e seleção da própria loja', async () => {
+    const principal = await massa(), segunda = await massaFinanceira(db, inventario, { cliente: principal.cliente, lojaId: principal.lojaId });
+    const loja2 = await massaFinanceira(db, inventario, { cliente: principal.cliente });
+    const loja2b = await massaFinanceira(db, inventario, { cliente: principal.cliente, lojaId: loja2.lojaId });
+    const foraDoRecorte = await massaFinanceira(db, inventario, { cliente: principal.cliente });
+    await publicarFinanceiro(principal, lider.posse, [bucketFinanceiro(10, 2)]);
+    await publicarFinanceiro(loja2, lider.posse, [bucketFinanceiro(30, 3)]);
+    await publicarFinanceiro(loja2b, lider.posse, [bucketFinanceiro(40, 4)]);
+    vi.setSystemTime(new Date(`${deslocarDiaDoPainel(DIA, 1)}T13:00:00Z`));
+    try {
+      const inicial = await recorteDaConsultoria(principal.cliente);
+      expect(await mudarLiberacao(principal.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+        conexaoId: principal.conexaoId, ambiente: principal.ambiente, versaoEsperada: inicial.versaoRecorte,
+        conexoesAdicionais: [segunda.conexaoId, loja2.conexaoId, loja2b.conexaoId],
+      })).toMatchObject({ ok: true, mudou: true });
+      const leitura = ['consultoria.ver', 'integracao.ver', 'faturamento.ver'] as Permissao[];
+      const ler = (acesso: Alcance, filtros: Parameters<typeof lerConsultoriaDelivery>[3] = {}) =>
+        lerConsultoriaDelivery(principal.cliente, acesso, contexto(principal), filtros);
+      const nomes = await principal.cliente.loja.findMany({ where: { id: { in: [principal.lojaId, loja2.lojaId] } }, select: { id: true, nome: true } });
+      const nome = (id: string) => nomes.find(l => l.id === id)!.nome;
+
+      // Rede inteira: sem loja na URL abre a da principal, com a principal; a segunda loja aparece para troca.
+      const rede = await ler(todas);
+      expect(rede).toMatchObject({
+        ok: true, loja: { id: principal.lojaId }, fonte: { chave: principal.conexaoId },
+        lojasDoRecorte: [{ id: principal.lojaId, nome: nome(principal.lojaId) }, { id: loja2.lojaId, nome: nome(loja2.lojaId) }],
+      });
+      expect(rede.ok && rede.fontesLiberadas.map(f => f.chave).sort()).toEqual([principal.conexaoId, segunda.conexaoId].sort());
+      expect(JSON.stringify(rede)).not.toContain(foraDoRecorte.lojaId);
+
+      // A segunda loja abre com as próprias marcas; a primeira criada vem por padrão e os números são dela.
+      const daLoja2 = await ler(todas, { lojaId: loja2.lojaId });
+      expect(daLoja2).toMatchObject({
+        ok: true, loja: { id: loja2.lojaId }, fonte: { chave: loja2.conexaoId },
+        lojasDoRecorte: [{ id: loja2.lojaId }, { id: principal.lojaId }],
+        visaoGeral: { estado: 'disponivel', indicadores: { pedidos: d('3'), concluidos: d('3') } },
+      });
+      expect(daLoja2.ok && daLoja2.fontesLiberadas.map(f => f.chave).sort()).toEqual([loja2.conexaoId, loja2b.conexaoId].sort());
+      expect(daLoja2.ok && daLoja2.mesa?.ok && daLoja2.mesa.mesa.vitrines.map(v => v.chave).sort()).toEqual([loja2.conexaoId, loja2b.conexaoId].sort());
+      expect(JSON.stringify(daLoja2)).not.toContain(segunda.conexaoId);
+      expect(await ler(todas, { lojaId: loja2.lojaId, fonteId: loja2b.conexaoId })).toMatchObject({ ok: true, fonte: { chave: loja2b.conexaoId } });
+
+      // URL direta: marca ou vitrine de outra loja do recorte, loja fora do recorte e fonte sem loja recusam a consulta.
+      for (const filtros of [
+        { lojaId: loja2.lojaId, fonteId: principal.conexaoId },
+        { lojaId: principal.lojaId, fonteId: loja2.conexaoId },
+        { lojaId: loja2.lojaId, vitrines: [loja2.conexaoId, segunda.conexaoId] },
+        { lojaId: foraDoRecorte.lojaId },
+        { fonteId: loja2.conexaoId },
+      ]) {
+        expect(await ler(todas, filtros), JSON.stringify(filtros)).toMatchObject({
+          ok: false, motivo: 'consulta', mensagem: 'Esta loja ou marca não está incluída no recorte liberado para o seu acesso.',
+        });
+      }
+
+      // Gerente só da segunda loja: o menu mostra a Consultoria, abre a própria loja e não vê o nome da principal.
+      const gerente2 = al(loja2.lojaId, leitura);
+      expect(await modulosLiberados(principal.cliente, gerente2)).toContain('consultoria-de-delivery');
+      expect(await modulosLiberados(principal.cliente, al(foraDoRecorte.lojaId, leitura))).not.toContain('consultoria-de-delivery');
+      const doGerente = await ler(gerente2);
+      expect(doGerente).toMatchObject({ ok: true, loja: { id: loja2.lojaId }, fonte: { chave: loja2.conexaoId }, lojasDoRecorte: [{ id: loja2.lojaId }] });
+      expect(JSON.stringify(doGerente)).not.toContain(principal.lojaId);
+      expect(JSON.stringify(doGerente)).not.toContain(nome(principal.lojaId));
+      expect(await ler(gerente2, { lojaId: principal.lojaId })).toMatchObject({ ok: false });
+      // Gerente só da loja da principal: no dia e no período, nada da segunda loja (id, nome e conexões).
+      const daSegunda = [loja2.lojaId, nome(loja2.lojaId), loja2.conexaoId, loja2b.conexaoId];
+      const gerente1 = al(principal.lojaId, leitura);
+      for (const filtros of [{}, { inicio: deslocarDiaDoPainel(DIA, -1), fim: DIA }]) {
+        const doGerente1 = await ler(gerente1, filtros);
+        expect(doGerente1).toMatchObject({ ok: true, loja: { id: principal.lojaId }, lojasDoRecorte: [{ id: principal.lojaId }] });
+        for (const segredo of daSegunda) expect(JSON.stringify(doGerente1), segredo).not.toContain(segredo);
+      }
+      // Quem alcança as duas lojas troca entre elas; sem Faturamento, nenhuma abre.
+      expect(await ler({ nivel: 'LOJA', lojas: [loja2.lojaId, principal.lojaId], permissoes: new Set(leitura) }))
+        .toMatchObject({ ok: true, loja: { id: principal.lojaId }, lojasDoRecorte: [{ id: principal.lojaId }, { id: loja2.lojaId }] });
+      expect(await ler(al(loja2.lojaId, ['consultoria.ver', 'integracao.ver']))).toMatchObject({ ok: false });
+    } finally { vi.useRealTimers(); }
+  });
+
   it('Consultoria mantém a fonte principal por padrão e isola dia e período de cada marca liberada', async () => {
     const principal = await massa();
     const mesmaLoja = { cliente: principal.cliente, lojaId: principal.lojaId };
