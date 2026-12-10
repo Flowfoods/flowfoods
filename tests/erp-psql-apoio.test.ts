@@ -4,8 +4,8 @@ const spawn = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawnSync: spawn }));
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql, prepararPsqlDeTeste } from './erp-psql-apoio';
+import { join, relative } from 'node:path';
+import { argumentosDoPrefixo, DESCARTAR_SESSAO, executarPsqlDeTeste, falhaDoPsql, prepararPsqlDeTeste } from './erp-psql-apoio';
 
 const MIGRACOES = join(process.cwd(), 'prisma', 'migrations');
 
@@ -69,11 +69,23 @@ describe('psql dos testes em Windows e Unix', () => {
 describe('prefixo de migrations numa chamada do psql', () => {
   beforeEach(() => spawn.mockReset());
 
-  const ARQUIVOS = ['/m/20261001000000_a/migration.sql', 'C:\\m com espaço\\20261002000000_b\\migration.sql', '/m/20261003000000_c/migration.sql'];
+  const RAIZ = process.cwd();
+  const ARQUIVOS = [join(RAIZ, 'prisma', 'migrations', '20261001000000_a', 'migration.sql'), '/fora/20261002000000_b/migration.sql', 'C:\\m com espaço\\20261003000000_c\\migration.sql'];
+  const DESCARTE = relative(RAIZ, DESCARTAR_SESSAO);
 
-  it('mantém a ordem e passa cada arquivo com o seu -f, num processo só, em Unix e Windows', () => {
+  it('mantém a ordem, põe DISCARD ALL só entre uma migration e a seguinte e encurta o caminho dentro do projeto', () => {
+    expect(DESCARTE).toBe(join('tests', 'erp-psql-descartar-sessao.sql'));
+    expect(argumentosDoPrefixo(ARQUIVOS)).toEqual([
+      '-f', join('prisma', 'migrations', '20261001000000_a', 'migration.sql'),
+      '-f', DESCARTE, '-f', '/fora/20261002000000_b/migration.sql',
+      '-f', DESCARTE, '-f', 'C:\\m com espaço\\20261003000000_c\\migration.sql',
+    ]);
+    expect(argumentosDoPrefixo([ARQUIVOS[1]])).toEqual(['-f', ARQUIVOS[1]]);
+    expect(readFileSync(DESCARTAR_SESSAO, 'utf8').replace(/--[^\n]*\n/g, '').trim()).toBe('DISCARD ALL;');
+  });
+
+  it('vai num processo só, sem entrada padrão, em Unix e Windows', () => {
     const args = argumentosDoPrefixo(ARQUIVOS);
-    expect(args).toEqual(['-f', ARQUIVOS[0], '-f', ARQUIVOS[1], '-f', ARQUIVOS[2]]);
     for (const plataforma of ['linux', 'win32'] as const) {
       spawn.mockReturnValueOnce({ status: 0, stdout: '', stderr: '' });
       expect(executarPsqlDeTeste(URL, args, plataforma).ok).toBe(true);
@@ -90,24 +102,28 @@ describe('prefixo de migrations numa chamada do psql', () => {
   });
 
   it('a mensagem de falha começa no erro, não nos NOTICE das migrations anteriores', () => {
-    const notices = Array.from({ length: 20 }, (_, i) => `psql:/m/${i}/migration.sql:3: NOTICE:  relation "T${i}" already exists, skipping`);
-    const aviso = [...notices, 'psql:/m/20261003000000_c/migration.sql:12: ERROR:  column "x" does not exist', 'LINE 1: SELECT x', ''].join('\r\n');
-    expect(falhaDoPsql(aviso)).toBe('psql:/m/20261003000000_c/migration.sql:12: ERROR:  column "x" does not exist\nLINE 1: SELECT x\n');
+    const notices = Array.from({ length: 40 }, (_, i) => `psql:prisma/migrations/${i}/migration.sql:3: NOTICE:  relation "T${i}" already exists, skipping`);
+    const comErro = (linha: string) => [...notices, linha, 'LINE 1: SELECT x', ''].join('\r\n');
+    expect(falhaDoPsql(comErro('psql:prisma/migrations/c/migration.sql:12: ERROR:  column "x" does not exist')))
+      .toBe('psql:prisma/migrations/c/migration.sql:12: ERROR:  column "x" does not exist\nLINE 1: SELECT x\n');
+    // Servidor em português e conexão perdida no meio do prefixo também apontam arquivo e linha.
+    expect(falhaDoPsql(comErro('psql:prisma/migrations/c/migration.sql:12: ERRO:  coluna "x" não existe'))).toMatch(/^psql:prisma\/migrations\/c\/migration\.sql:12: ERRO:/);
+    expect(falhaDoPsql(comErro('psql:prisma/migrations/c/migration.sql:7: error: connection to server was lost'))).toMatch(/^psql:prisma\/migrations\/c\/migration\.sql:7: error: connection/);
     expect(falhaDoPsql('psql: error: connection to server at "localhost" failed')).toContain('connection to server');
-    expect(falhaDoPsql('só aviso, sem erro')).toBe('só aviso, sem erro');
-    expect(falhaDoPsql(`${'x'.repeat(50)}\nERROR: ${'y'.repeat(900)}`)).toHaveLength(600);
+    // Sem marca reconhecida, o fim do aviso, onde o psql escreve por que parou.
+    expect(falhaDoPsql(`${notices.join('\n')}\nmotivo final`, 100)).toMatch(/motivo final$/);
+    expect(falhaDoPsql(`ERROR: ${'y'.repeat(3000)}`)).toHaveLength(2000);
   });
 
-  // A chamada única roda o prefixo numa sessão; sem esta conferência, uma migration futura que deixasse estado de
-  // sessão (search_path, papel, transação aberta, tabela temporária) mudaria o banco das migrations seguintes só no teste.
-  it.each(readdirSync(MIGRACOES).filter((n) => /^\d{14}_/.test(n)).sort())('%s não deixa estado de sessão para a próxima migration', (nome) => {
+  // DISCARD ALL desfaz o estado de sessão entre as migrations, mas não aponta qual delas deixou uma transação aberta
+  // e não desfaz ALTER DATABASE/ROLE ... SET, que numa conexão por arquivo já valeria para a migration seguinte.
+  it.each(readdirSync(MIGRACOES).filter((n) => /^\d{14}_/.test(n)).sort())('%s fecha as transações que abre e não altera configuração de banco ou papel', (nome) => {
     const texto = readFileSync(join(MIGRACOES, nome, 'migration.sql'), 'utf8').replace(/--[^\n]*/g, '');
     const conta = (re: RegExp) => (texto.match(re) ?? []).length;
-    const searchPathNaSessao = conta(/^\s*SET\s+(SESSION\s+)?search_path\b/gim) + conta(/EXECUTE\s+format\(\s*'SET\s+(SESSION\s+)?search_path\b/gi);
-    expect(conta(/^\s*RESET\s+search_path\s*;/gim), 'cada SET search_path de sessão tem o seu RESET').toBe(searchPathNaSessao);
-    expect(conta(/^\s*(SET|RESET)\s+(SESSION\s+AUTHORIZATION|ROLE)\b/gim), 'troca de papel na sessão').toBe(0);
-    expect(conta(/set_config\s*\([^;]*?,\s*false\s*\)/gi), 'set_config de sessão').toBe(0);
-    expect(conta(/\bCREATE\s+(TEMP|TEMPORARY)\b/gi), 'tabela temporária').toBe(0);
-    expect(conta(/^\s*(BEGIN|START\s+TRANSACTION)\s*;/gim), 'transação aberta no fim do arquivo').toBe(conta(/^\s*(COMMIT|ROLLBACK)\s*;/gim));
+    // Só as formas de transação: `BEGIN RAISE ...; END` de um corpo PL/pgSQL numa linha não conta.
+    const modos = String.raw`(\s+(WORK|TRANSACTION|ISOLATION|LEVEL|READ|WRITE|ONLY|COMMITTED|UNCOMMITTED|REPEATABLE|SERIALIZABLE|NOT|DEFERRABLE|AND|NO|CHAIN)|\s*,)*\s*;`;
+    const abre = conta(new RegExp(String.raw`^\s*(BEGIN|START\s+TRANSACTION)` + modos, 'gim'));
+    expect(abre, 'transação aberta no fim do arquivo').toBe(conta(new RegExp(String.raw`^\s*(COMMIT|ROLLBACK)` + modos, 'gim')));
+    expect(conta(/\bALTER\s+(DATABASE|ROLE|USER)\s+\S+\s+(IN\s+DATABASE\s+\S+\s+)?(SET|RESET)\b/gi), 'ALTER DATABASE/ROLE ... SET').toBe(0);
   });
 });
