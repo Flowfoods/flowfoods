@@ -50,12 +50,14 @@ function focaveisPorTabIndex(): Alvo[] {
   return achados;
 }
 
-// Cada classe com `outline-none`, com ou sem variantes (`md:`, `dark:`): só vale
-// se alguma variante for de foco (`focus:`, `focus-visible:`, `focus-within:`).
+// Cada classe que é o utilitário `outline-none` (com `!` ou não), com ou sem variantes (`md:`, `dark:`): só vale
+// se alguma variante for de foco (`focus:`, `focus-visible:`, `focus-within:`). Classe própria que só termina em
+// `outline-none` (`ff-sem-outline-none`) não é o utilitário.
 const temOutlineNoneSempre = (classes: string) =>
   (classes.match(/[^\s"'`{}()]*outline-none(?![\w-])/g) ?? []).some((classe) => {
-    const variantes = classe.split(':').slice(0, -1);
-    return classe.endsWith('outline-none') && !variantes.some((v) => v.startsWith('focus'));
+    const partes = classe.split(':');
+    const utilitario = partes.pop();
+    return (utilitario === 'outline-none' || utilitario === '!outline-none') && !partes.some((v) => v.startsWith('focus'));
   });
 
 describe('contorno nas cores forçadas', () => {
@@ -78,6 +80,9 @@ describe('contorno nas cores forçadas', () => {
     expect(temOutlineNoneSempre('"mt-1 focus:outline-none"')).toBe(false);
     expect(temOutlineNoneSempre('"focus-visible:outline-none"')).toBe(false);
     expect(temOutlineNoneSempre('"outline-none-x"')).toBe(false);
+    expect(temOutlineNoneSempre('"ff-sem-outline-none"')).toBe(false);
+    expect(temOutlineNoneSempre('"!outline-none"')).toBe(true);
+    expect(temOutlineNoneSempre('"md:!outline-none"')).toBe(true);
     expect(temOutlineNoneSempre('"md:outline-none"')).toBe(true);
     expect(temOutlineNoneSempre('"dark:outline-none focus:ring-2"')).toBe(true);
     expect(temOutlineNoneSempre('"focus-within:outline-none"')).toBe(false);
