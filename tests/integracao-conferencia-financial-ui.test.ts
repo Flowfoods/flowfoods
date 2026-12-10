@@ -4,6 +4,8 @@ import { TelaConferenciaFinancial } from '@/components/erp/telas/integracoes/tel
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { doParceiro } from '@/lib/erp/tenant';
 import { lerConferenciaFinancial, type ResultadoConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
+import { motivosDaTentativa } from '@/components/erp/telas/integracoes/leituras-eventos-financial';
+import { readFileSync } from 'node:fs';
 
 vi.mock('@/lib/integracoes/core/conferencia-financial', () => ({ lerConferenciaFinancial: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
@@ -11,7 +13,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 const loja = { id: 'loja-consulta', nome: 'Unidade selecionada' };
 const consulta: Extract<ResultadoConferenciaFinancial, { ok: true }> = {
   ok: true, loja, lojas: [loja], competencia: '2026-06', ambiente: 'TEST', fonteMensal: 'SEM_DADOS',
-  evidenciasEventos: [], filtroEventos: null,
+  evidenciasEventos: [], tentativasColeta: [], filtroEventos: null,
   recibos: { total: 0, pagina: 1, paginas: 0, itens: [] },
   conexoes: [{ id: 'conexao', nome: 'Vínculo cadastrado', estado: 'ATIVA', estadoFinancial: 'ATIVO' }],
 };
@@ -57,6 +59,62 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [{ id: 'leitura', conexaoId: 'c1', marcaId: null,
       nomeMarca: null, nomeConexao: 'Vínculo sintético', observadoEm: new Date(), paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
     expect(await html({ loja: loja.id, competencia: '2026-06' })).toContain('R$ 0,00');
+  });
+
+  it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('mostra a última tentativa da coleta automática sem códigos nem valores em %s', async central => {
+    const base = { ...consulta, ambiente: 'PRODUCAO' as const, filtroEventos: { conexaoId: null, antes: null, proxima: null, origens: [] } };
+    ler.mockResolvedValue(base);
+    const vazia = await html({ loja: loja.id, competencia: '2026-06' }, central);
+    for (const texto of ['Coleta automática', 'a partir do dia 8 do mês seguinte',
+      'Nenhuma tentativa da coleta automática registrada nesta competência.']) expect(vazia).toContain(texto);
+    const tentadaEm = new Date('2026-07-08T15:01:00Z');
+    ler.mockResolvedValue({ ...base, tentativasColeta: [
+      { conexaoId: 'c1', nomeConexao: 'Vínculo um', nomeMarca: 'Marca um', estado: 'INCONCLUSIVA', motivo: null, http: null,
+        eventos: 0, pendencias: ['SEM_EVENTOS'], tentadaEm },
+      { conexaoId: 'c2', nomeConexao: 'Vínculo dois', nomeMarca: null, estado: 'RECUSADA', motivo: 'consulta-merchant', http: 503,
+        eventos: null, pendencias: [], tentadaEm },
+      { conexaoId: 'c3', nomeConexao: 'Vínculo três', nomeMarca: null, estado: 'COLETADA', motivo: null, http: null,
+        eventos: 1234, pendencias: [], tentadaEm },
+      { conexaoId: 'c5', nomeConexao: 'Vínculo cinco', nomeMarca: null, estado: 'COLETADA', motivo: null, http: null,
+        eventos: 1, pendencias: [], tentadaEm },
+      { conexaoId: 'c4', nomeConexao: 'Vínculo quatro', nomeMarca: null, estado: 'RECUSADA', motivo: 'motivo-novo', http: null,
+        eventos: null, pendencias: [], tentadaEm },
+    ] });
+    const tela = await html({ loja: loja.id, competencia: '2026-06' }, central);
+    const secao = tela.match(/<section aria-labelledby="coleta-automatica".*?<\/section>/s)?.[0] ?? '';
+    for (const texto of ['Marca um · Vínculo um', 'Última tentativa em <time dateTime="2026-07-08T15:01:00.000Z">08/07/2026, 12:01</time>',
+      'Inconclusiva', 'O iFood não devolveu eventos financeiros para esta competência.',
+      'Vínculo dois', 'Recusada', 'O iFood não confirmou a loja vinculada.', 'Código de resposta do iFood: 503.',
+      'Vínculo três</h4>', 'Coletada', 'Leitura confirmada com 1.234 eventos.', 'Leitura confirmada com 1 evento.',
+      'Vínculo quatro', 'A leitura não foi concluída.']) expect(secao).toContain(texto);
+    expect(secao).not.toMatch(/SEM_EVENTOS|consulta-merchant|motivo-novo|R\$/);
+    // O histórico de leituras anteriores não repete a tentativa.
+    ler.mockResolvedValue({ ...base, filtroEventos: { ...base.filtroEventos, conexaoId: 'c1', antes: 'leitura' } });
+    expect(await html({ loja: loja.id, competencia: '2026-06', fonteLeitura: 'c1', antesLeitura: 'leitura' }, central)).not.toContain('Coleta automática');
+    ler.mockResolvedValue({ ...base, filtroEventos: { ...base.filtroEventos, conexaoId: 'c1' } });
+    expect(await html({ loja: loja.id, competencia: '2026-06', fonteLeitura: 'c1' }, central))
+      .toContain('Nenhuma tentativa da coleta automática registrada para esta origem nesta competência.');
+  });
+
+  it('a tentativa usa o mesmo nome da origem no seletor das leituras', async () => {
+    const origens = ['origem-a1234567', 'origem-b1234567'].map(conexaoId => ({ conexaoId, nomeMarca: 'Marca', nomeConexao: 'Vínculo' }));
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', filtroEventos: { conexaoId: null, antes: null, proxima: null, origens },
+      tentativasColeta: [{ conexaoId: 'origem-b1234567', nomeConexao: 'Vínculo', nomeMarca: 'Marca', estado: 'RECUSADA',
+        motivo: 'origem-nao-autorizada', http: null, eventos: null, pendencias: [], tentadaEm: new Date() }] });
+    const secao = (await html({ loja: loja.id, competencia: '2026-06' })).match(/<section aria-labelledby="coleta-automatica".*?<\/section>/s)?.[0] ?? '';
+    expect(secao).toContain('Marca · Vínculo · origem final b1234567</h4>');
+  });
+
+  it('todo motivo da leitura Financial de produção tem texto na tela', () => {
+    const fonte = readFileSync('src/lib/integracoes/ifood/leitura-financial-producao.ts', 'utf8');
+    // Todo código em kebab-case do arquivo é motivo, menos a mensagem interna do erro da consulta de eventos.
+    const motivos = new Set([...fonte.matchAll(/'([a-z]+(?:-[a-z]+)+)'/g)].map(m => m[1]).filter(m => m !== 'consulta-eventos'));
+    expect(motivos.size).toBeGreaterThanOrEqual(16);
+    expect([...motivos].filter(m => !motivosDaTentativa.has(m))).toEqual([]);
+  });
+
+  it('em teste não há coleta automática na tela', async () => {
+    expect(await html({ loja: loja.id, competencia: '2026-06' })).not.toContain('Coleta automática');
   });
 
   it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('respeita a conexão dos links e preserva a marca no histórico em %s', async central => {

@@ -3,6 +3,7 @@ import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Painel } from '@/components/erp/ui/superficies';
 import { rotularOrigensDaConsultoria } from '@/lib/erp/consultoria-rotulos';
 import type { ResultadoConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
+import type { TentativaFinancial } from '@/lib/integracoes/core/tentativas-financial';
 import { dinheiroAnalytics, instanteAnalytics } from './formato-analytics';
 import { formatarCompetenciaFinancial, MedidaFinancial } from './medidas-conferencia-financial';
 
@@ -15,8 +16,83 @@ export const pendenciasDaSoma = new Map<string, string>([
   ['PRODUTO_INCOMPATIVEL', 'O produto de um ou mais eventos precisa de conferência.'],
 ]);
 
-export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos, filtroEventos, retorno }:
-  Pick<Consulta, 'loja' | 'competencia' | 'evidenciasEventos' | 'filtroEventos'> & { retorno: string }) {
+/** O motivo de cada tentativa sem leitura confirmada, em código (`leitura-financial-producao.ts`), para quem opera a loja. */
+export const motivosDaTentativa = new Map<string, string>([
+  ['parametros-invalidos', 'Os dados da conexão enviados à coleta eram inválidos.'],
+  ['fora-do-worker', 'A coleta só roda no serviço de integração.'],
+  ['integracao-desligada', 'A integração iFood estava desligada.'],
+  ['origem-nao-autorizada', 'A conexão não tinha autorização Financial válida (app, vínculo ou loja).'],
+  ['configuracao-indisponivel', 'A integração iFood não estava ligada no serviço.'],
+  ['origem-ou-configuracao-indisponivel',
+    'O serviço de integração não conseguiu conferir o vínculo ou a configuração do app Financial (credencial ou banco do ERP).'],
+  ['consulta-merchant', 'O iFood não confirmou a loja vinculada.'],
+  ['merchant-nao-confirmado', 'A loja devolvida pelo iFood não corresponde ao vínculo.'],
+  ['origem-alterada', 'O vínculo ou a autorização mudou durante a leitura.'],
+  ['credencial-alterada', 'A credencial mudou durante a leitura.'],
+  ['recebedor-fora-da-loja', 'Há eventos com recebedor fora desta loja; a leitura não foi registrada.'],
+  ['registro-erp-recusado', 'O ERP recusou o registro da leitura porque a origem mudou.'],
+  ['registro-erp-nao-confirmado', 'Não foi possível confirmar o registro da leitura no ERP.'],
+  ['escopo-ou-moeda-divergente', 'O iFood devolveu loja, período ou moeda diferentes do pedido.'],
+  ['paginacao-inconclusiva', 'A lista de eventos do iFood não terminou de forma conferível.'],
+  ['consulta-eventos-inconclusiva', 'A consulta de eventos ao iFood falhou.'],
+  ['leitura-inconclusiva', 'A leitura terminou sem resultado conferível.'],
+  ['recibo-sem-contagem', 'A leitura terminou sem a contagem de eventos.'],
+  ['falha-interna', 'A coleta parou por um erro interno do serviço.'],
+]);
+
+/** Pendências de uma leitura inconclusiva: as da soma e as da própria leitura. */
+const pendenciasDaTentativa = new Map<string, string>([
+  ['SEM_EVENTOS', 'O iFood não devolveu eventos financeiros para esta competência.'],
+  ['COMPETENCIA_EVENTO_INCOMPATIVEL', 'Há eventos de outra competência na resposta.'],
+  ['EVENTOS_AUSENTES', 'A resposta do iFood veio sem a lista de eventos.'],
+  ['LOJA_DIVERGENTE', 'A resposta do iFood é de outra loja.'],
+  ['JANELA_EVENTOS_DIVERGENTE', 'O período devolvido pelo iFood difere do pedido.'],
+  ...pendenciasDaSoma,
+]);
+
+function textosDaTentativa(t: TentativaFinancial): string[] {
+  if (t.estado === 'COLETADA') {
+    const n = t.eventos ?? 0;
+    return [`Leitura confirmada com ${n.toLocaleString('pt-BR')} ${n === 1 ? 'evento' : 'eventos'}.`];
+  }
+  const textos = t.motivo ? [motivosDaTentativa.get(t.motivo) ?? 'A leitura não foi concluída.'] : [];
+  for (const p of t.pendencias) textos.push(pendenciasDaTentativa.get(p) ?? 'A leitura precisa de conferência.');
+  if (t.http !== null) textos.push(`Código de resposta do iFood: ${t.http}.`);
+  return textos;
+}
+
+function TentativasDaColeta({ tentativas, conexaoId, rotulosDasLeituras }: {
+  tentativas: TentativaFinancial[]; conexaoId?: string | null; rotulosDasLeituras: Map<string, string>;
+}) {
+  // A conexão que também tem leituras usa o mesmo nome do seletor acima.
+  const proprios = new Map(rotularOrigensDaConsultoria(tentativas.map(t => ({
+    id: t.conexaoId, rotulo: t.nomeMarca && t.nomeMarca !== t.nomeConexao ? `${t.nomeMarca} · ${t.nomeConexao}` : t.nomeConexao,
+  }))).map(o => [o.id, o.rotulo]));
+  const rotulo = (id: string) => rotulosDasLeituras.get(id) ?? proprios.get(id);
+  return <section aria-labelledby="coleta-automatica" className="mt-4 border-t border-linha pt-3">
+    <h3 id="coleta-automatica" className="text-sm font-semibold">Coleta automática</h3>
+    <p className="mt-1 text-[13px] text-suave">O serviço de integração lê cada competência a partir do dia 8 do mês seguinte.
+      Sem leitura confirmada, tenta de novo nos dias seguintes, até o fim desse mês.</p>
+    {tentativas.length === 0
+      ? <p className="mt-2 text-sm text-suave">{conexaoId
+        ? 'Nenhuma tentativa da coleta automática registrada para esta origem nesta competência.'
+        : 'Nenhuma tentativa da coleta automática registrada nesta competência.'}</p>
+      : <ul className="mt-2 divide-y divide-linha">
+        {tentativas.map(t => <li key={t.conexaoId} className="space-y-1 py-2 last:pb-0">
+          <h4 className="break-words text-sm font-semibold">{rotulo(t.conexaoId)}</h4>
+          <p className="text-[13px] text-suave">Última tentativa em <time dateTime={t.tentadaEm.toISOString()}>
+            {instanteAnalytics(t.tentadaEm.toISOString())}</time> (São Paulo) · {t.estado === 'COLETADA' ? 'Coletada'
+              : t.estado === 'RECUSADA' ? 'Recusada' : 'Inconclusiva'}</p>
+          <ul className="space-y-1 text-[13px] text-texto">
+            {textosDaTentativa(t).map((texto, i) => <li key={i}>{texto}</li>)}
+          </ul>
+        </li>)}
+      </ul>}
+  </section>;
+}
+
+export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos, tentativasColeta = [], filtroEventos, retorno }:
+  Pick<Consulta, 'loja' | 'competencia' | 'evidenciasEventos' | 'filtroEventos'> & Partial<Pick<Consulta, 'tentativasColeta'>> & { retorno: string }) {
   if (!loja) return null;
   const conexaoId = filtroEventos?.conexaoId;
   const opcoes = rotularOrigensDaConsultoria((filtroEventos?.origens ?? []).map(o => ({
@@ -74,5 +150,6 @@ export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos,
       {filtroEventos.antes && <Link prefetch={false} className={LINK_DE_TEXTO} href={href(conexaoId)}>Voltar às leituras mais recentes</Link>}
       {filtroEventos.proxima && <Link prefetch={false} className={LINK_DE_TEXTO} href={href(conexaoId, filtroEventos.proxima)}>Ver leituras anteriores</Link>}
     </nav>}
+    {!filtroEventos?.antes && <TentativasDaColeta tentativas={tentativasColeta} conexaoId={conexaoId} rotulosDasLeituras={rotulos} />}
   </Painel>;
 }
