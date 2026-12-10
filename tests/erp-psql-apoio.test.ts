@@ -120,10 +120,11 @@ describe('prefixo de migrations numa chamada do psql', () => {
   it.each(readdirSync(MIGRACOES).filter((n) => /^\d{14}_/.test(n)).sort())('%s fecha as transações que abre e não altera configuração de banco ou papel', (nome) => {
     const texto = readFileSync(join(MIGRACOES, nome, 'migration.sql'), 'utf8').replace(/--[^\n]*/g, '');
     const conta = (re: RegExp) => (texto.match(re) ?? []).length;
-    // Só as formas de transação: `BEGIN RAISE ...; END` de um corpo PL/pgSQL numa linha não conta.
-    const modos = String.raw`(\s+(WORK|TRANSACTION|ISOLATION|LEVEL|READ|WRITE|ONLY|COMMITTED|UNCOMMITTED|REPEATABLE|SERIALIZABLE|NOT|DEFERRABLE|AND|NO|CHAIN)|\s*,)*\s*;`;
-    const abre = conta(new RegExp(String.raw`^\s*(BEGIN|START\s+TRANSACTION)` + modos, 'gim'));
-    expect(abre, 'transação aberta no fim do arquivo').toBe(conta(new RegExp(String.raw`^\s*(COMMIT|ROLLBACK)` + modos, 'gim')));
+    // Só as formas de transação: `BEGIN RAISE ...; END` de um corpo PL/pgSQL numa linha não conta. `COMMIT AND CHAIN`
+    // abre outra transação e não conta como fechamento; END/ABORT também não, o que só pode dar falso alarme.
+    const abre = conta(/^\s*(BEGIN|START\s+TRANSACTION)(\s+(WORK|TRANSACTION|ISOLATION|LEVEL|READ|WRITE|ONLY|COMMITTED|UNCOMMITTED|REPEATABLE|SERIALIZABLE|NOT|DEFERRABLE)|\s*,)*\s*;/gim);
+    const fecha = conta(/^\s*(COMMIT|ROLLBACK)(\s+(WORK|TRANSACTION))?(\s+AND\s+NO\s+CHAIN)?\s*;/gim);
+    expect(abre, 'transação aberta no fim do arquivo').toBe(fecha);
     expect(conta(/\bALTER\s+(DATABASE|ROLE|USER)\s+\S+\s+(IN\s+DATABASE\s+\S+\s+)?(SET|RESET)\b/gi), 'ALTER DATABASE/ROLE ... SET').toBe(0);
   });
 });
