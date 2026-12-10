@@ -127,8 +127,9 @@ export async function lerConferenciaFinancial(
       let evidenciasEventos: Awaited<ReturnType<typeof listarEvidenciasEventosFinancial>> = [];
       let tentativasColeta: TentativaFinancial[] = [];
       if (filtroEventos) {
-        tentativasColeta = await listarUltimasTentativasFinancial(tx, alcance, { lojaId: loja.id, competencia, ambiente,
-          ...(conexaoLeitura !== undefined && { conexaoId: conexaoLeitura }) });
+        // No histórico de leituras anteriores a tela não mostra a coleta automática.
+        if (antesLeitura === undefined) tentativasColeta = await listarUltimasTentativasFinancial(tx, alcance, {
+          lojaId: loja.id, competencia, ambiente, ...(conexaoLeitura !== undefined && { conexaoId: conexaoLeitura }) });
         evidenciasEventos = await listarEvidenciasEventosFinancial(tx, alcance, { lojaId: loja.id, competencia, ambiente,
           ...(conexaoLeitura !== undefined && { conexaoId: conexaoLeitura }), ...(antesLeitura !== undefined && { antes: antesLeitura }) });
         if (conexaoLeitura && evidenciasEventos.length > LEITURAS_POR_PAGINA) {

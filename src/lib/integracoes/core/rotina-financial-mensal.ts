@@ -141,9 +141,9 @@ export function criarRotinaFinancialMensal(log: Log, d: DependenciasFinancialMen
             if (await d.fontes.confirmada(parceiroId, conexaoId, competencia)) continue;
             tentativas.set(chave, d.agora().getTime());
             const entrada = { parceiroId, conexaoId, competencia };
-            const registrar = async (resumo: ResumoTentativaFinancial) => {
+            const registrar = async (resumo: () => ResumoTentativaFinancial) => {
               try {
-                await d.fontes.registrar(entrada, resumo);
+                if (!await d.fontes.registrar(entrada, resumo())) log('tentativa-nao-registrada', { ...entrada, erro: 'conexao-ausente' });
               } catch (e) {
                 // O registro é acessório: a coleta segue e o resultado já está no log.
                 log('tentativa-nao-registrada', { ...entrada, erro: e instanceof Error ? e.name : 'desconhecido' });
@@ -153,7 +153,7 @@ export function criarRotinaFinancialMensal(log: Log, d: DependenciasFinancialMen
             try {
               resultado = await d.conferir(entrada);
             } catch (e) {
-              await registrar(FALHA_INTERNA);
+              await registrar(() => FALHA_INTERNA);
               throw e;
             }
             const { codigo, recibo } = resultado;
@@ -161,7 +161,7 @@ export function criarRotinaFinancialMensal(log: Log, d: DependenciasFinancialMen
             const eventos = 'eventos' in recibo ? recibo.eventos : 0;
             log(codigo === 0 ? 'coletada' : recibo.estado === 'RECUSADA' ? 'recusada' : 'inconclusiva',
               { parceiroId, conexaoId, competencia, codigo, motivo, eventos });
-            await registrar(resumirTentativaFinancial(resultado));
+            await registrar(() => resumirTentativaFinancial(resultado));
           }
         } catch (e) {
           // Um parceiro com erro de banco não tira a coleta dos seguintes; o texto do erro não vai ao log.

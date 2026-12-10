@@ -204,6 +204,13 @@ describe('coleta Financial mensal · registro de cada tentativa', () => {
     expect(JSON.stringify(logs)).not.toContain('detalhe interno');
   });
 
+  it('conexão que some antes do registro fica no log com motivo em código', async () => {
+    const { volta, conferir, logs } = montar({ registrar: async () => false });
+    await volta();
+    expect(conferir).toHaveBeenCalledTimes(3);
+    expect(logs[1]).toEqual({ estado: 'tentativa-nao-registrada', detalhe: { parceiroId: 'p1', conexaoId: 'c1', competencia: '2026-11', erro: 'conexao-ausente' } });
+  });
+
   it('leitura que estoura fica registrada como falha interna, e o erro segue como falha do parceiro', async () => {
     const { volta, registrar, logs } = montar({ conferir: async e => {
       if (e.parceiroId === 'p1') throw new Error('detalhe interno');

@@ -4863,7 +4863,8 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 - A seção aparece só em produção e exige as mesmas permissões das leituras, Integração e Faturamento da loja. A consulta filtra parceiro, loja e conexão.
 - O registro é acessório. Se falhar, a coleta segue e o log ganha `tentativa-nao-registrada`, como aviso. Uma leitura que estoura sem resultado fica registrada como inconclusiva, com motivo `falha-interna`.
 - O comando manual não registra tentativa: o recibo confirmado dele já aparece nas leituras.
-- O banco recusa resultado incoerente, como coletada sem eventos, recusada sem motivo ou motivo fora do padrão de código, e também recusa alteração e exclusão.
+- O banco recusa resultado incoerente, como coletada sem contagem ou com pendência, recusada sem motivo ou com eventos, e motivo ou pendência fora do padrão de código. Também recusa alteração e exclusão.
+- Revisão independente (10/12): aprovada com ressalvas, todas tratadas antes do merge. O texto de `origem-ou-configuracao-indisponivel` deixou de culpar o iFood: esse motivo vem do próprio serviço, da credencial ou do banco do ERP. O CHECK passou a recusar coletada sem contagem, porque comparação com vazio não recusa. Entraram testes do filtro de ambiente e da permissão de outra loja, mais um teste que exige texto na tela para todo motivo da leitura. Também mudaram o registro de conexão ausente no log, o resumo montado dentro da proteção, "1 evento" no singular, o mesmo nome de origem das leituras e nenhuma consulta no histórico paginado.
 
 **Volume:** no máximo uma tentativa por conexão a cada 24 horas no mesmo processo, do dia 8 ao fim do mês, mais uma a cada reinício do worker. Uma conexão sem recibo gera poucas dezenas de linhas por mês.
 

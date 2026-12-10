@@ -145,6 +145,10 @@ describe('conferência mensal Financial · leitura por loja', () => {
     await lerConferenciaFinancial(m.cliente, alcance, contexto, { lojaId: m.loja.id, competencia: '2026-02', conexaoLeitura: 'c1' });
     expect(listarUltimasTentativasFinancial).toHaveBeenLastCalledWith(expect.anything(), alcance,
       { lojaId: m.loja.id, competencia: '2026-02', ambiente: 'PRODUCAO', conexaoId: 'c1' });
+    // No histórico de leituras anteriores a tela não mostra a coleta: nada é consultado.
+    vi.mocked(listarUltimasTentativasFinancial).mockClear();
+    await lerConferenciaFinancial(m.cliente, alcance, contexto, { lojaId: m.loja.id, competencia: '2026-02', conexaoLeitura: 'c1', antesLeitura: 'leitura' });
+    expect(listarUltimasTentativasFinancial).not.toHaveBeenCalled();
     // Em TEST não há coleta automática: nada é consultado.
     vi.mocked(listarUltimasTentativasFinancial).mockClear();
     m.consultarConexoes.mockResolvedValueOnce([]);

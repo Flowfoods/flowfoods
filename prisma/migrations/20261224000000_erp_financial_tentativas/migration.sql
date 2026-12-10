@@ -14,11 +14,14 @@ CREATE TABLE "IntegracaoTentativaFinancial" (
   CONSTRAINT "IFT_motivo" CHECK (motivo IS NULL OR motivo ~ '^[a-z][a-z0-9-]{0,59}$'),
   CONSTRAINT "IFT_http" CHECK (http IS NULL OR http BETWEEN 100 AND 599),
   CONSTRAINT "IFT_eventos" CHECK (eventos IS NULL OR eventos BETWEEN 0 AND 10000),
+  -- Cada pendência é um código (`SEM_EVENTOS`): a vírgula do separador não pode estar dentro de um item.
   CONSTRAINT "IFT_pendencias" CHECK (cardinality(pendencias) <= 8 AND array_position(pendencias,NULL) IS NULL
-    AND array_to_string(pendencias,',') ~ '^([A-Z][A-Z_]{0,59}(,[A-Z][A-Z_]{0,59})*)?$'),
+    AND array_to_string(pendencias,',') ~ '^([A-Z][A-Z_]{0,59}(,[A-Z][A-Z_]{0,59})*)?$'
+    AND cardinality(string_to_array(array_to_string(pendencias,','),',')) = cardinality(pendencias)),
+  -- Comparação com NULL não recusa: cada ramo exige explicitamente o que não pode faltar.
   CONSTRAINT "IFT_resultado" CHECK (CASE estado
-    WHEN 'COLETADA' THEN motivo IS NULL AND http IS NULL AND eventos >= 1
-    WHEN 'RECUSADA' THEN motivo IS NOT NULL AND cardinality(pendencias) = 0
+    WHEN 'COLETADA' THEN motivo IS NULL AND http IS NULL AND eventos IS NOT NULL AND eventos >= 1 AND cardinality(pendencias) = 0
+    WHEN 'RECUSADA' THEN motivo IS NOT NULL AND eventos IS NULL AND cardinality(pendencias) = 0
     ELSE motivo IS NOT NULL OR cardinality(pendencias) > 0 END),
   CONSTRAINT "IFT_instante" CHECK (isfinite("tentadaEm"))
 );

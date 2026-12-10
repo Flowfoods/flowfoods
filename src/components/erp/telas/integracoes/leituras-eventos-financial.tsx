@@ -22,8 +22,9 @@ export const motivosDaTentativa = new Map<string, string>([
   ['fora-do-worker', 'A coleta só roda no serviço de integração.'],
   ['integracao-desligada', 'A integração iFood estava desligada.'],
   ['origem-nao-autorizada', 'A conexão não tinha autorização Financial válida (app, vínculo ou loja).'],
-  ['configuracao-indisponivel', 'A configuração do app Financial não estava disponível no serviço.'],
-  ['origem-ou-configuracao-indisponivel', 'Não foi possível obter a autorização do app Financial no iFood.'],
+  ['configuracao-indisponivel', 'A integração iFood não estava ligada no serviço.'],
+  ['origem-ou-configuracao-indisponivel',
+    'O serviço de integração não conseguiu conferir o vínculo ou a configuração do app Financial (credencial ou banco do ERP).'],
   ['consulta-merchant', 'O iFood não confirmou a loja vinculada.'],
   ['merchant-nao-confirmado', 'A loja devolvida pelo iFood não corresponde ao vínculo.'],
   ['origem-alterada', 'O vínculo ou a autorização mudou durante a leitura.'],
@@ -50,17 +51,24 @@ const pendenciasDaTentativa = new Map<string, string>([
 ]);
 
 function textosDaTentativa(t: TentativaFinancial): string[] {
-  if (t.estado === 'COLETADA') return [`Leitura confirmada com ${(t.eventos ?? 0).toLocaleString('pt-BR')} eventos.`];
+  if (t.estado === 'COLETADA') {
+    const n = t.eventos ?? 0;
+    return [`Leitura confirmada com ${n.toLocaleString('pt-BR')} ${n === 1 ? 'evento' : 'eventos'}.`];
+  }
   const textos = t.motivo ? [motivosDaTentativa.get(t.motivo) ?? 'A leitura não foi concluída.'] : [];
   for (const p of t.pendencias) textos.push(pendenciasDaTentativa.get(p) ?? 'A leitura precisa de conferência.');
   if (t.http !== null) textos.push(`Código de resposta do iFood: ${t.http}.`);
   return textos;
 }
 
-function TentativasDaColeta({ tentativas, conexaoId }: { tentativas: TentativaFinancial[]; conexaoId?: string | null }) {
-  const rotulos = new Map(rotularOrigensDaConsultoria(tentativas.map(t => ({
+function TentativasDaColeta({ tentativas, conexaoId, rotulosDasLeituras }: {
+  tentativas: TentativaFinancial[]; conexaoId?: string | null; rotulosDasLeituras: Map<string, string>;
+}) {
+  // A conexão que também tem leituras usa o mesmo nome do seletor acima.
+  const proprios = new Map(rotularOrigensDaConsultoria(tentativas.map(t => ({
     id: t.conexaoId, rotulo: t.nomeMarca && t.nomeMarca !== t.nomeConexao ? `${t.nomeMarca} · ${t.nomeConexao}` : t.nomeConexao,
   }))).map(o => [o.id, o.rotulo]));
+  const rotulo = (id: string) => rotulosDasLeituras.get(id) ?? proprios.get(id);
   return <section aria-labelledby="coleta-automatica" className="mt-4 border-t border-linha pt-3">
     <h3 id="coleta-automatica" className="text-sm font-semibold">Coleta automática</h3>
     <p className="mt-1 text-[13px] text-suave">O serviço de integração lê cada competência a partir do dia 8 do mês seguinte.
@@ -71,7 +79,7 @@ function TentativasDaColeta({ tentativas, conexaoId }: { tentativas: TentativaFi
         : 'Nenhuma tentativa da coleta automática registrada nesta competência.'}</p>
       : <ul className="mt-2 divide-y divide-linha">
         {tentativas.map(t => <li key={t.conexaoId} className="space-y-1 py-2 last:pb-0">
-          <p className="break-words text-sm font-semibold">{rotulos.get(t.conexaoId)}</p>
+          <h4 className="break-words text-sm font-semibold">{rotulo(t.conexaoId)}</h4>
           <p className="text-[13px] text-suave">Última tentativa em <time dateTime={t.tentadaEm.toISOString()}>
             {instanteAnalytics(t.tentadaEm.toISOString())}</time> (São Paulo) · {t.estado === 'COLETADA' ? 'Coletada'
               : t.estado === 'RECUSADA' ? 'Recusada' : 'Inconclusiva'}</p>
@@ -142,6 +150,6 @@ export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos,
       {filtroEventos.antes && <Link prefetch={false} className={LINK_DE_TEXTO} href={href(conexaoId)}>Voltar às leituras mais recentes</Link>}
       {filtroEventos.proxima && <Link prefetch={false} className={LINK_DE_TEXTO} href={href(conexaoId, filtroEventos.proxima)}>Ver leituras anteriores</Link>}
     </nav>}
-    {!filtroEventos?.antes && <TentativasDaColeta tentativas={tentativasColeta} conexaoId={conexaoId} />}
+    {!filtroEventos?.antes && <TentativasDaColeta tentativas={tentativasColeta} conexaoId={conexaoId} rotulosDasLeituras={rotulos} />}
   </Painel>;
 }

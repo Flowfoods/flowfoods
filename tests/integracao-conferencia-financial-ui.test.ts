@@ -4,6 +4,8 @@ import { TelaConferenciaFinancial } from '@/components/erp/telas/integracoes/tel
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { doParceiro } from '@/lib/erp/tenant';
 import { lerConferenciaFinancial, type ResultadoConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
+import { motivosDaTentativa } from '@/components/erp/telas/integracoes/leituras-eventos-financial';
+import { readFileSync } from 'node:fs';
 
 vi.mock('@/lib/integracoes/core/conferencia-financial', () => ({ lerConferenciaFinancial: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
@@ -73,6 +75,8 @@ describe('tela de conferência Financial · fontes e navegação', () => {
         eventos: null, pendencias: [], tentadaEm },
       { conexaoId: 'c3', nomeConexao: 'Vínculo três', nomeMarca: null, estado: 'COLETADA', motivo: null, http: null,
         eventos: 1234, pendencias: [], tentadaEm },
+      { conexaoId: 'c5', nomeConexao: 'Vínculo cinco', nomeMarca: null, estado: 'COLETADA', motivo: null, http: null,
+        eventos: 1, pendencias: [], tentadaEm },
       { conexaoId: 'c4', nomeConexao: 'Vínculo quatro', nomeMarca: null, estado: 'RECUSADA', motivo: 'motivo-novo', http: null,
         eventos: null, pendencias: [], tentadaEm },
     ] });
@@ -81,7 +85,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     for (const texto of ['Marca um · Vínculo um', 'Última tentativa em <time dateTime="2026-07-08T15:01:00.000Z">08/07/2026, 12:01</time>',
       'Inconclusiva', 'O iFood não devolveu eventos financeiros para esta competência.',
       'Vínculo dois', 'Recusada', 'O iFood não confirmou a loja vinculada.', 'Código de resposta do iFood: 503.',
-      'Vínculo três', 'Coletada', 'Leitura confirmada com 1.234 eventos.',
+      'Vínculo três</h4>', 'Coletada', 'Leitura confirmada com 1.234 eventos.', 'Leitura confirmada com 1 evento.',
       'Vínculo quatro', 'A leitura não foi concluída.']) expect(secao).toContain(texto);
     expect(secao).not.toMatch(/SEM_EVENTOS|consulta-merchant|motivo-novo|R\$/);
     // O histórico de leituras anteriores não repete a tentativa.
@@ -90,6 +94,23 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     ler.mockResolvedValue({ ...base, filtroEventos: { ...base.filtroEventos, conexaoId: 'c1' } });
     expect(await html({ loja: loja.id, competencia: '2026-06', fonteLeitura: 'c1' }, central))
       .toContain('Nenhuma tentativa da coleta automática registrada para esta origem nesta competência.');
+  });
+
+  it('a tentativa usa o mesmo nome da origem no seletor das leituras', async () => {
+    const origens = ['origem-a1234567', 'origem-b1234567'].map(conexaoId => ({ conexaoId, nomeMarca: 'Marca', nomeConexao: 'Vínculo' }));
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', filtroEventos: { conexaoId: null, antes: null, proxima: null, origens },
+      tentativasColeta: [{ conexaoId: 'origem-b1234567', nomeConexao: 'Vínculo', nomeMarca: 'Marca', estado: 'RECUSADA',
+        motivo: 'origem-nao-autorizada', http: null, eventos: null, pendencias: [], tentadaEm: new Date() }] });
+    const secao = (await html({ loja: loja.id, competencia: '2026-06' })).match(/<section aria-labelledby="coleta-automatica".*?<\/section>/s)?.[0] ?? '';
+    expect(secao).toContain('Marca · Vínculo · origem final b1234567</h4>');
+  });
+
+  it('todo motivo da leitura Financial de produção tem texto na tela', () => {
+    const fonte = readFileSync('src/lib/integracoes/ifood/leitura-financial-producao.ts', 'utf8');
+    // Todo código em kebab-case do arquivo é motivo, menos a mensagem interna do erro da consulta de eventos.
+    const motivos = new Set([...fonte.matchAll(/'([a-z]+(?:-[a-z]+)+)'/g)].map(m => m[1]).filter(m => m !== 'consulta-eventos'));
+    expect(motivos.size).toBeGreaterThanOrEqual(16);
+    expect([...motivos].filter(m => !motivosDaTentativa.has(m))).toEqual([]);
   });
 
   it('em teste não há coleta automática na tela', async () => {

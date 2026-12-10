@@ -233,6 +233,8 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     expect(await listar({ ...lojaDaConexao, permissoes: new Set(['integracao.ver', 'faturamento.ver']) })).toHaveLength(1);
     const outraLoja = await local.cliente.loja.create({ data: { parceiroId: local.parceiroId, nome: 'Outra loja', slug: randomUUID() } });
     expect(await listar(ALCANCE_FLOWFOODS, { lojaId: outraLoja.id })).toEqual([]);
+    // Permissão de outra loja não abre esta.
+    expect(await listar({ nivel: 'LOJA', lojas: [outraLoja.id], permissoes: new Set(['integracao.ver', 'faturamento.ver']) })).toEqual([]);
     expect(await listarUltimasTentativasFinancial(leitura, ALCANCE_FLOWFOODS, { lojaId: local.lojaId, ambiente: 'TEST', competencia: '2024-02' })).toEqual([]);
 
     // A mesa de fechamento recebe a mesma tentativa.
@@ -253,6 +255,18 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     expect(await leitura.integracaoTentativaFinancial.count({ where: { conexaoId } })).toBe(2);
   }, 60_000);
 
+  it('a mesa de produção não mostra tentativa de conexão TEST da loja', async () => {
+    const homologacao = await criarParceiro({ homologacao: true });
+    const teste = await homologacao.cliente.integracaoConexao.create({ data: {
+      parceiroId: homologacao.parceiroId, lojaId: homologacao.lojaId, provedor: 'IFOOD', ambiente: 'TEST',
+      idExterno: randomUUID(), nomeExterno: 'Loja externa de teste', criadoPorNome: autor,
+    } });
+    const resumo = { estado: 'RECUSADA' as const, motivo: 'origem-nao-autorizada', http: null, eventos: null, pendencias: [] };
+    expect(await registrarTentativaFinancial({ parceiroId: homologacao.parceiroId, conexaoId: teste.id, competencia: '2024-02' }, resumo, db)).toBe(true);
+    expect(await listarUltimasTentativasFinancial(doParceiro(homologacao.parceiroId, db, { somenteLeitura: true }), ALCANCE_FLOWFOODS,
+      { lojaId: homologacao.lojaId, ambiente: 'PRODUCAO', competencia: '2024-02' })).toEqual([]);
+  }, 60_000);
+
   it('a tentativa é só de inclusão e o banco recusa resultado incoerente', async () => {
     const local = await criarParceiro();
     const { conexaoId } = await criarConexao(local);
@@ -266,8 +280,10 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     } });
     for (const incoerente of [
       { estado: 'COLETADA', motivo: 'origem-nao-autorizada', eventos: 2 }, { estado: 'COLETADA', motivo: null, eventos: 0 },
-      { estado: 'RECUSADA', motivo: null }, { estado: 'INCONCLUSIVA', motivo: null, pendencias: [] }, { estado: 'OUTRO' },
+      { estado: 'COLETADA', motivo: null, eventos: null }, { estado: 'COLETADA', motivo: null, eventos: 2, pendencias: ['SEM_EVENTOS'] },
+      { estado: 'RECUSADA', motivo: null }, { eventos: 3 }, { estado: 'INCONCLUSIVA', motivo: null, pendencias: [] }, { estado: 'OUTRO' },
       { motivo: 'Texto livre' }, { http: 42 }, { eventos: -1 }, { pendencias: ['texto livre'] }, { competencia: '2024-13' },
+      { estado: 'INCONCLUSIVA', motivo: null, pendencias: ['SEM_EVENTOS,MOEDA_NAO_COMPROVADA'] },
     ]) await expect(gravar(incoerente), JSON.stringify(incoerente)).rejects.toThrow();
     await expect(gravar({ lojaId: (await local.cliente.loja.create({ data: { parceiroId: local.parceiroId, nome: 'Outra', slug: randomUUID() } })).id }))
       .rejects.toThrow();
