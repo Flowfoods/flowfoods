@@ -8,6 +8,7 @@ envia. O Rodolfo acompanha em `/rodolfo/portal`.
 
 | O quê | Onde |
 |---|---|
+| Diagnóstico inicial FlowFoods (20 itens de dados e 18 perguntas) | `src/lib/portal/questionarios/geral-v1.json` |
 | Conteúdo do Valentin's (25 itens, 26 perguntas, textos) | `src/lib/portal/questionarios/valentins.json`, cópia byte a byte do Drive |
 | Tela do cliente | `src/app/portal/[token]/` |
 | Painel | `src/app/rodolfo/portal/` |
@@ -19,9 +20,12 @@ envia. O Rodolfo acompanha em `/rodolfo/portal`.
 Blocos no disco: `A`…`E` para arquivos e acessos, `P1`…`P6` para os áudios
 das perguntas.
 
-O conteúdo **não se edita no código**. O teste `tests/portal.test.ts` fixa o
-hash do JSON. Mudou o questionário? Chega um JSON novo do Rodolfo, e o hash
-do teste muda junto.
+O cadastro guarda a chave do modelo escolhido. O modelo geral usa a chave
+`geral-v1`. Para publicar outra versão, acrescente um JSON com nova chave em
+`src/lib/portal/questionario.ts` e use essa versão nos novos cadastros.
+Mantenha as chaves e os arquivos anteriores no registro para que os links já
+enviados continuem abrindo as perguntas correspondentes às respostas salvas.
+O teste `tests/portal.test.ts` fixa o hash de cada JSON.
 
 ## O que o cliente vê
 
@@ -66,9 +70,17 @@ próprio número: nesse caso a mensagem aparece no chat "Você".
 
 ## Novo cliente
 
-Em `/rodolfo/portal`, "Cadastrar cliente": o nome e o questionário (decisão 477). O endereço e o link nascem no servidor,
-e a página do cliente abre com o link para copiar. Questionário de outra marca: um JSON novo em `questionarios/`, registrado
-em `src/lib/portal/questionario.ts` e com o hash fixado no teste; depois ele aparece na lista do cadastro.
+1. No Barney, abra **Portal do cliente** e vá até **Cadastrar cliente**.
+2. Digite o nome que o cliente verá no formulário. Para o diagnóstico geral,
+   mantenha a opção **Diagnóstico inicial FlowFoods**. Se escolher o modelo
+   exclusivo do Grupo Valentin's, confirme que o cadastro pertence ao grupo.
+3. Clique em **Cadastrar e gerar o link**. Na página que abrir, clique em
+   **Copiar link** e envie o endereço ao cliente pelo WhatsApp.
+4. Para acompanhar o preenchimento ou consultar o que foi enviado, volte ao
+   cartão do cliente e clique em **Ver respostas**.
+
+Cada cadastro tem um link individual e guarda suas próprias respostas e anexos,
+mesmo quando vários clientes usam o mesmo questionário.
 
 ## Dokploy
 

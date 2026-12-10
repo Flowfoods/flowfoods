@@ -57,6 +57,24 @@ describe('questionário do Valentin’s', () => {
   });
 });
 
+describe('diagnóstico inicial FlowFoods v1', () => {
+  it('preserva o conteúdo associado aos links desta versão', () => {
+    const bruto = readFileSync(path.join(__dirname, '../src/lib/portal/questionarios/geral-v1.json'));
+    expect(createHash('sha256').update(bruto).digest('hex')).toBe(
+      '99b70d0fe3909ca643950c34afff82c5c57d2869836841c9abd12344f315275e',
+    );
+  });
+
+  it('carrega 20 itens de dados e 18 perguntas com identificadores únicos', () => {
+    const geral = questionario('geral-v1')!;
+    expect(geral.marca).toBeNull();
+    expect(geral.itens.filter((item) => item.tipo === 'ARQUIVO')).toHaveLength(20);
+    expect(geral.itens.filter((item) => item.tipo === 'PERGUNTA')).toHaveLength(18);
+    expect(new Set(geral.itens.map((item) => item.id)).size).toBe(geral.itens.length);
+    expect(calcularProgresso(geral.itens, [], []).pendentes).toBe(38);
+  });
+});
+
 describe('calcularProgresso', () => {
   it('conta tudo como pendente quando nada foi respondido', () => {
     const p = calcularProgresso(q.itens, [], []);

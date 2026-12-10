@@ -4,7 +4,7 @@
 
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
-import { QUESTIONARIOS_DISPONIVEIS, questionario } from '@/lib/portal/questionario';
+import { opcoesDeQuestionario, QUESTIONARIO_PADRAO, questionario } from '@/lib/portal/questionario';
 import { progressoDoCliente } from '@/lib/portal/dados';
 import { origemPublica } from '@/lib/portal/http';
 import { COR } from '@/lib/erp/modulos';
@@ -31,11 +31,6 @@ export default async function PortalPage() {
   );
 
   const enviados = clientes.filter((c) => c.finalizadoEm).length;
-  // Os questionários que existem no código, com o nome da marca e o tamanho (decisão 477).
-  const questionarios = QUESTIONARIOS_DISPONIVEIS.flatMap((chave) => {
-    const q = questionario(chave);
-    return q ? [{ chave, rotulo: `${q.marca} (${q.itens.length} itens)`, marca: q.marca }] : [];
-  });
 
   return (
     <div className="space-y-6">
@@ -43,7 +38,7 @@ export default async function PortalPage() {
         icone="portal"
         cor={COR.clientes}
         titulo="Portal do cliente"
-        subtitulo={`${clientes.length} cliente${clientes.length === 1 ? '' : 's'} no portal · ${enviados} já enviaram o formulário`}
+        subtitulo={`${clientes.length} cliente${clientes.length === 1 ? '' : 's'} no portal · ${enviados} ${enviados === 1 ? 'formulário enviado' : 'formulários enviados'}`}
       />
 
       {linhas.length === 0 && (
@@ -96,7 +91,7 @@ export default async function PortalPage() {
       </div>
 
       <Painel titulo="Cadastrar cliente" subtitulo="Gera o link do formulário inicial para mandar pelo WhatsApp do cliente.">
-        <NovoCliente questionarios={questionarios} />
+        <NovoCliente questionarios={opcoesDeQuestionario} padrao={QUESTIONARIO_PADRAO} />
       </Painel>
     </div>
   );

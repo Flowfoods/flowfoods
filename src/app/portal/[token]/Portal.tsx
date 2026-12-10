@@ -22,13 +22,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  MARCACOES,
-  ROTULO_MARCACAO,
-  type Item,
-  type Marcacao,
-  type Questionario,
-} from '@/lib/portal/questionario';
+import { MARCACOES, ROTULO_MARCACAO, type Marcacao } from '@/lib/portal/marcacoes';
+import type { Item, Questionario } from '@/lib/portal/questionario';
 import { calcularProgresso, type EstadoItem } from '@/lib/portal/progresso';
 import { LIMITE_BYTES, LIMITE_TEXTO, formatarTamanho } from '@/lib/portal/limites';
 import {

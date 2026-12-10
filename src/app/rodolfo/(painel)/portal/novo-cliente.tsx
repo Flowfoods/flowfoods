@@ -2,17 +2,6 @@
 
 import { FormularioComAcao } from '@/components/erp/ui/formulario-com-acao';
 
-/**
- * Cadastrar um cliente no Portal (decisão 477): o nome, o questionário e a confirmação da marca. Cada questionário é de uma
- * marca e cita a marca nas perguntas: nenhum vem marcado, e a tela pede para confirmar que o cliente é daquela marca. O
- * endereço e o link nascem no servidor; depois de cadastrar, abre a página do cliente com o link para copiar.
- */
-
-/**
- * Cadastrar um cliente no Portal (decisão 477): o nome, o questionário e a confirmação da marca. Cada questionário é de uma
- * marca e cita a marca nas perguntas: nenhum vem marcado, e a tela pede para confirmar que o cliente é daquela marca. O
- * endereço e o link nascem no servidor; depois de cadastrar, abre a página do cliente com o link para copiar.
- */
 import { useState, useActionState } from 'react';
 
 import { acaoCadastrarCliente } from './actions';
@@ -22,9 +11,9 @@ import { AJUDA, CAMPO, MARCAR, ROTULO } from '@/components/erp/ui/campos';
 
 const inicial: Resposta | null = null;
 
-export function NovoCliente({ questionarios }: { questionarios: { chave: string; rotulo: string; marca: string }[] }) {
+export function NovoCliente({ questionarios, padrao }: { questionarios: { chave: string; rotulo: string; marca: string | null }[]; padrao: string }) {
   const [estado, acao] = useActionState(acaoCadastrarCliente, inicial);
-  const [escolhido, setEscolhido] = useState('');
+  const [escolhido, setEscolhido] = useState(padrao);
   const marca = questionarios.find((q) => q.chave === escolhido)?.marca ?? null;
   return (
     <FormularioComAcao action={acao} className="space-y-4">
@@ -34,23 +23,22 @@ export function NovoCliente({ questionarios }: { questionarios: { chave: string;
             Nome do cliente
           </label>
           <input id="novo-nome" name="nome" required minLength={2} maxLength={80} autoComplete="off" autoCapitalize="words" className={CAMPO} placeholder="Ex.: Hamburgueria do Bairro" />
-          <p className={AJUDA}>É o título que o cliente vê no formulário e não se muda pela tela: confira a grafia.</p>
+          <p className={AJUDA}>Confira a grafia. O cliente verá esse nome no título do formulário.</p>
         </div>
         <div>
           <label htmlFor="novo-questionario" className={ROTULO}>
             Questionário
           </label>
-          <select id="novo-questionario" name="questionario" required className={CAMPO} value={escolhido} onChange={(e) => setEscolhido(e.target.value)}>
-            <option value="" disabled>
-              Escolha o questionário
-            </option>
+          <select id="novo-questionario" name="questionario" required aria-describedby="ajuda-questionario" className={CAMPO} value={escolhido} onChange={(e) => setEscolhido(e.target.value)}>
             {questionarios.map((q) => (
               <option key={q.chave} value={q.chave}>
                 {q.rotulo}
               </option>
             ))}
           </select>
-          <p className={AJUDA}>Cada questionário é de uma marca. Questionário de outra marca entra pelo repositório (docs/PORTAL.md).</p>
+          <p id="ajuda-questionario" className={AJUDA}>
+            {marca ? `Modelo exclusivo do ${marca}.` : 'Modelo geral para novos clientes. Cada cliente recebe seu próprio link.'}
+          </p>
         </div>
       </div>
       {marca && (
