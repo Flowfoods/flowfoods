@@ -56,7 +56,7 @@ export function PainelClassificacao({ buscar, gerir, aoFechar, aoAlterar }: {
   const erros = estado && !estado.ok ? estado.erros : {};
   return <div className="fixed inset-0 z-40 flex justify-end" role="presentation" onKeyDown={tecla}>
     <div className="absolute inset-0 bg-texto/20" aria-hidden onClick={fechar} />
-    <div ref={painel} role="dialog" aria-modal="true" aria-labelledby="gestao-secoes-titulo" tabIndex={-1} className="relative flex h-full w-full max-w-lg flex-col border-l border-linha bg-fundo shadow-xl outline-none">
+    <div ref={painel} role="dialog" aria-modal="true" aria-labelledby="gestao-secoes-titulo" tabIndex={-1} className="relative flex h-full w-full max-w-lg flex-col border-l border-linha bg-fundo shadow-xl focus:outline-none">
       <div className="flex items-center justify-between gap-3 border-b border-linha px-4 py-3 sm:px-5">
         <h2 id="gestao-secoes-titulo" className="font-display text-[20px] font-bold">Gerenciar seções</h2>
         <button type="button" disabled={pendente} onClick={fechar} className={classeDeBotao('fantasma', 'h-11 w-11 px-0')} aria-label="Fechar gestão de seções"><X size={18} aria-hidden /></button>

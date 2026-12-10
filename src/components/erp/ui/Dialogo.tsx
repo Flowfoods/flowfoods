@@ -95,7 +95,7 @@ export function Dialogo({
             </h2>
           ) : (
             <header className="flex items-center justify-between gap-3 border-b border-linha py-2 pl-5 pr-3">
-              <h2 data-ff-titulo tabIndex={-1} className="min-w-0 break-words font-display text-[20px] font-normal leading-tight tracking-[-0.01em] outline-none">
+              <h2 data-ff-titulo tabIndex={-1} className="min-w-0 break-words font-display text-[20px] font-normal leading-tight tracking-[-0.01em] focus:outline-none">
                 {titulo}
               </h2>
               <button

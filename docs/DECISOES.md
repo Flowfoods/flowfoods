@@ -4788,3 +4788,19 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Teste:** `tests/build-tsconfig.test.ts` confere o apontamento do `next.config.js`, que o build só deixa de fora `tests/` e `e2e/`, que eles também ficam fora da imagem e que o passo de tipos usa o `tsconfig.json` inteiro antes do build.
 
 **Reversão:** reverter o commit desta decisão.
+
+### 543. 2026-12-10 · Sem caixa nas cores forçadas em título, aviso e painel que recebem foco por programa
+
+**Contexto:** a revisão independente da A5 (decisão 534) apontou, fora do escopo dela, títulos com `tabIndex={-1}` e `outline-none` sempre ligado. No Tailwind 3.4, `outline-none` é `outline: 2px solid transparent`. No modo de cores forçadas (alto contraste do Windows), o navegador pinta esse contorno: aparece uma caixa em volta do elemento mesmo sem foco, como se fosse um campo. Rodolfo pediu a correção nesta sessão.
+
+**Decisão:** nos elementos que só recebem foco por programa (título, aviso, painel), `outline-none` vira `focus:outline-none`. Sem foco, não há contorno; com foco, nas cores forçadas, o contorno aparece como indicador de foco. Campos e botões ficam como estão: têm o anel de foco próprio.
+
+**Onde (11):** título do diálogo (`ui/Dialogo.tsx`); nome da janela de Módulos (`shell/JanelaDeModulo.tsx`); título do cartão de ajuda (`shell/pontos.tsx`); painéis de categorias dos insumos e de classificação das fichas; confirmação da ligação na conferência de compras; aviso de lotes gerados na produção; alerta da impressão da ficha; seção de preço e CMV por canal; e, no Barney, o aviso de feito e a resposta dos formulários de integrações.
+
+**Verificação:** no Chromium, com uma página mínima e o CSS do Tailwind do projeto, com cores forçadas: `outline-none` sem foco teve contorno `solid` preto de 2 px; `focus:outline-none` sem foco, `none`; com foco, contorno pintado. Sem cores forçadas, nenhuma diferença visível. `tests/erp-contorno-cores-forcadas.test.ts` varre `src/` pela árvore do TypeScript e falha se um elemento com `tabIndex={-1}` que não é campo, botão nem link tiver `outline-none` sempre ligado; com `pontos.tsx` de volta ao antigo, ele falha. `erp-producao-lista-telas.db` passou a esperar a classe nova.
+
+**Limite:** não testado no Windows com alto contraste de verdade, nem com leitor de tela.
+
+**Sem** regra de negócio, permissão, rota, texto, schema, migration ou dado.
+
+**Reversão:** reverter o commit desta decisão.

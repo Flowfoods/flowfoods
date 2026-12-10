@@ -54,7 +54,7 @@ export function PainelDeCategorias({ children, abertoDeInicio = false }: { child
             aria-modal="true"
             aria-labelledby="painel-categorias-titulo"
             tabIndex={-1}
-            className="relative flex h-full w-full max-w-md flex-col border-l border-linha bg-fundo shadow-xl outline-none"
+            className="relative flex h-full w-full max-w-md flex-col border-l border-linha bg-fundo shadow-xl focus:outline-none"
           >
             <div className="flex items-center justify-between gap-3 border-b border-linha px-4 py-3 sm:px-5">
               <h2 id="painel-categorias-titulo" className="font-display text-[20px] font-bold">

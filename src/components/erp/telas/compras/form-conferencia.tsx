@@ -71,7 +71,7 @@ function LigarComConfirmacao({ id, diferencaCentavos, lancadaCentavos, notaFisca
     );
   }
   return (
-    <div ref={caixa} tabIndex={-1} role="group" aria-label="Confirmar a ligação" className="basis-full rounded-[10px] border border-atencao/50 px-4 py-3 text-sm outline-none">
+    <div ref={caixa} tabIndex={-1} role="group" aria-label="Confirmar a ligação" className="basis-full rounded-[10px] border border-atencao/50 px-4 py-3 text-sm focus:outline-none">
       <p className="font-semibold text-atencao">Os valores são diferentes.</p>
       <p className="mt-1 tabular-nums text-texto">
         A nota lançada tem {formatarDinheiro(lancadaCentavos)} e a nota fiscal diz {formatarDinheiro(notaFiscalCentavos)}: <span className="font-semibold">{formatarDinheiro(Math.abs(diferencaCentavos))} de diferença.</span>

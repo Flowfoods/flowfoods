@@ -279,7 +279,7 @@ describe.skipIf(!URL_TESTE)('ERP 3.2 · telas da lista do dia (Postgres real)', 
     expect(t).toContain('Lotes gerados');
     // Depois de gerar, o aviso vem para a vista (a tela volta na mesma rolagem) e o formulário não abre linha vazia:
     // só "Mais um pré-preparo", com "Salvar" secundário.
-    expect(hg).toMatch(/<div tabindex="-1" class="scroll-mt-24 outline-none"><div role="status"[^>]*>.*?Lotes gerados\./);
+    expect(hg).toMatch(/<div tabindex="-1" class="scroll-mt-24 focus:outline-none"><div role="status"[^>]*>.*?Lotes gerados\./);
     expect(hg).not.toContain('<select');
     expect(t).toContain('Mais um pré-preparo');
     expect(t).toContain('Tudo o que estava na lista já virou lote.');

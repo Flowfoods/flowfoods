@@ -46,7 +46,7 @@ export function AvisoDoFeito({ texto }: { texto: string | null }) {
 
   if (!mostrado) return null;
   return (
-    <div ref={caixa} tabIndex={-1} className="scroll-mt-24 rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--ff-acao))]">
+    <div ref={caixa} tabIndex={-1} className="scroll-mt-24 rounded-[14px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--ff-acao))]">
       <Aviso tom="ok" titulo={mostrado.texto} />
     </div>
   );

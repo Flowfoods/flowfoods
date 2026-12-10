@@ -909,7 +909,7 @@ function CardDeAjuda({
               </Selo>
             )}
           </p>
-          <h2 id={`${id}-t`} ref={titulo} tabIndex={-1} className="mt-1 text-[15px] font-semibold leading-snug text-texto outline-none">
+          <h2 id={`${id}-t`} ref={titulo} tabIndex={-1} className="mt-1 text-[15px] font-semibold leading-snug text-texto focus:outline-none">
             {ponto.titulo}
           </h2>
         </div>

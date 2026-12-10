@@ -15,7 +15,7 @@ export function EtapaPrecos({ children, referencia }: { children: ReactNode; ref
     painel.current?.focus();
   }, [referencia]);
   return (
-    <section ref={painel} id="preco-por-canal" tabIndex={-1} aria-label="Preço e CMV por canal" className="order-4 scroll-mt-24 outline-none sm:order-3">
+    <section ref={painel} id="preco-por-canal" tabIndex={-1} aria-label="Preço e CMV por canal" className="order-4 scroll-mt-24 focus:outline-none sm:order-3">
       {children}
     </section>
   );

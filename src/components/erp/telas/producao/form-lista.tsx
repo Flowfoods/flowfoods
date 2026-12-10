@@ -298,7 +298,7 @@ export function LevarParaVista({ vez, children }: { vez: string; children: React
     el.focus({ preventScroll: true });
   }, [vez]);
   return (
-    <div ref={ref} tabIndex={-1} className="scroll-mt-24 outline-none">
+    <div ref={ref} tabIndex={-1} className="scroll-mt-24 focus:outline-none">
       {children}
     </div>
   );
