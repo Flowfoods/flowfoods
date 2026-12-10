@@ -30,7 +30,7 @@ import {
   veCatalogoEmBreve,
 } from '@/lib/erp/modulos';
 import { NENHUM_MODULO_LIBERADO, TODOS_OS_MODULOS_COM_LIBERACAO, type ModuloComLiberacao } from '@/lib/erp/liberacao';
-import { comParceiroAtual, modulosDoNivel1, navegacaoDoNivel1, slugNoCaminho } from '@/lib/rodolfo/modulos';
+import { ancoraDoParceiro, comParceiroAtual, fichaDoParceiroNoBarney, modulosDoNivel1, navegacaoDoNivel1, slugNoCaminho } from '@/lib/rodolfo/modulos';
 import {
   escolhaDoCookie,
   escolhaPermitida,
@@ -404,15 +404,18 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
     expect(navegacaoDoNivel1().inicio.href).toBe('/rodolfo');
   });
 
-  it('dentro de um parceiro conhecido, o módulo Parceiros Flow ganha o ERP dele; slug estranho não muda nada', () => {
+  it('B0.1 · dentro de um parceiro conhecido, o menu é o do ERP dele (o mesmo catálogo do /erp); slug estranho não muda nada', () => {
     const nav = navegacaoDoNivel1();
     const parceiros = [{ slug: 'valentins', nome: "Grupo Valentin's" }];
     const dentro = comParceiroAtual(nav, '/rodolfo/erp/valentins/insumos', parceiros);
-    const grupos = dentro.modulos.find((m) => m.chave === 'parceiros')!.grupos;
-    // UX.9: o hub do parceiro e UM GRUPO POR ÁREA (cada um com as abas dela).
-    expect(grupos.map((g) => g.rotulo)).toEqual([
-      'Parceiros',
-      "Grupo Valentin's",
+    const base = '/rodolfo/erp/valentins';
+    // As mesmas áreas do ERP do parceiro, na mesma ordem, com os mesmos nomes, ícones, cores, grupos, abas e ações, sob a base
+    // do parceiro: a montagem muda, o catálogo não. O alcance é o do nível 1 (todas as liberações; é quem libera).
+    expect(dentro.modulos).toEqual(modulosDoParceiro(ALCANCE_FLOWFOODS, base, TODOS_OS_MODULOS_COM_LIBERACAO));
+    expect(dentro.rotuloDaArea).toBe('ERP');
+    expect(dentro.inicio).toMatchObject({ href: base, titulo: 'Áreas da Rede', termos: ['Analytics'] });
+    const comTela = dentro.modulos.filter((m) => m.href);
+    expect(comTela.map((m) => m.nome)).toEqual([
       'Ficha Técnica',
       'Compras e Fornecedores',
       'Estoque e Movimentações',
@@ -424,21 +427,40 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
       'Pedidos na Cozinha (KDS)',
       'Rede e Equipe',
     ]);
-    expect(grupos[1].itens.map((i) => i.rotulo)).toEqual(['Áreas da Rede']);
+    // A ordem e os nomes das áreas em comum são os do /erp (o nível 1 só tem a mais as abas de módulo com liberação).
+    const doErp = navegacaoDoParceiro(ALCANCE_FLOWFOODS, TODOS_OS_MODULOS_COM_LIBERACAO).modulos.filter((m) => m.href);
+    expect(comTela.map((m) => [m.chave, m.nome, m.icone, m.cor])).toEqual(doErp.map((m) => [m.chave, m.nome, m.icone, m.cor]));
+    // A gestão sai do menu da operação: Comercial, Clientes e Parceiros Flow só na busca (viaBarney.gestao).
+    for (const chave of ['comercial', 'clientes', 'parceiros']) expect(dentro.modulos.some((m) => m.chave === chave), chave).toBe(false);
+    expect(dentro.viaBarney).toEqual({ parceiro: "Grupo Valentin's", voltar: '/rodolfo/erp?parceiro=valentins#parceiro-valentins', gestao: nav.modulos });
     // Decisão 539: no nível 1, a área Integração leva à Central do parceiro (a rota do espelho redireciona para ela).
-    expect(grupos[8].itens.map((i) => i.href)).toEqual(['/rodolfo/erp/valentins/integracoes']);
-    expect(grupos[9].itens.map((i) => i.href)).toEqual(['/rodolfo/erp/valentins/consultoria-delivery']);
-    expect(grupos[10].itens.map((i) => i.href)).toEqual(['/rodolfo/erp/valentins/pedidos-na-cozinha']);
-    expect(grupos[11].itens.map((i) => i.href)).toContain('/rodolfo/erp/valentins/cadastro');
-    // As ações das áreas vão junto (o ⌘K do nível 1 as acha), sob a base do parceiro.
-    expect(acoesDaNavegacao(dentro).map((a) => a.href)).toContain('/rodolfo/erp/valentins/compras/nova');
+    const area = (chave: string) => dentro.modulos.find((m) => m.chave === chave)!;
+    expect(area('integracao').grupos.flatMap((g) => g.itens).map((i) => i.href)).toEqual([`${base}/integracoes`]);
+    expect(area('consultoria-de-delivery').href).toBe(`${base}/consultoria-delivery`);
+    expect(area('pedidos-na-cozinha').href).toBe(`${base}/pedidos-na-cozinha`);
+    expect(area('rede').grupos.flatMap((g) => g.itens).map((i) => i.href)).toContain(`${base}/cadastro`);
+    // As ações das áreas vêm junto (o ⌘K do nível 1 as acha), sob a base do parceiro.
+    expect(acoesDaNavegacao(dentro).map((a) => a.href)).toContain(`${base}/compras/nova`);
     expect(comParceiroAtual(nav, '/rodolfo/erp/outro/insumos', parceiros)).toBe(nav);
     expect(comParceiroAtual(nav, '/rodolfo/leads', parceiros)).toBe(nav);
+    expect(comParceiroAtual(nav, '/rodolfo/erp', parceiros)).toBe(nav);
     expect(slugNoCaminho('/rodolfo/erp/valentins')).toBe('valentins');
     expect(slugNoCaminho('/rodolfo/erp')).toBeNull();
   });
 
-  it('dentro de um parceiro, o seletor do nível 1 ganha o catálogo "Em breve" do ERP dele (a mesma fonte do hub); fora, não', () => {
+  it('B0.1 · "Voltar ao Barney" leva à linha do mesmo parceiro na lista, e a lista tem a âncora de cada um', () => {
+    expect(fichaDoParceiroNoBarney('valentins')).toBe('/rodolfo/erp?parceiro=valentins#parceiro-valentins');
+    // Slug com caractere especial não quebra o endereço nem a âncora (os dois usam a mesma forma).
+    expect(fichaDoParceiroNoBarney('a b')).toBe(`/rodolfo/erp?parceiro=a%20b#${ancoraDoParceiro('a b')}`);
+    expect(ancoraDoParceiro('a b')).toBe('parceiro-a%20b');
+    const lista = readFileSync(join('src', 'app', 'rodolfo', '(painel)', 'erp', 'page.tsx'), 'utf8');
+    expect(lista).toMatch(/id=\{ancoraDoParceiro\(p\.slug\)\}/);
+    expect(lista).toMatch(/scroll-mt-24/);
+    // A linha de quem voltou fica marcada pelo endereço (?parceiro=), comparado ao slug da própria linha.
+    expect(lista).toMatch(/deOndeVeio === p\.slug \? 'bg-destaque'/);
+  });
+
+  it('dentro de um parceiro, o catálogo "Em breve" do ERP dele vem depois das áreas (a mesma fonte do hub); fora, não', () => {
     const nav = navegacaoDoNivel1();
     const parceiros = [{ slug: 'valentins', nome: "Grupo Valentin's" }];
     // Fora de um parceiro: só Comercial, Clientes e Parceiros Flow, todos com tela.
@@ -446,7 +468,6 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
     expect(comParceiroAtual(nav, '/rodolfo/leads', parceiros).modulos.filter((m) => !m.href)).toEqual([]);
     for (const caminho of ['/rodolfo/erp/valentins', '/rodolfo/erp/valentins/insumos']) {
       const dentro = comParceiroAtual(nav, caminho, parceiros);
-      expect(dentro.modulos.filter((m) => m.href).map((m) => m.chave)).toEqual(['comercial', 'clientes', 'parceiros']);
       const emBreve = dentro.modulos.filter((m) => !m.href);
       // O mesmo catálogo do hub do parceiro, na mesma ordem, sempre depois dos módulos com tela.
       expect(emBreve).toEqual(modulosDoParceiro(ALCANCE_FLOWFOODS, '/rodolfo/erp/valentins', TODOS_OS_MODULOS_COM_LIBERACAO).filter((m) => !m.href));
@@ -455,7 +476,7 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
       // Continuam fora da busca, das abas e do item ativo.
       const naBusca = [...telasDaNavegacao(dentro), ...acoesDaNavegacao(dentro)];
       for (const nome of NOMES_EM_BREVE) expect(naBusca.some((t) => t.rotulo === nome || t.modulo === nome), nome).toBe(false);
-      expect(itemAtivo(dentro, '/rodolfo/erp/valentins/crm-clube')?.item.rotulo).toBe('Áreas da Rede');
+      expect(itemAtivo(dentro, '/rodolfo/erp/valentins/crm-clube')).toBeNull();
     }
   });
 
@@ -465,7 +486,9 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
     expect(itemAtivo(nav, '/rodolfo')).toBeNull();
     const dentro = comParceiroAtual(nav, '/rodolfo/erp/v/lojas', [{ slug: 'v', nome: 'V' }]);
     expect(itemAtivo(dentro, '/rodolfo/erp/v/lojas')?.item.href).toBe('/rodolfo/erp/v/lojas');
-    expect(itemAtivo(dentro, '/rodolfo/erp/v')?.item.rotulo).toBe('Áreas da Rede');
+    // O hub do parceiro é o Início da operação (como o /erp): não acende aba.
+    expect(itemAtivo(dentro, '/rodolfo/erp/v')).toBeNull();
+    expect(dentro.inicio.href).toBe('/rodolfo/erp/v');
   });
 
   it('busca ⌘K do parceiro só lista telas permitidas', () => {

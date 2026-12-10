@@ -191,3 +191,27 @@ describe('busca ⌘K · nomes curtos do plano', () => {
     }
   });
 });
+
+describe('B0.1 · busca ⌘K na operação aberta pelo Barney', () => {
+  it('primeiro o ERP do parceiro (como no /erp), depois a volta à ficha dele e as telas da gestão, que saíram só do menu', () => {
+    const locais = doNivel1();
+    const voltar = locais.findIndex((l) => l.rotulo === 'Voltar ao Barney');
+    expect(locais[voltar]).toMatchObject({ tipo: 'tela', href: '/rodolfo/erp?parceiro=alfa#parceiro-alfa', detalhe: 'Barney · Ficha de Alfa' });
+    // O hub e as telas do parceiro vêm antes; a gestão, depois; os parceiros, no fim.
+    expect(locais[0]).toMatchObject({ rotulo: 'Áreas da Rede', href: '/rodolfo/erp/alfa' });
+    const indice = (href: string) => locais.findIndex((l) => l.href === href);
+    expect(indice('/rodolfo/erp/alfa/insumos')).toBeGreaterThan(0);
+    expect(indice('/rodolfo/erp/alfa/insumos')).toBeLessThan(voltar);
+    for (const href of ['/rodolfo/leads', '/rodolfo/portal', '/rodolfo/erp', '/rodolfo/integracoes', '/rodolfo/leads/importar']) {
+      expect(indice(href), href).toBeGreaterThan(voltar);
+    }
+    expect(locais.at(-1)).toMatchObject({ tipo: 'parceiro', href: '/rodolfo/erp/alfa' });
+    // Fora do parceiro, nada de volta: a gestão já é o menu.
+    expect(doNivel1ForaDoParceiro().some((l) => l.rotulo === 'Voltar ao Barney')).toBe(false);
+    // Para a pessoa do parceiro, nenhuma tela da gestão nem a volta.
+    for (const [, locaisDe] of CENARIOS.slice(0, 5)) {
+      const doParceiroLocais = locaisDe();
+      expect(doParceiroLocais.some((l) => l.href.startsWith('/rodolfo') || l.rotulo === 'Voltar ao Barney')).toBe(false);
+    }
+  });
+});

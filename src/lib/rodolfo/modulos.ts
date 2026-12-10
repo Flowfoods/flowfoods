@@ -10,7 +10,7 @@
 
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { TODOS_OS_MODULOS_COM_LIBERACAO } from '@/lib/erp/liberacao';
-import { COR, modulosDoParceiro, type GrupoNav, type ModuloNav, type Navegacao } from '@/lib/erp/modulos';
+import { COR, modulosDoParceiro, type ModuloNav, type Navegacao } from '@/lib/erp/modulos';
 
 export const ROTULO_PARCEIROS = 'Parceiros Flow';
 
@@ -144,10 +144,26 @@ export function slugNoCaminho(caminho: string): string | null {
 }
 
 /**
- * Dentro de um parceiro, o módulo "Parceiros Flow" ganha o ERP DELE: o hub do
- * parceiro e as mesmas áreas que a pessoa do parceiro vê em /erp (com o
- * alcance do nível 1), UM GRUPO POR ÁREA com as abas dela. As ações das áreas
- * (Novo insumo, Lançar nota...) vêm junto, para o ⌘K. Fora de parceiro, a
+ * B0.1 · onde "Voltar ao Barney" leva: a ficha do mesmo parceiro na lista de Parceiros Flow (a linha dele, com situação,
+ * lojas, marcas e insumos), e não o Início do Barney nem outro parceiro. O `?parceiro=` marca a linha; a âncora a mostra.
+ */
+export function fichaDoParceiroNoBarney(slug: string): string {
+  return `/rodolfo/erp?parceiro=${encodeURIComponent(slug)}#${ancoraDoParceiro(slug)}`;
+}
+
+/** O `id` da linha do parceiro na lista de Parceiros Flow (o destino de `fichaDoParceiroNoBarney`). */
+export function ancoraDoParceiro(slug: string): string {
+  return `parceiro-${encodeURIComponent(slug)}`;
+}
+
+/**
+ * B0.1 · menu único da operação. Dentro de um parceiro (`/rodolfo/erp/<slug>/...`), o nível 1 usa a MESMA navegação do
+ * ERP do parceiro (`navegacaoDoParceiro`): mesmas áreas, na mesma ordem, com os mesmos nomes, ícones, grupos, abas e
+ * ações, sob a base do parceiro. Muda a montagem do menu, não o catálogo: as áreas vêm de `modulosDoParceiro`, com o
+ * alcance do nível 1 (as abas de módulo com liberação aparecem em qualquer parceiro, porque é ele quem libera; Integração
+ * leva à Central do parceiro) e o catálogo "Em breve", como no hub. Comercial, Clientes e Parceiros Flow saem do menu da
+ * operação e ficam na busca ⌘K (`viaBarney.gestao`); "Voltar ao Barney" leva à ficha do mesmo parceiro. As permissões não
+ * mudam: cada página continua conferindo a sessão do nível 1 (`exigirParceiro`). Fora de um parceiro conhecido, a
  * navegação fica como está.
  */
 export function comParceiroAtual(
@@ -159,25 +175,11 @@ export function comParceiroAtual(
   const parceiro = slug ? parceiros.find((p) => p.slug === slug) : undefined;
   if (!parceiro) return nav;
   const base = `/rodolfo/erp/${parceiro.slug}`;
-  // O nível 1 vê as abas de módulo com liberação em qualquer parceiro (é quem libera; Integrações leva à Central dele).
-  const doParceiroTodo = modulosDoParceiro(ALCANCE_FLOWFOODS, base, TODOS_OS_MODULOS_COM_LIBERACAO);
-  const areas = doParceiroTodo.filter((m) => m.href);
-  // O catálogo "Em breve" do ERP do parceiro, da mesma fonte do hub dele: entra só no seletor de áreas (sem link, aba ou
-  // ação), para continuar encontrável quando a Home de uma loja toma o lugar do hub. Fora de um parceiro ele não aparece.
-  const emBreve = doParceiroTodo.filter((m) => !m.href);
-  const doParceiro: GrupoNav = {
-    rotulo: parceiro.nome,
-    icone: 'rede',
-    // O hub do parceiro tem a Home analítica: "Analytics" é o nome curto do plano para ela.
-    itens: [{ href: base, rotulo: 'Áreas da Rede', icone: 'inicio', subtitulo: `Hub de ${parceiro.nome}`, termos: ['Analytics'] }],
-  };
-  const grupos: GrupoNav[] = areas.map((a) => ({ rotulo: a.nome, icone: a.icone, itens: a.grupos.flatMap((g) => g.itens) }));
-  const acoes = areas.flatMap((a) => a.acoes);
   return {
-    ...nav,
-    modulos: [
-      ...nav.modulos.map((m) => (m.chave === 'parceiros' ? { ...m, grupos: [...m.grupos, doParceiro, ...grupos], acoes } : m)),
-      ...emBreve,
-    ],
+    // O hub do parceiro, com o mesmo nome do Início do /erp (a Home analítica: "Analytics" é o nome curto do plano).
+    inicio: { href: base, titulo: 'Áreas da Rede', subtitulo: `Hub de ${parceiro.nome}`, termos: ['Analytics'] },
+    rotuloDaArea: 'ERP',
+    modulos: modulosDoParceiro(ALCANCE_FLOWFOODS, base, TODOS_OS_MODULOS_COM_LIBERACAO),
+    viaBarney: { parceiro: parceiro.nome, voltar: fichaDoParceiroNoBarney(parceiro.slug), gestao: nav.modulos },
   };
 }

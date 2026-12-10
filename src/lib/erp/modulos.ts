@@ -146,6 +146,12 @@ export interface Navegacao {
   /** "ERP" no /erp; "Barney" no /rodolfo. */
   rotuloDaArea: string;
   modulos: ModuloNav[];
+  /**
+   * B0.1 · a operação de um parceiro aberta pelo Barney (nível 1). O menu é o do ERP; isto só identifica o acesso
+   * (`parceiro`), leva de volta à ficha do mesmo parceiro no Barney (`voltar`) e mantém as telas da gestão na busca ⌘K
+   * (`gestao`), fora do menu. Ausente no /erp e no Barney fora de um parceiro.
+   */
+  viaBarney?: { parceiro: string; voltar: string; gestao: ModuloNav[] };
 }
 
 /** Rodapé do menu lateral: a fase do plano que está no ar. */
