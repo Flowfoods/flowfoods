@@ -1,9 +1,12 @@
 'use server';
 
 /**
- * Entrar no ERP do parceiro: e-mail e senha, rosto, link de primeiro acesso,
- * escolher parceiro e sair. A regra está em `src/lib/erp/credenciais.ts`; aqui
- * só entram cookie, IP e redirecionamento.
+ * Porta única do `/entrar` (login unificado): parceiros (ERP) e administração (`/rodolfo`) com o mesmo formulário. A
+ * regra do ERP está em `src/lib/erp/credenciais.ts`, a da administração em `src/lib/rodolfo/auth.ts` e o destino em
+ * `src/lib/entrada-destino.ts`; aqui só entram cookie, IP, retorno e redirecionamento.
+ *
+ * As duas contas e as duas sessões continuam separadas: cada conta vale pela própria senha e só a sessão do ambiente que
+ * conferiu é aberta. Sair encerra as duas neste aparelho.
  */
 
 import { redirect } from 'next/navigation';
@@ -11,23 +14,66 @@ import {
   definirSenhaPeloLink,
   encerrarSessao,
   entrarComRosto,
-  entrarComSenha,
+  entrarPelaPortaUnica,
   escolherParceiro,
   iniciarEntradaComRosto,
   LimiteDoRosto,
+  validarSessao,
 } from '@/lib/erp/credenciais';
-import { ERRO_DE_ROSTO } from '@/lib/erp/acesso';
+import { ERRO_DE_ROSTO, normalizarEmail } from '@/lib/erp/acesso';
 import type { AuthenticationResponseJSON } from '@/lib/erp/rosto';
-import { apagarCookieDeSessao, gravarCookieDeSessao, ipAtual, tokenDoCookie } from '@/lib/erp/sessao';
+import { apagarCookieDeSessao, gravarCookieDeSessao, ipAtual, origemDoSite, tokenDoCookie } from '@/lib/erp/sessao';
+import { destinoDaEntrada, destinoDepoisDeEscolher, lerRetorno } from '@/lib/entrada-destino';
+import { conferirAdministracao, registrarEntradaAdministrativa } from '@/lib/rodolfo/auth';
+import { apagarSessaoAdministrativa, gravarSessaoAdministrativa, sessaoAdministrativaDaRequisicao } from '@/lib/rodolfo/sessao';
 
-export type EstadoEntrar = { erro: string; email: string; vez: number } | null;
+export type EstadoEntrar = { erro: string; email: string; manter: boolean; vez: number } | null;
+
+/** A caixa "Manter conectado" marcada (o navegador manda "on" sem `value`; a tela manda "1"). */
+function querManter(valor: FormDataEntryValue | null): boolean {
+  return valor === '1' || valor === 'on';
+}
+
+/**
+ * Antes de gravar a sessão nova: a sessão do ERP que já estava no aparelho é encerrada no banco quando outra nasce (não
+ * fica válida por 7 dias esquecida) ou quando é de OUTRA pessoa; o cookie da administração de outra pessoa sai. A mesma
+ * pessoa (mesmo e-mail) mantém a sessão do outro ambiente. Troca de pessoa em aparelho compartilhado não herda nada.
+ */
+async function prepararAparelho(quem: string, novas: { erp: boolean; administracao: boolean }) {
+  const token = await tokenDoCookie();
+  if (token) {
+    const anterior = novas.erp ? null : await validarSessao(token);
+    if (novas.erp || anterior?.usuario.email !== quem) {
+      await encerrarSessao(token);
+      if (!novas.erp) await apagarCookieDeSessao();
+    }
+  }
+  if (!novas.administracao) {
+    const adm = await sessaoAdministrativaDaRequisicao();
+    if (adm && adm.email !== quem) await apagarSessaoAdministrativa();
+  }
+}
 
 export async function acaoEntrar(anterior: EstadoEntrar, form: FormData): Promise<EstadoEntrar> {
   const email = String(form.get('email') ?? '');
-  const r = await entrarComSenha({ email, senha: form.get('senha'), ip: await ipAtual() });
-  if (!r.ok) return { erro: r.erro, email, vez: (anterior?.vez ?? 0) + 1 };
-  await gravarCookieDeSessao(r.token, r.expiraEm);
-  redirect(r.escolher ? '/entrar/escolher' : '/erp');
+  const manter = querManter(form.get('manter'));
+  const r = await entrarPelaPortaUnica({
+    email,
+    senha: form.get('senha'),
+    ip: await ipAtual(),
+    administracao: (e, s) => conferirAdministracao(e, s),
+  });
+  if (!r.ok) return { erro: r.erro, email, manter, vez: (anterior?.vez ?? 0) + 1 };
+  const quem = r.administracao?.email ?? normalizarEmail(email) ?? '';
+  await prepararAparelho(quem, { erp: !!r.erp, administracao: !!r.administracao });
+  if (r.erp) await gravarCookieDeSessao(r.erp.token, r.erp.expiraEm, manter);
+  if (r.administracao) {
+    // "Manter conectado" vale só para o ERP: a administração fecha com o navegador (decisão de 10/12/2026).
+    await gravarSessaoAdministrativa(r.administracao);
+    await registrarEntradaAdministrativa(r.administracao);
+  }
+  const retorno = lerRetorno(form.get('retorno'), await origemDoSite());
+  redirect(destinoDaEntrada({ erp: r.erp ? { escolher: r.erp.escolher } : null, administracao: !!r.administracao }, retorno));
 }
 
 /**
@@ -43,14 +89,19 @@ export async function acaoOpcoesDoRosto() {
   }
 }
 
+/** Rosto é só do ERP (a administração não tem aparelho cadastrado). Retorno e "manter conectado" vêm do formulário. */
 export async function acaoEntrarComRosto(
   resposta: AuthenticationResponseJSON,
+  opcoes: { manter?: boolean; retorno?: string | null } = {},
 ): Promise<{ ok: true; destino: string } | { ok: false; erro: string }> {
   if (!resposta || typeof resposta !== 'object') return { ok: false, erro: ERRO_DE_ROSTO };
   const r = await entrarComRosto(resposta, await ipAtual());
   if (!r.ok) return { ok: false, erro: r.erro };
-  await gravarCookieDeSessao(r.token, r.expiraEm);
-  return { ok: true, destino: r.escolher ? '/entrar/escolher' : '/erp' };
+  const quem = r.email ?? '';
+  await prepararAparelho(quem, { erp: true, administracao: false });
+  await gravarCookieDeSessao(r.token, r.expiraEm, opcoes.manter === true);
+  const retorno = lerRetorno(opcoes.retorno, await origemDoSite());
+  return { ok: true, destino: destinoDaEntrada({ erp: { escolher: r.escolher }, administracao: false }, retorno) };
 }
 
 export type EstadoSenha = { erro: string; vez: number } | null;
@@ -65,11 +116,16 @@ export async function acaoDefinirSenha(token: string, anterior: EstadoSenha, for
 
 export async function acaoEscolherParceiro(form: FormData): Promise<void> {
   const ok = await escolherParceiro(await tokenDoCookie(), form.get('parceiroId'));
-  redirect(ok ? '/erp' : '/entrar');
+  redirect(ok ? destinoDepoisDeEscolher(form.get('retorno'), await origemDoSite()) : '/entrar');
 }
 
+/**
+ * Sair: encerra a sessão do ERP no banco e apaga os cookies das DUAS sessões deste aparelho. Quem entrou pela porta única
+ * com as duas contas não deixa a outra aberta para a próxima pessoa do aparelho.
+ */
 export async function acaoSair(): Promise<void> {
   await encerrarSessao(await tokenDoCookie());
   await apagarCookieDeSessao();
+  await apagarSessaoAdministrativa();
   redirect('/entrar?saiu=1');
 }

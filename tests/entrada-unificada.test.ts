@@ -1,0 +1,349 @@
+/**
+ * Login unificado (porta única `/entrar`, parceiros e administração), sem banco:
+ *
+ * - destino e retorno: o ambiente vem da conta conferida; o retorno só escolhe a página dentro dele, só do próprio site;
+ * - a sessão da administração aberta no servidor é a MESMA que o next-auth lê (middleware e `getToken`), sempre com
+ *   cookie de sessão do navegador: "manter conectado" vale só para o ERP (decisão de 10/12/2026);
+ * - o middleware leva a página pedida para a porta única, nas duas áreas, sem cruzar as sessões;
+ * - a tela da referência v3 (marca, textos, campos, "Esqueceu a senha?", "Manter conectado", suporte) e a escolha só
+ *   quando a conta tem mais de um ambiente.
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { NextRequest } from 'next/server';
+import { decode, getToken } from 'next-auth/jwt';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AJUDA_DE_ACESSO_ERP } from '@/lib/constants';
+import {
+  destinoDaEntrada,
+  destinoDeQuemJaEntrou,
+  destinoDepoisDeEscolher,
+  lerRetorno,
+  type Ambientes,
+} from '@/lib/entrada-destino';
+import { COOKIE_DO_ERP } from '@/lib/erp/sessao-cookie';
+
+const m = vi.hoisted(() => ({
+  erp: null as unknown,
+  adm: null as unknown,
+  redirect: vi.fn(),
+  cookies: vi.fn(),
+}));
+vi.mock('next/navigation', () => ({ redirect: m.redirect, useSearchParams: () => new URLSearchParams() }));
+vi.mock('next/headers', () => ({ cookies: m.cookies, headers: async () => new Headers() }));
+vi.mock('@/lib/erp/sessao', () => ({
+  sessaoDaRequisicao: async () => m.erp,
+  origemDoSite: async () => 'https://erp.example.test',
+}));
+vi.mock('@/lib/rodolfo/sessao', async (original) => ({
+  ...(await original<typeof import('@/lib/rodolfo/sessao')>()),
+  sessaoAdministrativaDaRequisicao: async () => m.adm,
+}));
+vi.mock('@/lib/erp/rosto', () => ({ configDoRosto: () => ({}), rostoPossivel: () => false }));
+vi.mock('@/app/entrar/actions', () => ({
+  acaoEntrar: vi.fn(), acaoOpcoesDoRosto: vi.fn(), acaoEntrarComRosto: vi.fn(), acaoEscolherParceiro: vi.fn(), acaoSair: vi.fn(),
+}));
+
+const O = 'https://erp.example.test';
+const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el).replace(/ /g, ' ');
+const so = (a: Partial<Ambientes>): Ambientes => ({ erp: null, administracao: false, ...a });
+const erp = (escolher = false) => ({ escolher });
+
+beforeEach(() => {
+  m.erp = null;
+  m.adm = null;
+  m.redirect.mockReset();
+  m.redirect.mockImplementation((d: string) => { throw new Error(`REDIRECT:${d}`); });
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe('login unificado · retorno', () => {
+  it('aceita só /erp… e /rodolfo… do próprio site, com busca; relativo ou absoluto (o callbackUrl do next-auth)', () => {
+    expect(lerRetorno('/erp/estoque?loja=l1', O)).toEqual({ area: 'erp', caminho: '/erp/estoque?loja=l1' });
+    expect(lerRetorno('/erp', O)).toEqual({ area: 'erp', caminho: '/erp' });
+    expect(lerRetorno(`${O}/rodolfo/erp/casa/fichas`, O)).toEqual({ area: 'administracao', caminho: '/rodolfo/erp/casa/fichas' });
+    expect(lerRetorno('/rodolfo', O)).toEqual({ area: 'administracao', caminho: '/rodolfo' });
+  });
+
+  it('recusa outro site, esquemas perigosos, outras áreas, a própria entrada e lixo', () => {
+    for (const fora of [
+      'https://outro.example/erp', '//outro.example/erp', '/\\outro.example/erp', 'javascript:alert(1)', 'data:text/html,x',
+      '/entrar', '/entrar/escolher', '/portal/abc', '/', '/erpx', '/rodolfox', '/rodolfo/login', '/rodolfo/login?callbackUrl=/x',
+      '/rodolfo/setup?token=abc', '', `/erp/${'a'.repeat(2100)}`, 42, null, undefined, ['/erp'],
+    ]) {
+      expect(lerRetorno(fora, O), String(fora).slice(0, 40)).toBeNull();
+    }
+    // Caminho normalizado pelo URL: quem tenta sair da área cai no que o caminho realmente é.
+    expect(lerRetorno('/rodolfo/../erp/fichas', O)).toEqual({ area: 'erp', caminho: '/erp/fichas' });
+  });
+});
+
+describe('login unificado · destino depois de entrar', () => {
+  it('um ambiente: o início dele; ERP com mais de um parceiro: a escolha', () => {
+    expect(destinoDaEntrada(so({ erp: erp() }), null)).toBe('/erp');
+    expect(destinoDaEntrada(so({ erp: erp(true) }), null)).toBe('/entrar/escolher');
+    expect(destinoDaEntrada(so({ administracao: true }), null)).toBe('/rodolfo');
+  });
+
+  it('os dois ambientes sem retorno: a escolha; com retorno de um deles, direto para ele', () => {
+    const dois = so({ erp: erp(), administracao: true });
+    expect(destinoDaEntrada(dois, null)).toBe('/entrar/escolher');
+    expect(destinoDaEntrada(dois, lerRetorno('/rodolfo/leads', O))).toBe('/rodolfo/leads');
+    expect(destinoDaEntrada(dois, lerRetorno('/erp/dre', O))).toBe('/erp/dre');
+  });
+
+  it('o retorno nunca abre o ambiente que a conta não tem', () => {
+    expect(destinoDaEntrada(so({ erp: erp() }), lerRetorno('/rodolfo/erp/casa', O))).toBe('/erp');
+    expect(destinoDaEntrada(so({ administracao: true }), lerRetorno('/erp/estoque', O))).toBe('/rodolfo');
+  });
+
+  it('retorno do ERP com mais de um parceiro passa pela escolha e volta depois dela', () => {
+    expect(destinoDaEntrada(so({ erp: erp(true) }), lerRetorno('/erp/fichas?busca=molho', O))).toBe(
+      '/entrar/escolher?retorno=%2Ferp%2Ffichas%3Fbusca%3Dmolho',
+    );
+    expect(destinoDepoisDeEscolher('/erp/fichas?busca=molho', O)).toBe('/erp/fichas?busca=molho');
+    expect(destinoDepoisDeEscolher('/rodolfo/leads', O)).toBe('/erp');
+    expect(destinoDepoisDeEscolher('https://outro.example/erp', O)).toBe('/erp');
+  });
+
+  it('quem já tem sessão segue; retorno para o ambiente sem sessão mostra o formulário', () => {
+    expect(destinoDeQuemJaEntrou(so({}), null)).toBeNull();
+    expect(destinoDeQuemJaEntrou(so({ erp: erp() }), null)).toBe('/erp');
+    // Só a administração aberta e nenhum retorno para ela: o formulário (aparelho compartilhado não leva ao /rodolfo).
+    expect(destinoDeQuemJaEntrou(so({ administracao: true }), null)).toBeNull();
+    expect(destinoDeQuemJaEntrou(so({ administracao: true }), lerRetorno('/rodolfo', O))).toBe('/rodolfo');
+    expect(destinoDeQuemJaEntrou(so({ erp: erp(), administracao: true }), null)).toBe('/entrar/escolher');
+    expect(destinoDeQuemJaEntrou(so({ erp: erp() }), lerRetorno('/rodolfo/leads', O))).toBeNull();
+    expect(destinoDeQuemJaEntrou(so({ administracao: true }), lerRetorno('/erp', O))).toBeNull();
+    expect(destinoDeQuemJaEntrou(so({ administracao: true }), lerRetorno('/rodolfo/leads', O))).toBe('/rodolfo/leads');
+  });
+});
+
+describe('login unificado · sessão da administração aberta no servidor', () => {
+  const conta = { id: 'admin-sintetico', email: 'admin@example.test' };
+  const SEGREDO = 'segredo-de-teste-da-porta-unica';
+
+  it('o token é o JWT que o next-auth leria: sub, uid, e-mail e validade de 7 dias', async () => {
+    const { tokenDaAdministracao } = await import('@/lib/rodolfo/sessao');
+    const token = await tokenDaAdministracao(conta, { NEXTAUTH_SECRET: SEGREDO });
+    const conteudo = await decode({ token, secret: SEGREDO });
+    expect(conteudo).toMatchObject({ sub: conta.id, uid: conta.id, email: conta.email, name: 'Rodolfo' });
+    const agora = Date.now() / 1000;
+    expect((conteudo!.exp as number) - agora).toBeGreaterThan(7 * 24 * 3600 - 60);
+    expect((conteudo!.exp as number) - agora).toBeLessThanOrEqual(7 * 24 * 3600 + 1);
+    // Outro segredo não abre.
+    await expect(decode({ token, secret: 'outro-segredo' })).rejects.toThrow();
+    await expect(tokenDaAdministracao(conta, {})).rejects.toThrow(/NEXTAUTH_SECRET/);
+  });
+
+  it('nome do cookie segue a regra do next-auth (https → __Secure-), e o getToken dele lê o que gravamos', async () => {
+    const { nomeDoCookieAdministrativo, tokenDaAdministracao } = await import('@/lib/rodolfo/sessao');
+    expect(nomeDoCookieAdministrativo({ NEXTAUTH_URL: 'http://localhost:3100' })).toBe('next-auth.session-token');
+    expect(nomeDoCookieAdministrativo({ NEXTAUTH_URL: 'https://consultoriaflowfoods.com.br' })).toBe('__Secure-next-auth.session-token');
+    const token = await tokenDaAdministracao(conta, { NEXTAUTH_SECRET: SEGREDO });
+    const req = new NextRequest('https://consultoriaflowfoods.com.br/rodolfo', {
+      headers: { cookie: `__Secure-next-auth.session-token=${token}` },
+    });
+    expect(await getToken({ req, secret: SEGREDO, secureCookie: true })).toMatchObject({ uid: conta.id });
+  });
+
+  it('a sessão da administração é sempre cookie de sessão do navegador: sem expires nem maxAge (decisão de 10/12)', async () => {
+    vi.stubEnv('NEXTAUTH_SECRET', SEGREDO);
+    vi.stubEnv('NEXTAUTH_URL', 'https://erp.example.test');
+    const set = vi.fn();
+    m.cookies.mockResolvedValue({ set, getAll: () => [] });
+    const { gravarSessaoAdministrativa } = await import('@/lib/rodolfo/sessao');
+    await gravarSessaoAdministrativa(conta);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(set).toHaveBeenLastCalledWith('__Secure-next-auth.session-token', expect.any(String), {
+      httpOnly: true, secure: true, sameSite: 'lax', path: '/',
+    });
+  });
+
+  it('sair apaga o cookie da administração e os pedaços dele, sem tocar no resto', async () => {
+    vi.stubEnv('NEXTAUTH_URL', 'http://localhost:3100');
+    const set = vi.fn();
+    m.cookies.mockResolvedValue({
+      set,
+      getAll: () => [{ name: 'next-auth.session-token' }, { name: 'next-auth.session-token.1' }, { name: COOKIE_DO_ERP }, { name: 'ff_tema' }],
+    });
+    const { apagarSessaoAdministrativa } = await import('@/lib/rodolfo/sessao');
+    await apagarSessaoAdministrativa();
+    expect(set.mock.calls.map((c) => c[0])).toEqual(['next-auth.session-token', 'next-auth.session-token.1']);
+    expect(set).toHaveBeenCalledWith('next-auth.session-token', '', expect.objectContaining({ maxAge: 0, path: '/' }));
+  });
+});
+
+describe('login unificado · uma porta só para a administração', () => {
+  it('o next-auth não tem provedor (a sessão nasce só pela porta única) e manda quem está sem sessão para /entrar', async () => {
+    const { authOptions } = await import('@/lib/rodolfo/auth');
+    expect(authOptions.providers).toEqual([]);
+    expect(authOptions.pages?.signIn).toBe('/entrar');
+  });
+
+  it('ninguém pede a sessão ao cliente do next-auth: o cookie da administração não vira persistente', () => {
+    // `/api/auth/session` (useSession, SessionProvider, getSession) regravaria o cookie com validade de 7 dias; a rota
+    // também responde 404 ali (tests/entrada-sessao-nextauth.test.ts).
+    const fontes = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? fontes(join(dir, e.name)) : /\.(ts|tsx)$/.test(e.name) ? [join(dir, e.name)] : [],
+      );
+    const furos = fontes('src').filter((f) => /\b(useSession|SessionProvider|getSession)\b/.test(readFileSync(f, 'utf8')));
+    expect(furos).toEqual([]);
+  });
+});
+
+describe('login unificado · middleware leva a página pedida para a porta única', () => {
+  const evento = {} as Parameters<(typeof import('@/middleware'))['default']>[1];
+  const pedir = async (caminho: string, cookie?: string) => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://teste:teste@localhost:5432/teste');
+    vi.stubEnv('NEXTAUTH_SECRET', 'segredo-de-teste-do-middleware');
+    const { default: middleware } = await import('@/middleware');
+    const req = new NextRequest(new URL(caminho, 'http://localhost:3100'), { headers: cookie ? { cookie } : undefined });
+    return (await middleware(req, evento)) as Response | undefined;
+  };
+  const destino = (r: Response | undefined) => {
+    if (!r) throw new Error('o middleware deixou passar');
+    const u = new URL(r.headers.get('location') ?? 'http://x/', 'http://localhost:3100');
+    return `${u.pathname}${u.search}`;
+  };
+
+  it('/erp… sem sessão: /entrar com o retorno, também o /erp puro (com a administração aberta, é ele que mostra o formulário)', async () => {
+    expect(destino(await pedir('/erp'))).toBe('/entrar?retorno=%2Ferp');
+    expect(destino(await pedir('/erp/estoque?loja=l1'))).toBe('/entrar?retorno=%2Ferp%2Festoque%3Floja%3Dl1');
+    // O cookie da administração não abre o /erp.
+    expect(destino(await pedir('/erp/dre', 'next-auth.session-token=qualquer'))).toBe('/entrar?retorno=%2Ferp%2Fdre');
+  });
+
+  it('/rodolfo… sem sessão: direto para /entrar com o callbackUrl; a sessão aberta pela porta única passa', async () => {
+    expect(destino(await pedir('/rodolfo/leads?etapa=nova'))).toBe('/entrar?callbackUrl=%2Frodolfo%2Fleads%3Fetapa%3Dnova');
+    expect(destino(await pedir('/rodolfo', `${COOKIE_DO_ERP}=qualquer`))).toBe('/entrar?callbackUrl=%2Frodolfo');
+    const { tokenDaAdministracao } = await import('@/lib/rodolfo/sessao');
+    const token = await tokenDaAdministracao({ id: 'admin-sintetico', email: 'a@example.test' }, { NEXTAUTH_SECRET: 'segredo-de-teste-do-middleware' });
+    // Com sessão, o next-auth não responde nada: a requisição segue para a página (que confere de novo).
+    const passou = await pedir('/rodolfo/leads', `next-auth.session-token=${token}`);
+    expect(passou?.headers.get('location') ?? null).toBeNull();
+    expect(passou?.status ?? 200).toBe(200);
+  });
+});
+
+describe('login unificado · tela (referência v3)', () => {
+  async function pagina(searchParams: Record<string, string> = {}) {
+    const { default: EntrarPage } = await import('@/app/entrar/page');
+    return html(await EntrarPage({ searchParams: Promise.resolve(searchParams) }));
+  }
+
+  it('marca FlowFoods e BARNEY OS centralizadas e "Parceiros · Administração", sem slogan nem painel promocional', async () => {
+    m.cookies.mockResolvedValue({ get: () => undefined });
+    const { default: EntrarLayout } = await import('@/app/entrar/layout');
+    const h = html(await EntrarLayout({ children: createElement('p', null, 'conteúdo') }));
+    expect(h).toContain('role="img" aria-label="FlowFoods · Barney OS"');
+    expect(h).toContain('src="/identidade/flowfoods-claro-transparente.png"');
+    expect(h).toContain('src="/identidade/flowfoods-escuro-transparente.png"');
+    expect(h).toMatch(/<span class="ff-entrada-os" aria-hidden="true">BARNEY <span>OS<\/span><\/span>/);
+    expect(h).toContain('Parceiros · Administração');
+    expect(h).toContain('data-tema="sistema"');
+    expect(h).not.toMatch(/Gastronomia que flui|consultoriaflowfoods\.com\.br|gradient/i);
+  });
+
+  it('a marca é o MESMO recorte da imagem oficial do cabeçalho do shell (mesmos números), sem carregar o shell', () => {
+    const numeros = (css: string, palavra: string) => {
+      const n = (seletor: string, prop: string) => {
+        const i = css.indexOf(`${seletor} {`);
+        const corpo = css.slice(css.indexOf('{', i) + 1, css.indexOf('}', i));
+        return Number(new RegExp(`${prop}: calc\\((-?\\d+)px \\* var\\(--ff-logo-escala\\)\\)`).exec(corpo)?.[1]);
+      };
+      return [n(palavra, 'width'), n(`${palavra} img`, 'left'), n(`${palavra} img`, 'top')];
+    };
+    const shell = readFileSync('src/components/erp/shell/cabecalho-identidade.css', 'utf8');
+    const entrada = readFileSync('src/app/entrar/entrada.css', 'utf8');
+    expect(numeros(entrada, '.ff-entrada-flow')).toEqual(numeros(shell, '.ff-logo-flow'));
+    expect(numeros(entrada, '.ff-entrada-foods')).toEqual(numeros(shell, '.ff-logo-foods'));
+    expect(numeros(entrada, '.ff-entrada-flow')).toEqual([628, -226, -289]);
+    expect(entrada).toContain('.ff-entrada-palavra { position: relative; display: block; flex: none; height: calc(227px * var(--ff-logo-escala)); overflow: hidden; }');
+    expect(entrada).toContain('.ff-entrada-palavra img { position: absolute; width: calc(1080px * var(--ff-logo-escala));');
+    // "OS" na cápsula do vermelho da ação, como no shell.
+    expect(entrada).toMatch(/\.ff-entrada-os span \{[^}]*background: rgb\(var\(--ff-acao\)\); color: rgb\(var\(--ff-sobre-acao\)\)/);
+  });
+
+  it('cartão: título, texto, e-mail, senha com "Esqueceu a senha?", "Manter conectado", Entrar e o suporte real', async () => {
+    const h = await pagina();
+    expect(h).toMatch(/<h1[^>]*>Acesse sua conta<\/h1>/);
+    expect(h).toContain('Entre com seu e-mail e senha.');
+    expect(h).toMatch(/<label for="email"[^>]*>E-mail<\/label>/);
+    const campo = (id: string) => h.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))?.[0] ?? '';
+    expect(campo('email')).toContain('placeholder="seu@email.com"');
+    expect(h).toMatch(/<label for="senha"[^>]*>Senha<\/label>/);
+    expect(campo('senha')).toContain('placeholder="Sua senha"');
+    expect(h).toMatch(/<a href="#esqueci-a-senha"[^>]*>Esqueceu a senha\?<\/a>/);
+    expect(h).toContain('id="esqueci-a-senha"');
+    expect(h).toMatch(/<input type="checkbox"[^>]*name="manter" value="1"\/>Manter conectado<\/label>/);
+    expect(h).not.toMatch(/name="manter"[^>]*checked/);
+    expect(h).toMatch(/<button type="submit"[^>]*>Entrar<\/button>/);
+    expect(h).toContain('Precisa de ajuda?');
+    expect(h).toContain(`href="${AJUDA_DE_ACESSO_ERP.url.replace(/&/g, '&amp;')}" target="_blank" rel="noopener noreferrer"`);
+    expect(h).toContain('Fale com a FlowFoods<span class="sr-only"> pelo WhatsApp (abre em outra aba)</span>');
+    // Nada guardado no navegador além do cookie: nenhuma senha em atributo, armazenamento ou script.
+    expect(h).not.toMatch(/localStorage|sessionStorage/);
+  });
+
+  it('o retorno validado vai no formulário; o de fora não', async () => {
+    expect(await pagina({ retorno: '/erp/estoque?loja=l1' })).toContain('<input type="hidden" name="retorno" value="/erp/estoque?loja=l1"/>');
+    expect(await pagina({ callbackUrl: `${O}/rodolfo/leads` })).toContain('<input type="hidden" name="retorno" value="/rodolfo/leads"/>');
+    expect(await pagina({ retorno: 'https://outro.example/erp' })).toContain('<input type="hidden" name="retorno" value=""/>');
+  });
+
+  it('quem já tem sessão segue direto; retorno do outro ambiente mostra o formulário', async () => {
+    m.erp = { parceiro: { id: 'p' }, usuario: { email: 'pessoa@example.test' } };
+    await expect(pagina()).rejects.toThrow('REDIRECT:/erp');
+    await expect(pagina({ retorno: '/erp/dre' })).rejects.toThrow('REDIRECT:/erp/dre');
+    expect(await pagina({ retorno: '/rodolfo/leads' })).toContain('Acesse sua conta');
+    m.erp = null;
+    m.adm = { id: 'admin', email: 'pessoa@example.test' };
+    expect(await pagina()).toContain('Acesse sua conta');
+    await expect(pagina({ retorno: '/rodolfo/leads' })).rejects.toThrow('REDIRECT:/rodolfo/leads');
+    expect(await pagina({ retorno: '/erp' })).toContain('Acesse sua conta');
+    m.erp = { parceiro: { id: 'p' }, usuario: { email: 'pessoa@example.test' } };
+    await expect(pagina()).rejects.toThrow('REDIRECT:/entrar/escolher');
+  });
+
+  it('sessões de pessoas diferentes no mesmo aparelho: ninguém segue direto', async () => {
+    m.erp = { parceiro: { id: 'p' }, usuario: { email: 'funcionaria@example.test' } };
+    m.adm = { id: 'admin', email: 'admin@example.test' };
+    expect(await pagina()).toContain('Acesse sua conta');
+    expect(await pagina({ retorno: '/erp' })).toContain('Acesse sua conta');
+    expect(await pagina({ retorno: '/rodolfo' })).toContain('Acesse sua conta');
+  });
+
+  it('escolha: só parceiros quando é só o ERP; com a administração aberta, os dois ambientes', async () => {
+    const { default: EscolherPage } = await import('@/app/entrar/escolher/page');
+    const escolher = async (retorno?: string) =>
+      html(await EscolherPage({ searchParams: Promise.resolve(retorno ? { retorno } : {}) }));
+    m.erp = {
+      usuario: { nome: 'Maria Souza', email: 'maria@example.test' },
+      parceiro: null,
+      parceiros: [{ id: 'a', nome: 'Casa A', status: 'ATIVO' }, { id: 'b', nome: 'Casa B', status: 'ATIVO' }],
+    };
+    let h = await escolher('/erp/fichas');
+    expect(h).toContain('Com qual parceiro vai trabalhar?');
+    expect(h).not.toContain('Administração FlowFoods');
+    expect(h.match(/name="retorno" value="\/erp\/fichas"/g)).toHaveLength(2);
+    // Sessão da administração de OUTRA pessoa no aparelho: não aparece na escolha.
+    m.adm = { id: 'admin', email: 'outra@example.test' };
+    expect(await escolher()).not.toContain('Administração FlowFoods');
+    m.adm = { id: 'admin', email: 'maria@example.test' };
+    h = await escolher('/rodolfo/leads');
+    expect(h).toContain('Onde você vai trabalhar?');
+    // O texto diz o que vale no aparelho: a administração não fica dias aberta (decisão de 10/12).
+    expect(h).toContain('Sair encerra os dois. Ao fechar o navegador, a administração fecha; o ERP só continua se você marcou “Manter conectado”.');
+    expect(h).not.toContain('até você sair');
+    expect(h).toMatch(/<a href="\/rodolfo"[^>]*>.*Administração FlowFoods/);
+    expect(h).not.toContain('name="retorno"'); // retorno da administração não vai para a escolha do parceiro
+    m.erp = null;
+    await expect(escolher()).rejects.toThrow(/^REDIRECT:\/entrar$/);
+    m.adm = null;
+    await expect(escolher()).rejects.toThrow(/^REDIRECT:\/entrar$/);
+  });
+});

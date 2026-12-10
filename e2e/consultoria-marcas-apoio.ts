@@ -27,13 +27,14 @@ function grupo(salesChannel: string, orderStatus: string, count: number, gmv: nu
   };
 }
 
-export async function prepararMarcas(db: PrismaClient, slug: string, email: string, senha: string) {
+export async function prepararMarcas(db: PrismaClient, slug: string, email: string, senha: string, senhaDaAdministracao: string) {
   const p = await db.parceiroFlow.create({ data: { slug, nome: 'Parceiro sintético de Consultoria', status: 'ATIVO' } });
   const tx = doParceiro(p.id, db);
   const criarLoja = (nome: string) => tx.loja.create({ data: { parceiroId: p.id, nome, slug: randomUUID() } });
   const loja = await criarLoja('Loja de teste'), vizinha = await criarLoja('Loja vizinha');
   const senhaHash = await hash(senha, 8);
-  await db.user.create({ data: { email, senhaHash } });
+  // Administração com o mesmo e-mail da gerente e senha própria: pela porta única, cada senha abre só o seu ambiente.
+  await db.user.create({ data: { email, senhaHash: await hash(senhaDaAdministracao, 8) } });
   const gerente = await db.usuarioErp.create({ data: { email, nome: 'Gerente sintética', senhaHash, senhaDefinidaEm: new Date() } });
   await db.acessoParceiro.create({ data: { usuarioId: gerente.id, parceiroId: p.id, perfilBase: 'GERENTE',
     redeInteira: false, lojaIds: [loja.id], permissoesExtras: ['consultoria.ver', 'integracao.ver', 'faturamento.ver'] } });
