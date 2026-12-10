@@ -49,7 +49,8 @@ async function conferirConexao(tx: ClienteDoParceiro, alvo: Alvo): Promise<void>
 }
 
 /** Registra uma recepção e a intenção de ACK do app receptor na mesma transação. */
-export async function gravarLoteEventsIfood(cliente: ClienteDoParceiro, entrada: unknown, resposta: Recebimento) {
+export async function gravarLoteEventsIfood(cliente: ClienteDoParceiro, entrada: unknown, resposta: Recebimento,
+  aposRegistrar?: (tx: ClienteDoParceiro, eventosInternosDoLote: string[]) => Promise<void>) {
   if (!clienteComTransacaoPropria(cliente)) throw new ErroEventsInbox('ALVO', 'A gravação de Events precisa controlar a transação do lote.');
   const alvo = lerAlvo(entrada);
   const lote = conferirRecepcaoEventsIfood({ merchantId: alvo.merchantId, ambiente: alvo.ambiente }, resposta);
@@ -97,6 +98,7 @@ export async function gravarLoteEventsIfood(cliente: ClienteDoParceiro, entrada:
       data: { ackAceitoEm: null, geracao: { increment: 1 } },
     });
     if (acks.count !== entregas.length) throw new ErroEventsInbox('CONFLITO', 'O lote ficou sem registro completo para ACK.');
+    if (aposRegistrar) await aposRegistrar(tx, entregas.map(entrega => entrega.eventoInternoId));
     return { novos: novos.count, reentregues: eventos.length - novos.count };
   });
 }

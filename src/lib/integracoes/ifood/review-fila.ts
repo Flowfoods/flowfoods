@@ -11,6 +11,7 @@ import { resolverReviewPoliticaNaTransacao } from './review-politica';
 export class ConflitoReviewFila extends Error {
   constructor() { super('A revisão mudou. Releia a fila antes de gravar.'); this.name = 'ConflitoReviewFila'; }
 }
+type OrigemEditorial = 'LOCAL_SIMULATION' | 'DEMONSTRACAO' | 'IFOOD_TEST';
 function autor(cliente: ClienteDoParceiro, sessao: SessaoErp) {
   if (cliente.somenteLeitura) throw new Error('Cliente somente leitura.');
   if (!sessao.userId?.trim() || !sessao.autorNome?.trim()) throw new Error('Autor de servidor obrigatório.');
@@ -27,7 +28,7 @@ async function transacaoDeEscrita<T>(cliente: ClienteDoParceiro, fn: (tx: Client
     throw erro;
   }
 }
-async function ler(tx: ClienteDoParceiro, identidade: { lojaId: string; avaliacaoLocalId: string }) {
+async function ler(tx: ClienteDoParceiro, identidade: { lojaId: string; avaliacaoLocalId: string; origem: OrigemEditorial }) {
   const cabecalho = await tx.reviewSugestao.findFirst({ where: identidade });
   if (!cabecalho) return null;
   const where = { sugestaoId: cabecalho.id };
@@ -36,16 +37,16 @@ async function ler(tx: ClienteDoParceiro, identidade: { lojaId: string; avaliaca
   return congelarReviewFila({ ...cabecalho, revisoes, aprovacoes,
     aprovacaoAtual: cabecalho.estado === 'APROVADA' ? aprovacoes.find(a => a.revisao === cabecalho.revisaoAtual) ?? null : null });
 }
-export async function consultarReviewFila(cliente: ClienteDoParceiro, entrada: unknown) {
+export async function consultarReviewFila(cliente: ClienteDoParceiro, entrada: unknown, origem: OrigemEditorial = 'LOCAL_SIMULATION') {
   const e = identidadeReviewFilaSchema.parse(entrada);
-  return cliente.transacao(async tx => { await loja(tx, e.lojaId); return ler(tx, e); }, { repetivel: true });
+  return cliente.transacao(async tx => { await loja(tx, e.lojaId); return ler(tx, { ...e, origem }); }, { repetivel: true });
 }
 export async function listarReviewFila(cliente: ClienteDoParceiro, entrada: unknown) {
   const e = listarReviewFilaSchema.parse(entrada);
   return cliente.transacao(async tx => {
     await loja(tx, e.lojaId);
     const linhas = await tx.reviewSugestao.findMany({
-      where: { lojaId: e.lojaId, ...(e.estado ? { estado: e.estado } : {}), ...(e.depoisId ? { id: { gt: e.depoisId } } : {}) },
+      where: { lojaId: e.lojaId, origem: 'LOCAL_SIMULATION', ...(e.estado ? { estado: e.estado } : {}), ...(e.depoisId ? { id: { gt: e.depoisId } } : {}) },
       orderBy: { id: 'asc' }, take: e.limite + 1,
     });
     const temMais = linhas.length > e.limite;
@@ -54,11 +55,11 @@ export async function listarReviewFila(cliente: ClienteDoParceiro, entrada: unkn
       proximoId: temMais ? itens.at(-1)!.id : null });
   }, { repetivel: true });
 }
-export async function gravarReviewFila(cliente: ClienteDoParceiro, sessao: SessaoErp, entrada: unknown) {
+export async function gravarReviewFila(cliente: ClienteDoParceiro, sessao: SessaoErp, entrada: unknown, origem: OrigemEditorial = 'LOCAL_SIMULATION') {
   const e = gravarReviewFilaSchema.parse(entrada); const editor = autor(cliente, sessao);
   return transacaoDeEscrita(cliente, async tx => {
-    const identidade = { lojaId: e.lojaId, avaliacaoLocalId: e.avaliacaoLocalId };
-    const politica = await resolverReviewPoliticaNaTransacao(tx, e.lojaId);
+    const identidade = { lojaId: e.lojaId, avaliacaoLocalId: e.avaliacaoLocalId, origem };
+    const politica = await resolverReviewPoliticaNaTransacao(tx, e.lojaId, origem === 'DEMONSTRACAO');
     if (!politica) throw new Error('Política editorial obrigatória para preparar uma sugestão.');
     const anterior = await tx.reviewSugestao.findFirst({ where: identidade });
     if ((anterior?.revisaoAtual ?? 0) !== e.revisaoEsperada) throw new ConflitoReviewFila();
@@ -81,13 +82,13 @@ export async function gravarReviewFila(cliente: ClienteDoParceiro, sessao: Sessa
       sugestaoId = anterior.id;
     } else {
       sugestaoId = (await tx.reviewSugestao.create({ data: { parceiroId: tx.parceiroId, ...identidade,
-        origem: 'LOCAL_SIMULATION', capacidade: 'INATIVA', revisaoAtual: numero, estado: 'RASCUNHO' } })).id;
+        capacidade: 'INATIVA', revisaoAtual: numero, estado: 'RASCUNHO' } })).id;
     }
     const revisaoId = randomUUID();
     const historico = await tx.historicoAlteracao.create({ data: {
       parceiroId: tx.parceiroId, entidade: 'ReviewSugestao', entidadeId: sugestaoId, acao: anterior ? 'EDITOU' : 'CRIOU',
       antes: { revisao: e.revisaoEsperada, estado: anterior?.estado ?? null },
-      depois: { revisaoId, revisao: numero, estado: 'RASCUNHO', origem: 'LOCAL_SIMULATION', capacidade: 'INATIVA', autorUserId: editor.userId },
+      depois: { revisaoId, revisao: numero, estado: 'RASCUNHO', origem, capacidade: 'INATIVA', autorUserId: editor.userId },
       motivo: e.motivo, autorNome: editor.nome,
     } });
     await tx.reviewSugestaoRevisao.create({ data: {
@@ -99,10 +100,10 @@ export async function gravarReviewFila(cliente: ClienteDoParceiro, sessao: Sessa
     return ler(tx, identidade);
   });
 }
-export async function aprovarReviewFila(cliente: ClienteDoParceiro, sessao: SessaoErp, entrada: unknown) {
+export async function aprovarReviewFila(cliente: ClienteDoParceiro, sessao: SessaoErp, entrada: unknown, origem: OrigemEditorial = 'LOCAL_SIMULATION') {
   const e = aprovarReviewFilaSchema.parse(entrada); const aprovador = autor(cliente, sessao);
   return transacaoDeEscrita(cliente, async tx => {
-    const identidade = { lojaId: e.lojaId, avaliacaoLocalId: e.avaliacaoLocalId };
+    const identidade = { lojaId: e.lojaId, avaliacaoLocalId: e.avaliacaoLocalId, origem };
     await loja(tx, e.lojaId);
     const cabecalho = await tx.reviewSugestao.findFirst({ where: identidade });
     if (!cabecalho || cabecalho.revisaoAtual !== e.revisaoEsperada) throw new ConflitoReviewFila();
@@ -120,7 +121,7 @@ export async function aprovarReviewFila(cliente: ClienteDoParceiro, sessao: Sess
     const historico = await tx.historicoAlteracao.create({ data: {
       parceiroId: tx.parceiroId, entidade: 'ReviewSugestao', entidadeId: cabecalho.id, acao: 'APROVOU',
       antes: { revisao: e.revisaoEsperada, estado: 'RASCUNHO' },
-      depois: { revisao: e.revisaoEsperada, aprovacaoId, estado: 'APROVADA', origem: 'LOCAL_SIMULATION', capacidade: 'INATIVA', autorUserId: aprovador.userId },
+      depois: { revisao: e.revisaoEsperada, aprovacaoId, estado: 'APROVADA', origem, capacidade: 'INATIVA', autorUserId: aprovador.userId },
       motivo: e.motivo, autorNome: aprovador.nome,
     } });
     await tx.reviewSugestaoAprovacao.create({ data: {

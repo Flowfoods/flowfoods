@@ -36,8 +36,10 @@ export async function executarPedido(
       return { ok: true, mensagem: 'Confirmação registrada.', vez };
     }
     case 'receber': {
+      const nota = form.get('nota');
       const r = await registrarRecebimentoDeCompra(cliente, alcance, pedidoId, {
-        referencia: form.get('referencia'), itens: itens.filter(i => i.quantidade.trim()),
+        referencia: form.get('referencia'), notaId: nota === 'sem-nota' ? null : nota ?? undefined,
+        itens: itens.filter(i => i.quantidade.trim()),
       }, autorNome);
       if (!r.ok) return { ok: false, erros: { geral: r.mensagem }, vez };
       revalidatePath(base, 'layout');

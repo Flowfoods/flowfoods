@@ -274,6 +274,17 @@ describe.skipIf(!URL_TESTE)('INT-1.8 · Central de Integrações do nível 1 (Po
     expect((await db.integracaoApp.findUniqueOrThrow({ where: { id: app.id } })).estadoHomologacao).toBe('HOMOLOGADO');
     expect(await fotografia()).toEqual(antes);
     expect(await historicoDoParecer(app.id)).toHaveLength(1);
+    const referenciaTicket = 'https://developer.ifood.com.br/pt-BR/developer/tickets/00000000-0000-4000-8000-000000000001';
+    const aposParecer = await db.integracaoApp.findUniqueOrThrow({ where: { id: app.id } });
+    const dataUnica = { estado: 'HOMOLOGADO', dataUnica: 'sim', liberacaoEm: '2026-11-08', referencia: referenciaTicket, conferido: 'sim' };
+    expect((await rodar(acoes.acaoRegistrarParecer(app.id, aposParecer.atualizadoEm.toISOString(), null, form(dataUnica)))).feito).toBe('parecer');
+    expect(await historicoDoParecer(app.id)).toMatchObject([
+      { dataUnica: true, validacaoEm: '', liberacaoEm: '2026-11-08', referencia: referenciaTicket },
+      { dataUnica: false, validacaoEm: '2026-11-07', liberacaoEm: '2026-11-08' },
+    ]);
+    const pagina = await html(ParecerAppPage({ params: Promise.resolve({ id: app.id }), searchParams: Promise.resolve({}) }));
+    expect(pagina).toContain('O iFood registra uma única data');
+    expect(await fotografia()).toEqual(antes);
     expect((await cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id: financial.id } })).estado).toBe('AUTORIZADO');
     expect((await cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id: merchant.id } })).estado).toBe('NAO_SOLICITADO');
   });

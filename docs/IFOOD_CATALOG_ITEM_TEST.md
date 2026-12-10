@@ -8,6 +8,16 @@ O comando confirma a loja com o mesmo token usado nas leituras de Catalog. Confe
 
 A saída 0 confirma a presença do item entre os vendáveis com estados disponíveis coerentes. O recibo informa o preço observado nesse contexto e conserva preço ausente como nulo. A saída 1 identifica uma conferência inconclusiva, inclusive ausência na lista, resposta incompleta ou divergência. A saída 2 informa recusa dos argumentos, do ambiente ou do cadastro antes das consultas. A confirmação vale para o instante das leituras em TEST.
 
+## Comparar o produto do catálogo com um pedido já importado
+
+No terminal do worker TEST, informe os IDs internos do parceiro, da conexão e do app, o UUID base do item do catálogo e o UUID externo completo do pedido iFood. O número curto exibido na cozinha serve apenas para localizar o pedido. Acrescente `--catalogo` se a loja tiver mais de um catálogo `DEFAULT` elegível.
+
+```sh
+npm run --silent integracao:conferir-produto-pedido-test -- --parceiro "$PARCEIRO_ID" --conexao "$CONEXAO_ID" --app "$APP_ID" --item "$ITEM_UUID" --pedido "$PEDIDO_UUID"
+```
+
+O worker consulta a oferta no Catalog e compara seus identificadores com as linhas já importadas desse pedido. O recibo identifica a revisão do pedido e mostra quantas linhas coincidem com o produto principal, o item e o item de contexto. A saída `0` confirma que a comparação foi concluída. Uma contagem zero significa que nenhuma linha coincidiu com aquele identificador. Com o pedido sem linhas, as três contagens de coincidência ficam nulas. Quando apenas o produto principal está ausente no catálogo, as contagens do item e do contexto continuam disponíveis. A conferência preserva o estado do pedido no PDV e no KDS.
+
 ## Prévia de correspondência com Ficha Técnica
 
 No worker TEST, selecione a conexão do cadastro interno e o identificador base do item.
@@ -35,3 +45,17 @@ npm run integracao:registrar-oferta-ficha-test -- --parceiro <id> --conexao <id>
 ```
 
 Após conferir as cinco respostas do provedor e revalidar a conexão, o ERP pode mostrar a oferta em Fichas. Uma leitura completa registra também uma mudança de disponibilidade. Uma leitura interrompida preserva a observação anterior. O recibo indica quando o worker leu a oferta e a impressão da consulta. A pessoa autorizada escolhe o produto e a ficha na loja correspondente.
+
+### Conferir a oferta com um pedido recebido
+
+No detalhe da oferta, abra **Conferência com pedido da cozinha**, escolha o pedido e clique em **Comparar pedido**. O ERP usa a observação do catálogo e o detalhe FOOD já recebido no KDS para contar as linhas cujo identificador de produto coincide com o do item, do contexto ou do produto principal da oferta. A conferência exibe a revisão do pedido, a revisão da oferta e a data da observação. Os pedidos disponíveis pertencem à mesma origem TEST. A pessoa precisa ter acesso a Fichas e ao KDS naquela loja, e o parceiro precisa ter a consulta da cozinha liberada.
+
+As observações anteriores ao registro do produto principal podem conferir o item e o contexto. A tela indica quando o ID do produto principal está ausente. A próxima captura completa pelo worker pode preencher esse dado. O vínculo com a ficha do prato continua sendo uma escolha da equipe de Fichas.
+
+### Reler uma oferta pelo Barney
+
+Na área administrativa do Barney, abra **Fichas → Ofertas iFood** no parceiro de homologação e selecione a oferta atual da loja TEST. Em **Releitura do catálogo TEST**, clique em **Reler oferta no iFood TEST**. A origem vem da oferta selecionada. O worker usa o aplicativo e a conexão cadastrados para conferir a identidade da loja e consultar o catálogo.
+
+Use **Atualizar andamento** para acompanhar a solicitação. Enquanto houver uma leitura em andamento da mesma oferta, pedidos repetidos acompanham essa leitura. O recibo mostra os horários e o resultado. Uma consulta completa pode confirmar a oferta como vendável ou indisponível. Uma resposta inconclusiva ou uma falha técnica conserva a última observação confirmada.
+
+Abra a oferta atual após a conclusão e confira a revisão e o produto principal na comparação com o pedido da cozinha. Se o catálogo criar um novo contexto de venda, confira também a nova oferta. A escolha de uma ficha continua disponível na ação própria.

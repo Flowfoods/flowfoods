@@ -39,6 +39,7 @@ test.describe('Gerente de uma loja (cenário F)', () => {
     await recusadaNoServidor(page, '/erp/equipe');
     // A Integração está liberada para a Alfa na massa: a recusa só pode vir da permissão ("ver integrações").
     await recusadaNoServidor(page, '/erp/integracoes', 'sem-acesso');
+    await recusadaNoServidor(page, `/erp/integracoes/financial?loja=${d.alfa.lojaPenha.id}&competencia=2026-02`, 'sem-acesso');
   });
 
   test('compras: a tela e a planilha só trazem a loja dele, mesmo pedindo a outra pela URL', async ({ page }) => {
@@ -140,6 +141,20 @@ test.describe('Perfil próprio: só ver insumos e fichas', () => {
 
 test.describe('Dono: controle positivo', () => {
   test.use({ storageState: sessaoDe('dono') });
+
+  test('consulta as leituras Financial da própria loja e respeita o recorte na URL', async ({ page }) => {
+    const url = (lojaId: string) => `/erp/integracoes/financial?loja=${lojaId}&competencia=2026-02`;
+    await abrir(page, url(d.alfa.lojaPenha.id));
+    const painel = page.locator('#leituras-api');
+    await expect(painel.getByRole('heading', { name: 'Leituras da API Financial Events' })).toBeVisible();
+    await expect(painel).toContainText(`${d.alfa.lojaPenha.nome} · fevereiro de 2026`);
+    await abrir(page, url(d.alfa.lojaPenha.id) + '&fonteLeitura=origem-inexistente');
+    await expect(page.getByText('Esta conexão não está disponível para a loja selecionada.')).toBeVisible();
+    await expect(painel).toHaveCount(0);
+    await abrir(page, url(d.beta.loja.id));
+    await expect(page.getByText('Esta loja não está disponível no seu acesso.')).toBeVisible();
+    await expect(painel).toHaveCount(0);
+  });
 
   test('fila da cozinha nasce bloqueada para o parceiro mesmo com a permissão de Dono', async ({ page }) => {
     await recusadaNoServidor(page, '/erp/pedidos-na-cozinha', 'sem-modulo');

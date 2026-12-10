@@ -1,9 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { inteiroExatoDoPainel, RecorteGrandeDoPainel, resumirPainelAnalytics, type LinhaAgregadaDoPainelAnalytics } from '@/lib/integracoes/ifood/painel-resumo';
+import { conferirCanalSituacao, inteiroExatoDoPainel, RecorteGrandeDoPainel, resumirPainelAnalytics, type LinhaAgregadaDoPainelAnalytics } from '@/lib/integracoes/ifood/painel-resumo';
 const linha = (p: Partial<LinhaAgregadaDoPainelAnalytics> = {}): LinhaAgregadaDoPainelAnalytics => ({
   dia: '2026-10-19', orderStatus: 'CONCLUDED', salesChannel: 'IFOOD', deliveredBy: 'IFOOD_DELIVERY', pedidos: '2', gmv: '1001', gmvSemEntrega: '901', ...p,
 });
 const d = <T>(valor: T) => ({ estado: 'disponivel', valor });
+describe('Consultoria · valor e quantidade por canal e situação de um dia', () => {
+  const dia = '2026-10-19';
+  it('soma inteiros exatos e preserva nulo, zero e códigos desconhecidos para cada par', () => {
+    const valores = [
+      linha({ pedidos: '9007199254740993', gmv: '9007199254740993', gmvSemEntrega: '0' }),
+      linha({ pedidos: '1', gmv: '2', gmvSemEntrega: null, deliveredBy: 'MERCHANT_DELIVERY' }),
+      linha({ salesChannel: 'null', orderStatus: null, pedidos: '0', gmv: '0', gmvSemEntrega: '0' }),
+      linha({ salesChannel: null, orderStatus: 'null', pedidos: '1', gmv: null, gmvSemEntrega: '4' }),
+    ];
+    expect(conferirCanalSituacao(valores, dia, 'publicado')).toEqual({ estado: 'disponivel', linhas: [
+      { canal: null, situacao: 'null', pedidos: '1', gmv: null, gmvSemEntrega: '4' },
+      { canal: 'IFOOD', situacao: 'CONCLUDED', pedidos: '9007199254740994', gmv: '9007199254740995', gmvSemEntrega: null },
+      { canal: 'null', situacao: null, pedidos: '0', gmv: '0', gmvSemEntrega: '0' },
+    ] });
+  });
+  it('separa dia vazio, falta de cobertura e uma matriz grande demais para exibir', () => {
+    expect(conferirCanalSituacao([], dia, 'vazio-oficial')).toEqual({ estado: 'vazio-oficial' });
+    expect(conferirCanalSituacao([], dia, 'publicado')).toBeNull();
+    expect(conferirCanalSituacao([linha()], dia, 'ausente')).toBeNull();
+    expect(conferirCanalSituacao([linha()], dia, 'versao-pendente')).toBeNull();
+    expect(conferirCanalSituacao([linha()], dia, 'vazio-oficial')).toBeNull();
+    expect(conferirCanalSituacao([linha(), linha({ dia: '2026-10-18' })], dia, 'publicado')).toBeNull();
+    const muitas = Array.from({ length: 2001 }, (_, i) => linha({ salesChannel: 'C' + i % 50, orderStatus: 'S' + Math.floor(i / 50) }));
+    expect(conferirCanalSituacao(muitas, dia, 'publicado')).toEqual({ estado: 'recorte-grande' });
+  });
+});
 describe('Painel Analytics · oráculos exatos', () => {
   it('ticket só concluídos; taxa usa total e distribuições conservam parcelas sem médias de médias', () => {
     const r = resumirPainelAnalytics([linha(), linha({ dia: '2026-10-20', pedidos: '3', gmv: '1999', gmvSemEntrega: '1799', salesChannel: 'POS' }),

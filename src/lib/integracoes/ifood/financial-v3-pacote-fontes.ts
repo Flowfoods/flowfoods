@@ -139,20 +139,25 @@ function conferirVigencias(valor: unknown, escopo: EscopoFontesFinancial, primei
   return { vigencias, vigenciasSha256 };
 }
 
-function conferirEcosDaPagina(pagina: Readonly<Record<string, unknown>>, consulta: z.infer<typeof paginaSchema>['consulta'], mes: string) {
+/** Identidade da página e moeda explícita de cada valor com impacto no repasse. */
+export function conferirEcosDaPagina(pagina: Readonly<Record<string, unknown>>,
+  consulta: { merchantId: string; inicio: string; fim: string }, mes: string): boolean {
   if ((Object.hasOwn(pagina, 'merchantId') && (typeof pagina.merchantId !== 'string' || pagina.merchantId.toLowerCase() !== consulta.merchantId))
       || (Object.hasOwn(pagina, 'beginDate') && pagina.beginDate !== consulta.inicio)
       || (Object.hasOwn(pagina, 'endDate') && pagina.endDate !== consulta.fim)
       || (Object.hasOwn(pagina, 'competence') && pagina.competence !== mes)
       || (Object.hasOwn(pagina, 'currency') && pagina.currency !== 'BRL')) throw new ErroPacoteFontesFinancial('EVENTOS');
   // O leitor de eventos verifica o recebedor quando informado. A loja da página vem da consulta declarada.
+  let moedaComprovada = true;
   for (const item of pagina.financialEvents as unknown[]) {
     const evento = objetoPeriodoFinancialV3(item, Error);
     if (evento.amount != null) {
       const valor = objetoPeriodoFinancialV3(evento.amount, Error);
       if (Object.hasOwn(valor, 'currency') && valor.currency !== 'BRL') throw new ErroPacoteFontesFinancial('EVENTOS');
+      if (evento.hasTransferImpact === true && pagina.currency !== 'BRL' && valor.currency !== 'BRL') moedaComprovada = false;
     }
   }
+  return moedaComprovada;
 }
 
 function conferirEventos(valor: unknown, escopo: EscopoFontesFinancial, produto: string) {

@@ -57,7 +57,8 @@ describe.skipIf(!URL_TESTE)('ERP 3.1 · produção do pré-preparo pela ficha (P
   let a: ClienteDoParceiro;
   let b: ClienteDoParceiro;
   const ids: Record<string, string> = {};
-  const hoje = hojeNoRio();
+  const diaDeProducao = new Date('2026-10-17T15:00:00Z');
+  const hoje = hojeNoRio(diaDeProducao);
 
   const alcanceDe = (perfilBase: 'DONO' | 'GERENTE' | 'OPERADOR' | null, lojaIds: string[] | 'rede', proprio: Permissao[] | null = null): Alcance =>
     resolverAlcance({ perfilBase, perfilProprio: proprio, permissoesExtras: [], permissoesRemovidas: [], redeInteira: lojaIds === 'rede', lojaIds: lojaIds === 'rede' ? [] : lojaIds });
@@ -115,6 +116,8 @@ describe.skipIf(!URL_TESTE)('ERP 3.1 · produção do pré-preparo pela ficha (P
   };
 
   beforeAll(async () => {
+    // Os casos comuns usam outubro; os fechamentos do DRE têm competências próprias.
+    vi.setSystemTime(diaDeProducao);
     const host = new URL(URL_TESTE!).hostname;
     if (!['localhost', '127.0.0.1'].includes(host)) throw new Error('ERP_DB_TESTE precisa ser local.');
     db = new PrismaClient({ datasources: { db: { url: URL_TESTE } } });
@@ -178,6 +181,7 @@ describe.skipIf(!URL_TESTE)('ERP 3.1 · produção do pré-preparo pela ficha (P
   });
 
   afterAll(async () => {
+    vi.useRealTimers();
     if (db) await limparParceiros(db, perfil, [A.id, B.id]);
     await db?.$disconnect();
   });

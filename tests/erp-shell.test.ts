@@ -286,7 +286,7 @@ describe('ERP 1.1 · menu e hub do parceiro só com o que o alcance libera', () 
     expect(hrefs(dono, '/erp', TODOS_OS_MODULOS_COM_LIBERACAO)).toContain('/erp/integracoes');
   });
 
-  it('"Em breve" fica fora da busca, da trilha, do item ativo e do disco: nenhuma rota, tela ou ação foi criada para eles', () => {
+  it('"Em breve" permanece fora da busca e do menu; só Voz do Cliente tem uma rota de homologação no nível 1', () => {
     // O nível 1 enxerga o catálogo.
     const nav = navegacaoDoParceiro(ALCANCE_FLOWFOODS, TODOS_OS_MODULOS_COM_LIBERACAO);
     expect(nav.modulos.filter((m) => !m.href)).toHaveLength(NOMES_EM_BREVE.length);
@@ -295,10 +295,18 @@ describe('ERP 1.1 · menu e hub do parceiro só com o que o alcance libera', () 
       expect(naBusca.some((t) => t.rotulo === nome || t.modulo === nome), nome).toBe(false);
     }
     // Endereço adivinhado não acende nada: não há item de menu para um módulo sem tela.
+    const nivel1 = join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]');
     for (const chave of CATALOGO_EM_BREVE) {
       expect(itemAtivo(nav, `/erp/${chave}`), chave).toBeNull();
-      for (const raiz of [join('src', 'app', 'erp'), join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]'), join('src', 'app', 'api')]) {
-        expect(existsSync(join(raiz, chave)), `${raiz}/${chave}`).toBe(false);
+      for (const raiz of [join('src', 'app', 'erp'), nivel1, join('src', 'app', 'api')]) {
+        const pasta = join(raiz, chave);
+        if (raiz === nivel1 && chave === 'crm-clube') {
+          expect(readdirSync(pasta)).toEqual(['voz-do-cliente']);
+          const arquivosDoRecorte = readdirSync(join(pasta, 'voz-do-cliente'), { withFileTypes: true });
+          expect(arquivosDoRecorte.filter(a => a.isDirectory() || /^(?:page|route)\.[jt]sx?$/.test(a.name)).map(a => a.name)).toEqual(['page.tsx']);
+        } else {
+          expect(existsSync(pasta), pasta).toBe(false);
+        }
       }
     }
   });

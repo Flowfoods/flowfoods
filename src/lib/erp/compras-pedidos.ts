@@ -26,12 +26,17 @@ const ITENS = {
   orderBy: [{ insumoNomeSnapshot: 'asc' }, { id: 'asc' }],
   select: { id: true, insumoId: true, insumoNomeSnapshot: true, unidadeSnapshot: true, quantidadePedidaMilesimos: true, quantidadeConfirmadaMilesimos: true },
 } satisfies Prisma.PedidoCompra$itensArgs;
-const NOTA = {
-  where: { status: 'LANCADA' },
-  take: 1,
-  select: { id: true, numero: true, serie: true, itens: {
+const IDENTIDADE_DA_NOTA = { id: true, numero: true, serie: true, status: true } satisfies Prisma.NotaEntradaSelect;
+const NOTAS = {
+  orderBy: [{ entradaEm: 'asc' }, { id: 'asc' }],
+  select: { ...IDENTIDADE_DA_NOTA, itens: {
     select: { insumoId: true, unidadeSnapshot: true, quantidadeMilesimos: true, valorTotalCentavos: true, freteRateadoCentavos: true },
   } },
+} satisfies Prisma.PedidoCompra$notasArgs;
+const NOTAS_ATIVAS = { ...NOTAS, where: { status: 'LANCADA' } } satisfies Prisma.PedidoCompra$notasArgs;
+const QUANTIDADES_DAS_NOTAS_ATIVAS = {
+  where: NOTAS_ATIVAS.where,
+  select: { itens: { select: { insumoId: true, quantidadeMilesimos: true } } },
 } satisfies Prisma.PedidoCompra$notasArgs;
 
 export async function opcoesDoPedido(cliente: ClienteDoParceiro, alcance: Alcance) {
@@ -120,7 +125,7 @@ async function travarPedido(tx: ClienteDoParceiro, alcance: Alcance, id: string)
   await tx.sql`SELECT id FROM "PedidoCompra" WHERE "parceiroId" = ${tx.parceiroId} AND id = ${id} FOR UPDATE`;
   return tx.pedidoCompra.findFirst({ where: { id }, select: {
     id: true, lojaId: true, fornecedorId: true, versao: true, loja: { select: { ativa: true } },
-    itens: ITENS, notas: NOTA,
+    itens: ITENS, notas: NOTAS_ATIVAS,
   } });
 }
 
@@ -162,9 +167,19 @@ export async function confirmarPedidoDeCompra(
   });
 }
 
-function totaisDaNota(nota: { itens: readonly {
-  insumoId: string | null; quantidadeMilesimos: number; valorTotalCentavos: number; freteRateadoCentavos: number;
-}[] } | undefined) {
+type LinhaFiscal = { insumoId: string | null; quantidadeMilesimos: number };
+type NotaComQuantidades = { itens: readonly LinhaFiscal[] };
+type NotaParaCusto = { itens: readonly (LinhaFiscal & { valorTotalCentavos: number; freteRateadoCentavos: number })[] };
+
+function quantidadesFiscais(notas: readonly NotaComQuantidades[]) {
+  const totais = new Map<string, number>();
+  for (const i of notas.flatMap(nota => nota.itens)) {
+    if (i.insumoId) totais.set(i.insumoId, (totais.get(i.insumoId) ?? 0) + i.quantidadeMilesimos);
+  }
+  return totais;
+}
+
+function totaisDaNota(nota?: NotaParaCusto) {
   const totais = new Map<string, { quantidade: number; centavos: number }>();
   for (const i of nota?.itens ?? []) {
     if (!i.insumoId) continue;
@@ -175,6 +190,19 @@ function totaisDaNota(nota: { itens: readonly {
     });
   }
   return totais;
+}
+
+async function quantidadesRecebidasPorNota(tx: ClienteDoParceiro, pedidoId: string) {
+  // As entregas anteriores à escolha explícita registravam a nota somente na base de custo de cada linha.
+  const linhas = await tx.sql<{ notaId: string; pedidoItemId: string; quantidade: bigint }>`
+    SELECT COALESCE(r."notaEntradaId", i."custoNotaId") AS "notaId", i."pedidoItemId",
+      sum(i."quantidadeMilesimos")::bigint AS quantidade
+    FROM "RecebimentoCompraItem" i
+    JOIN "RecebimentoCompra" r ON r."parceiroId" = i."parceiroId" AND r.id = i."recebimentoId"
+    WHERE i."parceiroId" = ${tx.parceiroId} AND i."pedidoId" = ${pedidoId} AND r."estornadoEm" IS NULL
+      AND (r."notaEntradaId" IS NOT NULL OR i."custoNotaId" IS NOT NULL)
+    GROUP BY COALESCE(r."notaEntradaId", i."custoNotaId"), i."pedidoItemId"`;
+  return new Map(linhas.map(l => [`${l.notaId}:${l.pedidoItemId}`, Number(l.quantidade)]));
 }
 
 async function rateioAtivoDaNota(tx: ClienteDoParceiro, pedidoId: string, notaId: string) {
@@ -198,14 +226,16 @@ export async function validarNotaParaPedido(
   if (!idValido(pedidoId) || !podeAlterar(alcance, nota.lojaId)) return NAO_ENCONTRADO;
   const p = opcoes.gravar ? await travarPedido(tx, alcance, pedidoId) : await pedidoDeCompraParaNota(tx, alcance, pedidoId);
   if (!p || !p.loja.ativa || p.lojaId !== nota.lojaId || p.fornecedorId !== nota.fornecedorId) return 'Use a loja e o fornecedor do pedido.';
-  if (p.notas.some(n => n.id !== opcoes.notaId)) return 'Este pedido já tem uma nota lançada. Confira a nota no pedido.';
   const itensDoPedido = new Map(p.itens.map(i => [i.insumoId, i]));
+  const faturadas = quantidadesFiscais(p.notas.filter(n => n.id !== opcoes.notaId));
   const totais = new Map<string, number>();
   for (const i of nota.itens) {
     const item = itensDoPedido.get(i.insumoId);
     const quantidade = (totais.get(i.insumoId) ?? 0) + i.quantidadeMilesimos;
     if (!item || i.unidade !== item.unidadeSnapshot) return 'Todos os itens da nota precisam corresponder aos insumos e às unidades do pedido.';
-    if (quantidade > item.quantidadePedidaMilesimos) return 'A nota tem quantidade acima do pedido. Confira os itens e as embalagens.';
+    if (quantidade + (faturadas.get(i.insumoId) ?? 0) > item.quantidadePedidaMilesimos) {
+      return 'A soma das notas ultrapassa a quantidade pedida. Confira as notas e as embalagens.';
+    }
     totais.set(i.insumoId, quantidade);
   }
   return null;
@@ -217,7 +247,7 @@ export async function pedidoDeCompraParaNota(cliente: ClienteDoParceiro, alcance
   const p = await cliente.pedidoCompra.findFirst({
     where: { id, lojaId: filtroDeLojas(alcance) }, select: {
       id: true, lojaId: true, fornecedorId: true, loja: { select: { ativa: true } },
-      itens: ITENS, notas: { where: { status: 'LANCADA' }, select: { id: true } },
+      itens: ITENS, notas: NOTAS_ATIVAS,
     },
   });
   return p && podeAlterar(alcance, p.lojaId) ? p : null;
@@ -226,47 +256,70 @@ export async function pedidoDeCompraParaNota(cliente: ClienteDoParceiro, alcance
 export async function pedidosParaNotaFiscal(cliente: ClienteDoParceiro, alcance: Alcance, lojas: readonly string[], fornecedores: readonly string[]) {
   const elegiveis = lojas.filter(lojaId => podeAlterar(alcance, lojaId));
   if (!elegiveis.length || !fornecedores.length) return [];
-  return cliente.pedidoCompra.findMany({
-    where: { lojaId: { in: elegiveis }, fornecedorId: { in: [...fornecedores] },
-      loja: { ativa: true }, notas: { none: { status: 'LANCADA' } } },
+  const pedidos = await cliente.pedidoCompra.findMany({
+    where: { lojaId: { in: elegiveis }, fornecedorId: { in: [...fornecedores] }, loja: { ativa: true } },
     select: { id: true, criadoEm: true, fornecedorNomeSnapshot: true, loja: { select: { nome: true } },
-      itens: { orderBy: { id: 'asc' }, take: 1, select: { insumoNomeSnapshot: true } } },
+      itens: ITENS, notas: QUANTIDADES_DAS_NOTAS_ATIVAS },
     orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }],
   });
+  return pedidos.flatMap(({ itens, notas, ...pedido }) => {
+    const pendente = primeiroItemPorFaturar(itens, notas);
+    return pendente ? [{ ...pedido, itens: [{ insumoNomeSnapshot: pendente.insumoNomeSnapshot }] }] : [];
+  });
+}
+
+function primeiroItemPorFaturar<T extends { insumoId: string; quantidadePedidaMilesimos: number }>(
+  itens: readonly T[], notas: readonly NotaComQuantidades[],
+) {
+  const faturadas = quantidadesFiscais(notas);
+  return itens.find(i => (faturadas.get(i.insumoId) ?? 0) < i.quantidadePedidaMilesimos);
 }
 
 export async function existePedidoParaNota(tx: ClienteDoParceiro, alcance: Alcance, nota: DadosDaNota) {
   if (!pode(alcance, 'compras.lancar', { lojaId: nota.lojaId })) return false;
-  return (await tx.pedidoCompra.findFirst({
-    where: { lojaId: nota.lojaId, fornecedorId: nota.fornecedorId, loja: { ativa: true }, notas: { none: { status: 'LANCADA' } },
-      itens: { some: { insumoId: { in: nota.itens.map(i => i.insumoId) } } } },
-    select: { id: true },
-  })) !== null;
+  const itensDaNota = { insumoId: { in: nota.itens.map(i => i.insumoId) } };
+  const pedidos = await tx.pedidoCompra.findMany({
+    where: { lojaId: nota.lojaId, fornecedorId: nota.fornecedorId, loja: { ativa: true }, itens: { some: itensDaNota } },
+    select: { notas: QUANTIDADES_DAS_NOTAS_ATIVAS, itens: { where: itensDaNota, select: { insumoId: true, quantidadePedidaMilesimos: true } } },
+  });
+  return pedidos.some(p => primeiroItemPorFaturar(p.itens, p.notas));
 }
 
 export async function registrarRecebimentoDeCompra(
   cliente: ClienteDoParceiro, alcance: Alcance, pedidoId: string,
-  entrada: { referencia: unknown; itens: readonly { id: unknown; quantidade: unknown }[] },
+  entrada: { referencia: unknown; notaId?: unknown; itens: readonly { id: unknown; quantidade: unknown }[] },
   autorNome: string, agora = new Date(),
 ): Promise<Resultado> {
   const referencia = typeof entrada.referencia === 'string' ? entrada.referencia.trim().normalize('NFC').toUpperCase() : '';
   if (!REFERENCIA.test(referencia)) return recusar('Informe a referência da entrega, com até 80 caracteres.');
   const linhas = lerLinhas(entrada.itens, 1);
   if (!linhas) return recusar('Informe uma quantidade positiva para pelo menos um item da entrega.');
+  const { notaId } = entrada;
+  if (notaId !== undefined && notaId !== null && !idValido(notaId)) return recusar('Escolha a nota fiscal da entrega.');
   try {
     return await cliente.transacao(async tx => {
       await travarParaEscrever(tx);
       const p = await travarPedido(tx, alcance, pedidoId);
       if (!p) return recusar(NAO_ENCONTRADO);
       const existente = await tx.recebimentoCompra.findFirst({
-        where: { pedidoId, referencia }, select: { itens: { select: { pedidoItemId: true, quantidadeMilesimos: true } } },
+        where: { pedidoId, referencia }, select: {
+          notaEntradaId: true, itens: { select: { pedidoItemId: true, quantidadeMilesimos: true, custoNotaId: true } },
+        },
       });
       if (existente) {
-        const igual = existente.itens.length === linhas.size
+        const mesmasQuantidades = existente.itens.length === linhas.size
           && existente.itens.every(i => linhas.get(i.pedidoItemId) === i.quantidadeMilesimos);
-        return igual ? feito(p.id, true) : recusar('Esta referência já foi usada com outras quantidades. Confira a entrega registrada.');
+        const mesmaNota = existente.notaEntradaId !== null
+          ? existente.notaEntradaId === notaId
+          : notaId === undefined || existente.itens.every(i => i.custoNotaId === notaId);
+        return mesmasQuantidades && mesmaNota ? feito(p.id, true)
+          : recusar('Esta referência já foi usada com outras quantidades ou outra nota. Confira a entrega registrada.');
       }
       if (!p.loja.ativa) return recusar('Esta loja está inativa.');
+      // Aceita o formulário anterior com até uma nota, mantendo o cálculo que ele usava.
+      if (notaId === undefined && p.notas.length > 1) return recusar('Recarregue o pedido e escolha a nota fiscal da entrega.');
+      const nota = notaId === undefined ? p.notas[0] : p.notas.find(n => n.id === notaId);
+      if (typeof notaId === 'string' && !nota) return recusar('Escolha uma nota fiscal ativa deste pedido.');
       const dia = hojeNoRio(agora);
       const fechado = (await datasEmPeriodoFechado(tx, [dia])).get(dia);
       if (fechado) return recusar(fraseDoPeriodoFechado(fechado));
@@ -279,24 +332,30 @@ export async function registrarRecebimentoDeCompra(
       const anteriores = await quantidadesRecebidas(tx, p.id);
       const atuais = await tx.insumo.findMany({ where: { id: { in: selecionados.map(i => i.insumoId) } }, select: { id: true, unidade: true } });
       const unidades = new Map(atuais.map(i => [i.id, i.unidade]));
-      const nota = p.notas[0];
       const faturados = totaisDaNota(nota);
+      const porNota = typeof notaId === 'string' ? await quantidadesRecebidasPorNota(tx, p.id) : null;
       for (const i of selecionados) {
         if (unidades.get(i.insumoId) !== i.unidadeSnapshot) return recusar(`A unidade de ${i.insumoNomeSnapshot} mudou. Confira o cadastro antes de receber.`);
         const total = linhas.get(i.id)! + (anteriores.get(i.id) ?? 0);
         if (total > depoisDaConfirmacao(i.quantidadePedidaMilesimos, i.quantidadeConfirmadaMilesimos)) {
           return recusar(`A quantidade de ${i.insumoNomeSnapshot} ultrapassa o saldo disponível para receber.`);
         }
+        if (porNota) {
+          const naNota = (porNota.get(`${notaId}:${i.id}`) ?? 0) + linhas.get(i.id)!;
+          if (naNota > (faturados.get(i.insumoId)?.quantidade ?? 0)) {
+            return recusar(`A quantidade de ${i.insumoNomeSnapshot} ultrapassa o saldo desta nota fiscal. Confira a nota e os itens da entrega.`);
+          }
+        }
       }
       const recebimento = await tx.recebimentoCompra.create({ data: {
-        parceiroId: tx.parceiroId, lojaId: p.lojaId, pedidoId, referencia, recebidoEm: agora, autorNome,
+        parceiroId: tx.parceiroId, lojaId: p.lojaId, pedidoId, notaEntradaId: notaId ?? null, referencia, recebidoEm: agora, autorNome,
       }, select: { id: true } });
       const rateios = nota ? await rateioAtivoDaNota(tx, p.id, nota.id) : null;
       const itensDoRecebimento = selecionados.map(i => {
         const quantidadeMilesimos = linhas.get(i.id)!;
         const recebidoAntes = anteriores.get(i.id) ?? 0;
         const faturado = faturados.get(i.insumoId);
-        const baseFiscal = nota && faturado && faturado.quantidade >= recebidoAntes + quantidadeMilesimos ? faturado : null;
+        const baseFiscal = faturado && (porNota || faturado.quantidade >= recebidoAntes + quantidadeMilesimos) ? faturado : null;
         return { i, quantidadeMilesimos, baseFiscal };
       });
       const recebidos = await tx.recebimentoCompraItem.createManyAndReturn({ data: itensDoRecebimento.map(({ i, quantidadeMilesimos, baseFiscal }) => ({
@@ -320,7 +379,8 @@ export async function registrarRecebimentoDeCompra(
       }), { ocorridoEm: agora });
       await tx.historicoAlteracao.create({ data: {
         parceiroId: tx.parceiroId, entidade: 'RecebimentoCompra', entidadeId: recebimento.id, acao: 'RECEBEU', autorNome,
-        depois: { pedidoId, referencia, itens: [...linhas].map(([pedidoItemId, quantidadeMilesimos]) => ({ pedidoItemId, quantidadeMilesimos })) },
+        depois: { pedidoId, referencia, notaEntradaId: notaId ?? null,
+          itens: [...linhas].map(([pedidoItemId, quantidadeMilesimos]) => ({ pedidoItemId, quantidadeMilesimos })) },
       } });
       return feito(p.id);
     });
@@ -374,26 +434,39 @@ export async function obterPedidoDeCompra(cliente: ClienteDoParceiro, alcance: A
       where: { id, lojaId: filtroDeLojas(alcance) },
       select: {
         id: true, lojaId: true, fornecedorNomeSnapshot: true, versao: true, criadoEm: true,
-        loja: { select: { nome: true, ativa: true } }, itens: ITENS, notas: NOTA,
+        loja: { select: { nome: true, ativa: true } }, itens: ITENS, notas: NOTAS,
         recebimentos: { orderBy: [{ recebidoEm: 'desc' }, { id: 'desc' }], select: {
           id: true, referencia: true, recebidoEm: true, estornadoEm: true, motivoEstorno: true,
-          itens: { select: { pedidoItemId: true, quantidadeMilesimos: true, movimentos: { where: { estornoDeId: null }, select: { valorMetodo: true } } } },
+          notaEntrada: { select: IDENTIDADE_DA_NOTA },
+          itens: { select: {
+            pedidoItemId: true, quantidadeMilesimos: true, custoNota: { select: IDENTIDADE_DA_NOTA },
+            movimentos: { where: { estornoDeId: null }, select: { valorMetodo: true } },
+          } },
         } },
       },
     });
     if (!pedido || !pode(alcance, 'compras.ver', { lojaId: pedido.lojaId })) return null;
-    const recebidas = await quantidadesRecebidas(tx, id);
+    const [recebidas, porNota] = await Promise.all([quantidadesRecebidas(tx, id), quantidadesRecebidasPorNota(tx, id)]);
     const { notas, itens, ...resto } = pedido;
-    const faturadas = totaisDaNota(notas[0]);
-    const ultimaCancelada = !notas[0] ? await tx.notaEntrada.findFirst({ where: { pedidoCompraId: id, status: 'CANCELADA' },
-      orderBy: [{ canceladaEm: 'desc' }, { id: 'desc' }], select: { id: true, numero: true, serie: true },
-    }) : null;
+    const ativas = notas.filter(n => n.status === 'LANCADA');
+    const faturadas = quantidadesFiscais(ativas);
+    const notasCompra = notas.map(n => {
+      const totais = quantidadesFiscais([n]);
+      return {
+        id: n.id, numero: n.numero, serie: n.serie, status: n.status,
+        itens: itens.flatMap(i => {
+          const faturada = totais.get(i.insumoId);
+          const recebida = porNota.get(`${n.id}:${i.id}`) ?? 0;
+          return faturada === undefined && recebida === 0 ? [] : [{ id: i.id, nome: i.insumoNomeSnapshot,
+            unidade: i.unidadeSnapshot, faturada: faturada ?? 0, recebida }];
+        }),
+      };
+    });
     return {
       ...resto, podeAlterar: pedido.loja.ativa && podeAlterar(alcance, pedido.lojaId),
-      nota: notas[0] ? { id: notas[0].id, numero: notas[0].numero, serie: notas[0].serie } : null,
-      ultimaCancelada,
+      notas: notasCompra,
       itens: itens.map(i => ({
-        ...i, faturada: notas.length ? faturadas.get(i.insumoId)?.quantidade ?? 0 : null, recebida: recebidas.get(i.id) ?? 0,
+        ...i, faturada: ativas.length ? faturadas.get(i.insumoId) ?? 0 : null, recebida: recebidas.get(i.id) ?? 0,
       })),
     };
   }, { repetivel: true });

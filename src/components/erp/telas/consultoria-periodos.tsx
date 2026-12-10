@@ -9,6 +9,8 @@ import {
 } from '@/lib/integracoes/ifood/painel-campos';
 import { diaAnalytics, dinheiroAnalytics, instanteAnalytics, quantidadeAnalytics, ticketAnalytics } from './integracoes/formato-analytics';
 import { MedidaDoPainel } from './integracoes/painel-medidas';
+import { CamposDaSelecaoDaMesa } from './consultoria-mesa';
+import { CampoDaMarcaDaRede } from './consultoria-rede';
 
 const ESTADOS_DO_DIA: Record<EstadoCoberturaAnalytics, string> = {
   publicado: 'Leitura publicada', 'vazio-oficial': 'Zero confirmado', ausente: 'Sem leitura',
@@ -40,7 +42,8 @@ function Cobertura({ rotulo, periodo }: { rotulo: string; periodo: PeriodoDaCons
   </section>;
 }
 
-function Linha<T>({ rotulo, selecionado, anterior, formatar }: {
+/** Uma medida nos dois períodos; sem medida, a cobertura do período não fechou (nunca zero). */
+export function LinhaDosPeriodos<T>({ rotulo, selecionado, anterior, formatar }: {
   rotulo: string; selecionado?: MedidaAnalytics<T>; anterior?: MedidaAnalytics<T>; formatar: (valor: T) => string;
 }) {
   return <tr className="border-t border-linha align-top">
@@ -51,19 +54,23 @@ function Linha<T>({ rotulo, selecionado, anterior, formatar }: {
   </tr>;
 }
 
-export function CompararPeriodos({ resultado, base }: {
-  resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }>; base: string;
+/** `marca`: a marca da rede escolhida no período; segue ao trocar o período e não volta ao dia. */
+export function CompararPeriodos({ resultado, base, marca }: {
+  resultado: Extract<ResultadoConsultoriaDelivery, { ok: true }>; base: string; marca?: string;
 }) {
-  const { comparacao, loja, fonte, dia, ambiente } = resultado;
+  const { comparacao, loja, fonte, dia, ambiente, vitrinesDaMesa } = resultado;
   const datas = comparacao?.selecionado;
   const atual = comparacao?.selecionado.indicadores, anterior = comparacao?.anterior.indicadores;
-  const retorno = new URLSearchParams({ loja: loja.id, fonte: fonte.chave, dia });
+  // A seleção de vitrines passa do dia ao período e volta: a mesa e a loja no período somam o mesmo recorte.
+  const retorno = new URLSearchParams([['loja', loja.id], ['fonte', fonte.chave], ['dia', dia], ...vitrinesDaMesa.map(v => ['vitrines', v])]);
   const ultimaData = ontemDoPainelAnalytics();
   return <Painel titulo="Comparação de períodos" subtitulo={`Escolha até ${MAX_DIAS_COMPARACAO} dias concluídos. A comparação usa os dias imediatamente anteriores, com a mesma duração.`}>
     <div className="space-y-4">
       <form key={`${dia}-${datas?.inicio}-${datas?.fim}`} action={base} method="get" className="flex flex-wrap items-end gap-3" aria-label="Comparar períodos">
         <input type="hidden" name="loja" value={loja.id} />
         <input type="hidden" name="fonte" value={fonte.chave} />
+        <CamposDaSelecaoDaMesa vitrines={vitrinesDaMesa} />
+        <CampoDaMarcaDaRede marca={marca} />
         <Campo id="consultoria-inicio" rotulo="De">
           <input id="consultoria-inicio" name="inicio" type="date" required max={ultimaData} defaultValue={datas?.inicio ?? deslocarDiaDoPainel(dia, -6)} className={CAMPO} />
         </Campo>
@@ -82,11 +89,11 @@ export function CompararPeriodos({ resultado, base }: {
           <caption className="sr-only">Indicadores dos dois períodos da mesma origem</caption>
           <thead><tr><th scope="col" className="w-2/5 py-2 text-left">Indicador</th><th scope="col" className="p-2 text-right">Selecionado</th><th scope="col" className="p-2 text-right">Anterior</th></tr></thead>
           <tbody>
-            <Linha rotulo="GMV de pedidos concluídos" selecionado={atual?.gmvConcluido} anterior={anterior?.gmvConcluido} formatar={dinheiroAnalytics} />
-            <Linha rotulo="Pedidos" selecionado={atual?.pedidos} anterior={anterior?.pedidos} formatar={quantidadeAnalytics} />
-            <Linha rotulo="Concluídos" selecionado={atual?.concluidos} anterior={anterior?.concluidos} formatar={quantidadeAnalytics} />
-            <Linha rotulo="Cancelados" selecionado={atual?.cancelados} anterior={anterior?.cancelados} formatar={quantidadeAnalytics} />
-            <Linha rotulo="Ticket dos concluídos" selecionado={atual?.ticketConcluidos} anterior={anterior?.ticketConcluidos} formatar={ticketAnalytics} />
+            <LinhaDosPeriodos rotulo="GMV de pedidos concluídos" selecionado={atual?.gmvConcluido} anterior={anterior?.gmvConcluido} formatar={dinheiroAnalytics} />
+            <LinhaDosPeriodos rotulo="Pedidos" selecionado={atual?.pedidos} anterior={anterior?.pedidos} formatar={quantidadeAnalytics} />
+            <LinhaDosPeriodos rotulo="Concluídos" selecionado={atual?.concluidos} anterior={anterior?.concluidos} formatar={quantidadeAnalytics} />
+            <LinhaDosPeriodos rotulo="Cancelados" selecionado={atual?.cancelados} anterior={anterior?.cancelados} formatar={quantidadeAnalytics} />
+            <LinhaDosPeriodos rotulo="Ticket dos concluídos" selecionado={atual?.ticketConcluidos} anterior={anterior?.ticketConcluidos} formatar={ticketAnalytics} />
           </tbody>
         </table>
         <Link href={`${base}?${retorno}`} className={LINK_DE_TEXTO}>Consultar o último dia do período</Link>

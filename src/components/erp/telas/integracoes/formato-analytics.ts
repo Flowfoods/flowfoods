@@ -1,6 +1,44 @@
 /** Apresentação exata dos inteiros decimais do Analytics; nunca passa dinheiro por Number. */
-import type { FracaoAnalytics } from '@/lib/integracoes/ifood/painel-campos';
+import type { EstadoCoberturaAnalytics, FonteDoPainelAnalytics, FracaoAnalytics } from '@/lib/integracoes/ifood/painel-campos';
+import type { Tom } from '@/components/erp/ui/superficies';
 const INTEIRO = /^(?:0|[1-9]\d*|-[1-9]\d*)$/;
+
+export const APRESENTACAO_DA_COBERTURA: Record<EstadoCoberturaAnalytics, { texto: string; tom: Tom }> = {
+  publicado: { texto: 'Leitura publicada', tom: 'ok' },
+  'vazio-oficial': { texto: 'Vazio oficial publicado', tom: 'ok' },
+  ausente: { texto: 'Sem leitura publicada', tom: 'neutro' },
+  'vinculo-ambiguo': { texto: 'Vínculo a conferir', tom: 'alerta' },
+  'identidade-incompativel': { texto: 'Identidade da leitura a conferir', tom: 'alerta' },
+  'versao-pendente': { texto: 'Revisão ainda não publicada', tom: 'alerta' },
+};
+
+/** A lista da loja mantém a mesma ordem no filtro e no relatório, inclusive para fontes homônimas. */
+export function rotulosDasFontes(fontes: FonteDoPainelAnalytics[]) {
+  const grupos = new Map<string, string[]>();
+  for (const fonte of fontes) {
+    const nome = fonte.marca ? `${fonte.nome} · ${fonte.marca}` : fonte.nome;
+    const grupo = grupos.get(nome);
+    if (grupo) grupo.push(fonte.chave);
+    else grupos.set(nome, [fonte.chave]);
+  }
+  const rotulos = new Map<string, string>();
+  for (const [nome, chaves] of grupos) {
+    chaves.forEach((chave, i) => rotulos.set(chave, chaves.length === 1 ? nome : `${nome} · fonte ${i + 1} de ${chaves.length}`));
+  }
+  return rotulos;
+}
+
+const ROTULOS = {
+  canal: { IFOOD: 'iFood', POS: 'Ponto de venda', DIGITAL_CATALOG: 'Catálogo digital' },
+  status: { CONCLUDED: 'Concluídos', CANCELLED: 'Cancelados' },
+  logistica: { IFOOD_DELIVERY: 'Entrega iFood', MERCHANT_DELIVERY: 'Entrega da loja' },
+} satisfies Record<string, Record<string, string>>;
+
+export function rotuloDaDimensaoAnalytics(dimensao: keyof typeof ROTULOS, valor: string | null) {
+  if (valor === null) return 'Não informado';
+  const rotulos: Readonly<Record<string, string>> = ROTULOS[dimensao];
+  return Object.hasOwn(rotulos, valor) ? rotulos[valor] : valor;
+}
 
 function inteiro(valor: string): bigint {
   if (!INTEIRO.test(valor)) throw new RangeError('Inteiro decimal do Analytics inválido.');

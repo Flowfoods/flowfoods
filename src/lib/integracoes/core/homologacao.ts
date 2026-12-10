@@ -11,12 +11,12 @@ export async function registrarParecerApp(appId: string, versao: string, entrada
   const dataVersao = new Date(versao);
   if (!Number.isFinite(dataVersao.getTime()) || dataVersao.toISOString() !== versao) return { ok: false as const, erros: { geral: CONFLITO_PARECER } };
   const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
-  const lido = lerParecer(entrada, hoje);
-  if (!lido.ok) return lido;
   return prisma.$transaction(async tx => {
     const app = await tx.integracaoApp.findUnique({ where: { id: appId }, select: { ambiente: true, categoria: true, modulos: true, clientId: true, estadoHomologacao: true, atualizadoEm: true } });
     if (!app || !appAceitaParecer(app)) return { ok: false as const, erros: { geral: ESCOPO_PARECER } };
     if (app.atualizadoEm.getTime() !== dataVersao.getTime()) return { ok: false as const, erros: { geral: CONFLITO_PARECER } };
+    const lido = lerParecer(entrada, hoje, app.categoria);
+    if (!lido.ok) return lido;
     // A versão sempre avança, inclusive quando dois pareceres chegam no mesmo milissegundo.
     const atualizadoEm = new Date(Math.max(agora.getTime(), dataVersao.getTime() + 1));
     const mudou = await tx.integracaoApp.updateMany({
@@ -42,6 +42,7 @@ export async function historicoDoParecer(appId: string) {
     // A referência vem do mesmo validador do registro; recibos legados/inválidos não viram links.
     const referencia = texto('referencia');
     const segura = lerParecer({ estado: 'PENDENTE', referencia, conferido: 'sim' }, '9999-12-31').ok;
-    return { id: r.id, criadoEm: r.criadoEm, estado: texto('estado'), validacaoEm: texto('validacaoEm'), liberacaoEm: texto('liberacaoEm'), autorNome: texto('autorNome'), referencia: segura ? referencia : null };
+    return { id: r.id, criadoEm: r.criadoEm, estado: texto('estado'), validacaoEm: texto('validacaoEm'), liberacaoEm: texto('liberacaoEm'),
+      dataUnica: d.dataUnica === true, autorNome: texto('autorNome'), referencia: segura ? referencia : null };
   });
 }

@@ -13,6 +13,7 @@ import { Aviso, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { ExemploDeConferencia } from './exemplo-conferencia-financial';
 import { EnvioFontesFinancial, type ConexaoParaEnvio } from './envio-fontes-financial';
 import { RecibosFontesFinancial } from './recibos-fontes-financial';
+import { LeiturasEventosFinancial } from './leituras-eventos-financial';
 import { formatarCompetenciaFinancial } from './medidas-conferencia-financial';
 
 type Consulta = Extract<ResultadoConferenciaFinancial, { ok: true }>;
@@ -42,7 +43,7 @@ function conexoesParaEnvio(consulta: Consulta, parceiroId: string): ConexaoParaE
   });
 }
 
-function ConsultaDaLoja({ consulta, base }: { consulta: Consulta; base: string }) {
+function ConsultaDaLoja({ consulta, base, retornoLeituras }: { consulta: Consulta; base: string; retornoLeituras: string }) {
   const { lojas, loja, competencia, ambiente, conexoes } = consulta;
   if (!loja) return <Painel semRespiro><Vazio titulo="Nenhuma loja disponível">A consulta precisa de uma loja no seu acesso.</Vazio></Painel>;
   const rotuloAmbiente = ambiente === 'TEST' ? 'Teste' : 'Produção';
@@ -61,7 +62,9 @@ function ConsultaDaLoja({ consulta, base }: { consulta: Consulta; base: string }
         <button type="submit" className={classeDeBotao('primario')}>Consultar</button>
       </form>
     </Painel>
-    <Painel titulo="Fontes da competência" subtitulo={`${loja.nome} · ${formatarCompetenciaFinancial(competencia)} · ${rotuloAmbiente}`}
+    {ambiente === 'PRODUCAO' && <LeiturasEventosFinancial loja={loja} competencia={competencia} evidenciasEventos={consulta.evidenciasEventos}
+      filtroEventos={consulta.filtroEventos} retorno={retornoLeituras} />}
+    <Painel titulo="Pacotes mensais de arquivos" subtitulo={`${loja.nome} · ${formatarCompetenciaFinancial(competencia)} · ${rotuloAmbiente}`}
       acessorio={<Selo>{consulta.fonteMensal === 'SEM_DADOS' ? 'Sem dados' : 'Recebido para conferência'}</Selo>}>
       <p className="text-sm text-texto">{consulta.fonteMensal === 'SEM_DADOS'
         ? 'Nenhum pacote Financial recebido para esta loja e competência.'
@@ -86,16 +89,38 @@ export async function TelaConferenciaFinancial({ ctx, central, busca, permitirEn
   permitirEnvio?: boolean;
 }) {
   const base = `${central}/financial`;
+  // Os links antigos de produção indicavam a marca com "conexao", também usado no envio de arquivos.
+  const fonteSolicitada = busca.fonteLeitura ?? (ctx.parceiro.homologacaoDeIntegracao ? undefined : busca.conexao);
+  const conexaoLeitura = fonteSolicitada === '*' ? undefined : fonteSolicitada;
   const consulta = await lerConferenciaFinancial(ctx.cliente, ctx.alcance,
     { parceiroId: ctx.parceiro.id, homologacaoDeIntegracao: ctx.parceiro.homologacaoDeIntegracao },
     { lojaId: busca.loja, competencia: busca.competencia, ...(busca.pagina !== undefined && { paginaRecibos: busca.pagina }),
-      ...(ctx.alcance.nivel === 'FLOWFOODS' && busca.recibo !== undefined && { reciboId: busca.recibo }) });
+      ...(ctx.alcance.nivel === 'FLOWFOODS' && busca.recibo !== undefined && { reciboId: busca.recibo }),
+      ...(conexaoLeitura !== undefined && { conexaoLeitura }), ...(busca.antesLeitura !== undefined && { antesLeitura: busca.antesLeitura }) });
   const parametros = new URLSearchParams();
   if (consulta.ok && consulta.loja) {
     parametros.set('loja', consulta.loja.id);
     parametros.set('competencia', consulta.competencia);
   }
-  const retorno = parametros.size ? `${base}?${parametros}` : base;
+  const parametrosLeituras = new URLSearchParams(parametros);
+  if (consulta.ok && typeof busca.conexao === 'string' && consulta.conexoes.some(c => c.id === busca.conexao)) {
+    parametrosLeituras.set('conexao', busca.conexao);
+  }
+  const retornoLeituras = `${base}?${parametrosLeituras}`;
+  if (consulta.ok && consulta.filtroEventos) {
+    if (consulta.filtroEventos.conexaoId) parametros.set('fonteLeitura', consulta.filtroEventos.conexaoId);
+    else if (busca.fonteLeitura === '*') parametros.set('fonteLeitura', '*');
+    if (consulta.filtroEventos.antes) parametros.set('antesLeitura', consulta.filtroEventos.antes);
+  }
+  const urlDaConsulta = (conexao?: string) => {
+    const consultaUrl = new URLSearchParams(parametros);
+    if (conexao) {
+      if (consulta.ok && consulta.filtroEventos && !consultaUrl.has('fonteLeitura')) consultaUrl.set('fonteLeitura', '*');
+      consultaUrl.set('conexao', conexao);
+    }
+    return consultaUrl.size ? `${base}?${consultaUrl}` : base;
+  };
+  const retorno = urlDaConsulta(parametrosLeituras.get('conexao') ?? undefined);
   const cenario = busca.exemplo;
   const falha = ctx.alcance.nivel === 'FLOWFOODS' && typeof busca.erroEnvio === 'string' && Object.hasOwn(falhasDoEnvio, busca.erroEnvio)
     ? falhasDoEnvio[busca.erroEnvio] : undefined;
@@ -104,7 +129,7 @@ export async function TelaConferenciaFinancial({ ctx, central, busca, permitirEn
   const envio = permitirEnvio && ctx.alcance.nivel === 'FLOWFOODS' && consulta.ok && cenario === undefined
     ? conexoesParaEnvio(consulta, ctx.parceiro.id) : [];
   const selecionada = busca.conexao === undefined ? envio[0] : envio.find(c => c.id === busca.conexao);
-  const retornoDaConexao = selecionada ? `${retorno}&conexao=${encodeURIComponent(selecionada.id)}` : retorno;
+  const retornoDaConexao = selecionada ? urlDaConsulta(selecionada.id) : retorno;
   const valido = cenario === 'conforme' || cenario === 'divergente' || cenario === 'incompleto';
   const exemplo = consulta.ok && consulta.loja && valido ? await montarExemploConferenciaFinancial(cenario) : null;
   const hrefDaCentral = consulta.ok && consulta.loja ? `${central}?loja=${encodeURIComponent(consulta.loja.id)}` : central;
@@ -123,7 +148,7 @@ export async function TelaConferenciaFinancial({ ctx, central, busca, permitirEn
       </> : <>
         {falha && <div id="aviso-envio"><Aviso tom="alerta" titulo="Confira o envio">{falha}</Aviso></div>}
         {reciboVisivel && <Aviso titulo="Recibo disponível na consulta">Pacote recebido para conferência. Recibo {reciboVisivel.id}.</Aviso>}
-        <ConsultaDaLoja consulta={consulta} base={base} />
+        <ConsultaDaLoja consulta={consulta} base={base} retornoLeituras={retornoLeituras} />
         {consulta.loja && <RecibosFontesFinancial consulta={consulta} retorno={retornoDaConexao} destaque={reciboVisivel?.id} />}
         {consulta.loja && envio.length > 0 && <Painel id="envio-fontes" titulo="Registrar fontes para conferência"
           subtitulo="Envio manual pela central FlowFoods · até 2 MiB por arquivo.">
@@ -132,12 +157,14 @@ export async function TelaConferenciaFinancial({ ctx, central, busca, permitirEn
               {envio.length === 1 && selecionada ? <p className="mt-1">{selecionada.nome}</p>
                 : <nav aria-label="Escolher conexão iFood para envio" className="mt-1 flex flex-wrap gap-2">
                   {envio.map(c => <Link key={c.id} prefetch={false} aria-current={selecionada?.id === c.id ? 'page' : undefined}
-                    href={`${retorno}&conexao=${encodeURIComponent(c.id)}#envio-fontes`}
+                    href={`${urlDaConsulta(c.id)}#envio-fontes`}
                     className={classeDeBotao(selecionada?.id === c.id ? 'primario' : 'secundario')}>{c.nome}</Link>)}
                 </nav>}
             </div>
             {selecionada ? <EnvioFontesFinancial key={retornoDaConexao} conexao={selecionada} base={base}
-              loja={consulta.loja.id} competencia={consulta.competencia} retorno={retornoDaConexao} />
+              loja={consulta.loja.id} competencia={consulta.competencia} retorno={retornoDaConexao}
+              fonteLeitura={consulta.filtroEventos ? consulta.filtroEventos.conexaoId ?? '*' : undefined}
+              antesLeitura={consulta.filtroEventos?.antes ?? undefined} />
               : <Aviso tom="alerta" titulo="Escolha uma conexão disponível">O modelo e o envio usam a conexão selecionada.</Aviso>}
           </div>
         </Painel>}

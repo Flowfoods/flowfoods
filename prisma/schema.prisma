@@ -568,6 +568,8 @@ model ParceiroFlow {
   insumos                     Insumo[]
   erpLojas                    Loja[]
   erpReviewPoliticas          ReviewPolitica[]
+  erpCasosReview              CasoReview[]
+  erpConsultasPeriodoReview   ConsultaPeriodoReviewTest[]
   erpReviewPoliticaVersoes     ReviewPoliticaVersao[]
   erpReviewSugestoes ReviewSugestao[]
   erpReviewSugestaoRevisoes ReviewSugestaoRevisao[]
@@ -631,11 +633,16 @@ model ParceiroFlow {
   erpIntegracaoFaturamentoDias IntegracaoFaturamentoDia[]
   erpIntegracaoFaturamentoFontes IntegracaoFaturamentoFonte[]
   erpIntegracaoRecibosFinancial IntegracaoReciboFinancial[]
+  erpEvidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
   erpIntegracaoSomasFinancial IntegracaoSomasFinancial[]
   erpIntegracaoEventosIfood    IntegracaoEventoIfood[]
   erpIntegracaoEventosIfoodAck IntegracaoEventoIfoodAck[]
   erpPedidosVenda              PedidoVenda[]
   erpOfertasCatalogFicha       OfertaCatalogFicha[]
+  erpReleiturasCatalogTest     ReleituraCatalogTest[]
+  erpReleiturasStatusMerchant  ReleituraStatusMerchantTest[]
+  erpJanelasEventsTest         JanelaEventsTest[]
+  erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
 
@@ -738,6 +745,7 @@ model Loja {
   faturamentos         FaturamentoLancamento[]
   integracaoFaturamentoDias IntegracaoFaturamentoDia[]
   recibosFinancial     IntegracaoReciboFinancial[]
+  evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
   despesas             Despesa[]
   fotografiasDoDre     DreFotografiaLinha[]
   categoriasNaLoja     CategoriaNaLoja[]
@@ -746,6 +754,7 @@ model Loja {
   conexoesDeIntegracao IntegracaoConexao[]
   reviewPoliticas     ReviewPolitica[]
   reviewSugestoes ReviewSugestao[]
+  casosReview CasoReview[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, slug])
@@ -766,6 +775,7 @@ model Marca {
   produtos             ProdutoVenda[]
   faturamentos         FaturamentoLancamento[]
   fontesFaturamento IntegracaoFaturamentoFonte[]
+  evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
   // INT-1.1: a loja do iFood é de uma marca (decisão 5 do plano da integração).
   conexoesDeIntegracao IntegracaoConexao[]
 
@@ -1154,6 +1164,8 @@ model RecebimentoCompra {
   lojaId          String
   pedidoId        String
   pedido          PedidoCompra @relation(fields: [parceiroId, lojaId, pedidoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict)
+  notaEntradaId   String?
+  notaEntrada     NotaEntrada? @relation(fields: [parceiroId, lojaId, pedidoId, notaEntradaId], references: [parceiroId, lojaId, pedidoCompraId, id], onDelete: Restrict, onUpdate: Restrict, map: "RecebimentoCompra_nota_entrada_fkey")
   referencia      String
   recebidoEm      DateTime
   autorNome       String
@@ -1218,6 +1230,7 @@ model NotaEntrada {
   motivoCancelamento     String?
 
   itens          NotaEntradaItem[]
+  recebimentosCompra RecebimentoCompra[]
   custosDeRecebimentos RecebimentoCompraItem[]
   // 1.6: entradas e estornos no estoque da loja (só com o estoque aberto).
   movimentos     MovimentoEstoque[]
@@ -2627,6 +2640,78 @@ model FarolFaixa {
 // Movimento de estoque já carrega saldo antes/depois por conta própria.
 // Preparação Review: configuração interna INATIVA. Nunca habilita resposta no provedor.
 // alvo = PARCEIRO ou LOJA:<lojaId>; CHECK e índice único também protegem o escopo.
+enum EstadoConsultaPeriodoReviewTest {
+  PENDENTE
+  EM_EXECUCAO
+  CONCLUIDA
+  INCONCLUSIVA
+  INDISPONIVEL
+  FALHA
+}
+
+model ConsultaPeriodoReviewTest {
+  casosReview CasoReview[]
+  id           String @id @default(cuid())
+  parceiroId   String
+  parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
+  moduloId     String
+  modulo       IntegracaoConexaoModulo @relation(fields: [parceiroId, moduloId], references: [parceiroId, id], onDelete: Restrict)
+  lojaId       String
+  conexaoId    String
+  marcaId      String?
+  appId        String
+  merchantId   String
+  de           DateTime @db.Date
+  ate          DateTime @db.Date
+  inicioApi    String
+  fimApi       String
+  usuarioId    String
+  estado       EstadoConsultaPeriodoReviewTest @default(PENDENTE)
+  solicitadoEm DateTime @default(now())
+  concluidoEm  DateTime?
+  posse        String? @db.Uuid
+  expiraEm     DateTime?
+  cobertura    String?
+  paginas      Int @default(0)
+  total        Int?
+  distribuicao Int[] @default([])
+  itensCaixa   Json? @db.JsonB
+  semNota      Int?
+  httpLista    Int?
+  httpMerchant Int?
+  retomarEm    DateTime? @db.Timestamptz(3)
+  httpResumo   Int?
+  totalResumo  Int?
+  validasResumo Int?
+  notaResumo   Float?
+  motivo       String?
+
+  @@index([parceiroId, lojaId, solicitadoEm], map: "ConsultaReview_historico_idx")
+  @@unique([parceiroId, id])
+}
+
+model CasoReview {
+  id             String @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
+  lojaId         String
+  loja           Loja @relation(fields: [parceiroId, lojaId], references: [parceiroId, id], onDelete: Restrict)
+  origem         String
+  merchantId     String
+  avaliacaoRef   String
+  reciboId       String?
+  recibo         ConsultaPeriodoReviewTest? @relation(fields: [parceiroId, reciboId], references: [parceiroId, id], onDelete: Restrict)
+  item           Int
+  sugestaoId     String
+  sugestao       ReviewSugestao @relation(fields: [parceiroId, sugestaoId], references: [parceiroId, id], onDelete: Restrict)
+  responsavelId   String
+  responsavelNome String
+  criadoEm        DateTime @default(now())
+
+  @@unique([parceiroId, lojaId, origem, merchantId, avaliacaoRef], map: "CasoReview_origem_key")
+  @@unique([parceiroId, sugestaoId])
+}
+
 model ReviewPolitica {
   id          String       @id @default(cuid())
   parceiroId  String
@@ -2665,8 +2750,9 @@ model ReviewPoliticaVersao {
   @@unique([parceiroId, politicaId, numero])
 }
 
-// Preparação editorial LOCAL_SIMULATION / INATIVA, sem transporte.
+// Preparação editorial interna, sem transporte. A origem acompanha cada sugestão.
 model ReviewSugestao {
+  caso CasoReview?
   id String @id @default(cuid())
   parceiroId String
   parceiro ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
@@ -3264,6 +3350,7 @@ model IntegracaoConexao {
   fontesFaturamento IntegracaoFaturamentoFonte[]
   recibosFinancial IntegracaoReciboFinancial[]
   recortesConsultoria LiberacaoDeModulo[]
+  evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
   fontesAdicionaisConsultoria ConsultoriaFonteAdicional[]
   eventosIfood IntegracaoEventoIfood[]
   pedidosVenda PedidoVenda[]
@@ -3291,6 +3378,8 @@ model OfertaCatalogFicha {
   contexto        String
   itemId          String
   itemContextoId  String
+  produtoPrincipalIfoodId String? @db.Uuid
+  nomeProdutoPrincipalIfood String? @db.VarChar(200)
   categoriaId     String
   codigoExterno   String?
   nome            String?
@@ -3307,7 +3396,155 @@ model OfertaCatalogFicha {
   produto         ProdutoVenda? @relation(fields: [parceiroId, produtoId, fichaId], references: [parceiroId, id, fichaId], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([parceiroId, identidade], map: "OfertaCatalogFicha_identidade_key")
+  @@unique([parceiroId, id], map: "OfertaCatalogFicha_parceiro_id_key")
   @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
+  releituras ReleituraCatalogTest[]
+  leiturasStatusMerchant ReleituraStatusMerchantTest[]
+  janelasEventsTest      JanelaEventsTest[]
+}
+
+enum EstadoReleituraCatalogTest {
+  PENDENTE
+  EM_EXECUCAO
+  VENDAVEL
+  INDISPONIVEL
+  INCONCLUSIVA
+  FALHA
+}
+
+model ReleituraCatalogTest {
+  id             String                   @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow             @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId       String
+  oferta         OfertaCatalogFicha       @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  conexaoId      String
+  consultaSha256 String
+  usuarioId      String
+  solicitadoEm   DateTime                 @default(now()) @db.Timestamptz(3)
+  estado         EstadoReleituraCatalogTest @default(PENDENTE)
+  tentativas     Int                      @default(0)
+  motivo         String?
+  posse          String?                  @db.Uuid
+  expiraEm       DateTime?                @db.Timestamptz(3)
+  concluidoEm    DateTime?                @db.Timestamptz(3)
+
+  @@index([parceiroId, ofertaId, solicitadoEm], map: "ReleituraCatalogTest_historico_idx")
+}
+
+enum EstadoReleituraStatusMerchantTest {
+  PENDENTE
+  EM_EXECUCAO
+  OBSERVADA
+  INCONCLUSIVA
+  FALHA
+}
+
+// O escopo do status é a origem da loja. A oferta registra de onde o operador fez a solicitação.
+model ReleituraStatusMerchantTest {
+  id                   String                        @id @default(cuid())
+  parceiroId           String
+  parceiro             ParceiroFlow                  @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId             String
+  oferta               OfertaCatalogFicha            @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  conexaoId            String
+  appId                String
+  lojaId               String
+  merchantId           String
+  marcaId              String?
+  usuarioId            String
+  solicitadoEm         DateTime                      @default(now()) @db.Timestamptz(3)
+  estado               EstadoReleituraStatusMerchantTest @default(PENDENTE)
+  tentativas           Int                           @default(0)
+  posse                String?                       @db.Uuid
+  expiraEm             DateTime?                     @db.Timestamptz(3)
+  concluidoEm          DateTime?                     @db.Timestamptz(3)
+  motivo               String?
+  httpStatus           Int?
+  canalRecebido        String?
+  disponivel           Boolean?
+  estadoCanal          String?
+  quantidadeValidacoes Int?
+  validacoes           Json                          @default("[]")
+
+  @@index([parceiroId, conexaoId, appId, solicitadoEm], map: "ReleituraStatusMerchantTest_historico_idx")
+}
+
+enum EstadoJanelaEventsTest {
+  ABERTA
+  COM_EVENTOS
+  SEM_EVENTOS
+  EXPIRADA
+  FALHA
+}
+
+model JanelaEventsTest {
+  id                String              @id @default(cuid())
+  parceiroId        String
+  parceiro          ParceiroFlow        @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId          String
+  oferta            OfertaCatalogFicha  @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  conexaoId         String
+  appId             String
+  lojaId            String
+  merchantId        String
+  marcaId           String?
+  usuarioId         String
+  estado            EstadoJanelaEventsTest @default(ABERTA)
+  solicitadoEm      DateTime            @default(now()) @db.Timestamptz(3)
+  limiteEm          DateTime            @default(dbgenerated("(CURRENT_TIMESTAMP + '5 minutes'::interval)")) @db.Timestamptz(3)
+  concluidoEm       DateTime?           @db.Timestamptz(3)
+  proximaEm         DateTime            @default(now()) @db.Timestamptz(3)
+  posse             String?             @db.Uuid
+  expiraEm          DateTime?           @db.Timestamptz(3)
+  tentativas        Int                 @default(0)
+  rodadasConfirmadas Int                @default(0)
+  posseAmostra      String?             @db.Uuid
+  amostraAte        DateTime?           @db.Timestamptz(3)
+  novos             Int                 @default(0)
+  reentregues       Int                 @default(0)
+  httpPolling       Int?
+  ack               String?
+  disponivel        Boolean?
+  estadoCanal       String?
+  statusMerchantEm  DateTime?           @db.Timestamptz(3)
+  importarPedidos   Boolean             @default(false)
+  importacoes       ImportacaoRecebimentoJanelaTest[]
+
+  @@unique([parceiroId, id], map: "JanelaEventsTest_parceiro_id_key")
+  @@index([parceiroId, conexaoId, appId, solicitadoEm], map: "JanelaEventsTest_historico_idx")
+}
+
+enum EstadoImportacaoRecebimentoTest {
+  PENDENTE
+  EM_EXECUCAO
+  IMPORTADO
+  JA_IMPORTADO
+  INDISPONIVEL
+  FORA_DA_JANELA
+  FALHA
+}
+
+model ImportacaoRecebimentoJanelaTest {
+  id            String           @id @default(cuid())
+  parceiroId    String
+  janelaId      String
+  recebimentoId String
+  posseDaRodada String           @db.Uuid
+  estado        EstadoImportacaoRecebimentoTest @default(PENDENTE)
+  tentativas    Int              @default(0)
+  criadoEm      DateTime         @default(now()) @db.Timestamptz(3)
+  proximaEm     DateTime         @default(now()) @db.Timestamptz(3)
+  concluidoEm   DateTime?        @db.Timestamptz(3)
+  posse         String?          @db.Uuid
+  expiraEm      DateTime?        @db.Timestamptz(3)
+  httpOrders    Int?
+  revisao       Int?
+  parceiro      ParceiroFlow     @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  janela        JanelaEventsTest @relation(fields: [parceiroId, janelaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  recebimento   IntegracaoEventoIfoodAck @relation(fields: [parceiroId, recebimentoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([parceiroId, janelaId, recebimentoId], map: "ImportacaoRecebimentoTest_janela_key")
 }
 
 // O estado de cada módulo (Analytics, Financial...) numa conexão, pelo app que o usa.
@@ -3335,8 +3572,10 @@ model IntegracaoConexaoModulo {
   atualizadoEm   DateTime                   @updatedAt
 
   execucoes IntegracaoExecucao[]
+  consultasPeriodoReview ConsultaPeriodoReviewTest[]
   fontesFaturamento IntegracaoFaturamentoFonte[]
   recibosFinancial IntegracaoReciboFinancial[]
+  evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, conexaoId, modulo])
@@ -3608,6 +3847,35 @@ model IntegracaoReciboFinancial {
   @@index([parceiroId, lojaId, ambiente, competencia, recebidoEm(sort: Desc), id(sort: Desc)], map: "IFRecibo_loja_mes_idx")
 }
 
+// Observação agregada de Financial Events v3 em produção, sem cobertura mensal ou conciliação.
+model IntegracaoEvidenciaEventosFinancial {
+  id              String @id @default(cuid())
+  parceiroId      String
+  lojaId          String
+  marcaId         String?
+  conexaoId       String
+  moduloId        String
+  appId           String
+  revisaoApp      DateTime
+  revisaoModulo   DateTime
+  origemSha256    String
+  competencia     String
+  observadoEm     DateTime @db.Timestamptz(3)
+  paginas         Int
+  eventos         Int
+  impactoCentavos String?
+  pendencias      String[]
+  reciboSha256    String
+  parceiro ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, map: "IFE_parceiro_fk")
+  loja     Loja @relation(fields: [parceiroId, lojaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFE_loja_fk")
+  marca    Marca? @relation(fields: [parceiroId, marcaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFE_marca_fk")
+  conexao  IntegracaoConexao @relation(fields: [parceiroId, lojaId, conexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFE_conexao_fk")
+  modulo   IntegracaoConexaoModulo @relation(fields: [parceiroId, moduloId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFE_modulo_fk")
+
+  @@unique([parceiroId, conexaoId, competencia, reciboSha256], map: "IFE_recibo_key")
+  @@index([parceiroId, lojaId, competencia, conexaoId, marcaId, observadoEm(sort: Desc), id(sort: Desc)], map: "IFE_loja_mes_idx")
+}
+
 // Complemento opcional dos recibos antigos, calculado somente ao apresentar as fontes.
 model IntegracaoSomasFinancial {
   parceiroId     String
@@ -3660,6 +3928,8 @@ model IntegracaoEventoIfoodAck {
   evento          IntegracaoEventoIfood @relation(fields: [parceiroId, eventoInternoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "IfoodEventoAck_evento_fkey")
   pedidosVenda    PedidoVenda[]
 
+  importacoesJanela ImportacaoRecebimentoJanelaTest[]
+  @@unique([parceiroId, id], map: "IfoodEventoAck_parceiro_id_key")
   @@unique([parceiroId, eventoInternoId, appId], map: "IfoodEventoAck_evento_app_key")
   @@index([parceiroId, appId, ackAceitoEm, recebidoEm], map: "IfoodEventoAck_pendencias_idx")
 }
@@ -3731,13 +4001,15 @@ model LiberacaoDeModulo {
   @@unique([parceiroId, consultoriaLojaId, consultoriaConexaoId], map: "LiberacaoDeModulo_recorte_key")
 }
 
-// A principal permanece em LiberacaoDeModulo. Cada linha amplia explicitamente esse mesmo recorte.
+// A principal permanece em LiberacaoDeModulo. Cada linha amplia explicitamente esse mesmo recorte, com uma marca da loja
+// principal ou de outra loja do parceiro. `principalLojaId` aponta o recorte; `lojaId` é a loja da própria conexão.
 model ConsultoriaFonteAdicional {
   parceiroId String
   lojaId     String
+  principalLojaId String
   principalId String
   conexaoId  String
-  liberacao LiberacaoDeModulo @relation(fields: [parceiroId, lojaId, principalId], references: [parceiroId, consultoriaLojaId, consultoriaConexaoId], onDelete: Restrict, onUpdate: Restrict, map: "ConsultoriaFonteAdicional_recorte_fkey")
+  liberacao LiberacaoDeModulo @relation(fields: [parceiroId, principalLojaId, principalId], references: [parceiroId, consultoriaLojaId, consultoriaConexaoId], onDelete: Restrict, onUpdate: Restrict, map: "ConsultoriaFonteAdicional_recorte_fkey")
   conexao   IntegracaoConexao @relation(fields: [parceiroId, lojaId, conexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict, map: "ConsultoriaFonteAdicional_conexao_fkey")
 
   @@id([parceiroId, conexaoId])

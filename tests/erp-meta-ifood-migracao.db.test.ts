@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { CHECK_DA_META_SEM_TAXA, conferirMigracao } from '../scripts/erp-conferir-migracao';
+import { argumentosDoPrefixo, falhaDoPsql } from './erp-psql-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 if (URL_TESTE && !['localhost', '127.0.0.1'].includes(new URL(URL_TESTE).hostname)) throw new Error('Migration de teste exige banco local.');
@@ -33,10 +34,8 @@ describe.skipIf(!URL_TESTE || !temPsql)('Meta iFood sem taxa: migration com dado
       criados.push(nome);
       const dono = urlDe(nome, perfil.papel), admin = urlDe(nome);
       if (perfil.papel) expect(psql(admin, ['-c', `ALTER SCHEMA public OWNER TO ${perfil.papel}`]).ok).toBe(true);
-      for (const m of readdirSync(MIGRACOES).filter(m => /^\d{14}_/.test(m) && m < ESTA).sort()) {
-        const r = psql(dono, ['-f', join(MIGRACOES, m, 'migration.sql')]);
-        expect(r.ok, `${m}: ${r.aviso.slice(0, 300)}`).toBe(true);
-      }
+      const prefixo = psql(dono, argumentosDoPrefixo(readdirSync(MIGRACOES).filter(m => /^\d{14}_/.test(m) && m < ESTA).sort().map((m) => join(MIGRACOES, m, 'migration.sql'))));
+      expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
       const comRls = psql(admin, ['-c', `SELECT relforcerowsecurity FROM pg_class WHERE relname = 'CanalConfig'`]).saida === 't';
       expect(comRls).toBe(perfil.rls);
       const contexto = (p: string, sql: string) => comRls ? `BEGIN; SELECT set_config('app.parceiro_id','${p}',true), set_config('role','erp_tenant',true); ${sql}; COMMIT;` : sql;

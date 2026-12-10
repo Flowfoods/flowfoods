@@ -7,7 +7,7 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { comPosseAnalytics } from '@/lib/integracoes/core/posse-analytics';
 import { conferirMigracao } from '../scripts/erp-conferir-migracao';
-import { executarPsqlDeTeste } from './erp-psql-apoio';
+import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql } from './erp-psql-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const MIGRACAO = '20261123000000_erp_integracao_pipeline';
@@ -51,10 +51,8 @@ describe.skipIf(!URL_TESTE || !temPsql)('INT-1.6 · migration, catálogo e SQL d
       expect(criacao.ok, criacao.aviso).toBe(true);
       bancos.push(banco);
       if (perfil.papel) expect(psql(administrador, ['-c', `ALTER SCHEMA public OWNER TO ${perfil.papel}`]).ok).toBe(true);
-      for (const anterior of readdirSync(RAIZ).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort()) {
-        const r = psql(dono, ['-f', join(RAIZ, anterior, 'migration.sql')]);
-        expect(r.ok, `${anterior}: ${r.aviso}`).toBe(true);
-      }
+      const prefixo = psql(dono, argumentosDoPrefixo(readdirSync(RAIZ).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort().map((anterior) => join(RAIZ, anterior, 'migration.sql'))));
+      expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
       const db = new PrismaClient({ datasources: { db: { url: administrador } } });
       const contexto = (p: string, sql: string) => `SELECT set_config('app.parceiro_id','${p}',true)${perfil.rls ? ",set_config('role','erp_tenant',true)" : ''}; ${sql}`;
       const como = (p: string, sql: string) => psql(dono, ['-c', contexto(p, sql)]);

@@ -180,8 +180,8 @@
     "hash": "2b28d1c6bb5e3893"
   },
   "compras-pedidos": {
-    "versao": 1,
-    "hash": "8e89ad05e514bb7f"
+    "versao": 2,
+    "hash": "72c6e3a414c613ae"
   },
   "compras-orcamento": {
     "versao": 4,
@@ -331,9 +331,13 @@
     "versao": 1,
     "hash": "6454e04c46bcedf3"
   },
+  "voz-do-cliente": {
+    "versao": 4,
+    "hash": "d9f931898a21cd8b"
+  },
   "consultoria-de-delivery": {
-    "versao": 2,
-    "hash": "15415cb3fa71500f"
+    "versao": 3,
+    "hash": "e5a6e0ef3a2271cb"
   },
   "equipe": {
     "versao": 1,

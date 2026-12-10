@@ -18,7 +18,7 @@ export async function listarLojasOfertasFicha(cliente: ClienteDoParceiro, alcanc
 
 const produtoSelecionado = { id: true, nome: true, fichaId: true, ficha: { select: { nome: true } } } as const;
 const selecionar = { id: true, lojaId: true, conexaoId: true, appId: true, marcaId: true, merchantId: true,
-  nome: true, codigoExterno: true, catalogoId: true, grupoId: true, categoriaId: true, contexto: true, itemId: true, itemContextoId: true, consultaSha256: true,
+  nome: true, nomeProdutoPrincipalIfood: true, codigoExterno: true, catalogoId: true, grupoId: true, categoriaId: true, contexto: true, itemId: true, itemContextoId: true, consultaSha256: true,
   observadoEm: true, atual: true, vendavel: true, revisaoOferta: true, revisaoVinculo: true,
   produto: { select: produtoSelecionado } } as const;
 type Linha = Prisma.OfertaCatalogFichaGetPayload<{ select: typeof selecionar }>;
@@ -27,7 +27,8 @@ function produtoResumido(p: NonNullable<Linha['produto']>) {
   return { id: p.id, nome: p.nome, fichaId: p.fichaId, fichaNome: p.ficha.nome };
 }
 function resumo(o: Linha, fonte: OrigemDaOferta) {
-  return { id: o.id, nome: o.nome, codigoExterno: o.codigoExterno, origem: fonte.origem, catalogoId: o.catalogoId,
+  return { id: o.id, nome: o.nome, nomeProdutoPrincipalIfood: o.nomeProdutoPrincipalIfood,
+    codigoExterno: o.codigoExterno, origem: fonte.origem, catalogoId: o.catalogoId,
     categoriaId: o.categoriaId, contexto: o.contexto, itemId: o.itemId, itemContextoId: o.itemContextoId,
     observadoEm: o.observadoEm, atual: o.atual, vendavelNaLeitura: o.vendavel,
     vendavel: o.atual && o.vendavel, revisaoOferta: o.revisaoOferta, revisaoVinculo: o.revisaoVinculo,

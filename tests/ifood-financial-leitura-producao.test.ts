@@ -1,0 +1,144 @@
+import { describe, expect, it, vi } from 'vitest';
+import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import { cifrar, chaveDeCifragem } from '@/lib/integracoes/core/cofre';
+import { conferirFinancialProducao } from '@/lib/integracoes/ifood/leitura-financial-producao';
+import type { PedidoHttp, RespostaHttp } from '@/lib/integracoes/ifood/transporte';
+
+const entrada = { parceiroId: 'parceiro-sintetico', conexaoId: 'conexao-sintetica', competencia: '2024-02' };
+const merchant = 'fa000000-0000-4000-8000-000000000001';
+const outro = 'fa000000-0000-4000-8000-000000000002';
+const origem = { merchantId: merchant, lojaId: 'loja', marcaId: 'marca', moduloId: 'modulo', revisaoModulo: 1,
+  revisaoApp: 1, tokenDesde: 1, app: { id: 'fin', clientId: 'cliente-sintetico', nomeDoSegredo: 'IFOOD_FIN_CLIENT_SECRET',
+    ambiente: 'PRODUCAO' as const, homologacao: 'HOMOLOGADO' as const } };
+const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
+  IFOOD_FIN_CLIENT_SECRET: 'credencial-de-exemplo', INTEGRACAO_CHAVE_CIFRAGEM: 'a'.repeat(64) };
+const evento = { hasTransferImpact: true, product: 'IFOOD', competence: '2024-02', amount: { value: '-3.05', currency: 'BRL' },
+  receiver: { merchantId: merchant }, settlement: { expectedDate: '2024-03-05' }, reference: { id: 'cliente-fixture-privado' } };
+const resposta = (valor: unknown, status = 200) => ({ corpo: JSON.stringify(valor), status, cabecalhos: {} });
+const pagina = (n: number, eventos: unknown[] = [evento], mais = false) => ({
+  page: n, size: 100, hasNextPage: mais, merchantId: merchant, beginDate: '2024-02-01', endDate: '2024-02-29', financialEvents: eventos,
+});
+
+function cenario(lerPagina: (n: number) => RespostaHttp = n => resposta(pagina(n)), loja: unknown = { id: merchant }) {
+  const requisicoes: PedidoHttp[] = [];
+  const buscar = vi.fn<() => Promise<typeof origem | null>>(async () => origem);
+  const transporte = async (p: PedidoHttp) => {
+    requisicoes.push(p);
+    const url = new URL(p.url);
+    if (url.pathname === '/authentication/v1.0/oauth/token') return resposta({ accessToken: 'token-da-fixture', expiresIn: 3600 });
+    if (url.pathname === '/merchant/v1.0/merchants/' + merchant) return resposta(loja);
+    if (url.pathname !== '/financial/v3.0/merchants/' + merchant + '/financial-events') throw new Error('Rota inesperada.');
+    return lerPagina(Number(url.searchParams.get('page')));
+  };
+  const registrar = vi.fn<() => Promise<'gravada' | 'repetida' | 'recusada'>>(async () => 'gravada');
+  const d = { env, armazem: armazemEmMemoria(), origem: buscar, transporte, registrar };
+  return { d, buscar, registrar, requisicoes, executar: () => conferirFinancialProducao(entrada, d) };
+}
+
+describe('Financial Events em produção com transporte inteiramente sintético', () => {
+  it('confirma a credencial no Merchant, lê todas as páginas e retorna apenas a soma observada', async () => {
+    const c = cenario(n => resposta(pagina(n, [n === 1 ? evento : { ...evento, amount: { value: '0.08', currency: 'BRL' } }], n === 1)));
+    const r = await c.executar();
+    expect(r).toMatchObject({ codigo: 0, recibo: { competencia: '2024-02', fim: '2024-02-29', paginas: 2, eventos: 2,
+      impactoCentavos: '-297', coberturaMensal: 'NAO_COMPROVADA', pendencias: [], registroERP: 'CONFIRMADO' } });
+    expect(c.registrar).toHaveBeenCalledWith(entrada, origem, expect.objectContaining({
+      fonte: 'FINANCIAL_EVENTS_V3', estado: 'EVENTOS_OBSERVADOS', impactoCentavos: '-297', eventos: 2,
+    }));
+    expect(c.requisicoes.map(p => p.metodo)).toEqual(['POST', 'GET', 'GET', 'GET']);
+    for (const p of c.requisicoes.slice(1)) {
+      expect(p.cabecalhos.Authorization).toBe('Bearer token-da-fixture');
+      expect(p.cabecalhos).not.toHaveProperty('x-request-homologation');
+    }
+    expect(new URL(c.requisicoes[3].url).searchParams.get('beginDate')).toBe('2024-02-01');
+    for (const privado of [merchant, evento.reference.id, origem.app.clientId, env.IFOOD_FIN_CLIENT_SECRET, 'token-da-fixture']) {
+      expect(JSON.stringify(r)).not.toContain(privado);
+    }
+  });
+
+  it('exige confirmação do ERP, inclusive em reenvio e mudança de autorização durante o registro', async () => {
+    const c = cenario();
+    c.registrar.mockResolvedValueOnce('repetida').mockResolvedValueOnce('recusada').mockRejectedValueOnce(new Error('fixture'));
+    expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { registroERP: 'CONFIRMADO' } });
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'registro-erp-recusado', impactoCentavos: null } });
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'registro-erp-nao-confirmado', impactoCentavos: null } });
+  });
+
+  it('impede a chamada sem origem autorizada, configuração, competência ou ambiente do worker', async () => {
+    const c = cenario();
+    c.buscar.mockResolvedValue(null);
+    expect(await c.executar()).toMatchObject({ codigo: 2, recibo: { motivo: 'origem-nao-autorizada' } });
+    expect((await conferirFinancialProducao({ ...entrada, competencia: '2024-13' }, c.d)).codigo).toBe(2);
+    expect(await conferirFinancialProducao(entrada, { ...c.d, env: {} })).toMatchObject({ recibo: { motivo: 'fora-do-worker' } });
+    c.buscar.mockResolvedValue(origem);
+    expect((await conferirFinancialProducao(entrada, { ...c.d, env: { ...env, IFOOD_FIN_CLIENT_SECRET: '' } })).codigo).toBe(2);
+    expect(c.requisicoes).toHaveLength(0);
+  });
+
+  it.each([{ loja: [] }, { loja: { id: outro } }, { loja: { nome: 'sintético' } }])('verifica o ID do merchant antes de Events', async ({ loja }) => {
+    const c = cenario(undefined, loja);
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'merchant-nao-confirmado' } });
+    expect(c.requisicoes).toHaveLength(2);
+  });
+
+  it.each([
+    { paginas: [pagina(1, [], true)], motivo: 'paginacao-inconclusiva' },
+    { paginas: [{ ...pagina(1), merchantId: outro }], motivo: 'escopo-ou-moeda-divergente' },
+    { paginas: [{ ...pagina(1), endDate: '2024-02-28' }], motivo: 'escopo-ou-moeda-divergente' },
+    { paginas: [pagina(1, [{ ...evento, amount: { value: '1.00', currency: 'USD' } }])], motivo: 'escopo-ou-moeda-divergente' },
+    { paginas: [pagina(1, [evento], true), pagina(2, [{ ...evento, receiver: { merchantId: outro } }])], motivo: 'recebedor-fora-da-loja' },
+    { paginas: [pagina(1, [evento], true), pagina(1)], motivo: 'consulta-eventos-inconclusiva' },
+    { paginas: [pagina(1, [{ ...evento, amount: { value: '-1.001', currency: 'BRL' } }])], motivo: 'consulta-eventos-inconclusiva' },
+  ])('retém a soma em $motivo, inclusive após uma página válida', async ({ paginas, motivo }) => {
+    const c = cenario(n => resposta(paginas[n - 1]));
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { impactoCentavos: null, motivo } });
+  });
+
+  it.each([
+    { eventos: [], codigo: 1, pendencia: 'SEM_EVENTOS' },
+    { eventos: [{ ...evento, amount: { value: '91' } }], codigo: 0, pendencia: 'MOEDA_NAO_COMPROVADA' },
+    { eventos: [{ ...evento, competence: '2024-03' }], codigo: 1, pendencia: 'COMPETENCIA_EVENTO_INCOMPATIVEL' },
+    { eventos: [{ ...evento, hasTransferImpact: null }], codigo: 0, pendencia: 'IMPACTO_EVENTO_DESCONHECIDO' },
+    { eventos: [{ ...evento, amount: null }], codigo: 0, pendencia: 'VALOR_EVENTO_DESCONHECIDO' },
+  ])('explica $pendencia e preserva a ausência de soma', async ({ eventos, codigo, pendencia }) => {
+    const c = cenario(n => resposta(pagina(n, eventos)));
+    expect(await c.executar()).toMatchObject({ codigo, recibo: {
+      estado: codigo === 0 ? 'EVENTOS_OBSERVADOS' : 'INCONCLUSIVA', impactoCentavos: null, pendencias: [pendencia],
+    } });
+    expect(c.registrar).toHaveBeenCalledTimes(codigo === 0 ? 1 : 0);
+  });
+
+  it.each([204, 403, 429, 503])('interrompe no HTTP %i da segunda página sem devolver subtotal', async status => {
+    const c = cenario(n => n === 1 ? resposta(pagina(1, [evento], true)) : resposta(null, status));
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { impactoCentavos: null, http: status } });
+    expect(c.requisicoes).toHaveLength(4);
+  });
+
+  it.each([true, false])('descarta a leitura quando o grant muda durante a página, mesmo se for a final, página seguinte=%s', async segue => {
+    const c = cenario(n => { c.buscar.mockResolvedValue(null); return resposta(pagina(n, [evento], segue)); });
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'origem-alterada', impactoCentavos: null } });
+    expect(c.requisicoes).toHaveLength(3);
+  });
+
+  it.each([true, false])('renova no preflight um token anterior ao grant ou recusado pelo Merchant (anterior=%s)', async anterior => {
+    const c = cenario();
+    const agora = Date.now();
+    c.buscar.mockResolvedValue({ ...origem, tokenDesde: agora - (anterior ? 1000 : 3000) });
+    await c.d.armazem.gravar(origem.app.id, {
+      tokenCifrado: cifrar('token-do-cache', 'integracao-token:' + origem.app.id, chaveDeCifragem(env)),
+      emitidoEm: new Date(agora - 2000), expiraEm: new Date(agora + 3600000),
+    });
+    const transporte = vi.fn(async (p: PedidoHttp) => p.cabecalhos.Authorization === 'Bearer token-do-cache'
+      ? resposta(null, 401) : c.d.transporte(p));
+    expect(await conferirFinancialProducao(entrada, { ...c.d, transporte })).toMatchObject({ codigo: 0 });
+    const pedidos = transporte.mock.calls.map(([p]) => p);
+    expect(pedidos.filter(p => p.metodo === 'POST')).toHaveLength(1);
+    expect(pedidos.filter(p => p.cabecalhos.Authorization === 'Bearer token-do-cache')).toHaveLength(anterior ? 0 : 1);
+    expect(pedidos.at(-1)?.cabecalhos.Authorization).toBe('Bearer token-da-fixture');
+  });
+
+  it('exige novo preflight se Events recusar a credencial já verificada', async () => {
+    const c = cenario(() => resposta(null, 401));
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'credencial-alterada', impactoCentavos: null } });
+    expect(c.requisicoes.map(p => p.metodo)).toEqual(['POST', 'GET', 'GET']);
+  });
+});

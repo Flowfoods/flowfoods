@@ -1,4 +1,21 @@
-# Financial — contrato local de simulação, versão 1
+# Financial — leitura de produção e contrato de simulação
+
+## Conferir os eventos de uma marca no worker
+
+Em um shell do serviço `worker`, defina `PARCEIRO_ID` e `CONEXAO_ID` com o ID interno do parceiro e o da **conexão iFood da marca**. Marcas que compartilham uma unidade do ERP podem ter conexões diferentes. A competência define o primeiro e o último dia da consulta ao iFood.
+
+```sh
+. ./scripts/exportar-segredos.sh
+npm run --silent integracao:conferir-financial-producao -- --parceiro "$PARCEIRO_ID" --conexao "$CONEXAO_ID" --competencia 2026-03
+```
+
+O comando exige a integração ligada e a credencial do app Finanças configurada no ambiente privado. O cadastro deve identificar o app homologado, a conexão de produção ativa e a permissão Financial da marca como autorizada ou ativa. O worker obtém um token emitido a partir do registro da autorização e da configuração vigente do app, confirma o ID externo no detalhe da loja na API Merchant e usa a mesma credencial para percorrer as páginas de Financial Events v3.
+
+O recibo de uma consulta paginada identifica a origem por hash, a competência, o intervalo, a data da leitura e as quantidades de páginas e eventos. `impactoCentavos` soma, com sinal, os valores em BRL que o iFood marcou com impacto no repasse. A API pode devolver eventos com valor e sem moeda. Nesse caso, o recibo comprova a leitura e registra a pendência da soma. Uma resposta vazia, parcial ou incompatível mantém o valor indisponível. O código `0` e `registroERP: CONFIRMADO` indicam que o ERP guardou a evidência da competência. Código `1` indica leitura inconclusiva, falha ou registro sem confirmação. Código `2` indica impedimento de configuração ou autorização local.
+
+Em **Integrações → Conferência financeira do iFood**, selecione a unidade e a competência. Em **Leituras da API Financial Events**, localize a conexão da marca e confira a data da observação, as páginas, os eventos e a disponibilidade do valor. Registre a conferência na linha da marca e do aplicativo no plano operacional. Os recibos de arquivos mensais têm histórico próprio. O fechamento mensal no ERP continua dependendo das demais fontes de conciliação e da conferência de cobertura do período. [Guia oficial de Financial Events](https://developer.ifood.com.br/es-CO/docs/guides/modules/financial/api-financial-events)
+
+## Contrato local de simulação, versão 1
 
 Recorte das INT-2.2/2.3: domínio, normalização monetária e comparação pura de eventos com impacto no repasse versus liquidação. Não encerra as INT-2.2–2.4, nem a integração Financial.
 

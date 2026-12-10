@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
-import { executarPsqlDeTeste } from './erp-psql-apoio';
+import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql } from './erp-psql-apoio';
 import { conferirMigracao } from '../scripts/erp-conferir-migracao';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
@@ -47,10 +47,8 @@ describe.skipIf(!URL_TESTE || !temPsql)('3A · migration de seções de ficha (P
       expect(criar.ok, criar.aviso).toBe(true);
       criados.push(banco);
       if (perfil.papel) expect(psql(su, ['-c', `ALTER SCHEMA public OWNER TO ${perfil.papel}`]).ok).toBe(true);
-      for (const m of readdirSync(PASTA).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort()) {
-        const r = psql(dono, ['-f', join(PASTA, m, 'migration.sql')]);
-        expect(r.ok, `${m}: ${r.aviso}`).toBe(true);
-      }
+      const prefixo = psql(dono, argumentosDoPrefixo(readdirSync(PASTA).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort().map((m) => join(PASTA, m, 'migration.sql'))));
+      expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
       const executar = (sql: string) => {
         const r = psql(su, ['-c', sql]);
         expect(r.ok, r.aviso).toBe(true);

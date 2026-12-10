@@ -8,6 +8,15 @@ import { describe, expect, it } from 'vitest';
 
 const temSh = spawnSync('sh', ['-c', 'true']).status === 0;
 
+it('entrega o segredo Financial opcional exclusivamente ao serviço worker', () => {
+  const compose = readFileSync('docker-compose.yml', 'utf8');
+  const blocos = compose.split(/^  (?=[\w-]+:\s*$)/m);
+  const comFinancial = blocos.filter(bloco => bloco.includes('IFOOD_FIN_CLIENT_SECRET'));
+  expect(comFinancial).toHaveLength(1);
+  expect(comFinancial[0]).toMatch(/^worker:/);
+  expect(comFinancial[0]).toContain('IFOOD_FIN_CLIENT_SECRET: ${IFOOD_FIN_CLIENT_SECRET:-}');
+});
+
 function carregar(env: Record<string, string>): string {
   const r = spawnSync('sh', ['-c', '. ./scripts/exportar-segredos.sh; echo "chave=${INTEGRACAO_CHAVE_CIFRAGEM+definida}:${INTEGRACAO_CHAVE_CIFRAGEM:-}"'], {
     encoding: 'utf8',

@@ -19,6 +19,16 @@ export interface IndicadoresAnalytics {
   taxaCancelamento: MedidaAnalytics<FracaoAnalytics>;
 }
 export interface ParcelaAnalytics { valor: string | null; pedidos: InteiroDecimalAnalytics }
+export interface LinhaCanalSituacaoAnalytics {
+  canal: string | null;
+  situacao: string | null;
+  pedidos: InteiroDecimalAnalytics;
+  gmv: InteiroDecimalAnalytics | null;
+  gmvSemEntrega: InteiroDecimalAnalytics | null;
+}
+export type ConferenciaCanalSituacaoAnalytics =
+  | { estado: 'disponivel'; linhas: LinhaCanalSituacaoAnalytics[] }
+  | { estado: 'vazio-oficial' | 'recorte-grande' };
 export interface ResumoDoPainelAnalytics {
   indicadores: IndicadoresAnalytics;
   distribuicoes: {
@@ -49,6 +59,11 @@ export interface CoberturaDoPainelAnalytics {
   dias: DiaDeCoberturaAnalytics[];
 }
 export interface FonteDoPainelAnalytics { chave: string; nome: string; marca: string | null; selecionada: boolean; ambigua: boolean; ativa: boolean }
+export interface VendasDaFonteAnalytics {
+  concluidos: string;
+  gmvConcluido: string | null;
+  cancelados: string;
+}
 export interface PainelAnalytics {
   loja: { id: string; nome: string };
   ambiente: 'TEST' | 'PRODUCAO';
@@ -58,6 +73,11 @@ export interface PainelAnalytics {
   pagamentos: PagamentosDoPainelAnalytics;
   complementares: ComplementaresDoPainelAnalytics;
   resumo: ResumoDoPainelAnalytics;
+  /** Leitura diária por merchant autorizado. Fontes sem publicação utilizável não têm valores. */
+  vendasPorFonte?: Record<string, VendasDaFonteAnalytics>;
+  /** Mesma leitura, por dia e merchant, para qualquer período. Dia ou merchant sem publicação utilizável não aparece. */
+  vendasPorFonteEDia?: Record<string, Record<string, VendasDaFonteAnalytics>>;
+  canalSituacao?: ConferenciaCanalSituacaoAnalytics | null;
   serie: Array<{ dia: string; completo: boolean; indicadores: IndicadoresAnalytics }>;
 }
 export interface ContextoServidorDoPainelAnalytics { parceiroId: string; homologacaoDeIntegracao: boolean }

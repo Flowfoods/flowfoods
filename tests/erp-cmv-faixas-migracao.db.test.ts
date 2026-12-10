@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
-import { executarPsqlDeTeste as psql } from './erp-psql-apoio';
+import { argumentosDoPrefixo, executarPsqlDeTeste as psql, falhaDoPsql } from './erp-psql-apoio';
 import { conferirFaixasDeCmv, conferirMigracao, CHECK_DAS_FAIXAS_DE_CMV } from '../scripts/erp-conferir-migracao';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
@@ -32,9 +32,8 @@ describe.skipIf(!URL_TESTE || !temPsql)('3B · migration de faixas de CMV (Postg
     const criado = psql(urlDe('postgres'), ['-c', `CREATE DATABASE ${banco}${perfil.papel ? ` OWNER ${perfil.papel}` : ''}`]);
     expect(criado.ok, criado.aviso).toBe(true); criados.push(banco);
     if (perfil.papel) expect(psql(su, ['-c', `ALTER SCHEMA public OWNER TO ${perfil.papel}`]).ok).toBe(true);
-    for (const m of readdirSync(PASTA).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort()) {
-      const r = psql(dono, ['-f', join(PASTA, m, 'migration.sql')]); expect(r.ok, `${m}: ${r.aviso}`).toBe(true);
-    }
+    const prefixo = psql(dono, argumentosDoPrefixo(readdirSync(PASTA).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort().map((m) => join(PASTA, m, 'migration.sql'))));
+    expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
     const sql = (texto: string) => { const r = psql(su, ['-c', texto]); expect(r.ok, r.aviso).toBe(true); return r.saida; };
     const tenant = (parceiro: string, texto: string) => psql(dono, ['-c', perfil.rls ? `SELECT set_config('app.parceiro_id','${parceiro}',true),set_config('role','erp_tenant',true); ${texto}` : texto]);
     sql(`INSERT INTO "ParceiroFlow"(id,nome,slug,status) VALUES ('p1','Sintético 3B','p1','ATIVO'),('p2','Outro 3B','p2','ATIVO');

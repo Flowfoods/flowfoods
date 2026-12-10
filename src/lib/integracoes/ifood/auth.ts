@@ -104,6 +104,10 @@ export interface OpcoesDoServicoDeToken {
   armazem: ArmazemDeToken;
   transporte: Transporte;
   limitador: Limitador;
+  /** Quando a leitura depende de um grant recente, tokens anteriores a ele não mostram o acesso atual. */
+  emitidoDesde?: number;
+  /** Uma leitura sob demanda pode devolver o primeiro limite ao operador. */
+  repetirAposLimite?: boolean;
   env?: Readonly<Record<string, string | undefined>>;
   relogio?: () => number;
   dormir?: (ms: number) => Promise<void>;
@@ -129,7 +133,8 @@ export class ServicoDeToken {
   }
 
   private valido(emitidoEm: number, expiraEm: number): boolean {
-    return expiraEm - margemDeRenovacao(emitidoEm, expiraEm) > this.relogio();
+    return (this.o.emitidoDesde === undefined || emitidoEm >= this.o.emitidoDesde)
+      && expiraEm - margemDeRenovacao(emitidoEm, expiraEm) > this.relogio();
   }
 
   /** O token válido do app: da memória, do armazém ou um novo (coordenado). */
@@ -248,7 +253,7 @@ export class ServicoDeToken {
       const retomada: RetomadaDeAutenticacao | undefined = c.tipo === 'limite' || c.tipo === 'prazo-invalido'
         ? { classificacao: c, requestId: r.cabecalhos['x-request-id'] ?? r.cabecalhos['x-trace-id'] ?? null } : undefined;
       if (c.tipo === 'prazo-invalido') throw new ErroDeAutenticacao(FRASE_DA_CLASSIFICACAO[c.tipo], retomada);
-      if ((c.tipo === 'limite' || c.tipo === 'indisponivel') && tentativa < TENTATIVAS_DO_TOKEN) {
+      if ((c.tipo === 'indisponivel' || (c.tipo === 'limite' && this.o.repetirAposLimite !== false)) && tentativa < TENTATIVAS_DO_TOKEN) {
         const pedida = c.tipo === 'limite' ? c.prazo?.esperarMs ?? null : null;
         const espera = pedida ?? esperaDoBackoff(tentativa + 1, this.o.aleatorio);
         await this.esperarDentroDoPrazo(
