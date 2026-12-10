@@ -3,7 +3,8 @@
  * "Fechar" invisível que ainda recebia o foco no Tab; a busca tem o próprio "Fechar a busca", e o Escape fecha.
  * Os outros diálogos mantêm a barra com o título e o fechar.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -24,15 +25,22 @@ describe('diálogo com o título escondido', () => {
   it('os outros diálogos e as gavetas mantêm a barra visível com o título e o fechar', () => {
     for (const props of [{}, { gaveta: true }, { sheet: true }]) {
       const h = marcar(props);
-      expect(h).toMatch(/<header class="flex items-center justify-between gap-3 border-b border-linha py-2 pl-5 pr-3">/);
-      expect(h).toContain('aria-label="Fechar"');
+      const barra = h.match(/<header class="([^"]*)">([\s\S]*?)<\/header>/);
+      expect(barra).not.toBeNull();
+      expect(barra![1].split(/\s+/)).not.toContain('sr-only');
+      expect(barra![2]).toContain('>Buscar</h2>');
+      expect(barra![2]).toContain('aria-label="Fechar"');
       expect(h).not.toContain('sr-only');
     }
   });
 
-  it('a busca ⌘K, a única que esconde o título, tem o próprio fechar', () => {
+  it('a busca ⌘K é a única que esconde o título, e tem o próprio fechar', () => {
+    // Um diálogo novo com o título escondido precisa do próprio fechar; este teste obriga a olhar para ele.
+    const arquivos = (readdirSync('src', { recursive: true }) as string[])
+      .filter(f => /\.tsx?$/.test(f) && !f.endsWith(join('ui', 'Dialogo.tsx')))
+      .filter(f => /\besconderTitulo\b/.test(readFileSync(join('src', f), 'utf8')));
+    expect(arquivos).toEqual([join('components', 'erp', 'shell', 'BuscaGlobal.tsx')]);
     const busca = readFileSync('src/components/erp/shell/BuscaGlobal.tsx', 'utf8');
-    expect(busca).toContain('esconderTitulo');
     expect(busca).toContain('aria-label="Fechar a busca"');
   });
 });

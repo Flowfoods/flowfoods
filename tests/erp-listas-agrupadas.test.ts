@@ -62,7 +62,7 @@ describe('listas agrupadas no celular', () => {
     expect(lista).toContain("style={selecionar ? ({ '--ff-recuo-da-lista': '52px' } as CSSProperties) : undefined}");
     expect(lista).toMatch(/<span className=\{`block break-words text-\[17px\] font-medium leading-snug \[overflow-wrap:anywhere\] /);
     // Com a caixa de marcar e abaixo de 360 px (coluna de uns 93 px), hifenização em vez de partir a palavra a uma letra do
-    // fim; sem a caixa, ou mais largo, não (o hífen só atrapalharia a leitura). É o único lugar com hifenização.
+    // fim; sem a caixa, ou mais largo, não (o hífen só atrapalharia a leitura). Nesta lista, é o único ponto com hifenização.
     expect(lista).toContain("[overflow-wrap:anywhere] ${selecionar ? 'max-[359px]:hyphens-auto' : ''} ${i.ativo");
     expect(s.match(/hyphens/g)).toHaveLength(1);
   });
