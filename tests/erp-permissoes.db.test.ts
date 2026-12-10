@@ -13,6 +13,10 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ContextoDaPessoa } from '@/lib/erp/contexto-base';
 
+// bcrypt com custo de teste: o de produção leva ~0,3 s por operação, e estes testes entram com senha várias vezes.
+// A prova de que o código pede o custo de produção está em erp-acesso.db.test.ts (ver erp-bcrypt-teste).
+vi.mock('bcryptjs', async (original) => (await import('./erp-bcrypt-teste')).bcryptDeTeste(await original()));
+
 // A action de verdade (src/app/erp/actions.ts), com o contexto da sessão
 // apontado para o banco de teste: o que a action decide é o que vale.
 const atual = vi.hoisted(() => ({ ctx: null as null | (() => unknown) }));

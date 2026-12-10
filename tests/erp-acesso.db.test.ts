@@ -11,7 +11,7 @@
 import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ERRO_DE_BLOQUEIO, ERRO_DE_ENTRADA, LIMITE_DE_TENTATIVAS, VALIDADE_DO_DESAFIO_MS, hashDoToken } from '@/lib/erp/acesso';
+import { CUSTO_BCRYPT, ERRO_DE_BLOQUEIO, ERRO_DE_ENTRADA, LIMITE_DE_TENTATIVAS, VALIDADE_DO_DESAFIO_MS, hashDoToken } from '@/lib/erp/acesso';
 import {
   concluirRegistroDeRosto,
   consultarLink,
@@ -43,12 +43,17 @@ import { doParceiro, ErroDeTenant } from '@/lib/erp/tenant';
 import type { ParceiroFlow } from '@prisma/client';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 import { criarAutenticador } from './erp-autenticador-sintetico';
+import { CUSTO_DE_TESTE, custosPedidos } from './erp-bcrypt-teste';
+
+// bcrypt com custo de teste: o de produção leva ~0,3 s por operação e estes testes entram dezenas de vezes. O teste do
+// link confere que o código continua pedindo CUSTO_BCRYPT (ver erp-bcrypt-teste).
+vi.mock('bcryptjs', async (original) => (await import('./erp-bcrypt-teste')).bcryptDeTeste(await original()));
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const SENHA = 'cozinha limpa 2026';
 const HORA = 60 * 60 * 1000;
 
-// bcrypt custo 12 de verdade (~0,25 s por senha): os testes de limite fazem dezenas.
+// Os testes de limite entram dezenas de vezes; o prazo fica o mesmo de quando o bcrypt usava o custo de produção.
 describe.skipIf(!URL_TESTE)('ERP 0.3 · login das pessoas dos parceiros (Postgres real)', { timeout: 60_000 }, () => {
   let db: PrismaClient;
   let perfil: PerfilDoBanco;
@@ -152,13 +157,20 @@ describe.skipIf(!URL_TESTE)('ERP 0.3 · login das pessoas dos parceiros (Postgre
     // Link: vale, define a senha UMA vez; a segunda tentativa com o mesmo link falha.
     expect(await consultarLink(token, o())).toMatchObject({ valido: true, nome: 'Maria Souza', primeiraVez: true });
     expect((await definirSenhaPeloLink(token, 'curta', 'curta', o())).ok).toBe(false); // senha fraca não queima o link
+    const pedidosAntes = custosPedidos.length;
     expect((await definirSenhaPeloLink(token, SENHA, SENHA, o())).ok).toBe(true);
     expect(await consultarLink(token, o())).toEqual({ valido: false });
     const de_novo = await definirSenhaPeloLink(token, 'outra senha boa 1', 'outra senha boa 1', o());
     expect(de_novo).toMatchObject({ ok: false, linkInvalido: true });
 
     const [u] = await db.$queryRawUnsafe<{ senhaHash: string }[]>(`SELECT "senhaHash" FROM "UsuarioErp" WHERE email = $1`, email('maria'));
-    expect(u.senhaHash).toMatch(/^\$2[aby]\$12\$/);
+    // Gravado com o custo do teste, mas o código pediu o de produção. Que o bcrypt real grava com o custo pedido está
+    // provado em erp-acesso.test.ts, sem simulação.
+    expect(u.senhaHash).toMatch(/^\$2[aby]\$/);
+    expect(bcrypt.getRounds(u.senhaHash)).toBe(CUSTO_DE_TESTE);
+    // 12 por extenso, como a conferência do hash gravado exigia antes: baixar CUSTO_BCRYPT também falha aqui.
+    expect(CUSTO_BCRYPT).toBe(12);
+    expect(new Set(custosPedidos.slice(pedidosAntes))).toEqual(new Set([12]));
     const acoes = (await doParceiro(A, db).historicoAlteracao.findMany({ where: { entidade: 'AcessoParceiro' } })).map((h) => h.acao);
     expect(acoes).toContain('DEFINIU_SENHA');
   });
