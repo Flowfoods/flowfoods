@@ -51,6 +51,9 @@ describe('tipos no build e no portão', () => {
     const pacote = JSON.parse(ler('package.json'));
     expect(pacote.scripts.typecheck).toMatch(/tsc --noEmit$/);
     expect(pacote.scripts.typecheck).not.toMatch(/\s-p\s|--project/);
+    // O programa inteiro usa cerca de 6,7 GB; o runner público do GitHub tem 16 GB.
+    // O build (e a imagem de produção) continua com 6 GB: ver build-memoria.test.ts.
+    expect(pacote.scripts.typecheck).toMatch(/^node --max-old-space-size=8192 /);
     const fluxo = ler('.github/workflows/deploy.yml');
     const tipos = fluxo.indexOf('run: npm run typecheck');
     const build = fluxo.indexOf('run: npm run build');

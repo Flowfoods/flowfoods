@@ -4779,13 +4779,14 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 1. `tsconfig.build.json` herda tudo do `tsconfig.json` e acrescenta só `tests` e `e2e` ao `exclude`.
 2. `next.config.js` aponta o build para ele (`typescript.tsconfigPath`). O build do portão passa a conferir o mesmo código que o build da imagem.
 3. O `npm run typecheck` continua com o `tsconfig.json` inteiro e roda antes do build no portão: os testes continuam com tipos conferidos.
-4. O limite de 6 GB do build não muda; não há custo nem máquina nova.
+4. O limite de 6 GB do build não muda: é o mesmo do build da imagem, no servidor de produção.
+5. O passo "Tipos" sobe de 6 GB para 8 GB (`npm run typecheck`). Medido nesta máquina, o programa inteiro (3.070 arquivos, 5,8 milhões de tipos e 28,5 milhões de instanciações) estourou os 6 GB e, com folga, usou 6,67 GB; no runner, passou com 6 GB nas execuções 535 e 537, também no limite. O app sozinho usa 2,0 GB (1,0 milhão de tipos, 4,5 milhões de instanciações). O peso dos testes está espalhado: cada teste com banco custa de 0,5 s a 0,9 s de conferência, pelos tipos do Prisma, sem um arquivo que destoe. O runner do repositório (público, `ubuntu-latest`) tem 16 GB sem custo; o passo só roda no portão e na máquina de quem desenvolve, nunca no servidor. Revisa a decisão 354 só no valor.
 
 **Medido nesta máquina** (4 núcleos, mesmo limite de 6 GB, `.next` apagado antes, uma rodada de cada): antes, pico de 6,46 GB de memória residente e TypeScript em 2,6 min; depois, pico de 2,75 GB e TypeScript em 45 s. O build passou nas duas e o Next não reescreveu nenhum tsconfig. No runner do GitHub, o efeito fica medido no portão do PR.
 
 **Sem** regra de negócio, permissão, rota, schema, migration ou dado. O editor continua lendo o `tsconfig.json`.
 
-**Teste:** `tests/build-tsconfig.test.ts` confere o apontamento do `next.config.js`, que o build só deixa de fora `tests/` e `e2e/`, que eles também ficam fora da imagem e que o passo de tipos usa o `tsconfig.json` inteiro antes do build.
+**Teste:** `tests/build-tsconfig.test.ts` confere o apontamento do `next.config.js`, que o build só deixa de fora `tests/` e `e2e/`, que eles também ficam fora da imagem e que o passo de tipos usa o `tsconfig.json` inteiro, com 8 GB, antes do build.
 
 **Reversão:** reverter o commit desta decisão.
 
