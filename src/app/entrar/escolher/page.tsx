@@ -37,7 +37,7 @@ export default async function EscolherPage(props: { searchParams: Promise<{ reto
         {administracao ? 'Onde você vai trabalhar?' : 'Com qual parceiro vai trabalhar?'}
       </h1>
       <p className="mb-6 mt-2 text-center text-[15px] text-suave">
-        {administracao ? 'Sua conta tem os dois ambientes. Os dois ficam abertos neste aparelho até você sair.' : 'Dá para trocar depois, pelo topo da tela.'}
+        {administracao ? 'Sua conta tem os dois ambientes, abertos neste aparelho. Sair encerra os dois; a administração também fecha com o navegador.' : 'Dá para trocar depois, pelo topo da tela.'}
       </p>
       {administracao && (
         <>

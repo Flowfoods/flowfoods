@@ -335,6 +335,9 @@ describe('login unificado · tela (referência v3)', () => {
     m.adm = { id: 'admin', email: 'maria@example.test' };
     h = await escolher('/rodolfo/leads');
     expect(h).toContain('Onde você vai trabalhar?');
+    // O texto diz o que vale no aparelho: a administração não fica dias aberta (decisão de 10/12).
+    expect(h).toContain('Sair encerra os dois; a administração também fecha com o navegador.');
+    expect(h).not.toContain('até você sair');
     expect(h).toMatch(/<a href="\/rodolfo"[^>]*>.*Administração FlowFoods/);
     expect(h).not.toContain('name="retorno"'); // retorno da administração não vai para a escolha do parceiro
     m.erp = null;
