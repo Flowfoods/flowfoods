@@ -2,8 +2,8 @@
  * Login unificado (porta única `/entrar`, parceiros e administração), sem banco:
  *
  * - destino e retorno: o ambiente vem da conta conferida; o retorno só escolhe a página dentro dele, só do próprio site;
- * - a sessão da administração aberta no servidor é a MESMA que o next-auth lê (middleware e `getToken`), com
- *   "manter conectado" decidindo só a vida do cookie;
+ * - a sessão da administração aberta no servidor é a MESMA que o next-auth lê (middleware e `getToken`), sempre com
+ *   cookie de sessão do navegador: "manter conectado" vale só para o ERP (decisão de 10/12/2026);
  * - o middleware leva a página pedida para a porta única, nas duas áreas, sem cruzar as sessões;
  * - a tela da referência v3 (marca, textos, campos, "Esqueceu a senha?", "Manter conectado", suporte) e a escolha só
  *   quando a conta tem mais de um ambiente.
@@ -183,8 +183,9 @@ describe('login unificado · uma porta só para a administração', () => {
     expect(authOptions.pages?.signIn).toBe('/entrar');
   });
 
-  it('ninguém pede a sessão ao cliente do next-auth: o cookie sem "manter conectado" não vira persistente', () => {
-    // `/api/auth/session` (useSession, SessionProvider, getSession) regravaria o cookie com validade de 7 dias.
+  it('ninguém pede a sessão ao cliente do next-auth: o cookie da administração não vira persistente', () => {
+    // `/api/auth/session` (useSession, SessionProvider, getSession) regravaria o cookie com validade de 7 dias; a rota
+    // também responde 404 ali (tests/entrada-sessao-nextauth.test.ts).
     const fontes = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
         e.isDirectory() ? fontes(join(dir, e.name)) : /\.(ts|tsx)$/.test(e.name) ? [join(dir, e.name)] : [],
@@ -336,7 +337,7 @@ describe('login unificado · tela (referência v3)', () => {
     h = await escolher('/rodolfo/leads');
     expect(h).toContain('Onde você vai trabalhar?');
     // O texto diz o que vale no aparelho: a administração não fica dias aberta (decisão de 10/12).
-    expect(h).toContain('Sair encerra os dois; a administração também fecha com o navegador.');
+    expect(h).toContain('Sair encerra os dois. Ao fechar o navegador, a administração fecha; o ERP só continua se você marcou “Manter conectado”.');
     expect(h).not.toContain('até você sair');
     expect(h).toMatch(/<a href="\/rodolfo"[^>]*>.*Administração FlowFoods/);
     expect(h).not.toContain('name="retorno"'); // retorno da administração não vai para a escolha do parceiro

@@ -108,6 +108,9 @@ test('administração: entra pela porta única e o endereço antigo continua; me
   await entrar(page, contas.admin, { manter: true });
   await page.waitForURL('**/rodolfo/leads');
   expect((await cookie(context, 'next-auth.session-token'))?.expires).toBe(-1);
+  // O endereço do next-auth que regravaria o cookie com 7 dias está fechado; o cookie segue de sessão.
+  expect((await page.request.get('/api/auth/session')).status()).toBe(404);
+  expect((await cookie(context, 'next-auth.session-token'))?.expires).toBe(-1);
   expect(await cookie(context, 'ff_erp')).toBeUndefined();
   // Aparelho compartilhado: a tela de entrar não leva quem chega à administração aberta; o /rodolfo continua aberto.
   await page.goto('/entrar');

@@ -29,8 +29,9 @@ function Botao() {
 
 /**
  * Formulário da porta única. `retorno` é a página pedida antes de entrar (já validada no servidor; a action valida de
- * novo). "Manter conectado" vai no envio e decide se o cookie sobrevive ao fechar o navegador; nada é guardado no
- * navegador além do cookie da sessão, e a senha nunca.
+ * novo). "Manter conectado" vai no envio e decide se o cookie do ERP sobrevive ao fechar o navegador; o da
+ * administração nunca sobrevive (decisão de 10/12/2026). Nada é guardado no navegador além dos cookies de sessão, e a
+ * senha nunca.
  */
 export function FormEntrar({ aviso, rosto, retorno = '' }: { aviso: string | null; rosto: boolean; retorno?: string }) {
   const [estado, enviar] = useActionState<EstadoEntrar, FormData>(acaoEntrar, null);
