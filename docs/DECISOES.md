@@ -4628,7 +4628,7 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
    - uma coluna vazia à esquerda, do tamanho do fechar, para o título ficar no meio de verdade (ele quebra em vez de cortar);
    - substitui, nesses diálogos, o título em Gelasio 20 px à esquerda.
 2. **Fechar redondo** em todos os diálogos e gavetas: o X num círculo de 30 px no `preenchimento` (sob o ponteiro, o forte e o X na cor do texto), com o alvo de 44 px em volta. As gavetas (menu e ajuda) mantêm o título em Gelasio à esquerda.
-3. **Folha no celular** (`sheet`, abaixo de 600 px: a busca ⌘K e a ajuda):
+3. **Folha no celular** (`sheet`, abaixo de 600 px: a busca ⌘K e a ajuda; no ERP de 10/12 também a escolha da oferta no editor de ofertas iFood da ficha e a confirmação de acesso de Pedidos na cozinha, no Barney):
    - continua presa embaixo, na largura disponível, agora com cantos de 14 px (antes, os 19 px do modal);
    - entra de baixo para cima: opacidade e 28 px, a mesma distância e os mesmos 220 ms da gaveta de lado;
    - fechar continua imediato, sem animação de saída;
@@ -4658,6 +4658,10 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Reversão:** reverter os commits desta decisão. Não há migration nem dado.
 
 **Adoção em 10/12/2026:** o rascunho do PR 80 ficou parado desde 20/11. A busca ⌘K sem o fechar invisível (ponto 4) e as ressalvas da A4 entraram antes, no PR 162 (decisão 541). Rodolfo viu as janelas lado a lado, hoje e com as folhas, no celular e no computador, em claro e escuro, e escolheu "Adotar a proposta do PR 80". O resto desta decisão (pontos 1, 2, 3 e 5) foi reaplicado sobre o ERP atual, que já tem a Expansão (decisão 535) e o título escondido sem barra (decisão 541).
+
+- **Também mudam:** as duas folhas que surgiram depois do rascunho, a escolha da oferta no editor de ofertas iFood da ficha e a confirmação de acesso de Pedidos na cozinha (Barney). Ganham a barra centrada, o fechar redondo e, no celular, a entrada de baixo. As propriedades, o foco no título, o Escape, o clique no fundo e o foco que volta não mudaram.
+- **Verificação da reaplicação:** os dois arquivos citados acima somam hoje 50 testes, todos aprovados. Suíte sem banco: 268 arquivos e 5.774 testes aprovados, nenhum pulado. Tipos, lint (0 erros) e portão de conteúdo limpos. A revisão independente aprovou com ressalvas de documentação, tratadas aqui. O portão do CI fica registrado no PR e na página de evidências.
+- **Limite novo (hipótese, sem teste em iPhone):** pelo que se sabe, o Safari não aplica `hyphenate-limit-chars`. Abaixo de 340 px, no iPhone, a lista de insumos deve ficar com a hifenização comum, sem o mínimo de 10 letras. Não quebra a linha nem esconde texto.
 
 ### 535. 2026-11-24 · Barra de Módulos, Cápsula e Expansão: a primeira fatia da navegação e do cabeçalho responsivos
 

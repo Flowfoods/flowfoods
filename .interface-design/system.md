@@ -249,7 +249,9 @@ popover 13, linha do menu 12, botão 10, campo 9. Ficam 7 (selo) e 10
   título no centro em 17/600 na letra do sistema; todo diálogo e gaveta tem o
   fechar redondo (X num círculo de 30 px no `preenchimento`, alvo de 44). No
   celular, a folha (`sheet`) fica presa embaixo com cantos de 14 px e entra de
-  baixo (opacidade + 28 px, 220 ms); sem puxador.
+  baixo (opacidade + 28 px, 220 ms); sem puxador. Com o título escondido
+  (busca ⌘K), só o título para o leitor de tela, sem barra e sem fechar: o
+  conteúdo traz o próprio fechar.
 - **Interruptor** (decisão 533): `INTERRUPTOR` num `input type="checkbox"
   role="switch"` para o que liga e desliga ("onde fica" da ficha, prazo
   depois de aberto do insumo), na ponta da linha; 51 × 31, ligado no `ok`,
@@ -325,7 +327,8 @@ popover 13, linha do menu 12, botão 10, campo 9. Ficam 7 (selo) e 10
   (decisão 535, padrão aprovado em 23/11 para janelas e painéis): opacidade
   + `scale(.3)` a partir do centro do acionador (`transform-origin` medido
   ao abrir), hoje na janela de Módulos, na grade do seletor de áreas e em
-  todo painel da barra do topo (decisão 537); as folhas e gavetas ainda não; gaveta de detalhes:
+  todo painel da barra do topo (decisão 537); as folhas e gavetas ainda não; folha no
+  celular (decisão 534): opacidade + `translateY(28px)`, de baixo; gaveta de detalhes:
   opacidade + `translateX(28px)` pela direita (o menu do celular espelha, pela
   esquerda); fundo de bloqueio: só opacidade, `ease`; botões e navegação: cor,
   fundo e borda. **Fechar é imediato**, sem animação de saída. Sem laço,
@@ -368,10 +371,10 @@ popover 13, linha do menu 12, botão 10, campo 9. Ficam 7 (selo) e 10
 | Menu lateral em lista, ativo na cor cheia da área (decisão 531); substitui a grade de duas colunas | barra lateral do iPad, do protótipo aprovado; a seleção cheia tem nome claro ≥ 4,5:1 e contorno ≥ 3:1 no escuro | 2026-11-18 |
 | Título grande (Gelasio 34 px, sem o quadrado da área) e barra de abas no celular (decisão 532) | protótipo aprovado; a aba repete entradas do menu, some com barra fixa de ações e com o teclado | 2026-11-18 |
 | Listas agrupadas no celular (insumos, fichas, notas) e interruptor para o que liga e desliga (decisão 533) | protótipo aprovado; o desligado com contorno no `suave` para 3:1; o formulário manda o mesmo de antes | 2026-11-19 |
+| Folhas: barra com título no centro (17/600), fechar redondo; no celular, entrada de baixo e cantos de 14 px (decisão 534) | protótipo aprovado; sem puxador (nossas folhas não mudam de altura nem fecham ao arrastar) | 2026-11-19 |
 | Barra de Módulos de cinco posições, Cápsula, janela de Módulos e Expansão; FlowFoods numa linha (recorte da imagem oficial); logo da marca ao lado do nome, e sem ela no celular (decisão 535) | prévia final aprovada em 23/11; a Cápsula no tom da área a 16 % deixa o ícone ≥ 3:1 e o nome ≥ 4,5:1 em toda a paleta | 2026-11-24 |
 | "Editar barra" (seletores por posição, salvo por vínculo) e "Trocar logo da marca" no seletor (o editor da Identidade visual numa janela); Expansão no painel da marca (decisão 536) | prévia final aprovada em 23/11; seletor nativo em vez de arrastar: funciona com teclado, leitor de tela e toque sem gesto escondido | 2026-11-24 |
 | Porta única `/entrar` (login unificado, referência visual v3 do Notion): FlowFoods e BARNEY OS centralizados (o mesmo recorte da imagem oficial do cabeçalho, a 56 px; 42 no celular), "Parceiros · Administração", cartão claro de 520 px com sombra leve, campos de 52 px, rótulos em letra normal, "Esqueceu a senha?" ao lado do rótulo (abre a troca assistida no próprio cartão), "Manter conectado" e suporte abaixo; sem cabeçalho, rodapé ou slogan. "Entrar com o rosto" compacto, sem divisor | pedido de Rodolfo em 01/12 sobre a referência registrada em 30/11; o rosto continua porque já existia e só aparece onde o aparelho o permite | 2026-12-01 |
-| Folhas: barra com título no centro (17/600), fechar redondo; no celular, entrada de baixo e cantos de 14 px (decisão 534) | protótipo aprovado; sem puxador (nossas folhas não mudam de altura nem fecham ao arrastar) | 2026-11-19 |
 - **A cascata (1.3)**: item de pré-preparo = nome com link + selo neutro
   "Pré-preparo"; embaixo, "De onde vem: R$ X por kg (R$ total ÷ rende)" em
   `<details>` que abre a receita dele (filete esquerdo `linha-forte`, 12 px,
