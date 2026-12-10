@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import ts from 'typescript';
+
+// Decisão 543. O `outline-none` do Tailwind é um contorno transparente; no modo
+// de cores forçadas (alto contraste) o navegador pinta esse contorno. Num
+// elemento que só recebe foco por programa (`tabIndex={-1}`: título, aviso,
+// painel), o `outline-none` sempre ligado desenha uma caixa em volta dele mesmo
+// sem foco. O certo é `focus:outline-none`: tira o contorno só com o foco, e nas
+// cores forçadas ele aparece como indicador de foco. Campos e botões têm o
+// anel próprio e ficam fora desta regra.
+const raiz = process.cwd();
+const CONTROLES = new Set(['input', 'textarea', 'select', 'button', 'a']);
+
+function arquivos(pasta: string): string[] {
+  return readdirSync(pasta, { recursive: true, withFileTypes: true })
+    .filter((d) => d.isFile() && d.name.endsWith('.tsx'))
+    .map((d) => join(d.parentPath, d.name));
+}
+
+type Alvo = { onde: string; tag: string; classes: string };
+
+function focaveisPorPrograma(): Alvo[] {
+  const achados: Alvo[] = [];
+  for (const arquivo of [...arquivos(join(raiz, 'src'))]) {
+    const texto = readFileSync(arquivo, 'utf8');
+    const fonte = ts.createSourceFile(arquivo, texto, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visitar = (no: ts.Node) => {
+      if (ts.isJsxOpeningElement(no) || ts.isJsxSelfClosingElement(no)) {
+        const atributos = no.attributes.properties.filter(ts.isJsxAttribute);
+        const tab = atributos.find((a) => a.name.getText(fonte) === 'tabIndex');
+        const valor = tab?.initializer && ts.isJsxExpression(tab.initializer) ? tab.initializer.expression?.getText(fonte) : undefined;
+        if (valor === '-1') {
+          const classe = atributos.find((a) => a.name.getText(fonte) === 'className');
+          const { line } = fonte.getLineAndCharacterOfPosition(no.getStart(fonte));
+          achados.push({
+            onde: `${relative(raiz, arquivo)}:${line + 1}`,
+            tag: no.tagName.getText(fonte),
+            classes: classe?.initializer?.getText(fonte) ?? '',
+          });
+        }
+      }
+      ts.forEachChild(no, visitar);
+    };
+    visitar(fonte);
+  }
+  return achados;
+}
+
+const temOutlineNoneSempre = (classes: string) => /(?<![\w:-])outline-none(?![\w-])/.test(classes);
+
+describe('contorno nas cores forçadas', () => {
+  const alvos = focaveisPorPrograma().filter((a) => !CONTROLES.has(a.tag));
+
+  it('a varredura acha os elementos focáveis só por programa', () => {
+    expect(alvos.length).toBeGreaterThanOrEqual(20);
+    expect(alvos.filter((a) => a.classes.includes('focus:outline-none')).length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('nenhum título, aviso ou painel focável por programa tem o outline-none sempre ligado', () => {
+    expect(alvos.filter((a) => temOutlineNoneSempre(a.classes)).map((a) => a.onde)).toEqual([]);
+  });
+
+  it('a regra distingue o contorno sempre ligado do que só vale no foco', () => {
+    expect(temOutlineNoneSempre('"mt-1 outline-none"')).toBe(true);
+    expect(temOutlineNoneSempre('"outline-none focus-visible:ring-2"')).toBe(true);
+    expect(temOutlineNoneSempre('"mt-1 focus:outline-none"')).toBe(false);
+    expect(temOutlineNoneSempre('"focus-visible:outline-none"')).toBe(false);
+    expect(temOutlineNoneSempre('"outline-none-x"')).toBe(false);
+  });
+});

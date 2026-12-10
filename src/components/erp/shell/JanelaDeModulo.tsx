@@ -491,7 +491,7 @@ export function JanelaDeModulo({
             <IconeDoModulo icone={area.icone} cor={area.cor} tamanho={36} variante="cheio" />
             <div className="min-w-0 flex-1 pl-1">
               {/* Nome da janela, não título de seção: o título (h1) é o da tela, logo abaixo. */}
-              <p ref={titulo} data-ff-titulo tabIndex={-1} className="break-words font-display text-[20px] font-normal leading-tight tracking-[-0.01em] outline-none">
+              <p ref={titulo} data-ff-titulo tabIndex={-1} className="break-words font-display text-[20px] font-normal leading-tight tracking-[-0.01em] focus:outline-none">
                 {area.nome}
               </p>
               <p id={idContexto} className="mt-0.5 text-[12px] leading-snug text-suave [overflow-wrap:anywhere]">

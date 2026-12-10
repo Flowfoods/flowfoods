@@ -61,7 +61,7 @@ function useFocoDoEnvio(estado: EstadoForm, form: RefObject<HTMLFormElement | nu
 /** A resposta do envio, focável (o foco vem para cá quando o erro não é de um campo). */
 function Resposta({ estado }: { estado: EstadoForm }) {
   return (
-    <div data-resposta tabIndex={-1} className="outline-none">
+    <div data-resposta tabIndex={-1} className="focus:outline-none">
       <Resultado estado={estado} />
     </div>
   );

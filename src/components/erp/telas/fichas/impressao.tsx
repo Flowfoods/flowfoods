@@ -218,7 +218,7 @@ export function TelaImpressaoFicha({
             })}
           </fieldset>
           {erro && (
-            <p ref={alerta} tabIndex={-1} role="alert" className="text-[13px] font-medium text-texto outline-none">
+            <p ref={alerta} tabIndex={-1} role="alert" className="text-[13px] font-medium text-texto focus:outline-none">
               {erro}
             </p>
           )}

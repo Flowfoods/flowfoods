@@ -4580,7 +4580,8 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 1. **Listas agrupadas no celular** (abaixo de 640 px), nas listas que viram linhas: insumos, fichas e notas de compra.
    - O separador começa onde começa o texto, como nos Ajustes (`.ff-lista-agrupada`, recuo em `--ff-recuo-da-lista`): 16 px; nas fichas, depois da miniatura (72 px); nos insumos com a caixa de marcar, depois dela (52 px).
    - A linha que abre o detalhe termina numa seta (`ff-seta-da-linha`), dentro do próprio link; com cores forçadas, a seta herda a cor do link.
-   - O nome vai a 17 px/500 e quebra em vez de cortar (nos insumos, antes cortado com reticências); as linhas de apoio vão a 13 px (antes, 12 px).
+   - O nome vai a 17 px/500; nos insumos e nas fichas, quebra em vez de cortar (nos insumos, antes cortado com reticências). Nas notas, o fornecedor continua cortado com reticências, como o remetente numa lista de e-mails: o número e a data vêm logo embaixo (ajuste do texto na confirmação da A4). As linhas de apoio vão a 13 px (antes, 12 px).
+   - Nos insumos com a caixa de marcar, abaixo de 360 px, o nome usa hifenização (`hyphens: auto`; a página é `lang="pt-BR"`). Ali a coluna tem uns 93 px, e palavra comum partia a uma letra do fim ("hambúrgue / r", achado da confirmação da A4). Mais largo, a quebra entre palavras basta, e o hífen só atrapalharia a leitura.
    - Nas fichas, Editar e Remover saem do lado do nome para uma linha própria, embaixo, como nos insumos: ao lado da seta, apertavam o nome a 8 ou 9 linhas a 320 px (achado da revisão).
    - O painel em volta dessas listas perde a borda e fica com o raio de 12 px do grupo; com cores forçadas, a borda volta. No computador, nada muda: lá elas são tabela.
 2. **Interruptor dos Ajustes** (`INTERRUPTOR`, `.ff-interruptor`) para o que liga e desliga:
@@ -4590,7 +4591,7 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
    - Com cores forçadas, volta a ser a caixa do sistema. Com movimento reduzido, a regra geral tira a transição.
    - O foco é o anel neutro dos campos (2 px na cor do texto a 70 %, folga de 1 px), como em todo campo: vermelho no campo quer dizer erro.
    - No insumo, o nome que o leitor de tela lê tem o espaço entre o lugar e "conservação principal" (estava colado, achado da revisão).
-   - A ajuda das duas telas passa a dizer "Ligue" em vez de "Marque".
+   - A ajuda das duas telas passa a dizer "Ligue" em vez de "Marque". Na confirmação da A4, as mensagens também: "ou desligue", "Ligue seco…", "desligue as outras" e "precisa estar ligada". No "Consumo imediato", que segue caixa de marcar, continua "desmarque".
    - O "Principal" da ficha segue rádio.
 3. **"Principal" a 320 px:** as colunas do celular de "onde fica" passaram de 5,5 + 6,5 rem para 4,75 + 6 rem, com 6 px entre elas (antes, 8). O rótulo, que passava 2 px da tela e da borda do painel (limite antigo registrado na decisão 530), agora fica dentro do painel; ainda passa alguns pixels da própria coluna, para o espaço interno do painel.
 
@@ -4607,11 +4608,14 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
   - Duas regressões importantes: o nome do interruptor do insumo colado para o leitor de tela e as fichas com ações espremidas abaixo de 360 px.
   - Menores: a regra de foco do interruptor que nunca valia, o "Principal" sobre a borda do painel, o separador fora do começo do texto, a seta antes dos botões, o nome dos insumos mais cortado, a seta com cores forçadas, lacunas de teste e a ajuda que dizia "Marque".
   - Todos tratados no commit seguinte.
+- **Confirmação** (o mesmo revisor) em 61b2299: **aprovado com ressalvas**, sem bloqueante. Os 10 itens conferem no navegador, e os mutantes que sobreviviam agora falham nos testes. Três menores ficaram para o primeiro commit da fatia seguinte: a palavra partida nos insumos a 320 px com a caixa de marcar, o texto sobre o nome que quebra (não valia para as notas) e as mensagens que ainda falavam em desmarcar.
 - **Navegador, portão completo local, CI e revisão independente:** ficam no PR e na página de evidências.
 
 **Limites:**
 - As outras listas com divisórias (detalhes, compras, fornecedores) seguem como estavam; entram quando a tela delas for revista.
 - Não testado em Safari/iOS de verdade nem com leitor de tela real (o anúncio de "interruptor, ligado/desligado").
+- Nas fichas a 320 px, os nomes longos (38 letras) ocupam 4 linhas.
+- Nas fichas, Editar e Remover ficam no fim do item, depois do "CMV por canal": pertencem ao item certo, mas longe do nome.
 
 **Reversão:** reverter os commits desta decisão. Não há migration nem dado.
 
@@ -4756,3 +4760,48 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 
 **Revisão independente** (revisor só de leitura, sobre e1a56e4..afc8674): **aprovado com ressalvas**, sem bloqueante. Tratados no commit seguinte: (importante) a ausência do seletor e da outra loja era conferida só no texto visível; agora pelo botão e pelo HTML, com o Dono como controle positivo. (importante) Integrações voltava ao Início pelo módulo não liberado, o que esconderia a falta da permissão; agora o módulo está liberado na massa da Alfa e a recusa exige `sem-acesso`. (menor) Controle positivo na planilha da Beta; valores das notas que não existem na massa base; recusa conferida na primeira resposta; o corpo da resposta nas negativas de "não revela"; esta entrada corrigida quanto à imagem.
 - **Confirmação** (o mesmo revisor, em ae900bb): **aprovado**, sem achado novo bloqueante. Ressalvas menores: o caso `sem-modulo` não é coberto (texto e comentário ajustados); duas negativas de lista ainda leem só o texto visível (risco baixo, a consulta já sai filtrada pelo parceiro); um banco local semeado pela versão anterior mantém os valores antigos das notas até ser recriado (o CI usa banco novo). O resultado do portão no SHA final, com a primeira execução real destes testes no CI, fica no PR 92 e no registro 03 do Notion.
+
+### 541. 2026-12-10 · Busca ⌘K sem fechar invisível no Tab; o que se aproveita do rascunho da A5
+
+**Contexto:** o rascunho do PR 80 (fatia A5, decisão 534: as folhas da Apple) ficou parado desde 20/11 e conflita com o padrão visual aprovado em 23/11 (decisões 535 a 537). A Fila pede comparar com a interface atual e manter só o que ainda faz falta.
+
+**Decisão:** entram já, sem mudar o visual, duas correções do rascunho que não dependem das folhas: (1) o diálogo de título escondido (só a busca ⌘K usa) deixa de renderizar a barra em `sr-only`; fica só o título, para o leitor de tela. O "Fechar" daquela barra seguia na ordem do Tab: Shift+Tab a partir do campo caía num botão invisível. A busca tem o próprio "Fechar a busca", e o Escape fecha. (2) As ressalvas da confirmação da A4 (hífen nos insumos abaixo de 360 px e "ligue/desligue" nas mensagens dos interruptores), trazidas do commit 95559043. A barra das folhas, o fechar redondo e a folha que sobe de baixo (o resto da 534) continuam no rascunho, à espera da decisão visual de Rodolfo.
+
+**Sem** regra de negócio, permissão, rota, schema, migration ou dado. Teste: `tests/erp-dialogo-titulo-escondido.test.ts`; sem a correção, ele falha.
+
+### 542. 2026-12-10 · O build confere os tipos do código da imagem; os testes ficam no passo de tipos
+
+**Contexto:** em 10/12 o "Build de produção" do portão falhou duas vezes, na master `0e3c4fa9` (execução 535, merge do PR 161) e no PR 162 (execução 536). O Next compilou e, ao conferir os tipos, estourou a memória: "JavaScript heap out of memory" perto do limite de 6 GB do `scripts/build.mjs`. Os builds anteriores passaram (o TypeScript levou de 106 s a 118 s), e o passo "Tipos" da execução 535 também passou. Nesta máquina, o mesmo build passou, mas com pico de 6,46 GB de memória residente: o portão estava no limite e passava ou não por variação.
+
+**Causa:** o `next build` usava o `tsconfig.json`, que inclui `**/*.ts`: além do app, os 444 arquivos de `tests/` e `e2e/`. A imagem de produção não tem esses arquivos (o `.dockerignore` os deixa fora), então lá o build já conferia só o app. O portão conferia os testes duas vezes: no passo "Tipos" e de novo dentro do build.
+
+**Decisão:**
+1. `tsconfig.build.json` herda tudo do `tsconfig.json` e acrescenta só `tests` e `e2e` ao `exclude`.
+2. `next.config.js` aponta o build para ele (`typescript.tsconfigPath`). O build do portão passa a conferir o mesmo código que o build da imagem.
+3. O `npm run typecheck` continua com o `tsconfig.json` inteiro e roda antes do build no portão: os testes continuam com tipos conferidos.
+4. O limite de 6 GB do build não muda: é o mesmo do build da imagem, no servidor de produção.
+5. O passo "Tipos" sobe de 6 GB para 8 GB (`npm run typecheck`). Medido nesta máquina, o programa inteiro (3.070 arquivos, 5,8 milhões de tipos e 28,5 milhões de instanciações) estourou os 6 GB e, com folga, usou 6,67 GB; no runner, passou com 6 GB nas execuções 535 e 537, também no limite. O app sozinho usa 2,0 GB (1,0 milhão de tipos, 4,5 milhões de instanciações). O peso dos testes está espalhado: cada teste com banco custa de 0,5 s a 0,9 s de conferência, pelos tipos do Prisma, sem um arquivo que destoe. O runner do repositório (público, `ubuntu-latest`) tem 16 GB sem custo; o passo só roda no portão e na máquina de quem desenvolve, nunca no servidor. Revisa a decisão 354 só no valor.
+
+**Medido nesta máquina** (4 núcleos, mesmo limite de 6 GB, `.next` apagado antes, uma rodada de cada): antes, pico de 6,46 GB de memória residente e TypeScript em 2,6 min; depois, pico de 2,75 GB e TypeScript em 45 s. O build passou nas duas e o Next não reescreveu nenhum tsconfig. No runner do GitHub, o efeito fica medido no portão do PR.
+
+**Sem** regra de negócio, permissão, rota, schema, migration ou dado. O editor continua lendo o `tsconfig.json`.
+
+**Teste:** `tests/build-tsconfig.test.ts` confere o apontamento do `next.config.js`, que o build só deixa de fora `tests/` e `e2e/`, que eles também ficam fora da imagem e que o passo de tipos usa o `tsconfig.json` inteiro, com 8 GB, antes do build.
+
+**Reversão:** reverter o commit desta decisão.
+
+### 543. 2026-12-10 · Sem caixa nas cores forçadas em título, aviso e painel que recebem foco por programa
+
+**Contexto:** a revisão independente da A5 (decisão 534) apontou, fora do escopo dela, títulos com `tabIndex={-1}` e `outline-none` sempre ligado. No Tailwind 3.4, `outline-none` é `outline: 2px solid transparent`. No modo de cores forçadas (alto contraste do Windows), o navegador pinta esse contorno: aparece uma caixa em volta do elemento mesmo sem foco, como se fosse um campo. Rodolfo pediu a correção nesta sessão.
+
+**Decisão:** nos elementos que só recebem foco por programa (título, aviso, painel), `outline-none` vira `focus:outline-none`. Sem foco, não há contorno; com foco, nas cores forçadas, o contorno aparece como indicador de foco. Campos e botões ficam como estão: têm o anel de foco próprio.
+
+**Onde (11):** título do diálogo (`ui/Dialogo.tsx`); nome da janela de Módulos (`shell/JanelaDeModulo.tsx`); título do cartão de ajuda (`shell/pontos.tsx`); painéis de categorias dos insumos e de classificação das fichas; confirmação da ligação na conferência de compras; aviso de lotes gerados na produção; alerta da impressão da ficha; seção de preço e CMV por canal; e, no Barney, o aviso de feito e a resposta dos formulários de integrações.
+
+**Verificação:** no Chromium, com uma página mínima e o CSS do Tailwind do projeto, com cores forçadas: `outline-none` sem foco teve contorno `solid` preto de 2 px; `focus:outline-none` sem foco, `none`; com foco, contorno pintado. Sem cores forçadas, nenhuma diferença visível. `tests/erp-contorno-cores-forcadas.test.ts` varre `src/` pela árvore do TypeScript e falha se um elemento com `tabIndex={-1}` que não é campo, botão nem link tiver `outline-none` sempre ligado; com `pontos.tsx` de volta ao antigo, ele falha. `erp-producao-lista-telas.db` passou a esperar a classe nova.
+
+**Limite:** não testado no Windows com alto contraste de verdade, nem com leitor de tela.
+
+**Sem** regra de negócio, permissão, rota, texto, schema, migration ou dado.
+
+**Reversão:** reverter o commit desta decisão.
