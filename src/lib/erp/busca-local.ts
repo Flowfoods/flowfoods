@@ -28,13 +28,9 @@ export function normalizarBusca(s: string): string {
 
 const juntar = (termos: readonly string[] | undefined) => (termos?.length ? { termos: termos.join(' · ') } : {});
 
-/** As telas (com o hub), as ações e os parceiros que a busca conhece, na ordem do menu. */
-export function locaisDaNavegacao(
-  nav: Navegacao,
-  parceiros: readonly { slug: string; nome: string; rotuloStatus: string }[] | null,
-): LocalDaBusca[] {
-  const telas: LocalDaBusca[] = [
-    { tipo: 'tela', rotulo: nav.inicio.titulo, detalhe: 'Início', href: nav.inicio.href, ...juntar(nav.inicio.termos) },
+/** As telas e as ações de um menu, na ordem dele (sem o hub). */
+function telasEAcoes(nav: Navegacao): LocalDaBusca[] {
+  return [
     ...telasDaNavegacao(nav).map((t) => ({
       tipo: 'tela' as const,
       rotulo: t.rotulo,
@@ -51,13 +47,34 @@ export function locaisDaNavegacao(
       ...juntar(a.termos),
     })),
   ];
+}
+
+/**
+ * As telas (com o hub), as ações e os parceiros que a busca conhece, na ordem do menu. Na operação aberta pelo Barney
+ * (B0.1), depois das do ERP do parceiro vêm a volta à ficha dele e as telas da gestão (Comercial, Clientes, Parceiros
+ * Flow): saíram do menu da operação, não do alcance do nível 1.
+ */
+export function locaisDaNavegacao(
+  nav: Navegacao,
+  parceiros: readonly { slug: string; nome: string; rotuloStatus: string }[] | null,
+): LocalDaBusca[] {
+  const telas: LocalDaBusca[] = [
+    { tipo: 'tela', rotulo: nav.inicio.titulo, detalhe: 'Início', href: nav.inicio.href, ...juntar(nav.inicio.termos) },
+    ...telasEAcoes(nav),
+  ];
+  const daGestao: LocalDaBusca[] = nav.viaBarney
+    ? [
+        { tipo: 'tela', rotulo: 'Voltar ao Barney', detalhe: `Barney · Ficha de ${nav.viaBarney.parceiro}`, href: nav.viaBarney.voltar },
+        ...telasEAcoes({ ...nav, modulos: nav.viaBarney.gestao }),
+      ]
+    : [];
   const dosParceiros: LocalDaBusca[] = (parceiros ?? []).map((p) => ({
     tipo: 'parceiro',
     rotulo: p.nome,
     detalhe: p.rotuloStatus,
     href: `/rodolfo/erp/${p.slug}`,
   }));
-  return [...telas, ...dosParceiros];
+  return [...telas, ...daGestao, ...dosParceiros];
 }
 
 /**

@@ -20,7 +20,7 @@
 
 import Link from 'next/link';
 import { useCallback, useId, useRef, useState, type CSSProperties } from 'react';
-import { ChevronDown, ChevronsUpDown, Home, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronsUpDown, Home, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { COR, type ModuloNav, type Navegacao } from '@/lib/erp/modulos';
 import { IconeDoModulo } from '../ui/cabecalho';
 import { SeloEmBreve } from '../ui/em-breve';
@@ -46,6 +46,7 @@ export function NavLateral({
   nav,
   estado,
   contexto,
+  voltar,
   versao,
   recolhido = false,
   aoRecolher,
@@ -54,6 +55,8 @@ export function NavLateral({
   nav: Navegacao;
   estado: EstadoDaNav;
   contexto: string;
+  /** B0.1 · na operação aberta pelo Barney: a ficha do mesmo parceiro no Barney ("Voltar ao Barney"). */
+  voltar?: string;
   versao: string;
   recolhido?: boolean;
   /** Só na barra do desktop (a gaveta não recolhe). */
@@ -79,6 +82,31 @@ export function NavLateral({
 
       {/* O contexto (parceiro · situação) quebra em linhas: na lateral compacta, cortar o nome do parceiro esconderia onde a pessoa está. */}
       {!recolhido && <p className="break-words px-4 pt-3 text-[12px] leading-snug text-suave">{contexto}</p>}
+      {/* B0.1: a volta à gestão fica junto do contexto, no menu lateral e na gaveta (no celular, também no menu da conta).
+          Recolhido, só o ícone, com o nome para o leitor de tela e a dica. */}
+      {voltar &&
+        (recolhido ? (
+          <div className="flex justify-center px-2 pt-3">
+            <Link
+              href={voltar}
+              aria-label="Voltar ao Barney"
+              title="Voltar ao Barney"
+              className="ff-transicao grid h-10 w-10 place-items-center rounded-[8px] text-suave hover:bg-texto/5 hover:text-texto"
+            >
+              <ArrowLeft size={18} aria-hidden />
+            </Link>
+          </div>
+        ) : (
+          <div className="px-4">
+            <Link
+              href={voltar}
+              className="ff-transicao inline-flex min-h-11 items-center gap-1.5 rounded-[5px] text-[13px] text-suave underline underline-offset-2 hover:text-texto"
+            >
+              <ArrowLeft size={14} aria-hidden />
+              Voltar ao Barney
+            </Link>
+          </div>
+        ))}
 
       {/* 8 px de lado, como a lista abaixo: o seletor e as linhas ficam alinhados. */}
       <div className={`shrink-0 px-2 ${recolhido ? 'pt-3' : 'pt-2'}`}>

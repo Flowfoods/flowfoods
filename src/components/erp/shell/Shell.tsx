@@ -80,6 +80,15 @@ function Casca({ props, children }: { props: PropsDoShell; children: ReactNode }
     [props.navegacao, caminho, parceiros],
   );
 
+  // B0.1: na operação aberta pelo Barney, o menu é o do ERP; o contexto diz por onde se entrou (em texto, não só na cor) e a
+  // conta ganha "Voltar ao Barney", que leva à ficha do mesmo parceiro.
+  const viaBarney = nav.viaBarney;
+  const contextoDoMenu = viaBarney ? `${viaBarney.parceiro} · Acesso via Barney` : props.contexto;
+  const propsDaConta = useMemo(
+    () => (viaBarney ? { ...props, links: [{ rotulo: 'Voltar ao Barney', href: viaBarney.voltar }, ...props.links] } : props),
+    [props, viaBarney],
+  );
+
   const ativo = itemAtivo(nav, caminho);
   const estado: EstadoDaNav = {
     modulo: ativo?.modulo ?? null,
@@ -226,7 +235,7 @@ function Casca({ props, children }: { props: PropsDoShell; children: ReactNode }
         podeAbrirSozinho={!ajudaAberta}
         aoVerPassoAPasso={(secao, origem) => abrirAjuda(secao ?? undefined, origem)}
       >
-      <CabecalhoIdentidade props={props} slug={slug} inicio={nav.inicio.href} menuRecolhido={recolhido} />
+      <CabecalhoIdentidade props={propsDaConta} slug={slug} inicio={nav.inicio.href} menuRecolhido={recolhido} />
       <div
         className={`grid min-h-dvh grid-cols-[minmax(0,1fr)] ${
           recolhido ? 'min-[900px]:grid-cols-[68px_minmax(0,1fr)]' : 'min-[900px]:grid-cols-[232px_minmax(0,1fr)]'
@@ -244,7 +253,8 @@ function Casca({ props, children }: { props: PropsDoShell; children: ReactNode }
           <NavLateral
             nav={nav}
             estado={estado}
-            contexto={props.contexto}
+            contexto={contextoDoMenu}
+            voltar={viaBarney?.voltar}
             versao={props.versao}
             recolhido={recolhido}
             aoRecolher={alternarMenu}
@@ -368,7 +378,7 @@ function Casca({ props, children }: { props: PropsDoShell; children: ReactNode }
                 </button>
               )}
               <Notificacoes itens={props.notificacoes} />
-              <ContaNaBarra props={props} />
+              <ContaNaBarra props={propsDaConta} />
             </div>
           </header>
 
@@ -386,8 +396,9 @@ function Casca({ props, children }: { props: PropsDoShell; children: ReactNode }
         </div>
 
         {/* Barra de Módulos do celular e do tablet (decisão 535; antes, as abas da A3): depois do conteúdo na ordem do Tab; só
-            abaixo de 900 px, onde não há menu lateral (regras em tokens.css). Só no ERP do parceiro: no nível 1 (/rodolfo) o
-            menu é o dos fluxos comerciais internos, fora deste plano. O menu inteiro segue na gaveta do botão de menu do topo. */}
+            abaixo de 900 px, onde não há menu lateral (regras em tokens.css). Só no menu do ERP: o do parceiro e, desde a B0.1,
+            a operação aberta pelo Barney (com os atalhos padrão, sem "Editar barra"). No resto do /rodolfo o menu é o dos fluxos
+            comerciais internos, fora deste plano. O menu inteiro segue na gaveta do botão de menu do topo. */}
         {nav.rotuloDaArea === 'ERP' && <BarraDeAbas nav={nav} caminho={caminho} barra={props.barra} />}
 
         {entradaDaTela && ajuda && (
@@ -407,7 +418,7 @@ function Casca({ props, children }: { props: PropsDoShell; children: ReactNode }
 
         <Dialogo id="ff-gaveta" aberto={gaveta} aoFechar={() => setGaveta(false)} titulo="Menu" gaveta voltarPara={retornoDaGaveta}>
           <div className="min-h-0 flex-1">
-            <NavLateral nav={nav} estado={estado} contexto={props.contexto} versao={props.versao} />
+            <NavLateral nav={nav} estado={estado} contexto={contextoDoMenu} voltar={viaBarney?.voltar} versao={props.versao} />
           </div>
         </Dialogo>
       </div>

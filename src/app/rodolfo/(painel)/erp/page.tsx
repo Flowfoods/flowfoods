@@ -11,14 +11,18 @@ import { parceirosSemAdministrador, rascunhosComPessoasAtivas } from '@/lib/erp/
 import { COR } from '@/lib/erp/modulos';
 import { contarPedidosAbertos } from '@/lib/erp/pedidos';
 import { STATUS_DO_PARCEIRO } from '@/lib/erp/parceiros';
+import { ancoraDoParceiro } from '@/lib/rodolfo/modulos';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Contagem, Metrica, Painel, Ponto, Vazio } from '@/components/erp/ui/superficies';
 
 export const dynamic = 'force-dynamic';
 
-export default async function ErpPage() {
+export default async function ErpPage(props: { searchParams: Promise<{ parceiro?: string | string[] }> }) {
   await exigirNivel1();
+  // B0.1: quem volta da operação de um parceiro ("Voltar ao Barney") chega com `?parceiro=<slug>`: a linha dele fica marcada.
+  // Só marca; a lista é a mesma.
+  const { parceiro: deOndeVeio } = await props.searchParams;
   const [parceiros, semAdmin, presos, pedidos] = await Promise.all([
     prisma.parceiroFlow.findMany({ orderBy: [{ status: 'asc' }, { nome: 'asc' }] }),
     parceirosSemAdministrador(),
@@ -94,7 +98,16 @@ export default async function ErpPage() {
                 {linhas.map(({ p, lojas, marcas, insumos }) => {
                   const s = STATUS_DO_PARCEIRO[p.status];
                   return (
-                    <tr key={p.id} className="ff-transicao relative border-t border-linha hover:bg-texto/[0.03]">
+                    // B0.1: a linha é a ficha do parceiro na gestão; "Voltar ao Barney" (na operação dele) chega aqui pela âncora,
+                    // abaixo da barra presa do topo, e marcada pelo endereço (a navegação do Next não acende `:target`).
+                    <tr
+                      key={p.id}
+                      id={ancoraDoParceiro(p.slug)}
+                      data-de-onde-veio={deOndeVeio === p.slug ? '' : undefined}
+                      className={`ff-transicao relative scroll-mt-24 border-t border-linha ${
+                        deOndeVeio === p.slug ? 'bg-destaque' : 'hover:bg-texto/[0.03]'
+                      }`}
+                    >
                       <td className="max-w-0 px-4 py-3 sm:px-5">
                         {/* O link cobre a linha inteira (alvo grande), sem virar tabela clicável por JS. */}
                         <Link

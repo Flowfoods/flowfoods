@@ -4873,3 +4873,22 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Sem** regra financeira, lançamento, valor ou mudança de permissão. Migração aditiva `20261224000000_erp_financial_tentativas`.
 
 **Reversão:** reverter o commit; a tabela pode ficar, sem leitor nem escritor.
+
+### 545. 2026-12-10 · B0.1 · a operação aberta pelo Barney usa o menu do ERP do parceiro
+
+**Contexto:** o item B0.1 do plano ("Menu único da operação, pelo Barney ou pelo login do parceiro") começa por registrar o antes. Rodolfo decidiu em 10/12/2026: "Antes com perfis sintéticos". O registro do antes foi feito num banco local descartável, com a massa sintética dos testes de navegador (Casa Alfa e Casa Beta; perfis dono, gerente e operador) e um administrador sintético. A Consultoria de Delivery foi liberada só nesse banco, com uma origem sintética. Foram 32 capturas, de desktop, tablet e celular, nas telas Áreas da Rede, Insumos, Fichas técnicas e Consultoria de Delivery. Pelo Barney, `/rodolfo/erp/<slug>` mostrava em toda tela o módulo "Parceiros Flow" no seletor. O menu tinha uns 40 links: Todos os parceiros, Aguardando liberação, a Central de Integrações e, como grupos, todas as áreas do ERP, com os subgrupos achatados. A trilha dizia "Parceiros Flow › Insumos", o contexto dizia "Nível 1 · FlowFoods" e não havia barra de Módulos no celular nem no tablet. Pelo login do parceiro, o seletor mostrava a área ativa, por exemplo "Estoque e Movimentações". O menu tinha só os grupos dela (Estoque, Movimentações, Relatórios), a trilha dizia "Estoque e Movimentações › Insumos" e havia barra de Módulos abaixo de 900 px.
+
+**Decisão:** dentro de um parceiro, `comParceiroAtual` devolve a navegação do ERP desse parceiro, montada por `modulosDoParceiro` com a base `/rodolfo/erp/<slug>`. São as mesmas áreas, na mesma ordem, com os mesmos nomes, ícones, cores, grupos, abas e ações. O Início é o hub do parceiro ("Áreas da Rede"), e a barra de Módulos aparece abaixo de 900 px com os atalhos padrão, sem "Editar barra". Muda a montagem do menu, não o catálogo.
+
+- O nível 1 continua vendo as abas de módulo com liberação em qualquer parceiro, porque é quem libera. Continua também com as abas só dele: Cadastro do parceiro, Custo médio por loja e a Integração que leva à Central do parceiro. Mostrar "não liberado para este parceiro" fica para a próxima fatia.
+- Comercial, Clientes e Parceiros Flow saem do menu da operação. Continuam na busca ⌘K, depois das telas do parceiro, porque saíram do menu e não do alcance do nível 1.
+- O contexto do menu passa a dizer "<parceiro> · Acesso via Barney", em texto e não só na cor.
+- "Voltar ao Barney" fica junto do contexto, no menu lateral e na gaveta; recolhido, só o ícone, com nome acessível. Fica também no menu da conta e na busca. Leva à linha do mesmo parceiro na lista de Parceiros Flow (`/rodolfo/erp?parceiro=<slug>#parceiro-<slug>`). A linha ganhou âncora, margem para a barra do topo e destaque marcado pelo endereço, porque a navegação do Next não acende `:target`. Essa linha é a ficha do parceiro na gestão: situação, lojas, marcas e insumos. Não existe outra ficha hoje.
+- A demonstração da Voz do cliente, só do nível 1 e do CRM Clube "Em breve", continua no Início, como diz a ajuda dela. Não acende aba, como o hub. Antes, o item do hub no menu do Barney a cobria pelo prefixo.
+- Para a pessoa do parceiro, nada muda: mesmo menu, sem selo, sem volta e sem tela da gestão na busca.
+
+**Sem** mudança de permissão, sessão, rota, login, dado ou integração. Cada página continua conferindo a sessão do nível 1 (`exigirParceiro`) ou a do parceiro (`exigirParceiroDaSessao`).
+
+**Limite:** comparado em navegador headless com massa sintética, não com contas reais do Valentins. A conferência em Safari no iPhone físico, VoiceOver e contas reais fica para o aceite do gerente, como manda o plano. Compras segue no roteiro geral do B0.
+
+**Reversão:** reverter o commit. Não há migração.

@@ -481,15 +481,20 @@ describe('UX.9 · itemAtivo acende a aba certa em cada rota profunda', () => {
     expect(itemAtivo(nav, `/erp${rota}`)?.item.rotulo).toBe(aba);
   });
 
-  it('o mesmo vale sob /rodolfo/erp/<slug> (nível 1), com a área dentro de Parceiros Flow', () => {
+  it('o mesmo vale sob /rodolfo/erp/<slug> (nível 1, B0.1): a mesma aba, na mesma área do /erp', () => {
     const n1 = comParceiroAtual(navegacaoDoNivel1(), '/rodolfo/erp/v/insumos', [{ slug: 'v', nome: 'V' }]);
     for (const [rota, aba] of ROTAS_ATIVAS) {
       const a = itemAtivo(n1, `/rodolfo/erp/v${rota}`);
       expect(a?.item.rotulo, rota).toBe(aba);
-      expect(a?.modulo.chave, rota).toBe('parceiros');
+      expect(a?.modulo.chave, rota).toBe(itemAtivo(nav, `/erp${rota}`)?.modulo.chave);
     }
     expect(itemAtivo(n1, '/rodolfo/erp/v/cadastro')?.item.rotulo).toBe('Cadastro do parceiro');
-    expect(itemAtivo(n1, '/rodolfo/erp/v')?.item.rotulo).toBe('Áreas da Rede');
+    // O hub é o Início da operação, como o /erp: não acende aba.
+    expect(itemAtivo(n1, '/rodolfo/erp/v')).toBeNull();
+    expect(n1.inicio).toMatchObject({ href: '/rodolfo/erp/v', titulo: 'Áreas da Rede' });
+    // A demonstração da Voz do cliente (só do nível 1, do CRM Clube "Em breve") mora no Início, como diz a ajuda dela: não
+    // acende aba, como o hub.
+    expect(itemAtivo(n1, '/rodolfo/erp/v/crm-clube/voz-do-cliente')).toBeNull();
   });
 
   it('o hub e a página de "Seu acesso": hub não acende aba; Seu acesso acende a dele', () => {
@@ -516,9 +521,12 @@ describe('UX.9 · itemAtivo acende a aba certa em cada rota profunda', () => {
       expect(itemAtivo(navComTudo, r), r).not.toBeNull();
     }
     const espelho = join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]');
-    for (const f of paginas(espelho)) {
+    // `@janela` é o espaço da janela de módulo (rotas interceptadas): não é endereço; o endereço dela é a tela de baixo.
+    for (const f of paginas(espelho).filter((f) => !f.includes(`${join('[slug]', '@janela')}`))) {
       const r = rota(f, espelho);
-      if (r === '/') continue; // o hub do parceiro
+      // O hub do parceiro e a demonstração da Voz do cliente, que mora nele (área "Início" na ajuda, só do nível 1). Antes da
+      // B0.1, o item do hub no menu do Barney a cobria pelo prefixo; no menu do ERP, o Início não é aba.
+      if (r === '/' || r === '/crm-clube/voz-do-cliente') continue;
       expect(itemAtivo(nivel1, `/rodolfo/erp/v${r}`), r).not.toBeNull();
     }
   });
@@ -637,9 +645,14 @@ describe('UX.9 · abas (nav com nome acessível, aria-current) e trilha', () => 
     expect(montarTrilha(null, [{ rotulo: 'x' }])).toEqual([{ rotulo: 'x' }]);
   });
 
-  it('trilha do nível 1 continua Parceiros Flow › aba', () => {
+  it('trilha do nível 1 no parceiro (B0.1) é a do /erp: área › aba, com a área levando à entrada dela no parceiro', () => {
     const n1 = comParceiroAtual(navegacaoDoNivel1(), '/rodolfo/erp/v/insumos', [{ slug: 'v', nome: 'V' }]);
-    expect(montarTrilha(itemAtivo(n1, '/rodolfo/erp/v/insumos'), []).map((p) => p.rotulo)).toEqual(['Parceiros Flow', 'Insumos']);
+    expect(montarTrilha(itemAtivo(n1, '/rodolfo/erp/v/insumos'), [])).toEqual([
+      { rotulo: 'Estoque e Movimentações', href: '/rodolfo/erp/v/estoque' },
+      { rotulo: 'Insumos', href: undefined },
+    ]);
+    expect(montarTrilha(itemAtivo(n1, '/rodolfo/erp/v/insumos'), []).map((p) => p.rotulo))
+      .toEqual(montarTrilha(itemAtivo(nav, '/erp/insumos'), []).map((p) => p.rotulo));
   });
 });
 
