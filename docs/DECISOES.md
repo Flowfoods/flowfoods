@@ -4619,6 +4619,50 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 
 **Reversão:** reverter os commits desta decisão. Não há migration nem dado.
 
+### 534. 2026-11-19 · Visual da Apple no ERP, fatia A5: as folhas
+
+**Fonte e recorte:** quinta e última fatia do visual da Apple aprovado por Rodolfo em 18/11/2026 (decisões 530 a 533), com o pedido de seguir todas as fases sem nova pergunta. O protótipo mostrava a folha "Novo insumo": no iPhone, presa embaixo e com os cantos arredondados; no Mac, centralizada; nos dois, a barra com o título no centro. Só o diálogo do kit (`Dialogo`) e as regras dele em `tokens.css`. Sem regra, permissão, destino, schema, migration, dado ou infraestrutura; nenhuma tela foi transformada em folha.
+
+1. **Barra das folhas** (diálogo que não é gaveta, como "Imprimir a ficha"):
+   - o título no centro, em 17 px/600, na letra do sistema;
+   - uma coluna vazia à esquerda, do tamanho do fechar, para o título ficar no meio de verdade (ele quebra em vez de cortar);
+   - substitui, nesses diálogos, o título em Gelasio 20 px à esquerda.
+2. **Fechar redondo** em todos os diálogos e gavetas: o X num círculo de 30 px no `preenchimento` (sob o ponteiro, o forte e o X na cor do texto), com o alvo de 44 px em volta. As gavetas (menu e ajuda) mantêm o título em Gelasio à esquerda.
+3. **Folha no celular** (`sheet`, abaixo de 600 px: a busca ⌘K e a ajuda; no ERP de 10/12 também a escolha da oferta no editor de ofertas iFood da ficha e a confirmação de acesso de Pedidos na cozinha, no Barney):
+   - continua presa embaixo, na largura disponível, agora com cantos de 14 px (antes, os 19 px do modal);
+   - entra de baixo para cima: opacidade e 28 px, a mesma distância e os mesmos 220 ms da gaveta de lado;
+   - fechar continua imediato, sem animação de saída;
+   - com movimento reduzido, a regra geral tira a animação.
+   - Sem o puxador: a Apple só o põe em folha que muda de altura ou fecha ao arrastar, e as nossas não fazem isso.
+4. **Busca ⌘K, o diálogo de título escondido:** fica só o título, para o leitor de tela, sem a barra e sem o fechar. Antes, a barra escondida levava junto um X invisível que recebia o foco: Shift+Tab a partir do campo caía nele. A busca tem o próprio fechar ("Fechar a busca"), e o Escape fecha, como em todo diálogo.
+5. **Achados da revisão independente** (em ab4918e), tratados no commit seguinte:
+   - a barra centrada voltou a `py-2`: com `py-1.5`, o anel de foco do fechar perdia 1 px em cima, cortado pela borda do diálogo;
+   - os títulos (folha e gaveta) usam `focus:outline-none`: o `outline-none` do Tailwind é um contorno transparente que as cores forçadas pintam; sem foco, desenhava uma caixa em volta do título, como se fosse um campo;
+   - o cartão de ajuda do prazo do insumo dizia "Marque"; agora diz "Ligue" (o texto dos pontos de ajuda não entra na versão da caixa, então ela não volta com "MUDOU");
+   - a hifenização dos insumos ficou abaixo de 340 px e só em palavra de 10 letras ou mais (decisão 533);
+   - o teste da folha passou a recortar o bloco do celular pelas chaves e a conferir que fora dele não há a entrada de baixo;
+   - o comentário da busca dizia "sem animação ao abrir", e a escala de letras do `system.md` não tinha os 17 px.
+6. **O que não muda:** o contrato do diálogo nativo (`showModal`, Escape, clique no fundo, o foco que volta), as gavetas de lado no computador, a janela de módulo e o fundo de bloqueio.
+
+**Verificação:**
+- **Testes:**
+  - 12 em `tests/erp-folhas-apple.test.ts`: a barra, o título sem contorno fora do foco, a gaveta, o fechar nos dois tipos, o título escondido (sem barra e sem fechar), o contrato do diálogo, a folha só no bloco do celular, os cantos e a entrada, a ordem das regras da ajuda e o contraste do fechar nos dois temas.
+  - O contrato de movimento de `erp-padrao-visual` passou a incluir a entrada da folha (`ff-folha`).
+  - Com os dois arquivos, 49 passam.
+- **Navegador, portão completo local, CI e revisão independente:** ficam no PR e na página de evidências.
+
+**Limites:**
+- Não testado em Safari/iOS de verdade.
+- As telas que abrem "Novo insumo" e afins seguem como páginas: transformar formulários em folhas mudaria a navegação e o retorno (e a recuperação do Novo insumo, decisão 529), e fica fora deste plano visual.
+
+**Reversão:** reverter os commits desta decisão. Não há migration nem dado.
+
+**Adoção em 10/12/2026:** o rascunho do PR 80 ficou parado desde 20/11. A busca ⌘K sem o fechar invisível (ponto 4) e as ressalvas da A4 entraram antes, no PR 162 (decisão 541). Rodolfo viu as janelas lado a lado, hoje e com as folhas, no celular e no computador, em claro e escuro, e escolheu "Adotar a proposta do PR 80". O resto desta decisão (pontos 1, 2, 3 e 5) foi reaplicado sobre o ERP atual, que já tem a Expansão (decisão 535) e o título escondido sem barra (decisão 541).
+
+- **Também mudam:** as duas folhas que surgiram depois do rascunho, a confirmação de vincular ou remover a oferta no editor de ofertas iFood da ficha e a confirmação de acesso de Pedidos na cozinha (Barney). Ganham a barra centrada, o fechar redondo e, no celular, a entrada de baixo. As propriedades, o foco no título, o Escape, o clique no fundo e o foco que volta não mudaram.
+- **Verificação da reaplicação:** os dois arquivos citados acima somam hoje 50 testes, todos aprovados. Suíte sem banco, medida em `81dc1753` (base antiga): 268 arquivos e 5.774 testes aprovados, nenhum pulado; sobre a master de 10/12 (`32196bcb`), 270 arquivos e 5.781 testes, e o portão completo do CI passou na execução 540. Tipos, lint (0 erros) e portão de conteúdo limpos. A revisão independente aprovou com ressalvas de documentação, tratadas aqui, e aprovou de novo a versão final.
+- **Limite novo (hipótese, sem teste em iPhone):** pelo que se sabe, o Safari não aplica `hyphenate-limit-chars`. Abaixo de 340 px, no iPhone, a lista de insumos deve ficar com a hifenização comum, sem o mínimo de 10 letras. Não quebra a linha nem esconde texto.
+
 ### 535. 2026-11-24 · Barra de Módulos, Cápsula e Expansão: a primeira fatia da navegação e do cabeçalho responsivos
 
 **Fonte e recorte:** prévia final aprovada por Rodolfo em 23/11/2026 para a próxima atualização visual do ERP (celular, tablet e desktop), com a Expansão como padrão de abertura de janelas e a Cápsula como destaque entre atalhos. O plano pede uma fatia revisável com cabeçalho, barra e janela de Módulos antes da adoção gradual. O número 534 fica com a fatia A5 (as folhas), que segue num PR próprio de outro executor; esta decisão não toca o diálogo nem as folhas. Sem regra de negócio, permissão, rota, schema, migration ou dado.
@@ -4765,7 +4809,7 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 
 **Contexto:** o rascunho do PR 80 (fatia A5, decisão 534: as folhas da Apple) ficou parado desde 20/11 e conflita com o padrão visual aprovado em 23/11 (decisões 535 a 537). A Fila pede comparar com a interface atual e manter só o que ainda faz falta.
 
-**Decisão:** entram já, sem mudar o visual, duas correções do rascunho que não dependem das folhas: (1) o diálogo de título escondido (só a busca ⌘K usa) deixa de renderizar a barra em `sr-only`; fica só o título, para o leitor de tela. O "Fechar" daquela barra seguia na ordem do Tab: Shift+Tab a partir do campo caía num botão invisível. A busca tem o próprio "Fechar a busca", e o Escape fecha. (2) As ressalvas da confirmação da A4 (hífen nos insumos abaixo de 360 px e "ligue/desligue" nas mensagens dos interruptores), trazidas do commit 95559043. A barra das folhas, o fechar redondo e a folha que sobe de baixo (o resto da 534) continuam no rascunho, à espera da decisão visual de Rodolfo.
+**Decisão:** entram já, sem mudar o visual, duas correções do rascunho que não dependem das folhas: (1) o diálogo de título escondido (só a busca ⌘K usa) deixa de renderizar a barra em `sr-only`; fica só o título, para o leitor de tela. O "Fechar" daquela barra seguia na ordem do Tab: Shift+Tab a partir do campo caía num botão invisível. A busca tem o próprio "Fechar a busca", e o Escape fecha. (2) As ressalvas da confirmação da A4 (hífen nos insumos abaixo de 360 px e "ligue/desligue" nas mensagens dos interruptores), trazidas do commit 95559043. A barra das folhas, o fechar redondo e a folha que sobe de baixo (o resto da 534) continuam no rascunho, à espera da decisão visual de Rodolfo. Rodolfo escolheu adotá-las no mesmo dia; ver a nota de adoção na decisão 534.
 
 **Sem** regra de negócio, permissão, rota, schema, migration ou dado. Teste: `tests/erp-dialogo-titulo-escondido.test.ts`; sem a correção, ele falha.
 
@@ -4788,6 +4832,8 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 
 **Teste:** `tests/build-tsconfig.test.ts` confere o apontamento do `next.config.js`, que o build só deixa de fora `tests/` e `e2e/`, que eles também ficam fora da imagem e que o passo de tipos usa o `tsconfig.json` inteiro, com 8 GB, antes do build.
 
+**Manutenção:** como o `tsconfig.build.json` tem `extends`, o Next não acrescenta mais sozinho globs novos ao `include` (como fez com `.next/dev/types`). Um glob novo vai à mão nos dois arquivos; o teste exige que o `include` seja igual (revisão independente de 10/12).
+
 **Reversão:** reverter o commit desta decisão.
 
 ### 543. 2026-12-10 · Sem caixa nas cores forçadas em título, aviso e painel que recebem foco por programa
@@ -4801,6 +4847,8 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Verificação:** no Chromium, com uma página mínima e o CSS do Tailwind do projeto, com cores forçadas: `outline-none` sem foco teve contorno `solid` preto de 2 px; `focus:outline-none` sem foco, `none`; com foco, contorno pintado. Sem cores forçadas, nenhuma diferença visível. `tests/erp-contorno-cores-forcadas.test.ts` varre `src/` pela árvore do TypeScript e falha se um elemento com `tabIndex={-1}` que não é campo, botão nem link tiver `outline-none` sempre ligado; com `pontos.tsx` de volta ao antigo, ele falha. `erp-producao-lista-telas.db` passou a esperar a classe nova.
 
 **Limite:** não testado no Windows com alto contraste de verdade, nem com leitor de tela.
+
+**Ressalvas da revisão independente (10/12), tratadas no PR seguinte:** o gráfico de colunas (`ui/grafico-colunas.tsx`, um `svg` com `tabIndex={0}` e `role="img"`) tinha o mesmo contorno sempre ligado e passou a `focus:outline-none`, mantendo o anel do `focus-visible`. O teste passou a olhar todo `tabIndex` (não só `-1`) e a contar também variantes como `md:outline-none` e `dark:outline-none`; só a variante de foco (`focus:`, `focus-visible:`, `focus-within:`) libera. Limites que ficam: `className` vindo de variável e `tabindex` posto por `setAttribute` (hoje sem `outline-none`).
 
 **Sem** regra de negócio, permissão, rota, texto, schema, migration ou dado.
 
