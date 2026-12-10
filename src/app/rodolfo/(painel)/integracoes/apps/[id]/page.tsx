@@ -30,13 +30,15 @@ export default async function ParecerAppPage({ params, searchParams }: { params:
     </Aviso>
     <Painel titulo={`App de produção · ${app.categoria === 'BI' ? 'BI' : 'Finanças'} · ${app.modulos.map(m => ROTULO_DO_MODULO[m]).join(' e ')}`}>
       <p className="mb-4 break-all text-sm">Client ID: <span className="font-mono">{app.clientId}</span></p>
-      <FormParecer key={app.atualizadoEm.toISOString()} appId={app.id} versao={app.atualizadoEm.toISOString()} estadoAtual={app.estadoHomologacao as EstadoDoParecer} referencia={`https://developer.ifood.com.br/pt-BR/developer/applications/${encodeURIComponent(app.clientId)}/details`} />
+      <FormParecer key={app.atualizadoEm.toISOString()} appId={app.id} versao={app.atualizadoEm.toISOString()} financas={app.categoria === 'FINANCAS'} estadoAtual={app.estadoHomologacao as EstadoDoParecer} referencia={`https://developer.ifood.com.br/pt-BR/developer/applications/${encodeURIComponent(app.clientId)}/details`} />
     </Painel>
     <HistoricoRecolhivel chave={`parecer:${app.id}`} titulo="Histórico de pareceres" subtitulo="Até os 20 registros mais recentes" quantidade={historico.length}>
       {!historico.length ? <p className="text-sm text-suave">Nenhum parecer registrado por esta tela.</p> : <ul className="divide-y divide-linha">
         {historico.map(h => <li key={h.id} className="space-y-1 py-3 text-sm">
           <p className="font-medium">{ROTULO_DA_HOMOLOGACAO[h.estado as EstadoDoParecer] ?? h.estado} · {QUANDO.format(h.criadoEm)}</p>
-          <p className="text-suave">Validação técnica: {h.validacaoEm ? diaBr(h.validacaoEm) : 'Não informada'} · Liberação: {h.liberacaoEm ? diaBr(h.liberacaoEm) : 'Não informada'}</p>
+          {h.dataUnica && h.liberacaoEm
+            ? <p className="text-suave">Conclusão e liberação em {diaBr(h.liberacaoEm)}. O iFood registra uma única data para o aplicativo.</p>
+            : <p className="text-suave">Validação técnica: {h.validacaoEm ? diaBr(h.validacaoEm) : 'Não informada'} · Liberação: {h.liberacaoEm ? diaBr(h.liberacaoEm) : 'Não informada'}</p>}
           <p className="text-suave">Registrado por {h.autorNome}</p>
           {h.referencia && <a href={h.referencia} target="_blank" rel="noopener noreferrer" className="inline-block underline underline-offset-4">Consultar página usada no registro</a>}
         </li>)}

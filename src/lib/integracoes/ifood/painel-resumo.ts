@@ -1,4 +1,5 @@
-import { MAX_PARCELAS_DO_PAINEL, type MedidaAnalytics, type MotivoSemDadoAnalytics, type ParcelaAnalytics, type ResumoDoPainelAnalytics } from './painel-campos';
+import { MAX_PARCELAS_DO_PAINEL, type ConferenciaCanalSituacaoAnalytics, type EstadoCoberturaAnalytics,
+  type MedidaAnalytics, type MotivoSemDadoAnalytics, type ParcelaAnalytics, type ResumoDoPainelAnalytics } from './painel-campos';
 
 /** Linhas agregadas no servidor; nunca são enviadas ao navegador. Contagens e somas SQL são texto exato. */
 export interface LinhaAgregadaDoPainelAnalytics {
@@ -21,6 +22,34 @@ export function inteiroExatoDoPainel(valor: string, contagem = false): bigint {
 }
 const disponivel = <T>(valor: T): MedidaAnalytics<T> => ({ estado: 'disponivel', valor });
 const semDado = <T>(motivo: MotivoSemDadoAnalytics): MedidaAnalytics<T> => ({ estado: 'sem-dado', motivo });
+
+/** Uma única origem e um dia publicado. As categorias e logísticas do snapshot particionam os mesmos pedidos. */
+export function conferirCanalSituacao(linhas: readonly LinhaAgregadaDoPainelAnalytics[], dia: string,
+  cobertura: EstadoCoberturaAnalytics | undefined): ConferenciaCanalSituacaoAnalytics | null {
+  if (cobertura === 'vazio-oficial') return linhas.length === 0 ? { estado: 'vazio-oficial' } : null;
+  if (cobertura !== 'publicado' || !linhas.length) return null;
+  const grupos = new Map<string, { canal: string | null; situacao: string | null; pedidos: bigint; gmv: bigint | null; gmvSemEntrega: bigint | null }>();
+  const somar = (acumulado: bigint | null, valor: string | null) => acumulado === null || valor === null ? null : acumulado + inteiroExatoDoPainel(valor);
+  for (const linha of linhas) {
+    if (linha.dia !== dia) return null;
+    const canal = linha.salesChannel, situacao = linha.orderStatus;
+    const chave = JSON.stringify([canal, situacao]);
+    let grupo = grupos.get(chave);
+    if (!grupo) {
+      if (grupos.size >= MAX_PARCELAS_DO_PAINEL) return { estado: 'recorte-grande' };
+      grupo = { canal, situacao, pedidos: 0n, gmv: 0n, gmvSemEntrega: 0n };
+      grupos.set(chave, grupo);
+    }
+    grupo.pedidos += inteiroExatoDoPainel(linha.pedidos, true);
+    grupo.gmv = somar(grupo.gmv, linha.gmv);
+    grupo.gmvSemEntrega = somar(grupo.gmvSemEntrega, linha.gmvSemEntrega);
+  }
+  const comparar = (a: string | null, b: string | null) => a === b ? 0 : a === null || (b !== null && a < b) ? -1 : 1;
+  return { estado: 'disponivel', linhas: [...grupos.values()]
+    .sort((a, b) => comparar(a.canal, b.canal) || comparar(a.situacao, b.situacao))
+    .map(g => ({ canal: g.canal, situacao: g.situacao, pedidos: g.pedidos.toString(),
+      gmv: g.gmv?.toString() ?? null, gmvSemEntrega: g.gmvSemEntrega?.toString() ?? null })) };
+}
 
 export function resumirPainelAnalytics(
   linhas: readonly LinhaAgregadaDoPainelAnalytics[], coberturaCompleta: boolean, temFontes = true,

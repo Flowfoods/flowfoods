@@ -13,14 +13,18 @@ export interface DependenciasMerchantTest {
   transporte: Transporte;
   armazem: ArmazemDeToken;
   buscarApp: (appId: string) => Promise<AppDeIntegracao | null>;
+  repetirTokenAposLimite?: boolean;
 }
 
 const uuid = z.guid().transform(id => id.toLowerCase());
 const lojasAutorizadas = z.array(z.object({ id: uuid }));
+const TAMANHO_PAGINA = 100;
+const LIMITE_PAGINAS = 10;
 
 /** A autorização de uma loja só vale para a credencial que respondeu ao GET Merchant. */
 export async function confirmarMerchantTest(
   alvo: { appId: string; ambiente: 'TEST'; merchantId: string }, d: DependenciasMerchantTest,
+  paginacao: 'padrao' | 'ate-encontrar' = 'padrao',
 ) {
   const merchant = uuid.safeParse(alvo.merchantId);
   if (alvo.ambiente !== 'TEST' || !merchant.success) return { falha: { codigo: 2, motivo: 'origem-invalida' } } as const;
@@ -40,15 +44,27 @@ export async function confirmarMerchantTest(
     return d.transporte(pedido);
   };
   const limitador = new Limitador();
-  const tokens = new ServicoDeToken({ armazem: d.armazem, transporte, limitador, env: d.env });
+  const tokens = new ServicoDeToken({
+    armazem: d.armazem, transporte, limitador, env: d.env, repetirAposLimite: d.repetirTokenAposLimite,
+  });
   const cliente = criarClienteIfood({
     app: { ...app, homologacao: app.estadoHomologacao }, tokens, transporte, limitador, env: d.env, maxTentativas: 1,
   });
-  const lojas = await cliente.chamar({ metodo: 'GET', familia: 'merchant', caminho: CAMINHO_DAS_LOJAS });
-  if (!lojas.ok || lojas.status !== 200) return { falha: { codigo: 1, motivo: 'consulta-merchant', http: lojas.status } } as const;
-  const lista = lojasAutorizadas.safeParse(lojas.dados);
-  if (!lista.success || lista.data.filter(loja => loja.id === merchant.data).length !== 1) {
-    return { falha: { codigo: 1, motivo: 'merchant-nao-confirmado' } } as const;
+  const paginar = paginacao === 'ate-encontrar';
+  const idsAnteriores = new Set<string>();
+  for (let pagina = 1; pagina <= (paginar ? LIMITE_PAGINAS : 1); pagina++) {
+    const lojas = await cliente.chamar({ metodo: 'GET', familia: 'merchant', caminho: CAMINHO_DAS_LOJAS,
+      ...(paginar && { consulta: { page: String(pagina), size: String(TAMANHO_PAGINA) } }) });
+    if (!lojas.ok || lojas.status !== 200) return { falha: { codigo: 1, motivo: 'consulta-merchant', http: lojas.status } } as const;
+    const lista = lojasAutorizadas.safeParse(lojas.dados);
+    if (!lista.success) break;
+    if (paginar) {
+      if (lista.data.length > TAMANHO_PAGINA || lista.data.some(loja => idsAnteriores.has(loja.id))) break;
+      for (const loja of lista.data) idsAnteriores.add(loja.id);
+    }
+    const ocorrencias = lista.data.filter(loja => loja.id === merchant.data).length;
+    if (ocorrencias === 1) return { cliente } as const;
+    if (ocorrencias > 1 || lista.data.length < TAMANHO_PAGINA) break;
   }
-  return { cliente } as const;
+  return { falha: { codigo: 1, motivo: 'merchant-nao-confirmado' } } as const;
 }

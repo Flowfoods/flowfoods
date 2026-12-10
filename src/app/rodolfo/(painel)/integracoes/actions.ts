@@ -61,7 +61,7 @@ export async function acaoRegistrarParecer(appId: string, versao: string, anteri
   const vez = proxima(anterior);
   const r = await registrarParecerApp(appId, versao, {
     estado: form.get('estado'), validacaoEm: form.get('validacaoEm'), liberacaoEm: form.get('liberacaoEm'),
-    referencia: form.get('referencia'), conferido: form.get('conferido'),
+    referencia: form.get('referencia'), conferido: form.get('conferido'), dataUnica: form.get('dataUnica'),
   }, sessao);
   if (!r.ok) return { ok: false, erros: r.erros, vez };
   revalidatePath('/rodolfo/integracoes', 'layout');

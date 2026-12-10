@@ -34,6 +34,15 @@ describe('escopo do parecer externo', () => {
 });
 
 describe('parecer externo Analytics e Financial', () => {
+  it('registra a conclusão única documentada pelo suporte sem atribuir data técnica ao módulo', () => {
+    const entrada = { ...base, dataUnica: 'sim', validacaoEm: '', referencia: 'https://developer.ifood.com.br/pt-BR/developer/tickets/00000000-0000-4000-8000-000000000001' };
+    expect(lerParecer(entrada, hoje, 'FINANCAS')).toMatchObject({ ok: true, dados: { dataUnica: true, validacaoEm: null, liberacaoEm: base.liberacaoEm } });
+    expect(lerParecer(entrada, hoje, 'BI').ok).toBe(false);
+    for (const delta of [{ validacaoEm: base.validacaoEm }, { estado: 'EM_ANDAMENTO' }, { dataUnica: 'outro' },
+      { referencia: base.referencia }, { referencia: entrada.referencia + '?q=1' }, { liberacaoEm: '' }, { conferido: '' }]) {
+      expect(lerParecer({ ...entrada, ...delta }, hoje, 'FINANCAS').ok).toBe(false);
+    }
+  });
   it('mantém datas distintas e não transforma aprovação técnica em liberação', () => {
     expect(lerParecer(base, hoje)).toMatchObject({ ok: true, dados: { validacaoEm: '2026-11-07', liberacaoEm: '2026-11-08' } });
     expect(lerParecer({ ...base, estado: 'EM_ANDAMENTO', liberacaoEm: '' }, hoje)).toMatchObject({ ok: true, dados: { estado: 'EM_ANDAMENTO', liberacaoEm: null } });

@@ -19,8 +19,10 @@ interface ConsultaReviewFila {
 }
 
 interface PropsPainelReviewFila {
+  children: React.ReactNode;
   central: string;
   parceiroNome: string;
+  vozDoCliente: string;
   lojas: readonly { id: string; nome: string }[];
   consulta: ConsultaReviewFila | null;
 }
@@ -97,13 +99,18 @@ function SugestoesReview({ base, lojas, consulta }: {
   </>;
 }
 
-export function PainelReviewFila({ central, parceiroNome, lojas, consulta }: PropsPainelReviewFila) {
+export function PainelReviewFila({ central, parceiroNome, lojas, consulta, children, vozDoCliente }: PropsPainelReviewFila) {
   return <div className="space-y-5">
-    <TrilhaDaPagina itens={[{ rotulo: parceiroNome, href: central }, { rotulo: 'Avaliações em demonstração' }]} />
+    <TrilhaDaPagina itens={[{ rotulo: parceiroNome, href: central }, { rotulo: 'Avaliações do iFood TEST' }]} />
     <Voltar href={consulta ? `${central}?loja=${encodeURIComponent(consulta.lojaId)}` : central}>Voltar para Integrações</Voltar>
-    <PageHeader icone="canais" cor={COR.parceiros} titulo="Avaliações em demonstração" subtitulo={parceiroNome} />
+    <PageHeader icone="canais" cor={COR.parceiros} titulo="Avaliações do iFood TEST" subtitulo={parceiroNome} />
+    {children}
+    {consulta && <Link href={`${vozDoCliente}?${new URLSearchParams({ loja: consulta.lojaId, historico: '1' })}`}
+      className={LINK_DA_FILA} prefetch={false}>Histórico de casos</Link>}
     <Aviso tom="alerta" titulo="Demonstração · dados simulados">
-      A fila local é somente para consulta. Coleta e envio de respostas pelo iFood seguem previstos para Review.
+      As sugestões abaixo são exemplos editoriais para consulta.
+      {consulta && <p><Link href={`${vozDoCliente}?${new URLSearchParams({ loja: consulta.lojaId, exemplo: '1' })}`}
+        className={LINK_DA_FILA} prefetch={false}>Abrir demonstração da Voz do Cliente</Link></p>}
     </Aviso>
     {consulta ? <SugestoesReview base={`${central}/review`} lojas={lojas} consulta={consulta} /> :
       <Vazio titulo="Nenhuma loja de teste disponível para consulta." />}

@@ -11,9 +11,25 @@ const texto = z.string().trim().min(1);
 const canaisSchema = z.array(z.looseObject({ operation: texto, salesChannel: texto }));
 const statusSchema = z.object({
   available: z.boolean(),
-  state: z.enum(['OK', 'WARNING', 'CLOSED', 'ERROR']),
+  state: z.enum(['OK', 'WARNING', 'CLOSED', 'ERROR', 'UNAVAILABLE']),
   validations: z.array(z.object({ code: texto, state: texto })),
 });
+
+const codigosDeValidacao = new Set(['is-connected', 'opening-hours', 'catalog-enabled', 'delivery-area',
+  'is.connected.config', 'is.not.connected.config', 'during.opening-hours.config',
+  'unavailabilities', 'radius-restriction', 'payout-blocked', 'logistics-blocked', 'terms-service-violation', 'status-availability']);
+const estadosDeValidacao = new Set(statusSchema.shape.state.options as readonly string[]);
+
+/** O recibo conserva os pares documentados. Mensagens e identificadores livres do provedor ficam fora da projeção. */
+export function resumirValidacoesStatusMerchant(validacoes: readonly { code: string; state: string }[]) {
+  const pares = new Map<string, { codigo: string; estado: string }>();
+  for (const validacao of validacoes) {
+    const codigo = codigosDeValidacao.has(validacao.code) ? validacao.code : 'OUTRO';
+    const estado = estadosDeValidacao.has(validacao.state) ? validacao.state : 'OUTRO';
+    pares.set(codigo + ':' + estado, { codigo, estado });
+  }
+  return [...pares.values()];
+}
 
 export class ErroContratoMerchantStatus extends Error {
   constructor(public readonly codigo: 'PARAMETROS' | 'ESQUEMA', mensagem: string) {
@@ -38,7 +54,7 @@ export function chamadaDoStatusMerchant(entrada: unknown): ChamadaIfood {
 }
 
 /** Projeta o corpo de sucesso do GET. A operação e o canal são selecionados na resposta da loja solicitada. */
-export function conferirStatusMerchant(entrada: unknown, resposta: unknown) {
+export function conferirCanalDoStatusMerchant(entrada: unknown, resposta: unknown) {
   const { merchantId, operation, salesChannel } = lerConsulta(entrada);
   const consulta = { merchantIdSolicitado: merchantId, operation, salesChannel };
   const canais = canaisSchema.safeParse(resposta);
@@ -52,12 +68,18 @@ export function conferirStatusMerchant(entrada: unknown, resposta: unknown) {
     return item.operation.toUpperCase() === operation && canalRecebido === salesChannel;
   });
   if (selecionados.length !== 1) {
-    return { ...consulta, situacao: 'inconclusiva', motivo: selecionados.length === 0 ? 'canal-ausente' : 'canal-duplicado' } as const;
+    return { canalRecebido: null, resultado: { ...consulta, situacao: 'inconclusiva',
+      motivo: selecionados.length === 0 ? 'canal-ausente' : 'canal-duplicado' } } as const;
   }
 
   const resultado = statusSchema.safeParse(selecionados[0]);
   if (!resultado.success) {
     throw new ErroContratoMerchantStatus('ESQUEMA', 'O status Merchant do canal consultado está fora do formato esperado.');
   }
-  return { ...consulta, situacao: 'observada', ...resultado.data } as const;
+  return { canalRecebido: selecionados[0].salesChannel === 'ifood-app' ? 'ifood-app' : 'MARKETPLACE',
+    resultado: { ...consulta, situacao: 'observada', ...resultado.data } } as const;
+}
+
+export function conferirStatusMerchant(entrada: unknown, resposta: unknown) {
+  return conferirCanalDoStatusMerchant(entrada, resposta).resultado;
 }

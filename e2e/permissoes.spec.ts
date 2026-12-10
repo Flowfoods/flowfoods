@@ -148,6 +148,9 @@ test.describe('Dono: controle positivo', () => {
     const painel = page.locator('#leituras-api');
     await expect(painel.getByRole('heading', { name: 'Leituras da API Financial Events' })).toBeVisible();
     await expect(painel).toContainText(`${d.alfa.lojaPenha.nome} · fevereiro de 2026`);
+    await abrir(page, url(d.alfa.lojaPenha.id) + '&fonteLeitura=origem-inexistente');
+    await expect(page.getByText('Esta conexão não está disponível para a loja selecionada.')).toBeVisible();
+    await expect(painel).toHaveCount(0);
     await abrir(page, url(d.beta.loja.id));
     await expect(page.getByText('Esta loja não está disponível no seu acesso.')).toBeVisible();
     await expect(painel).toHaveCount(0);

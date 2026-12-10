@@ -10,7 +10,7 @@ export class ConflitoReviewPolitica extends Error {
   constructor() { super('A política mudou. Releia a versão antes de gravar.'); this.name = 'ConflitoReviewPolitica'; }
 }
 
-export async function versionarReviewPolitica(cliente: ClienteDoParceiro, sessao: SessaoErp, entrada: unknown) {
+export async function versionarReviewPolitica(cliente: ClienteDoParceiro, sessao: SessaoErp, entrada: unknown, demonstracao = false) {
   const e = novaReviewPoliticaSchema.parse(entrada);
   if (!sessao.userId?.trim() || !sessao.autorNome?.trim()) throw new Error('Autor de servidor obrigatório.');
   try {
@@ -18,7 +18,8 @@ export async function versionarReviewPolitica(cliente: ClienteDoParceiro, sessao
       if (e.lojaId !== null && !await tx.loja.findFirst({ where: { id: e.lojaId }, select: { id: true } })) {
         throw new Error('Loja não pertence ao parceiro.');
       }
-      const alvo = alvoReviewPolitica(e.lojaId);
+      if (demonstracao && !e.lojaId) throw new Error('O exemplo precisa de loja.');
+      const alvo = demonstracao ? 'DEMONSTRACAO:' + e.lojaId : alvoReviewPolitica(e.lojaId);
       const anterior = await tx.reviewPolitica.findFirst({ where: { alvo } });
       if ((anterior?.versaoAtual ?? 0) !== e.versaoEsperada) throw new ConflitoReviewPolitica();
       const numero = e.versaoEsperada + 1;
@@ -55,10 +56,11 @@ export async function resolverReviewPolitica(cliente: ClienteDoParceiro, lojaId:
 }
 
 /** Uso interno em transação repetível já aberta; não aceitar snapshot do cliente. */
-export async function resolverReviewPoliticaNaTransacao(tx: ClienteDoParceiro, lojaId: string) {
+export async function resolverReviewPoliticaNaTransacao(tx: ClienteDoParceiro, lojaId: string, demonstracao = false) {
   if (!lojaId.trim()) throw new Error('Loja obrigatória.');
   if (!await tx.loja.findFirst({ where: { id: lojaId }, select: { id: true } })) throw new Error('Loja não pertence ao parceiro.');
-  const candidatas = await tx.reviewPolitica.findMany({ where: { alvo: { in: ['PARCEIRO', alvoReviewPolitica(lojaId)] } } });
+  const alvos = demonstracao ? ['DEMONSTRACAO:' + lojaId] : ['PARCEIRO', alvoReviewPolitica(lojaId)];
+  const candidatas = await tx.reviewPolitica.findMany({ where: { alvo: { in: alvos } } });
   const politica = candidatas.find((p) => p.lojaId === lojaId) ?? candidatas.find((p) => p.lojaId === null);
   if (!politica) return null;
   const versao = await tx.reviewPoliticaVersao.findFirst({ where: { politicaId: politica.id, numero: politica.versaoAtual } });

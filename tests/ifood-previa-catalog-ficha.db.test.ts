@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
@@ -12,8 +12,19 @@ import { executarConferenciaCatalogItemTest } from '@/lib/integracoes/ifood/conf
 import { executarConferenciaProdutoPedidoTest } from '@/lib/integracoes/ifood/conferencia-produto-pedido-test';
 import { gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
 import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
+import { concluirImportacaoDaJanela, enfileirarRecebimentosDaJanela, importacaoDaJanelaAutorizada,
+  reservarImportacaoDaJanela } from '@/lib/integracoes/core/importacao-recebimento-janela-test';
+import { processarUmaImportacaoJanelaTest } from '@/lib/integracoes/ifood/worker-importacao-janela-test';
+import { comPossePedidoIfoodTest } from '@/lib/integracoes/core/posse-analytics';
 import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-catalog-ficha-test';
 import { executarRegistroOfertaFichaTest } from '@/lib/integracoes/ifood/registrar-oferta-ficha-test';
+import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker-releitura-catalog-test';
+import { lerReleituraOfertaCatalogTest, solicitarReleituraOfertaCatalogTest } from '@/lib/integracoes/core/releitura-oferta-catalog-test';
+import { lerReleituraStatusMerchantTest, solicitarReleituraStatusMerchantTest } from '@/lib/integracoes/core/releitura-status-merchant-test';
+import { processarUmaReleituraStatusMerchantTest } from '@/lib/integracoes/ifood/worker-releitura-status-merchant-test';
+import { amostraMerchantJanelaEventsTestVigente, lerJanelaEventsTest, registrarAmostraMerchantJanelaEventsTest,
+  registrarRodadaJanelaEventsTest, reservarRodadaJanelaEventsTest,
+  rodadaJanelaEventsTestVigente, solicitarJanelaEventsTest } from '@/lib/integracoes/core/janela-events-test';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
 import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
@@ -82,7 +93,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   }
   function consultar(alvo: Awaited<ReturnType<typeof origem>>, opcoes: { codigo?: string | null; preco?: number | null;
     naListagem?: boolean; statusItem?: 'AVAILABLE' | 'UNAVAILABLE';
-    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string; produtoPrincipal?: string } = {}) {
+    statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string; produtoPrincipal?: string;
+    nomeItem?: string; nomePrincipal?: string | null; contextoId?: string; respostaIncompleta?: boolean } = {}) {
     const caminhos: string[] = [];
     const item = opcoes.item ?? itemId;
     const codigo = opcoes.codigo === undefined ? sku : opcoes.codigo;
@@ -97,21 +109,23 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       if (caminho === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
       if (caminho === base + '/catalogs') return json([{ catalogId: 'menu', groupId: 'grupo', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 }]);
       if (caminho === base + '/items/' + item + '/flat') {
-        const oferta = { id: item, categoryId: 'cat', status: opcoes.statusItem ?? 'AVAILABLE',
-          contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: itemContexto, externalCode: codigo, status: 'AVAILABLE' }] };
+        const oferta = { id: item, name: opcoes.nomeItem, categoryId: 'cat', status: opcoes.statusItem ?? 'AVAILABLE',
+          contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: opcoes.contextoId ?? itemContexto, externalCode: codigo, status: 'AVAILABLE' }] };
         return json(opcoes.produtoPrincipal ? { item: { ...oferta, productId: opcoes.produtoPrincipal },
-          products: [{ id: opcoes.produtoPrincipal, name: 'Prato', externalCode: 'produto-catalogo' }] } : oferta);
+          products: [{ id: opcoes.produtoPrincipal, name: opcoes.nomePrincipal === undefined ? 'Prato' : opcoes.nomePrincipal,
+            externalCode: 'produto-catalogo' }] } : oferta);
       }
       if (caminho === base + '/catalogs/menu/categories') return json([{ id: 'cat', name: 'Categoria', index: 0, status: 'AVAILABLE' }]);
       expect(caminho).toBe(base + '/catalogs/grupo/sellableItems');
       await opcoes.noUltimo?.();
+      if (opcoes.respostaIncompleta) return json({ paginaIncompleta: true });
       return json(opcoes.naListagem === false ? [] :
-        [{ itemId: itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
+        [{ itemId: opcoes.contextoId ?? itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
     };
     const args = ['--parceiro', opcoes.parceiro ?? alvo.parceiroId, '--conexao', alvo.conexaoId, '--app', appId, '--item', item];
     const deps = { env, transporte, armazem: armazemEmMemoria(), agora: () => Date.parse(opcoes.quando ?? observadoEm),
       buscarApp: (id: string) => db.integracaoApp.findUnique({ where: { id } }) };
-    return { caminhos, executar: () => executarPreviaCatalogFichaTest(args, deps, db),
+    return { caminhos, deps, executar: () => executarPreviaCatalogFichaTest(args, deps, db),
       compararPedido: (pedido: string, extra: string[] = []) => executarConferenciaProdutoPedidoTest([...args, '--pedido', pedido, ...extra], deps, db),
       registrar: () => executarRegistroOfertaFichaTest(args, deps, db),
       conferencia: () => executarConferenciaCatalogItemTest(['--app-id', appId, '--loja', alvo.merchant, '--item', item], deps) };
@@ -146,6 +160,446 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     });
     return pedidoId;
   }
+
+  async function prepararReleitura() {
+    const cliente = await parceiro(), alvo = await origem(cliente);
+    await consultar(alvo).registrar();
+    const oferta = await cliente.ofertaCatalogFicha.findFirstOrThrow();
+    const cadastro = await db.parceiroFlow.findFirstOrThrow({ where: { id: cliente.parceiroId } });
+    const ctx = { cliente, parceiro: cadastro, sessao: { userId: 'admin-sintetico', autorNome: nome },
+      alcance: ALCANCE_FLOWFOODS, podeEscrever: true, bloqueio: null };
+    return { alvo, oferta, ctx, cliente };
+  }
+
+  // Relógio de fixtures restrito ao banco de teste local, sob o dono das migrations.
+  // Os gatilhos e a RLS estão ativos em todas as chamadas das APIs sob teste.
+  async function simularTempoJanela(id: string, situacao: 'rodada-devida' | 'posse-expirada' | 'janela-expirada') {
+    await db.$transaction(async tx => {
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" NO FORCE ROW LEVEL SECURITY`;
+      await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" DISABLE TRIGGER "JanelaEventsTest_confere"`;
+      if (situacao === 'rodada-devida') {
+        await tx.$executeRaw`UPDATE "JanelaEventsTest" SET "proximaEm"="solicitadoEm" WHERE id=${id}`;
+      } else if (situacao === 'posse-expirada') {
+        await tx.$executeRaw`UPDATE "JanelaEventsTest" SET "expiraEm"="solicitadoEm" WHERE id=${id}`;
+      } else {
+        await tx.$executeRaw`UPDATE "JanelaEventsTest" SET "solicitadoEm"="solicitadoEm"-interval '6 minutes',
+          "limiteEm"="limiteEm"-interval '6 minutes',"proximaEm"="proximaEm"-interval '6 minutes' WHERE id=${id}`;
+      }
+      await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" ENABLE TRIGGER "JanelaEventsTest_confere"`;
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" FORCE ROW LEVEL SECURITY`;
+    });
+  }
+
+  const semEventos = { situacao: 'OK', novos: 0, reentregues: 0, httpPolling: 204, ack: 'sem-lote-disponivel' } as const;
+
+  async function prepararImportacaoDaJanela(liberado = true) {
+    const { cliente, alvo, oferta, ctx } = await prepararReleitura();
+    const liberacao = await cliente.liberacaoDeModulo.create({ data: {
+      parceiroId: cliente.parceiroId, modulo: 'pedidos-na-cozinha', liberado, mudadoPorNome: nome,
+    } });
+    expect(await solicitarJanelaEventsTest(ctx, oferta.id, null)).toMatchObject({ ok: true });
+    const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+    const pedidoId = randomUUID(), criadoEm = new Date().toISOString();
+    const fonte = { lojaId: alvo.lojaId, conexaoId: alvo.conexaoId, appId, ambiente: 'TEST', merchantId: alvo.merchant };
+    const evento = (id = randomUUID(), fullCode = 'PLACED') => ({
+      id, orderId: pedidoId, merchantId: alvo.merchant, code: fullCode === 'PLACED' ? 'PLC' : 'OUTRO', fullCode, category: 'FOOD', createdAt: criadoEm,
+    });
+    const receber = (eventos: ReturnType<typeof evento>[], naJanela = true) => gravarLoteEventsIfood(cliente, fonte, { status: 200, dados: eventos },
+      naJanela ? (tx, ids) => enfileirarRecebimentosDaJanela(tx, rodada, ids) : undefined);
+    const rotas: string[] = [];
+    const detalhe = { id: pedidoId, merchant: { id: alvo.merchant }, category: 'FOOD', isTest: true, displayId: '3210', orderType: 'DELIVERY',
+      orderTiming: 'IMMEDIATE', createdAt: criadoEm, total: { subTotal: 10, orderAmount: 10 },
+      items: [{ id: randomUUID(), uniqueId: randomUUID(), index: 0, name: 'Prato sintético', quantity: 1 }] };
+    const processar = (status = 200, antesDoDetalhe?: () => Promise<void>) => processarUmaImportacaoJanelaTest(cliente.parceiroId, {
+      ...consultar(alvo).deps, env: { ...env, DATABASE_URL: url },
+      transporte: async req => {
+        const rota = new URL(req.url).pathname;
+        rotas.push(rota);
+        const json = (corpo: unknown) => ({ status: 200, cabecalhos: {}, corpo: JSON.stringify(corpo) });
+        if (rota === '/authentication/v1.0/oauth/token') return json({ accessToken: 'fixture', expiresIn: 3600 });
+        expect(req.metodo).toBe('GET');
+        if (rota === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
+        expect(rota).toBe('/order/v1.0/orders/' + pedidoId);
+        await antesDoDetalhe?.();
+        return { status, cabecalhos: { 'retry-after': '65' }, corpo: JSON.stringify(status === 200 ? detalhe : { error: 'aguarde' }) };
+      },
+    }, db);
+    return { cliente, alvo, rodada, evento, receber, processar, rotas, pedidoId, liberacao, ctx, oferta };
+  }
+
+  it('importa só recibos operacionais da rodada, uma vez por pedido, incluindo lote com ACK ainda pendente', async () => {
+    const { cliente, rodada, receber, processar, evento, rotas, ctx, oferta } = await prepararImportacaoDaJanela();
+    await receber([evento()], false);
+    const novo = evento();
+    await receber([novo, evento(randomUUID(), 'NOVO_EVENTO')]);
+    await receber([novo]);
+    expect(await cliente.importacaoRecebimentoJanelaTest.count()).toBe(1);
+    expect(await cliente.integracaoEventoIfoodAck.count({ where: { ackAceitoEm: null } })).toBe(3);
+    await processar();
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'IMPORTADO', tentativas: 1, httpOrders: 200, revisao: 1 });
+    expect(await cliente.pedidoVenda.count()).toBe(1);
+    const chamadas = rotas.length;
+    await receber([evento(randomUUID(), 'CONFIRMED')]);
+    await processar();
+    expect(rotas.length).toBe(chamadas);
+    expect(await cliente.importacaoRecebimentoJanelaTest.count({ where: { estado: 'JA_IMPORTADO', revisao: 1, httpOrders: null } })).toBe(1);
+    expect(await cliente.pedidoVendaItem.count()).toBe(1);
+    expect(await lerJanelaEventsTest(ctx, oferta.id)).toMatchObject({ id: rodada.id, importarPedidos: true });
+  });
+
+  it('preserva a inbox sem o KDS; a posterior liberação não inclui a janela anterior', async () => {
+    const { cliente, rodada, receber, evento, liberacao, processar, rotas } = await prepararImportacaoDaJanela(false);
+    await cliente.liberacaoDeModulo.update({ where: { id: liberacao.id }, data: { liberado: true } });
+    await expect(cliente.janelaEventsTest.update({ where: { id: rodada.id }, data: { importarPedidos: true } })).rejects.toThrow();
+    await receber([evento()]);
+    await processar();
+    expect(await cliente.integracaoEventoIfoodAck.count()).toBe(1);
+    expect(await cliente.importacaoRecebimentoJanelaTest.count()).toBe(0);
+    expect(rotas).toEqual([]);
+  });
+
+  it('a revogação entre GET Orders e commit impede a importação e preserva o recibo', async () => {
+    const { cliente, receber, processar, evento, liberacao } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    await processar(200, async () => { await cliente.liberacaoDeModulo.update({ where: { id: liberacao.id }, data: { liberado: false } }); });
+    expect(await cliente.pedidoVenda.count()).toBe(0);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', httpOrders: 200 });
+  });
+
+  it.each([404,429])('respeita o prazo da origem para resposta temporária de Orders %i', async status => {
+    const { cliente, receber, processar, evento, rotas } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    const inicio = Date.now();
+    await processar(status);
+    const registro = await cliente.importacaoRecebimentoJanelaTest.findFirstOrThrow();
+    expect(registro).toMatchObject({ estado: 'PENDENTE', httpOrders: status, tentativas: 1 });
+    expect(registro.proximaEm.getTime()).toBeGreaterThanOrEqual(inicio + 65_000);
+    const chamadas = rotas.length;
+    await processar();
+    expect(rotas.length).toBe(chamadas);
+  });
+
+  it('isola a reserva entre parceiros e encerra três tentativas sem apagar o recibo', async () => {
+    const { cliente, receber, processar, evento, rotas } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    expect(await reservarImportacaoDaJanela(await parceiro())).toBeNull();
+    const concorrentes = await Promise.all([reservarImportacaoDaJanela(cliente), reservarImportacaoDaJanela(cliente)]);
+    expect(concorrentes.filter(Boolean)).toHaveLength(1);
+    const titular = concorrentes.find(r => r !== null)!;
+    const retentar = { estado: 'PENDENTE', httpOrders: null, esperaSegundos: 0 } as const;
+    expect(await concluirImportacaoDaJanela(cliente, { ...titular, posse: randomUUID() }, retentar)).toBe(false);
+    expect(await concluirImportacaoDaJanela(cliente, titular, retentar)).toBe(true);
+    const segunda = (await reservarImportacaoDaJanela(cliente))!;
+    expect(segunda.tentativas).toBe(2);
+    expect(await concluirImportacaoDaJanela(cliente, segunda, retentar)).toBe(true);
+    await processar(503);
+    const chamadas = rotas.length;
+    await processar();
+    expect(rotas.length).toBe(chamadas);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'FALHA', tentativas: 3, httpOrders: 503 });
+    expect(await cliente.integracaoEventoIfoodAck.count()).toBe(1);
+    expect(await cliente.pedidoVenda.count()).toBe(0);
+  });
+
+  it('aguarda três passagens com Orders ocupado e importa na primeira tentativa após o comando manual liberar a posse', async () => {
+    const { cliente, receber, processar, evento, rotas } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    const titular = await comPossePedidoIfoodTest(url!, async () => {
+      for (let passagem = 0; passagem < 3; passagem++) await processar();
+      return true;
+    });
+    expect(titular).toBe(true);
+    expect(rotas).toEqual([]);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'PENDENTE', tentativas: 0 });
+    await processar();
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'IMPORTADO', tentativas: 1, httpOrders: 200 });
+    expect(await cliente.pedidoVenda.count()).toBe(1);
+  });
+
+  it('recusa o grant revogado antes de emitir qualquer requisição', async () => {
+    const { cliente, receber, processar, evento, rotas, alvo } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    expect(await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome)).toMatchObject({ ok: true });
+    await processar();
+    expect(rotas).toEqual([]);
+    expect(await cliente.importacaoRecebimentoJanelaTest.findFirst()).toMatchObject({ estado: 'INDISPONIVEL', httpOrders: null });
+    expect(await cliente.pedidoVenda.count()).toBe(0);
+  });
+
+  it('mantém liberação da cozinha e vínculo da loja estáveis até concluir a gravação', async () => {
+    const { cliente, receber, evento, liberacao, alvo } = await prepararImportacaoDaJanela();
+    await receber([evento()]);
+    const reserva = (await reservarImportacaoDaJanela(cliente))!;
+    const disponiveisParaAlteracao = () => cliente.transacao(async tx => {
+      const cozinha = await tx.sql`SELECT id FROM "LiberacaoDeModulo" WHERE "parceiroId"=${cliente.parceiroId}
+        AND id=${liberacao.id} FOR UPDATE SKIP LOCKED`;
+      const vinculo = await tx.sql`SELECT id FROM "IntegracaoConexaoModulo" WHERE "parceiroId"=${cliente.parceiroId}
+        AND id=${alvo.vinculoId} FOR UPDATE SKIP LOCKED`;
+      return [cozinha.length, vinculo.length];
+    });
+    await cliente.transacao(async tx => {
+      expect(await importacaoDaJanelaAutorizada(tx, reserva)).toBe(true);
+      expect(await disponiveisParaAlteracao()).toEqual([0,0]);
+    });
+    expect(await disponiveisParaAlteracao()).toEqual([1,1]);
+  });
+
+  it('janela Events TEST compartilha a origem entre ofertas, reserva uma rodada e recusa reenvio tardio do formulário', async () => {
+    const { cliente, oferta, alvo, ctx } = await prepararReleitura();
+    const item = randomUUID();
+    await consultar(alvo, { item, contextoId: randomUUID() }).registrar();
+    const outra = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { itemId: item } });
+    expect(await lerJanelaEventsTest(ctx, outra.id)).toBe('SEM_SOLICITACAO');
+    const pedidos = await Promise.all([solicitarJanelaEventsTest(ctx, outra.id, null), solicitarJanelaEventsTest(ctx, oferta.id, null)]);
+    expect(pedidos).toEqual([{ ok: true, estado: 'ABERTA' }, { ok: true, estado: 'ABERTA' }]);
+    expect(await cliente.janelaEventsTest.count()).toBe(1);
+    const reservas = await Promise.all([reservarRodadaJanelaEventsTest(cliente), reservarRodadaJanelaEventsTest(cliente)]);
+    expect(reservas.filter(Boolean)).toHaveLength(1);
+    const rodada = reservas.find(r => r !== null)!;
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(true);
+    const amostra = { disponivel: false, estadoCanal: 'ERROR' };
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada,
+      { situacao: 'OK', novos: 1, reentregues: 0, httpPolling: 200, ack: 'aceito' })).toBe(true);
+    expect(await lerJanelaEventsTest(ctx, outra.id)).toMatchObject({ estado: 'COM_EVENTOS', disponivel: null, ack: 'aceito' });
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(false);
+    expect(await amostraMerchantJanelaEventsTestVigente(cliente, rodada)).toBe(true);
+    expect(await registrarAmostraMerchantJanelaEventsTest(cliente, { ...rodada, posse: randomUUID() }, amostra)).toBe(false);
+    expect(await registrarAmostraMerchantJanelaEventsTest(cliente, rodada, amostra)).toBe(true);
+    expect(await registrarAmostraMerchantJanelaEventsTest(cliente, rodada, { disponivel: true, estadoCanal: 'OK' })).toBe(false);
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(false);
+    expect(await lerJanelaEventsTest(ctx, outra.id)).toMatchObject({ id: rodada.id, estado: 'COM_EVENTOS', tentativas: 1,
+      rodadasConfirmadas: 1, httpPolling: 200, novos: 1, reentregues: 0, ack: 'aceito', ...amostra, statusMerchantEm: expect.any(Date) });
+    expect(await solicitarJanelaEventsTest(ctx, oferta.id, null)).toMatchObject({ ok: false });
+    expect(await solicitarJanelaEventsTest(ctx, outra.id, rodada.id)).toEqual({ ok: true, estado: 'ABERTA' });
+    expect(await cliente.janelaEventsTest.count()).toBe(2);
+  });
+
+  it('janela Events TEST só encerra sem eventos após dez rodadas confirmadas com intervalo mínimo', async () => {
+    const { ctx, oferta, cliente } = await prepararReleitura();
+    await solicitarJanelaEventsTest(ctx, oferta.id, null);
+    const janela = await cliente.janelaEventsTest.findFirstOrThrow();
+    expect(janela.limiteEm.getTime() - janela.solicitadoEm.getTime()).toBe(300000);
+    for (let numero = 1; numero <= 10; numero++) {
+      const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+      expect(rodada.tentativas).toBe(numero);
+      expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(true);
+      if (numero === 2) expect(await registrarAmostraMerchantJanelaEventsTest(cliente, rodada, { disponivel: true, estadoCanal: 'OK' })).toBe(true);
+      expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+      if (numero < 10) {
+        const [intervalo] = await cliente.sql<{ aguardar: boolean }>`SELECT "proximaEm">clock_timestamp()+interval '25 seconds' AS aguardar
+          FROM "JanelaEventsTest" WHERE "parceiroId"=${cliente.parceiroId} AND id=${janela.id}`;
+        expect(intervalo.aguardar).toBe(true);
+        await simularTempoJanela(janela.id, 'rodada-devida');
+      }
+    }
+    expect(await lerJanelaEventsTest(ctx, oferta.id)).toMatchObject({ estado: 'SEM_EVENTOS', rodadasConfirmadas: 10,
+      tentativas: 10, disponivel: true, estadoCanal: 'OK', httpPolling: 204, novos: 0, reentregues: 0 });
+  });
+
+  it('janela Events TEST expira sem declarar polling e não atribui recibo de uma posse encerrada', async () => {
+    const { ctx, oferta, cliente } = await prepararReleitura();
+    await solicitarJanelaEventsTest(ctx, oferta.id, null);
+    const anterior = await cliente.janelaEventsTest.findFirstOrThrow();
+    await simularTempoJanela(anterior.id, 'janela-expirada');
+    expect(await lerJanelaEventsTest(ctx, oferta.id)).toMatchObject({ estado: 'EXPIRADA', tentativas: 0, rodadasConfirmadas: 0, httpPolling: null, ack: null });
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await solicitarJanelaEventsTest(ctx, oferta.id, anterior.id)).toEqual({ ok: true, estado: 'ABERTA' });
+    const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(await registrarRodadaJanelaEventsTest(cliente, { ...rodada, posse: randomUUID() }, semEventos)).toBe(false);
+    await simularTempoJanela(rodada.id, 'posse-expirada');
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(false);
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(false);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await lerJanelaEventsTest(ctx, oferta.id)).toMatchObject({ estado: 'FALHA', tentativas: 1, rodadasConfirmadas: 0, ack: null });
+  });
+
+  it('janela Events TEST isola parceiros e recusa escopo revogado antes de adquirir ou publicar', async () => {
+    const { ctx, oferta, alvo, cliente } = await prepararReleitura(), outro = await prepararReleitura();
+    expect(await solicitarJanelaEventsTest({ ...ctx, podeEscrever: false }, oferta.id, null)).toMatchObject({ ok: false });
+    expect(await solicitarJanelaEventsTest(outro.ctx, oferta.id, null)).toMatchObject({ ok: false });
+    await solicitarJanelaEventsTest(ctx, oferta.id, null);
+    const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(await reservarRodadaJanelaEventsTest(outro.cliente)).toBeNull();
+    expect(await lerJanelaEventsTest(outro.ctx, oferta.id)).toBeNull();
+    expect(await rodadaJanelaEventsTestVigente(outro.cliente, rodada)).toBe(false);
+    if (perfil.rls) expect(await outro.cliente.sql`SELECT id FROM "JanelaEventsTest" WHERE id=${rodada.id}`).toEqual([]);
+    await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome);
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(false);
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(true);
+    expect(await cliente.janelaEventsTest.findFirst()).toMatchObject({ estado: 'FALHA', rodadasConfirmadas: 0 });
+    await expect(cliente.janelaEventsTest.deleteMany()).rejects.toThrow();
+  });
+
+  function statusMerchant(alvo: Awaited<ReturnType<typeof origem>>, duranteStatus?: () => Promise<void>, aposListar?: () => Promise<void>) {
+    const caminhos: string[] = [];
+    const deps = consultar(alvo).deps;
+    const transporte: Transporte = async pedido => {
+      const caminho = new URL(pedido.url).pathname;
+      caminhos.push(caminho);
+      if (caminho.endsWith('/oauth/token')) return deps.transporte(pedido);
+      if (caminho === '/merchant/v1.0/merchants') {
+        const resposta = await deps.transporte(pedido);
+        await aposListar?.();
+        return resposta;
+      }
+      expect(caminho).toBe('/merchant/v1.0/merchants/' + alvo.merchant + '/status');
+      await duranteStatus?.();
+      return { status: 200, cabecalhos: {}, corpo: JSON.stringify([{ operation: 'delivery', salesChannel: 'ifood-app',
+        available: false, state: 'ERROR', validations: [{ code: 'is-connected', state: 'ERROR', message: 'Texto descartado' }] }]) };
+    };
+    return { caminhos, processar: () => processarUmaReleituraStatusMerchantTest(alvo.parceiroId, { ...deps, transporte }, db) };
+  }
+
+  it('compartilha um recibo Merchant entre ofertas da mesma origem e preserva o catálogo', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    const outroItem = randomUUID();
+    await consultar(alvo, { item: outroItem, contextoId: randomUUID() }).registrar();
+    const outra = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { itemId: outroItem } });
+    expect(await lerReleituraStatusMerchantTest(ctx, outra.id)).toBe('SEM_SOLICITACAO');
+    const pedidos = await Promise.all([solicitarReleituraStatusMerchantTest(ctx, oferta.id), solicitarReleituraStatusMerchantTest(ctx, outra.id)]);
+    expect(pedidos).toEqual([{ ok: true, estado: 'PENDENTE' }, { ok: true, estado: 'PENDENTE' }]);
+    expect(await cliente.releituraStatusMerchantTest.count()).toBe(1);
+    const consulta = statusMerchant(alvo);
+    await Promise.all([consulta.processar(), consulta.processar()]);
+    expect(consulta.caminhos).toEqual(['/authentication/v1.0/oauth/token', '/merchant/v1.0/merchants',
+      '/merchant/v1.0/merchants/' + alvo.merchant + '/status']);
+    const esperado = { estado: 'OBSERVADA', tentativas: 1, httpStatus: 200, canalRecebido: 'ifood-app', disponivel: false,
+      estadoCanal: 'ERROR', quantidadeValidacoes: 1, validacoes: [{ codigo: 'is-connected', estado: 'ERROR' }] };
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toMatchObject(esperado);
+    expect(await lerReleituraStatusMerchantTest(ctx, outra.id)).toMatchObject(esperado);
+    expect(await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { id: oferta.id } })).toEqual(oferta);
+    expect(await cliente.releituraCatalogTest.count()).toBe(0);
+    await expect(cliente.releituraStatusMerchantTest.deleteMany()).rejects.toThrow();
+    await expect(cliente.releituraStatusMerchantTest.updateMany({ data: { disponivel: true } })).rejects.toThrow();
+  });
+
+  it('isola a origem Merchant, recusa perfil sem escrita e descarta o retorno se o grant local mudar', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura(), outro = await prepararReleitura();
+    expect(await lerReleituraStatusMerchantTest(outro.ctx, oferta.id)).toBeNull();
+    expect(await solicitarReleituraStatusMerchantTest(outro.ctx, oferta.id)).toMatchObject({ ok: false });
+    expect(await solicitarReleituraStatusMerchantTest({ ...ctx, podeEscrever: false }, oferta.id)).toMatchObject({ ok: false });
+    await solicitarReleituraStatusMerchantTest(ctx, oferta.id);
+    const tarefa = await cliente.releituraStatusMerchantTest.findFirstOrThrow();
+    expect(await outro.cliente.releituraStatusMerchantTest.count()).toBe(0);
+    expect(await outro.cliente.releituraStatusMerchantTest.findFirst({ where: { id: tarefa.id } })).toBeNull();
+    await statusMerchant(alvo, async () => { await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome); }).processar();
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toBeNull();
+    expect(await cliente.releituraStatusMerchantTest.findFirst()).toMatchObject({ estado: 'FALHA', httpStatus: null,
+      disponivel: null, estadoCanal: null, quantidadeValidacoes: null, validacoes: [] });
+  });
+
+  it('rejeita a resposta com posse vencida e limita as retomadas da consulta Merchant', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    await solicitarReleituraStatusMerchantTest(ctx, oferta.id);
+    const tarefa = await cliente.releituraStatusMerchantTest.findFirstOrThrow();
+    await statusMerchant(alvo, async () => {
+      await cliente.releituraStatusMerchantTest.update({ where: { id: tarefa.id }, data: { expiraEm: new Date(1) } });
+    }).processar();
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toMatchObject({ estado: 'EM_EXECUCAO', tentativas: 1, disponivel: null });
+    await statusMerchant(alvo).processar();
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toMatchObject({ estado: 'OBSERVADA', tentativas: 2, disponivel: false });
+    await solicitarReleituraStatusMerchantTest(ctx, oferta.id);
+    const ultima = await cliente.releituraStatusMerchantTest.findFirstOrThrow({ where: { estado: 'PENDENTE' } });
+    await cliente.releituraStatusMerchantTest.update({ where: { id: ultima.id },
+      data: { estado: 'EM_EXECUCAO', posse: randomUUID(), tentativas: 3, expiraEm: new Date(1) } });
+    const esgotada = statusMerchant(alvo);
+    await esgotada.processar();
+    expect(esgotada.caminhos).toEqual([]);
+    expect(await lerReleituraStatusMerchantTest(ctx, oferta.id)).toMatchObject({ estado: 'FALHA', tentativas: 3, disponivel: null });
+  });
+
+  it('detém o GET de status se o grant local for pausado durante a confirmação da identidade', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    await solicitarReleituraStatusMerchantTest(ctx, oferta.id);
+    const leitura = statusMerchant(alvo, undefined, async () => { await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome); });
+    await leitura.processar();
+    expect(leitura.caminhos).toEqual(['/authentication/v1.0/oauth/token','/merchant/v1.0/merchants']);
+    expect(await cliente.releituraStatusMerchantTest.findFirst()).toMatchObject({ estado: 'FALHA', httpStatus: null, disponivel: null });
+  });
+
+  it('consolida dois cliques de nível 1 e só um worker confirma a leitura oficial sintética', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toBe('SEM_SOLICITACAO');
+    const outra = await prepararReleitura();
+    expect(await solicitarReleituraOfertaCatalogTest(outra.ctx, oferta.id)).toMatchObject({ ok: false });
+    expect(await solicitarReleituraOfertaCatalogTest({ ...ctx, podeEscrever: false }, oferta.id)).toMatchObject({ ok: false });
+    expect(await solicitarReleituraOfertaCatalogTest({ ...ctx, parceiro: { ...ctx.parceiro, homologacaoDeIntegracao: false } }, oferta.id)).toMatchObject({ ok: false });
+    const resultados = await Promise.all([solicitarReleituraOfertaCatalogTest(ctx, oferta.id), solicitarReleituraOfertaCatalogTest(ctx, oferta.id)]);
+    expect(resultados).toEqual([{ ok: true, estado: 'PENDENTE' }, { ok: true, estado: 'PENDENTE' }]);
+    expect(await cliente.releituraCatalogTest.count()).toBe(1);
+    expect(await cliente.releituraCatalogTest.findFirst()).toMatchObject({ usuarioId: 'admin-sintetico' });
+    const quando = '2026-11-30T12:05:00.000Z', principal = randomUUID();
+    const leitura = consultar(alvo, { quando, produtoPrincipal: principal });
+    await Promise.all([processarUmaReleituraCatalogTest(alvo.parceiroId, leitura.deps, db),
+      processarUmaReleituraCatalogTest(alvo.parceiroId, leitura.deps, db)]);
+    expect(leitura.caminhos).toHaveLength(6);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'VENDAVEL', tentativas: 1, concluidoEm: expect.any(Date) });
+    await expect(cliente.releituraCatalogTest.deleteMany({ where: { ofertaId: oferta.id } })).rejects.toThrow();
+    expect(await cliente.releituraCatalogTest.count({ where: { ofertaId: oferta.id } })).toBe(1);
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ produtoPrincipalIfoodId: principal, observadoEm: new Date(quando) });
+  });
+
+  it('mantém leitura incompleta e recusa de acesso distintas de uma observação de indisponibilidade', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    for (const falha of [{ statusUltimo: 429 }, { statusUltimo: 503 }, { noUltimo: async () => { throw new Error('timeout'); } }]) {
+      await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+      await processarUmaReleituraCatalogTest(alvo.parceiroId, consultar(alvo, falha).deps, db);
+      expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'FALHA' });
+      expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ vendavel: true });
+    }
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, consultar(alvo, { respostaIncompleta: true }).deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'INCONCLUSIVA' });
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ vendavel: true });
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const indisponivel = consultar(alvo, { quando: '2026-12-01T12:00:00.000Z', naListagem: false });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, indisponivel.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'INDISPONIVEL' });
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ vendavel: false });
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const revogada = consultar(alvo, { noUltimo: async () => { await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome); } });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, revogada.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toBeNull();
+    expect(await cliente.releituraCatalogTest.findFirst({ orderBy: { solicitadoEm: 'desc' } })).toMatchObject({ estado: 'FALHA' });
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ vendavel: false });
+  });
+
+  it('a substituição de contexto cria uma oferta atual e informa o alcance do recibo na histórica', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const contextoId = randomUUID();
+    const leitura = consultar(alvo, { quando: '2026-12-02T12:00:00.000Z', contextoId });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, leitura.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'INCONCLUSIVA', motivo: expect.stringContaining('substituiu') });
+    expect(await cliente.ofertaCatalogFicha.findFirst({ where: { id: oferta.id } })).toMatchObject({ atual: false });
+    const corrente = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { atual: true } });
+    expect(corrente).toMatchObject({ itemContextoId: contextoId, vendavel: true });
+    expect(await lerReleituraOfertaCatalogTest(ctx, corrente.id)).toBe('SEM_SOLICITACAO');
+    expect(await solicitarReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ ok: false });
+  });
+
+  it('recupera posse expirada, impede gravação tardia e encerra após três interrupções', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const tarefa = await cliente.releituraCatalogTest.findFirstOrThrow();
+    const expirar = async () => {
+      await cliente.releituraCatalogTest.update({ where: { id: tarefa.id }, data: { expiraEm: new Date(1) } });
+    };
+    const obsoleta = consultar(alvo, { quando: '2026-12-02T12:00:00.000Z', produtoPrincipal: randomUUID(), noUltimo: expirar });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, obsoleta.deps, db);
+    expect(await cliente.releituraCatalogTest.findFirst()).toMatchObject({ estado: 'EM_EXECUCAO', tentativas: 1 });
+    expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ produtoPrincipalIfoodId: null });
+    const nova = consultar(alvo, { quando: '2026-12-02T12:05:00.000Z' });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, nova.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'VENDAVEL', tentativas: 2 });
+    await solicitarReleituraOfertaCatalogTest(ctx, oferta.id);
+    const ultima = await cliente.releituraCatalogTest.findFirstOrThrow({ where: { estado: 'PENDENTE' } });
+    await cliente.releituraCatalogTest.update({ where: { id: ultima.id },
+      data: { estado: 'EM_EXECUCAO', posse: randomUUID(), tentativas: 3, expiraEm: new Date(1) } });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, nova.deps, db);
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'FALHA', tentativas: 3 });
+    expect(nova.caminhos).toHaveLength(6);
+  });
 
   it('compara o produto principal, o item e o contexto com linhas persistidas, sem consultar Orders nem criar vínculos', async () => {
     const parceiroTeste = await parceiro(), alvo = await origem(parceiroTeste), principal = randomUUID();
@@ -197,6 +651,65 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       codigo: 0, situacao: 'registrada', vendabilidade: 'nao-confirmada', observadoEm: depois,
     });
     expect(await consultar(alvo).registrar()).toMatchObject({ codigo: 1, situacao: 'anterior' });
+  });
+
+  it('revisa o principal da leitura oficial, preservando a identidade e o vínculo manual da oferta', async () => {
+    const a = await parceiro(), alvo = await origem(a);
+    expect(await consultar(alvo).registrar()).toMatchObject({ situacao: 'registrada' });
+    const oferta = await a.ofertaCatalogFicha.findFirstOrThrow();
+    const hashLegado = createHash('sha256').update(JSON.stringify([
+      'grupo', 'cat', sku, null, 'AVAILABLE', 'AVAILABLE', 'AVAILABLE', 'AVAILABLE', 'presente', 25,
+    ])).digest('hex');
+    expect(oferta).toMatchObject({ produtoPrincipalIfoodId: null, revisaoOferta: 1, conteudoSha256: hashLegado });
+
+    const interno = await produto(a, alvo.marcaId, sku);
+    expect(await escolherProdutoOferta(a, ALCANCE_FLOWFOODS, { lojaId: alvo.lojaId, ofertaId: oferta.id,
+      revisaoOferta: 1, revisaoVinculo: 0, produtoId: interno.id }, { nome, usuarioId: randomUUID() })).toEqual({ situacao: 'vinculado' });
+    const estado = () => a.ofertaCatalogFicha.findUniqueOrThrow({ where: { id: oferta.id } });
+    const principal = randomUUID(), substituto = randomUUID();
+    const t1 = '2026-11-29T12:05:00.000Z', t2 = '2026-11-29T12:10:00.000Z', t3 = '2026-11-29T12:15:00.000Z';
+    expect(await consultar(alvo, { quando: t1, produtoPrincipal: principal }).registrar()).toMatchObject({ situacao: 'registrada' });
+    expect(await consultar(alvo, { quando: t1, produtoPrincipal: principal }).registrar()).toMatchObject({ situacao: 'repetida' });
+    const primeira = await estado();
+    expect(primeira).toMatchObject({ produtoPrincipalIfoodId: principal, revisaoOferta: 2 });
+    expect(primeira.conteudoSha256).not.toBe(hashLegado);
+    expect(await consultar(alvo, { quando: t2, produtoPrincipal: substituto }).registrar()).toMatchObject({ situacao: 'registrada' });
+    expect(await consultar(alvo, { quando: t3, statusUltimo: 503 }).registrar()).toEqual({ codigo: 1, motivo: 'leitura-inconclusiva' });
+    const segunda = await estado();
+    expect(segunda).toMatchObject({ produtoPrincipalIfoodId: substituto, revisaoOferta: 3, observadoEm: new Date(t2) });
+    expect(segunda.conteudoSha256).not.toBe(primeira.conteudoSha256);
+
+    expect(await consultar(alvo, { quando: t3 }).registrar()).toMatchObject({ situacao: 'registrada' });
+    expect(await consultar(alvo, { quando: t3 }).registrar()).toMatchObject({ situacao: 'repetida' });
+    expect(await consultar(alvo, { quando: t2, produtoPrincipal: substituto }).registrar()).toMatchObject({ situacao: 'anterior' });
+    expect(await estado()).toMatchObject({ produtoPrincipalIfoodId: null, produtoId: interno.id, fichaId: interno.fichaId,
+      revisaoOferta: 4, revisaoVinculo: 1, observadoEm: new Date(t3), identidade: oferta.identidade,
+      consultaSha256: oferta.consultaSha256, conteudoSha256: hashLegado });
+    expect(await a.ofertaCatalogFicha.count()).toBe(1);
+  });
+
+  it('identifica a oferta sem nome pelo principal confirmado e respeita a leitura mais recente', async () => {
+    const cliente = await parceiro(), alvo = await origem(cliente);
+    const produtoPrincipal = randomUUID();
+    const ler = () => cliente.ofertaCatalogFicha.findFirstOrThrow();
+    const inicial = { produtoPrincipal, nomePrincipal: null };
+    await consultar(alvo, inicial).registrar();
+    const legado = await ler();
+    expect(legado).toMatchObject({ nome: null, nomeProdutoPrincipalIfood: null, produtoPrincipalIfoodId: produtoPrincipal });
+    const comNome = { produtoPrincipal, nomePrincipal: '  Produto no catálogo  ', quando: '2026-11-29T12:01:00.000Z' };
+    expect(await consultar(alvo, comNome).registrar()).toMatchObject({ situacao: 'registrada' });
+    expect(await consultar(alvo, comNome).registrar()).toMatchObject({ situacao: 'repetida' });
+    expect(await ler()).toMatchObject({ id: legado.id, nome: null, nomeProdutoPrincipalIfood: 'Produto no catálogo',
+      codigoExterno: sku, produtoId: null, revisaoOferta: 2 });
+
+    const comNomeItem = { ...comNome, nomeItem: 'Nome do item', quando: '2026-11-29T12:02:00.000Z' };
+    await consultar(alvo, comNomeItem).registrar();
+    expect(await ler()).toMatchObject({ nome: 'Nome do item', nomeProdutoPrincipalIfood: null, revisaoOferta: 3 });
+    expect(await consultar(alvo, { ...comNomeItem, nomePrincipal: 'Outro nome', quando: '2026-11-29T12:03:00.000Z' }).registrar())
+      .toMatchObject({ situacao: 'repetida' });
+
+    await consultar(alvo, { ...inicial, quando: '2026-11-29T12:04:00.000Z' }).registrar();
+    expect(await ler()).toMatchObject({ nome: null, nomeProdutoPrincipalIfood: null, revisaoOferta: 4, conteudoSha256: legado.conteudoSha256 });
   });
 
   it('compara o preço do vínculo escolhido mesmo quando outro produto tem o código do catálogo', async () => {

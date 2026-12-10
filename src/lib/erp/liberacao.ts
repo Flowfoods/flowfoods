@@ -40,6 +40,8 @@ export async function moduloLiberado(cliente: ClienteDoParceiro, modulo: ModuloC
   return r?.liberado ?? false;
 }
 
+interface FonteAdicionalGravada { conexaoId: string; lojaId: string }
+
 interface LiberacaoGravada {
   id: string;
   liberado: boolean;
@@ -47,22 +49,39 @@ interface LiberacaoGravada {
   consultoriaConexaoId: string | null;
   consultoriaRevisao: number;
   conexoesAdicionais: string[];
+  /** Mesmas adicionais, com a loja de cada conexão (a principal ou outra loja do parceiro). */
+  fontesAdicionais: FonteAdicionalGravada[];
 }
+
+/** Lojas do recorte com as conexões de cada uma: a loja da principal primeiro, com a principal à frente. */
+export interface LojaDoRecorte { lojaId: string; conexoes: string[] }
 
 async function lerLiberacao(cliente: ClienteDoParceiro, modulo: ModuloComLiberacao): Promise<LiberacaoGravada | undefined> {
   // Uma única leitura mantém a seleção e sua versão no mesmo snapshot.
-  const [linha] = await cliente.sql<LiberacaoGravada>`
+  const [linha] = await cliente.sql<Omit<LiberacaoGravada, 'conexoesAdicionais'>>`
     SELECT l.id, l.liberado, l."consultoriaLojaId", l."consultoriaConexaoId", l."consultoriaRevisao",
-      ARRAY(SELECT f."conexaoId" FROM "ConsultoriaFonteAdicional" f
-        WHERE f."parceiroId"=l."parceiroId" AND f."lojaId"=l."consultoriaLojaId" AND f."principalId"=l."consultoriaConexaoId") AS "conexoesAdicionais"
+      COALESCE((SELECT json_agg(json_build_object('conexaoId', f."conexaoId", 'lojaId', f."lojaId") ORDER BY f."conexaoId")
+        FROM "ConsultoriaFonteAdicional" f
+        WHERE f."parceiroId"=l."parceiroId" AND f."principalLojaId"=l."consultoriaLojaId" AND f."principalId"=l."consultoriaConexaoId"),
+        '[]'::json) AS "fontesAdicionais"
     FROM "LiberacaoDeModulo" l WHERE l."parceiroId"=${cliente.parceiroId} AND l.modulo=${modulo}`;
-  return linha && { ...linha, conexoesAdicionais: linha.conexoesAdicionais.sort() };
+  if (!linha) return undefined;
+  const fontesAdicionais = [...linha.fontesAdicionais].sort((x, y) => x.conexaoId < y.conexaoId ? -1 : x.conexaoId > y.conexaoId ? 1 : 0);
+  return { ...linha, fontesAdicionais, conexoesAdicionais: fontesAdicionais.map(f => f.conexaoId) };
+}
+
+function lojasDoRecorte(linha?: LiberacaoGravada): LojaDoRecorte[] {
+  if (!linha?.consultoriaLojaId || !linha.consultoriaConexaoId) return [];
+  const lojas = new Map<string, string[]>([[linha.consultoriaLojaId, [linha.consultoriaConexaoId]]]);
+  for (const fonte of linha.fontesAdicionais) lojas.set(fonte.lojaId, [...lojas.get(fonte.lojaId) ?? [], fonte.conexaoId]);
+  return [...lojas].map(([lojaId, conexoes]) => ({ lojaId, conexoes }));
 }
 
 async function apresentarRecorte(parceiroId: string, linha?: LiberacaoGravada) {
   const recorte = {
     liberado: linha?.liberado ?? false, consultoriaLojaId: linha?.consultoriaLojaId ?? null,
     consultoriaConexaoId: linha?.consultoriaConexaoId ?? null, conexoesAdicionais: linha?.conexoesAdicionais ?? [],
+    lojas: lojasDoRecorte(linha),
   };
   const dados = new TextEncoder().encode(JSON.stringify([parceiroId, linha?.consultoriaRevisao ?? 0, recorte]));
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', dados));
@@ -97,10 +116,12 @@ export async function opcoesDeRecorteDaConsultoria(cliente: ClienteDoParceiro, a
 export async function modulosLiberados(cliente: ClienteDoParceiro, alcance?: Pick<Alcance, 'lojas'>): Promise<Set<ModuloComLiberacao>> {
   const linhas = await cliente.liberacaoDeModulo.findMany({
     where: { liberado: true },
-    select: { modulo: true, consultoriaLojaId: true },
+    select: { modulo: true, consultoriaLojaId: true, fontesAdicionais: { select: { lojaId: true } } },
   });
+  // A Consultoria aparece para quem alcança ao menos uma loja do recorte; a leitura confere cada loja de novo.
   return new Set(linhas
-    .filter(l => l.modulo !== 'consultoria-de-delivery' || (l.consultoriaLojaId && (!alcance || alcancaLoja(alcance, l.consultoriaLojaId))))
+    .filter(l => l.modulo !== 'consultoria-de-delivery' || (l.consultoriaLojaId && (!alcance ||
+      [l.consultoriaLojaId, ...l.fontesAdicionais.map(f => f.lojaId)].some(lojaId => alcancaLoja(alcance, lojaId)))))
     .map(l => l.modulo).filter(ehModuloComLiberacao));
 }
 
@@ -140,7 +161,7 @@ function idDeConexaoValido(id: unknown): id is string {
   return typeof id === 'string' && id.length > 0 && id.length <= 128;
 }
 
-interface RecorteEscolhido { lojaId: string; conexaoId: string; conexoesAdicionais: string[] }
+interface RecorteEscolhido { lojaId: string; conexaoId: string; conexoesAdicionais: string[]; fontesAdicionais: FonteAdicionalGravada[] }
 
 async function validarOrigens(
   tx: ClienteDoParceiro, conexaoId: string, ambiente: AmbienteDeIntegracao, adicionais: string[],
@@ -161,11 +182,14 @@ async function validarOrigens(
   const origens = new Map(linhas.map(origem => [origem.id, origem]));
   const principal = origens.get(conexaoId);
   if (!principal || origens.size !== ids.length) return { erro: 'Toda origem escolhida precisa ter Analytics ativo neste parceiro e ambiente.' };
-  if (linhas.some(origem => origem.lojaId !== principal.lojaId)) return { erro: 'Escolha marcas da mesma loja da origem principal.' };
+  // Marcas de outras lojas ativas do mesmo parceiro e ambiente entram no recorte; cada loja do iFood só uma vez.
   if (new Set([...origens.values()].map(origem => origem.merchant)).size !== ids.length) {
     return { erro: 'Cada loja do iFood só pode aparecer uma vez no recorte.' };
   }
-  return { recorte: { lojaId: principal.lojaId, conexaoId, conexoesAdicionais: adicionais } };
+  return { recorte: {
+    lojaId: principal.lojaId, conexaoId, conexoesAdicionais: adicionais,
+    fontesAdicionais: adicionais.map(id => ({ conexaoId: id, lojaId: origens.get(id)!.lojaId })),
+  } };
 }
 
 /**
@@ -222,13 +246,22 @@ export async function mudarLiberacao(
       ? await tx.liberacaoDeModulo.update({ where: { id: atual.id }, data: dados, select: { id: true } })
       : await tx.liberacaoDeModulo.create({ data: { parceiroId: tx.parceiroId, modulo, ...dados }, select: { id: true } });
     if (mudouRecorte && recorte?.conexoesAdicionais.length) {
-      await tx.consultoriaFonteAdicional.createMany({ data: recorte.conexoesAdicionais.map(id => ({
-        parceiroId: tx.parceiroId, lojaId: recorte.lojaId, principalId: recorte.conexaoId, conexaoId: id,
+      await tx.consultoriaFonteAdicional.createMany({ data: recorte.fontesAdicionais.map(fonte => ({
+        parceiroId: tx.parceiroId, lojaId: fonte.lojaId, principalLojaId: recorte.lojaId, principalId: recorte.conexaoId, conexaoId: fonte.conexaoId,
       })) });
     }
+    // O histórico só cita outras lojas quando o recorte tem alguma, para o registro de uma loja continuar igual.
+    const outrasLojas = (lojaId: string | null, fontes: FonteAdicionalGravada[]) => {
+      const lojas = [...new Set(fontes.filter(f => f.lojaId !== lojaId).map(f => f.lojaId))].sort();
+      return lojas.length ? { outrasLojas: lojas } : {};
+    };
     const recorteAnterior = atual?.consultoriaConexaoId
-      ? { lojaId: atual.consultoriaLojaId, conexaoId: atual.consultoriaConexaoId, conexoesAdicionais: anteriores } : {};
-    const recorteNovo = recorte ?? recorteAnterior;
+      ? { lojaId: atual.consultoriaLojaId, conexaoId: atual.consultoriaConexaoId, conexoesAdicionais: anteriores,
+          ...outrasLojas(atual.consultoriaLojaId, atual.fontesAdicionais) } : {};
+    const recorteNovo = recorte
+      ? { lojaId: recorte.lojaId, conexaoId: recorte.conexaoId, conexoesAdicionais: recorte.conexoesAdicionais,
+          ...outrasLojas(recorte.lojaId, recorte.fontesAdicionais) }
+      : recorteAnterior;
     await tx.historicoAlteracao.create({
       data: {
         parceiroId: tx.parceiroId,

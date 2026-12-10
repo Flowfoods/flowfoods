@@ -27,6 +27,8 @@ import { lerConfig } from '../src/lib/rodolfo/config';
 import { montarEstadoEnvio } from '../src/lib/rodolfo/estado';
 import { TransporteEvolutionHttp } from '../src/lib/whatsapp/evolution';
 import { executarRotinaAnalytics } from '../src/lib/integracoes/core/rotina-analytics';
+import { executarRotinaCatalogTest } from '../src/lib/integracoes/ifood/worker-releitura-catalog-test';
+import { executarRotinaConsultaPeriodoReviewTest } from '../src/lib/integracoes/ifood/worker-consulta-periodo-review-test';
 
 /** Quanto esperar quando não há nada a fazer (fora da janela, teto batido). */
 const ESPERA_OCIOSA_S = 300;
@@ -121,6 +123,8 @@ async function principal(): Promise<void> {
   let parar = false;
   const encerrarAnalytics = new AbortController();
   const analytics = executarRotinaAnalytics(encerrarAnalytics.signal, (estado, detalhe) => log(estado === 'falha' ? 'aviso' : 'info', 'analytics', { estado, ...detalhe }));
+  const catalogTest = executarRotinaCatalogTest(encerrarAnalytics.signal, () => log('aviso', 'Conferência de catálogo TEST interrompida.'));
+  const reviewTest = executarRotinaConsultaPeriodoReviewTest(encerrarAnalytics.signal, () => log('aviso', 'Conferência de avaliações TEST interrompida.'));
 
   // Encerramento limpo: o Dokploy manda SIGTERM no redeploy. Terminar a volta
   // atual antes de sair evita deixar uma mensagem em PENDENTE sem dono.
@@ -161,7 +165,7 @@ async function principal(): Promise<void> {
   }
 
   encerrarAnalytics.abort();
-  await analytics;
+  await Promise.all([analytics, catalogTest, reviewTest]);
   await prisma.$disconnect();
   log('info', 'worker encerrado');
 }

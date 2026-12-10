@@ -2072,16 +2072,41 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     ],
   },
   {
+    chave: 'voz-do-cliente',
+    area: 'inicio',
+    rotas: ['crm-clube/voz-do-cliente'],
+    titulo: 'Voz do Cliente',
+    versao: 4,
+    soNivel1: true,
+    aula: [
+      { texto: 'Confira a origem e a loja da avaliação antes de abrir o caso. Os exemplos A e B usam avaliações fictícias.' },
+      { texto: 'Abrir caso e criar rascunho registra você como responsável e prepara uma resposta para revisão interna.' },
+      { texto: 'A aprovação fica no ERP e o envio ao iFood está desativado.' },
+    ],
+    secoes: [
+      { id: 'historico-de-casos', titulo: 'Reabrir um caso', blocos: [
+        { texto: 'Em Avaliações do iFood TEST, escolha a loja e abra Histórico de casos. Selecione o caso para ler os dados da avaliação na abertura e a última versão do rascunho.' },
+        { texto: 'Escolha Ver versões do rascunho para consultar o texto, a autoria, a política aplicada e a revisão interna de cada versão. As mais recentes aparecem primeiro. Use Versões anteriores para continuar e Voltar ao caso para retornar ao registro.' },
+        { texto: 'Use Abrir avaliação atual para editar pela caixa da loja ou pelo exemplo de demonstração. Quando a avaliação sai do último recibo, o histórico continua disponível para consulta.' },
+      ] },
+      { id: 'revisar-rascunho', titulo: 'Revisar o rascunho', blocos: [
+        { texto: 'Em Avaliações do iFood TEST, selecione a loja para conferir a política dos rascunhos oficiais, mesmo antes da primeira avaliação. A política da loja tem prioridade sobre a do parceiro. Aguardando cadastro indica que falta uma política para preparar o rascunho.' },
+        { texto: 'Confira o texto e a política aplicada à versão. Se alterar o texto, salve a nova versão antes de aprovar.' },
+        { texto: 'Quando os dados da avaliação mudarem, confira a origem e salve uma nova versão, mesmo que o texto continue igual.' },
+      ] },
+    ],
+  },
+  {
     chave: 'consultoria-de-delivery',
     area: 'consultoria-de-delivery',
     rotas: ['consultoria-delivery'],
     titulo: 'Consultoria de Delivery',
-    versao: 2,
+    versao: 3,
     aula: [
+      { texto: 'O Fechamento do dia soma as vitrines liberadas da loja; abra um total para ver a composição, e sem leitura de uma vitrine o total fica sem dado.' },
       { texto: 'A prévia abre no último dia fechado em São Paulo e mantém as datas quando você troca a marca em Ver marca.' },
       { texto: 'Compare até 31 dias concluídos com o período anterior de mesma duração para a marca selecionada.' },
-      { texto: 'Confira a cobertura e a data de publicação para distinguir uma leitura em atraso de um dia confirmado sem movimento.' },
-      { texto: 'O GMV e o ticket usam os pedidos concluídos.' },
+      { texto: 'Confira a cobertura e a data de publicação para distinguir uma leitura em atraso de um dia confirmado sem movimento; o GMV e o ticket usam os pedidos concluídos.' },
     ],
   },
   {

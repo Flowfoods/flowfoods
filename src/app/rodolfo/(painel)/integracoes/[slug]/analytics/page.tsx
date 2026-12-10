@@ -19,7 +19,7 @@ export default async function PainelAnalyticsNoNivel1(props: {
   const filtro = (await props.searchParams) ?? {};
   const resultado = await lerPainelAnalytics(ctx.cliente, ctx.alcance,
     { parceiroId: ctx.parceiro.id, homologacaoDeIntegracao: ctx.parceiro.homologacaoDeIntegracao },
-    { lojaId: filtro.loja, inicio: filtro.inicio, fim: filtro.fim, merchants: filtro.merchant });
+    { lojaId: filtro.loja, inicio: filtro.inicio, fim: filtro.fim, merchants: filtro.merchant }, 'fontes-do-dia');
   const central = `/rodolfo/integracoes/${encodeURIComponent(ctx.parceiro.slug)}`;
   return <div className="space-y-6">
     <Voltar href={central}>Voltar para Integrações</Voltar>

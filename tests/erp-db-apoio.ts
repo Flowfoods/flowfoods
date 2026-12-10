@@ -18,9 +18,9 @@ export const TABELAS_DE_TENANT = MODELOS_DE_TENANT.map((m) => m[0].toUpperCase()
 /** Filhos antes dos pais. */
 const ORDEM_DE_LIMPEZA = [
   'ConsultoriaFonteAdicional',
-  'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
-  'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
-  'ReviewPoliticaVersao', 'ReviewPolitica',
+  'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest', 'ReleituraStatusMerchantTest', 'ReleituraCatalogTest', 'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
+  'CasoReview', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
+  'ConsultaPeriodoReviewTest', 'ReviewPoliticaVersao', 'ReviewPolitica',
   'IntegracaoEvidenciaEventosFinancial', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial',
   'HistoricoAlteracao', 'IntegracaoFaturamentoFonte', 'IntegracaoFaturamentoDia', 'EtiquetaImpressao', 'Etiqueta', 'AberturaDeLote', 'LoteDeInsumo', 'MovimentoEstoque', 'SaldoEstoque', 'ContagemRetratoItem', 'ContagemItem', 'Contagem',
   'RecebimentoCompraItem', 'RecebimentoCompra', 'ListaProducaoItem', 'ListaProducao', 'OrdemProducao', 'RequisicaoItem', 'Requisicao', 'DocumentoFiscalItem', 'DocumentoFiscal', 'VinculoItemFornecedor', 'NotaEntradaItem', 'NotaEntrada', 'ProdutoEmbalagem',
@@ -32,8 +32,12 @@ const ORDEM_DE_LIMPEZA = [
 
 /** Tabelas com gatilho que recusa o DELETE (a limpeza desliga só na transação dela). */
 const SEM_GATILHO_NA_LIMPEZA = [
+  'CasoReview',
+  'ReleituraCatalogTest',
+  'ReleituraStatusMerchantTest',
+  'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest',
   'IntegracaoEvidenciaEventosFinancial',
-  'PedidoCompra', 'PedidoCompraItem', 'RecebimentoCompra', 'RecebimentoCompraItem',
+  'ConsultaPeriodoReviewTest', 'PedidoCompra', 'PedidoCompraItem', 'RecebimentoCompra', 'RecebimentoCompraItem',
   'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao', 'ReviewPoliticaVersao', 'ReviewPolitica', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial', 'IntegracaoFaturamentoFonte', 'IntegracaoFaturamentoDia', 'FaturamentoLancamento', 'KpiIfoodDia', 'IntegracaoSnapshot', 'IntegracaoPagamentoSnapshot', 'IntegracaoDistribuicaoSnapshot', 'IntegracaoPayload', 'DreFotografia', 'DreFotografiaLinha', 'ListaProducaoItem', 'CategoriaInsumo', 'ContagemRetratoItem', 'MetaCmvConjunto', 'MetaCmvCategoria', 'Etiqueta', 'EtiquetaImpressao', 'AberturaDeLote'];
 
 export interface PerfilDoBanco {

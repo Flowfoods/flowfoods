@@ -22,6 +22,7 @@ export const MODELOS_DE_TENANT = [
   'reviewPolitica',
   'reviewPoliticaVersao',
   'reviewSugestao',
+  'casoReview',
   'reviewSugestaoRevisao',
   'reviewSugestaoAprovacao',
   'marca',
@@ -90,7 +91,12 @@ export const MODELOS_DE_TENANT = [
   'pedidoVenda',
   'pedidoVendaItem',
   'ofertaCatalogFicha',
+  'releituraCatalogTest',
+  'releituraStatusMerchantTest',
+  'janelaEventsTest',
+  'importacaoRecebimentoJanelaTest',
   'liberacaoDeModulo',
+  'consultaPeriodoReviewTest',
   'consultoriaFonteAdicional',
 ] as const;
 
@@ -112,8 +118,10 @@ export const RELACOES_DE_TENANT = [
   'erpContagemRetratoItens',
   'erpLojas',
   'erpReviewPoliticas',
+  'erpConsultasPeriodoReview',
   'erpReviewPoliticaVersoes',
   'erpReviewSugestoes',
+  'erpCasosReview',
   'erpReviewSugestaoRevisoes',
   'erpReviewSugestaoAprovacoes',
   'erpMarcas',
@@ -175,6 +183,10 @@ export const RELACOES_DE_TENANT = [
   'erpPedidosVenda',
   'erpPedidoVendaItens',
   'erpOfertasCatalogFicha',
+  'erpReleiturasCatalogTest',
+  'erpReleiturasStatusMerchant',
+  'erpJanelasEventsTest',
+  'erpImportacoesRecebimentoTest',
   'erpLiberacoesDeModulo',
 ] as const;
 
