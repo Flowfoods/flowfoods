@@ -1,11 +1,11 @@
 /**
- * Coleta Financial mensal pelo worker (decisão de 10/12/2026), sem banco: competência anterior no fuso de São Paulo,
- * nada sem integração ligada ou sem posse, recibo confirmado não é lido de novo, no máximo uma tentativa por dia,
- * log sem valores e o laço do worker parando no sinal.
+ * Coleta Financial mensal pelo worker (decisões de 10/12/2026), sem banco: competência anterior no fuso de São Paulo,
+ * só a partir do dia 8, nada sem integração ligada ou sem posse, recibo confirmado não é lido de novo, no máximo uma
+ * tentativa por dia, erro num parceiro não para os demais, log sem valores e o laço do worker parando no sinal.
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
-  competenciaAnterior, criarRotinaFinancialMensal, executarRotinaFinancialMensal, ESPERA_ENTRE_TENTATIVAS_MS,
+  competenciaAnterior, competenciaDaColeta, criarRotinaFinancialMensal, executarRotinaFinancialMensal, ESPERA_ENTRE_TENTATIVAS_MS,
   type DependenciasFinancialMensal,
 } from '@/lib/integracoes/core/rotina-financial-mensal';
 
@@ -23,7 +23,10 @@ const recusada: Awaited<ReturnType<Conferir>> = {
   recibo: { fonte: 'FINANCIAL_EVENTS_V3', coberturaMensal: 'NAO_COMPROVADA', estado: 'RECUSADA', motivo: 'origem-nao-autorizada', http: null, impactoCentavos: null },
 };
 
-function montar(opcoes: { agora?: Date; ativa?: boolean; posse?: boolean; confirmadas?: Set<string>; resultado?: Awaited<ReturnType<Conferir>> } = {}) {
+function montar(opcoes: {
+  agora?: Date; ativa?: boolean; posse?: boolean; confirmadas?: Set<string>; resultado?: Awaited<ReturnType<Conferir>>;
+  conexoes?: DependenciasFinancialMensal['fontes']['conexoes'];
+} = {}) {
   let agora = opcoes.agora ?? new Date('2026-12-10T15:00:00Z');
   const confirmadas = opcoes.confirmadas ?? new Set<string>();
   const conferir = vi.fn<Conferir>(async e => {
@@ -35,7 +38,7 @@ function montar(opcoes: { agora?: Date; ativa?: boolean; posse?: boolean; confir
   const d: DependenciasFinancialMensal = {
     fontes: {
       parceiros: async () => ['p1', 'p2'],
-      conexoes: async p => (p === 'p1' ? ['c1', 'c2'] : ['c3']),
+      conexoes: opcoes.conexoes ?? (async p => (p === 'p1' ? ['c1', 'c2'] : ['c3'])),
       confirmada: async (p, c, m) => confirmadas.has(`${p}:${c}:${m}`),
     },
     conferir,
@@ -54,6 +57,16 @@ describe('coleta Financial mensal · competência', () => {
     // 01/12 às 01h UTC ainda é 30/11 em São Paulo: o mês corrente é novembro, a competência é outubro.
     expect(competenciaAnterior(new Date('2026-12-01T01:00:00Z'))).toBe('2026-10');
     expect(competenciaAnterior(new Date('2026-12-01T03:00:00Z'))).toBe('2026-11');
+  });
+
+  it('só a partir do dia 8 em São Paulo: antes disso, nenhuma competência', () => {
+    expect(competenciaDaColeta(new Date('2026-12-01T12:00:00Z'))).toBeNull();
+    expect(competenciaDaColeta(new Date('2026-12-07T15:00:00Z'))).toBeNull();
+    // 08/12 às 02h59 UTC ainda é 07/12 em São Paulo.
+    expect(competenciaDaColeta(new Date('2026-12-08T02:59:00Z'))).toBeNull();
+    expect(competenciaDaColeta(new Date('2026-12-08T03:00:00Z'))).toBe('2026-11');
+    expect(competenciaDaColeta(new Date('2026-12-31T20:00:00Z'))).toBe('2026-11');
+    expect(competenciaDaColeta(new Date('2027-01-08T12:00:00Z'))).toBe('2026-12');
   });
 });
 
@@ -93,12 +106,29 @@ describe('coleta Financial mensal · volta', () => {
     expect(conferir).toHaveBeenCalledTimes(6);
   });
 
-  it('virou o mês: a competência nova é lida mesmo com tentativa recente da anterior', async () => {
+  it('do dia 1 ao 7 nada é lido; no dia 8 entra a competência nova, mesmo com tentativa recente da anterior', async () => {
     const { volta, conferir, avancar } = montar({ agora: new Date('2026-12-31T20:00:00Z'), resultado: recusada });
     await volta();
+    expect(conferir).toHaveBeenCalledTimes(3);
     avancar(8 * 60 * 60 * 1000); // 01/01 às 01h em São Paulo
     await volta();
+    avancar(6 * 24 * 60 * 60 * 1000); // 07/01
+    await volta();
+    expect(conferir).toHaveBeenCalledTimes(3);
+    avancar(24 * 60 * 60 * 1000); // 08/01 às 01h em São Paulo
+    await volta();
     expect(conferir.mock.calls.map(c => c[0].competencia)).toEqual(['2026-11', '2026-11', '2026-11', '2026-12', '2026-12', '2026-12']);
+  });
+
+  it('erro de banco num parceiro fica no log, sem texto do erro, e não impede os seguintes', async () => {
+    const { volta, conferir, logs } = montar({
+      conexoes: async p => { if (p === 'p1') throw new Error('detalhe interno do banco'); return ['c3']; },
+    });
+    await volta();
+    expect(conferir.mock.calls.map(c => c[0].conexaoId)).toEqual(['c3']);
+    expect(logs[0]).toEqual({ estado: 'falha-parceiro', detalhe: { parceiroId: 'p1', competencia: '2026-11', erro: 'Error' } });
+    expect(logs[1]).toMatchObject({ estado: 'coletada', detalhe: { parceiroId: 'p2', conexaoId: 'c3' } });
+    expect(JSON.stringify(logs)).not.toContain('detalhe interno');
   });
 
   it('nada com a integração desligada ou sem a posse exclusiva', async () => {

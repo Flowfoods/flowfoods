@@ -95,15 +95,21 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     await criarConexao(suspenso);
     await db.parceiroFlow.update({ where: { id: suspenso.parceiroId }, data: { status: 'SUSPENSO' } });
     const emHomologacao = await criarParceiro({ homologacao: true });
+    const lojaInativa = await criarParceiro();
+    await criarConexao(lojaInativa);
+    await lojaInativa.cliente.loja.update({ where: { id: lojaInativa.lojaId }, data: { ativa: false } });
+    const b = await criarParceiro();
+    const deB = await criarConexao(b);
 
     const lista = await fontes.parceiros();
-    expect(lista).toEqual(expect.arrayContaining([a.parceiroId, semLiberacao.parceiroId]));
+    expect(lista).toEqual(expect.arrayContaining([a.parceiroId, b.parceiroId, semLiberacao.parceiroId]));
     expect(lista).not.toContain(suspenso.parceiroId);
     expect(lista).not.toContain(emHomologacao.parceiroId);
     expect(await fontes.conexoes(a.parceiroId)).toEqual([autorizada.conexaoId]);
     expect(await fontes.conexoes(semLiberacao.parceiroId)).toEqual([]);
-    // Conexão de outro parceiro não aparece pelo parceiro errado.
-    expect(await fontes.conexoes(semLiberacao.parceiroId)).not.toContain(autorizada.conexaoId);
+    expect(await fontes.conexoes(lojaInativa.parceiroId)).toEqual([]);
+    // Dois parceiros liberados, cada um com a sua conexão autorizada: um não vê a do outro.
+    expect(await fontes.conexoes(b.parceiroId)).toEqual([deB.conexaoId]);
   });
 
   it('coleta a competência anterior, grava o recibo e não lê de novo a competência confirmada', async () => {
@@ -141,12 +147,14 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     expect(conferir.mock.calls[0][0]).toEqual({ parceiroId: local.parceiroId, conexaoId, competencia: '2024-02' });
     expect(logs).toEqual([{ estado: 'coletada', detalhe: {
       parceiroId: local.parceiroId, conexaoId, competencia: '2024-02', codigo: 0, motivo: '', eventos: 1 } }]);
-    expect(JSON.stringify(logs)).not.toMatch(/3[.,]05|305/);
     const gravados = await doParceiro(local.parceiroId, db, { somenteLeitura: true }).integracaoEvidenciaEventosFinancial
       .findMany({ where: { conexaoId }, select: { competencia: true } });
     expect(gravados).toEqual([{ competencia: '2024-02' }]);
     expect(await fontes.confirmada(local.parceiroId, conexaoId, '2024-02')).toBe(true);
     expect(await fontes.confirmada(local.parceiroId, conexaoId, '2024-01')).toBe(false);
+    // O recibo de um parceiro não vale como confirmado para outro, nem pela mesma conexão.
+    const outro = await criarParceiro();
+    expect(await fontes.confirmada(outro.parceiroId, conexaoId, '2024-02')).toBe(false);
 
     // Um dia depois: competência confirmada, nenhuma chamada nova ao iFood nem recibo novo.
     agora = new Date(agora.getTime() + ESPERA_ENTRE_TENTATIVAS_MS + 1);
