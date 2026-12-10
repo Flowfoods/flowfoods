@@ -82,6 +82,7 @@ export function HubDoParceiro({
               cor: m.cor,
               href: m.href,
               abas: m.grupos.flatMap((g) => g.itens.map((i) => ({ rotulo: i.rotulo, href: i.href }))),
+              ...(m.naoLiberado ? { naoLiberado: true } : {}),
             })),
           },
           {

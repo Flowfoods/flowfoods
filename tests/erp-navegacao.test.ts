@@ -202,7 +202,9 @@ describe('UX.9 · papéis × áreas, abas e ações', () => {
 
   it('Rede ↔ loja nunca muda quais áreas e abas aparecem (só o que as telas leem)', () => {
     // A navegação nasce SÓ do alcance e da base: `modulosDoParceiro(alcance, base)` não recebe a visão.
-    expect(modulosDoParceiro.length).toBe(3); // (alcance, base, liberados): a visão não entra
+    // (alcance, base, liberados, naoLiberados): a visão não entra. O 4º (B0.1) só marca, no nível 1, abas que já estão lá.
+    expect(modulosDoParceiro.length).toBe(4);
+    expect(String(modulosDoParceiro)).not.toMatch(/visao|Visao/);
     expect(modulosDoParceiro(GERENTE_N3, '/erp', NENHUM_MODULO_LIBERADO).map((m) => m.nome)).toEqual(AREAS.filter(nome => nome !== 'Integração'));
   });
 });

@@ -1,7 +1,7 @@
 /**
- * ERP — espaço de um Parceiro Flow (nível 1). O menu do parceiro mora no
- * shell (módulo Parceiros Flow); aqui fica só o aviso de situação, comum a
- * todas as telas do parceiro. `exigirParceiro` resolve sessão + slug (slug
+ * ERP — espaço de um Parceiro Flow (nível 1). O menu é o do ERP do parceiro,
+ * montado no shell (B0.1, `comParceiroAtual`); aqui fica só o aviso de
+ * situação, comum a todas as telas do parceiro. `exigirParceiro` resolve sessão + slug (slug
  * desconhecido é 404); a URL só escolhe, o portão isola.
  *
  * `janela` (UX-MOD-2, piloto de 15/11/2026): o espaço da janela de módulo. Navegar dentro do parceiro para Lojas e marcas,

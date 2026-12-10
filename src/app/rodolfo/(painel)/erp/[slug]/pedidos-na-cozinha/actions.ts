@@ -11,6 +11,8 @@ export async function mudarAcessoDaCozinha(slug: string, liberar: boolean) {
   if (!r.ok) return { ok: false, mensagem: r.erro };
   if (r.mudou) {
     revalidatePath('/erp', 'layout');
+    // B0.1: o menu do Barney marca "Não liberado" pelo que o layout leu; ele precisa ler de novo.
+    revalidatePath('/rodolfo', 'layout');
     revalidatePath(`/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}/pedidos-na-cozinha`);
   }
   return { ok: true, mensagem: r.liberado ? 'Consulta da cozinha liberada.' : 'Consulta da cozinha bloqueada.' };

@@ -279,6 +279,7 @@ export function JanelaDeModulos({
                     cor={m.cor}
                     atual={atual?.chave === m.chave}
                     aoEscolher={() => aoFechar(false)}
+                    naoLiberado={m.naoLiberado}
                   />
                 </li>
               ))}
@@ -477,6 +478,7 @@ function BlocoCompacto({
   cor,
   atual,
   aoEscolher,
+  naoLiberado = false,
 }: {
   href: string;
   nome: string;
@@ -485,20 +487,27 @@ function BlocoCompacto({
   cor: string;
   atual: boolean;
   aoEscolher: () => void;
+  /** B0.1 · só no nível 1: o módulo existe, mas não está liberado para este parceiro (texto abaixo do nome). */
+  naoLiberado?: boolean;
 }) {
+  // O nome curto aparece; o inteiro é o nome acessível e começa por ele ("Estoque" → "Estoque e Movimentações"). Com o
+  // módulo não liberado, o estado vai junto no nome acessível, depois do nome (o texto visível continua no começo).
+  const acessivel = naoLiberado ? `${nome} · não liberado para este parceiro` : nome === rotulo ? undefined : nome;
   return (
     <Link
       href={href}
       onClick={aoEscolher}
       aria-current={atual ? 'true' : undefined}
-      // O nome curto aparece; o inteiro é o nome acessível e começa por ele ("Estoque" → "Estoque e Movimentações").
-      aria-label={nome === rotulo ? undefined : nome}
-      title={nome === rotulo ? undefined : nome}
+      aria-label={acessivel}
+      title={acessivel}
       className="ff-bloco-compacto ff-identidade-modulo ff-transicao"
       style={{ '--cor-modulo': cor } as CSSProperties}
     >
       <IconeDoModulo icone={icone} cor={cor} tamanho={28} variante="cheio" />
-      <span className="ff-bloco-compacto-nome min-w-0">{rotulo}</span>
+      <span className="ff-bloco-compacto-nome min-w-0">
+        {rotulo}
+        {naoLiberado && <span className="block text-[11px] font-normal text-suave">Não liberado</span>}
+      </span>
     </Link>
   );
 }

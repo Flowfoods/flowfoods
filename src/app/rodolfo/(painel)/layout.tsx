@@ -14,7 +14,8 @@ import { prisma } from '@/lib/db';
 import { AJUDA_DE_USO_ERP } from '@/lib/constants';
 import { ajudaParaATela } from '@/lib/erp/ajuda';
 import { diaDe } from '@/lib/erp/ajuda-rota';
-import { exigirNivel1 } from '@/lib/erp/contexto';
+import { exigirNivel1, leituraDoParceiro } from '@/lib/erp/contexto';
+import { modulosLiberados, modulosNaoLiberados } from '@/lib/erp/liberacao';
 import { VERSAO_DO_ERP } from '@/lib/erp/modulos';
 import { STATUS_DO_PARCEIRO } from '@/lib/erp/parceiros';
 import { COOKIE_MENU, COOKIE_TEMA, lerMenuRecolhido, lerTema } from '@/lib/erp/tema';
@@ -33,7 +34,23 @@ import { acaoBuscarNoParceiro, acaoEscolherVisaoDoParceiro, acaoVisaoDoParceiro 
 export const dynamic = 'force-dynamic';
 
 const parceirosDoShell = cache(() =>
-  prisma.parceiroFlow.findMany({ select: { slug: true, nome: true, status: true }, orderBy: { nome: 'asc' } }),
+  prisma.parceiroFlow.findMany({ select: { id: true, slug: true, nome: true, status: true }, orderBy: { nome: 'asc' } }),
+);
+
+/**
+ * B0.1 · o que cada parceiro NÃO tem liberado, para o menu da operação aberta pelo Barney marcar as abas desses módulos
+ * ("Não liberado"). Só leitura, pelo portão de tenant, uma consulta curta por parceiro (como a Central de Integrações).
+ * Se a leitura de um parceiro falhar, ele fica sem a lista e o menu não marca nada: falta de dado não vira estado.
+ */
+const naoLiberadosDoShell = cache(async (ids: string) =>
+  Promise.all(
+    ids.split(',').filter(Boolean).map((id) =>
+      modulosLiberados(leituraDoParceiro(id)).then(
+        (liberados) => modulosNaoLiberados(liberados) as string[],
+        () => undefined,
+      ),
+    ),
+  ),
 );
 
 export default async function PainelLayout({ children }: { children: React.ReactNode }) {
@@ -44,6 +61,7 @@ export default async function PainelLayout({ children }: { children: React.React
     contarPedidosAbertos(),
     obterFotoPessoalNivel1(sessao),
   ]);
+  const naoLiberados = await naoLiberadosDoShell(parceiros.map((p) => p.id).join(','));
   const c = await cookies();
 
   const notificacoes: Notificacao[] = [];
@@ -74,10 +92,11 @@ export default async function PainelLayout({ children }: { children: React.React
       versao={VERSAO_DO_ERP}
       visao={{
         modo: 'nivel1',
-        parceiros: parceiros.map((p) => ({
+        parceiros: parceiros.map((p, i) => ({
           slug: p.slug,
           nome: p.nome,
           rotuloStatus: STATUS_DO_PARCEIRO[p.status].rotulo,
+          ...(naoLiberados[i] ? { naoLiberados: naoLiberados[i] } : {}),
         })),
         carregar: acaoVisaoDoParceiro,
         escolher: acaoEscolherVisaoDoParceiro,

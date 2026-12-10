@@ -23,7 +23,7 @@ import type { CSSProperties } from 'react';
 import type { ChaveIcone } from '@/lib/erp/modulos';
 import { IconeDoModulo } from './cabecalho';
 import { AtalhosDoCartao } from './atalhos-do-cartao';
-import { SeloEmBreve } from './em-breve';
+import { SeloEmBreve, SeloNaoLiberado } from './em-breve';
 
 export interface CartaoDoHub {
   chave: string;
@@ -37,6 +37,8 @@ export interface CartaoDoHub {
   cadeado?: boolean;
   /** Abas da área que a pessoa pode abrir (sem número, sem R$, sem %): cada uma é um link próprio. */
   abas?: { rotulo: string; href: string }[];
+  /** B0.1 · só no nível 1: a área existe, mas o módulo não está liberado para este parceiro (selo "Não liberado"). */
+  naoLiberado?: boolean;
 }
 
 const CAIXA = 'ff-identidade-modulo ff-cartao-modulo flex h-full min-w-0 flex-col items-start rounded-cartao border p-3.5 sm:p-5';
@@ -51,6 +53,7 @@ export function CartaoModulo({ c }: { c: CartaoDoHub }) {
         <span className="block text-[14px] font-semibold leading-snug text-texto [overflow-wrap:anywhere] sm:truncate sm:text-[15px]">{c.nome}</span>
         <span className="mt-0.5 line-clamp-3 block text-[13px] leading-snug text-suave [text-wrap:pretty] sm:line-clamp-none">{c.subtitulo}</span>
       </span>
+      {c.naoLiberado && <SeloNaoLiberado className="mt-3" />}
     </>
   );
   if (!c.href) {
@@ -85,6 +88,7 @@ export function CartaoModulo({ c }: { c: CartaoDoHub }) {
         </Link>
         <span className="mt-0.5 line-clamp-3 block text-[13px] leading-snug text-suave [text-wrap:pretty] sm:line-clamp-none">{c.subtitulo}</span>
       </span>
+      {c.naoLiberado && <SeloNaoLiberado className="mt-3" />}
       {/* pointer-events-none: o espaço vazio ao lado do botão continua levando à área (camada do título); botão e lista recebem o clique. */}
       <div className="pointer-events-none relative z-10 mt-4 hidden w-full border-t border-linha pt-1 min-[600px]:block">
         <AtalhosDoCartao nome={c.nome} abas={c.abas} />

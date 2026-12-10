@@ -125,6 +125,11 @@ export async function modulosLiberados(cliente: ClienteDoParceiro, alcance?: Pic
     .map(l => l.modulo).filter(ehModuloComLiberacao));
 }
 
+/** B0.1 · os módulos com liberação que NÃO estão no conjunto (o que o menu do nível 1 marca como "Não liberado"). */
+export function modulosNaoLiberados(liberados: ReadonlySet<ModuloComLiberacao>): ModuloComLiberacao[] {
+  return MODULOS_COM_LIBERACAO.filter((m) => !liberados.has(m));
+}
+
 /** Nenhum módulo liberado: parceiro que não tem nenhum (o padrão de quem nasce). */
 export const NENHUM_MODULO_LIBERADO: ReadonlySet<ModuloComLiberacao> = new Set();
 
