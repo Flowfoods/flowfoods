@@ -38,7 +38,7 @@ export function Dialogo({
   gaveta?: boolean;
   sheet?: boolean;
   className?: string;
-  /** O título fica só para leitor de tela (a busca tem o campo como cabeça). */
+  /** O título fica só para leitor de tela, sem a barra nem o fechar (a busca tem o campo como cabeça e o próprio fechar). */
   esconderTitulo?: boolean;
   id?: string;
   /** Só com `gaveta`: de que lado ela entra. */
@@ -87,21 +87,27 @@ export function Dialogo({
     >
       {aberto && (
         <div className="flex h-full flex-col">
-          <header
-            className={`flex items-center justify-between gap-3 border-b border-linha py-2 pl-5 pr-3 ${esconderTitulo ? 'sr-only' : ''}`}
-          >
-            <h2 data-ff-titulo tabIndex={-1} className="min-w-0 break-words font-display text-[20px] font-normal leading-tight tracking-[-0.01em] outline-none">
+          {esconderTitulo ? (
+            // Quem esconde o título (a busca ⌘K) traz o próprio fechar: fica só o título, para o leitor de tela. Com a barra
+            // inteira em sr-only, o X dela seguia na ordem do Tab, e Shift+Tab a partir do campo caía num botão invisível.
+            <h2 data-ff-titulo tabIndex={-1} className="sr-only">
               {titulo}
             </h2>
-            <button
-              type="button"
-              onClick={() => fechar.current()}
-              aria-label="Fechar"
-              className="ff-transicao inline-grid h-11 w-11 shrink-0 place-items-center rounded-botao text-suave hover:bg-texto/5 hover:text-texto"
-            >
-              <X size={18} aria-hidden />
-            </button>
-          </header>
+          ) : (
+            <header className="flex items-center justify-between gap-3 border-b border-linha py-2 pl-5 pr-3">
+              <h2 data-ff-titulo tabIndex={-1} className="min-w-0 break-words font-display text-[20px] font-normal leading-tight tracking-[-0.01em] outline-none">
+                {titulo}
+              </h2>
+              <button
+                type="button"
+                onClick={() => fechar.current()}
+                aria-label="Fechar"
+                className="ff-transicao inline-grid h-11 w-11 shrink-0 place-items-center rounded-botao text-suave hover:bg-texto/5 hover:text-texto"
+              >
+                <X size={18} aria-hidden />
+              </button>
+            </header>
+          )}
           {children}
         </div>
       )}
