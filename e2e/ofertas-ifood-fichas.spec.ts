@@ -28,7 +28,9 @@ async function entrar(page: Page, email: string, senha: string, barney = false) 
   await page.locator(barney ? '#email' : 'input[name="email"]').fill(email);
   await page.locator(barney ? '#senha' : 'input[name="senha"]').fill(senha);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-  await page.waitForURL(url => !['/rodolfo/login', '/entrar'].includes(url.pathname));
+  // Destino exato: cada senha abre só o próprio ambiente, sem passar pela escolha de quem tem os dois.
+  const destino = barney ? '/rodolfo' : '/erp';
+  await expect(page).toHaveURL(url => url.pathname === destino, { timeout: 12_000 });
 }
 
 test('oferta da loja exige escolha explícita, confere alterações concorrentes e preserva histórico no ERP e Barney', async ({ page, browser, baseURL }) => {
@@ -38,6 +40,9 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
   const db = new PrismaClient();
   const id = randomUUID(), email = `catalogo-${id}@example.invalid`, senha = randomUUID();
   const slug = `prova-catalogo-${id}`, senhaHash = await hash(senha, 8);
+  // Login unificado: mesmo e-mail com a mesma senha abre ERP e administração juntos. A administração tem senha própria para
+  // a prova manter as sessões separadas: a do ERP não alcança o Barney.
+  const senhaDaAdministracao = randomUUID();
   const criarOrigem = async (parceiroId: string, appId: string, nome: string) => {
     const tx = doParceiro(parceiroId, db);
     const loja = await tx.loja.create({ data: { parceiroId, nome, slug: randomUUID() } });
@@ -64,7 +69,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     const usuario = await db.usuarioErp.create({ data: { email, nome: 'Pessoa de Fichas', senhaHash, senhaDefinidaEm: new Date() } });
     const acesso = await db.acessoParceiro.create({ data: { parceiroId, usuarioId: usuario.id, perfilBase: 'OPERADOR',
       permissoesExtras: ['fichas.ver', 'fichas.editar'], redeInteira: false, lojaIds: [alvo.lojaId] } });
-    const administrador = await db.user.create({ data: { email, senhaHash } });
+    const administrador = await db.user.create({ data: { email, senhaHash: await hash(senhaDaAdministracao, 8) } });
     await entrar(page, email, senha);
     await abrir(page, '/erp/fichas');
     await page.getByRole('link', { name: 'Ofertas do iFood' }).click();
@@ -128,7 +133,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
       await expect(page.getByRole('heading', { name: 'Ofertas do iFood' })).toHaveCount(0);
     }
     const admin = await barney.newPage();
-    await entrar(admin, email, senha, true);
+    await entrar(admin, email, senhaDaAdministracao, true);
     const fichasBarney = `/rodolfo/erp/${slug}/fichas`;
     await admin.goto(fichasBarney);
     await admin.getByRole('link', { name: 'Ofertas do iFood' }).click();
@@ -244,8 +249,10 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await expect(importacoes.getByRole('link', { name: 'Conferir pedidos com esta oferta' })).toHaveAttribute('href', '#conferencia-pedido-cozinha');
     await expect(seletorDePedido.locator(`option[value="${recebido.pedidoId}"]`)).toHaveCount(1);
     await expect(admin.getByText('Oferta vendável no momento da releitura.', { exact: true })).toBeVisible();
+    const pedida = new URL(admin.url());
     await page.goto(admin.url());
-    await expect(page).toHaveURL(/\/rodolfo\/login/);
+    // Sem sessão da administração, o /rodolfo leva à porta única com a página pedida.
+    await expect(page).toHaveURL(url => url.pathname === '/entrar' && url.searchParams.get('callbackUrl') === pedida.pathname + pedida.search);
     await page.goto(detalhe);
     await expect(conferencia).toHaveCount(0);
     await expect(page.getByRole('heading', { name: rotuloDoPrincipal })).toBeVisible();

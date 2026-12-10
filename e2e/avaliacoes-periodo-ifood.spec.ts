@@ -36,11 +36,11 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await db.user.create({ data: { email, senhaHash: await hash(senha, 8) } });
     await page.goto(rota);
     // Login unificado: sem sessão, o /rodolfo leva à porta única com a página pedida, e volta a ela depois de entrar.
-    await expect(page).toHaveURL(/\/entrar\?callbackUrl=%2Frodolfo%2F/);
+    await expect(page).toHaveURL(url => url.pathname === '/entrar' && url.searchParams.get('callbackUrl') === rota);
     await page.locator('#email').fill(email);
     await page.locator('#senha').fill(senha);
     await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-    await page.waitForURL(url => url.pathname !== '/entrar');
+    await expect(page).toHaveURL(url => url.pathname + url.search === rota, { timeout: 12_000 });
     await abrir(page, central);
     const avaliacoes = page.getByRole('link', { name: 'Consultar avaliações do iFood TEST' });
     await expect(avaliacoes).toHaveAttribute('href', rota);
