@@ -31,6 +31,10 @@ const PEDIDO_IFOOD_TEST = {
   namespace: 0x46465054, aplicacao: 'flowfoods-pedido-test',
   erro: () => new Error('Não foi possível manter a posse exclusiva da importação de pedido iFood em TEST.'),
 };
+const FINANCIAL_MENSAL = {
+  namespace: 0x4646464d, aplicacao: 'flowfoods-financial-mensal',
+  erro: () => new Error('Não foi possível manter a posse exclusiva da coleta Financial mensal.'),
+};
 type Rotina = { namespace: number; aplicacao: string; erro: () => Error };
 
 function urlDaPosse(valor: string, id: string, rotina: Rotina): string {
@@ -68,6 +72,11 @@ export async function comPosseAnalytics<T>(url: string, executar: (posse: PosseA
 
 export async function comPossePedidoIfoodTest<T>(url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {
   return comPosseDeSessao(PEDIDO_IFOOD_TEST, url, executar);
+}
+
+/** Coleta Financial mensal do worker: um processo por vez, inclusive durante a troca de containers no deploy. */
+export async function comPosseFinancialMensal<T>(url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {
+  return comPosseDeSessao(FINANCIAL_MENSAL, url, executar);
 }
 
 async function comPosseDeSessao<T>(rotina: Rotina, url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {

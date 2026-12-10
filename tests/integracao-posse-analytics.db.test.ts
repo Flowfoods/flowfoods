@@ -2,7 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { comPosseAnalytics, comPossePedidoIfoodTest, ErroDePosseAnalytics, type PosseAnalytics } from '@/lib/integracoes/core/posse-analytics';
+import {
+  comPosseAnalytics, comPosseFinancialMensal, comPossePedidoIfoodTest, ErroDePosseAnalytics, type PosseAnalytics,
+} from '@/lib/integracoes/core/posse-analytics';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const NAMESPACE = 0x4646414e;
@@ -67,6 +69,19 @@ describe.skipIf(!URL_TESTE)('posse global Analytics · sessões PostgreSQL reais
     expect(primeiro).toBe('primeira importação');
     expect(segunda).not.toHaveBeenCalled();
     expect(await comPossePedidoIfoodTest(URL_TESTE!, segunda)).toBe('segunda importação');
+  });
+
+  it('a coleta Financial mensal tem posse própria: um worker por vez, sem disputar com Analytics', async () => {
+    const segundo = vi.fn(async () => 'segundo worker');
+    const primeiro = await comPosseFinancialMensal(URL_TESTE!, async financial => {
+      expect(await donoAtual(`flowfoods-financial-mensal:${financial.id}`, 0x4646464d)).toHaveLength(1);
+      expect(await comPosseFinancialMensal(URL_TESTE!, segundo)).toBeNull();
+      expect(await comPosseAnalytics(URL_TESTE!, async analytics => analytics.confirmar())).toBe(true);
+      return financial.confirmar();
+    });
+    expect(primeiro).toBe(true);
+    expect(segundo).not.toHaveBeenCalled();
+    expect(await comPosseFinancialMensal(URL_TESTE!, segundo)).toBe('segundo worker');
   });
 
   it('erro do callback libera a sessão e não impede um novo dono', async () => {
