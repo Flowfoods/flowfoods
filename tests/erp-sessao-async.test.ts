@@ -225,7 +225,8 @@ describe('Actions aguardam a sessão antes do efeito ou confirmação', () => {
     get.mockReturnValue(undefined); // nenhum cookie do ERP no aparelho
     const f = formulario(); f.set('manter', 'on');
     await expect(acaoEntrar(null, f)).rejects.toThrow('REDIRECT:/rodolfo');
-    expect(m.gravarSessaoAdministrativa).toHaveBeenCalledWith(conta, true);
+    // "Manter conectado" marcado não alonga a administração: o cookie dela é sempre de sessão do navegador.
+    expect(m.gravarSessaoAdministrativa).toHaveBeenCalledWith(conta);
     expect(m.registrarEntradaAdministrativa).toHaveBeenCalledWith(conta);
     expect(set).not.toHaveBeenCalled(); // o cookie do ERP não nasce
     expect(eventos).toEqual(['sessao-adm', 'redirect:/rodolfo']);
@@ -236,6 +237,12 @@ describe('Actions aguardam a sessão antes do efeito ou confirmação', () => {
     m.entrarPelaPortaUnica.mockResolvedValue({ ok: true, erp: { token: 'novo-token', expiraEm, escolher: false }, administracao: conta });
     await expect(acaoEntrar(null, formulario())).rejects.toThrow('REDIRECT:/entrar/escolher');
     expect(eventos).toEqual(['cookie', 'sessao-adm', 'redirect:/entrar/escolher']);
+    // Com "manter conectado": o ERP fica os 7 dias da sessão; a administração continua só até fechar o navegador.
+    const manter = formulario(); manter.set('manter', '1');
+    await expect(acaoEntrar(null, manter)).rejects.toThrow('REDIRECT:/entrar/escolher');
+    expect(set).toHaveBeenLastCalledWith('ff_erp', 'novo-token', { httpOnly: true, secure: false, sameSite: 'lax', path: '/', expires: expiraEm });
+    expect(m.gravarSessaoAdministrativa).toHaveBeenLastCalledWith(conta);
+    expect(m.gravarSessaoAdministrativa.mock.calls.every((c) => c.length === 1)).toBe(true);
     const f = formulario(); f.set('retorno', '/rodolfo/leads?etapa=nova');
     await expect(acaoEntrar(null, f)).rejects.toThrow('REDIRECT:/rodolfo/leads?etapa=nova');
     f.set('retorno', 'https://erp.example.test/erp/estoque?loja=l1');

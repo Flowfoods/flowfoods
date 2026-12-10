@@ -68,7 +68,8 @@ export async function acaoEntrar(anterior: EstadoEntrar, form: FormData): Promis
   await prepararAparelho(quem, { erp: !!r.erp, administracao: !!r.administracao });
   if (r.erp) await gravarCookieDeSessao(r.erp.token, r.erp.expiraEm, manter);
   if (r.administracao) {
-    await gravarSessaoAdministrativa(r.administracao, manter);
+    // "Manter conectado" vale só para o ERP: a administração fecha com o navegador (decisão de 10/12/2026).
+    await gravarSessaoAdministrativa(r.administracao);
     await registrarEntradaAdministrativa(r.administracao);
   }
   const retorno = lerRetorno(form.get('retorno'), await origemDoSite());

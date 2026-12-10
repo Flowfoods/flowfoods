@@ -7,7 +7,8 @@
  *   rolagem lateral;
  * - quem decide o destino é a conta conferida no servidor; o retorno só escolhe a página dentro do ambiente dela;
  * - contas de mesmo e-mail continuam separadas: as duas sessões só quando as duas senhas conferem, e então a escolha;
- * - "manter conectado" decide só a vida do cookie; Sair encerra as duas sessões do aparelho.
+ * - "manter conectado" decide só a vida do cookie do ERP; a administração fecha com o navegador mesmo com a caixa marcada
+ *   (decisão de 10/12/2026); Sair encerra as duas sessões do aparelho.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -101,10 +102,10 @@ test('parceiro: link direto volta à página pedida, "manter conectado" persiste
   expect(new URL(page.url()).pathname).toBe('/entrar');
 });
 
-test('administração: entra pela porta única e o endereço antigo continua; sem "manter", cookie de sessão do navegador', async ({ page, context }) => {
+test('administração: entra pela porta única e o endereço antigo continua; mesmo com "manter", cookie de sessão do navegador', async ({ page, context }) => {
   await page.goto('/rodolfo/login?callbackUrl=%2Frodolfo%2Fleads');
   expect(caminho(page)).toBe('/entrar?retorno=%2Frodolfo%2Fleads');
-  await entrar(page, contas.admin);
+  await entrar(page, contas.admin, { manter: true });
   await page.waitForURL('**/rodolfo/leads');
   expect((await cookie(context, 'next-auth.session-token'))?.expires).toBe(-1);
   expect(await cookie(context, 'ff_erp')).toBeUndefined();
@@ -119,10 +120,13 @@ test('administração: entra pela porta única e o endereço antigo continua; se
   await expect(page.getByRole('heading', { name: 'Acesse sua conta' })).toBeVisible();
 });
 
-test('mesmo e-mail nos dois ambientes: escolha depois de entrar, e Sair encerra as duas sessões', async ({ page, context }) => {
+test('mesmo e-mail nos dois ambientes: escolha depois de entrar, "manter" só no ERP, e Sair encerra as duas sessões', async ({ page, context }) => {
   await page.goto('/entrar');
-  await entrar(page, contas.ambos);
+  await entrar(page, contas.ambos, { manter: true });
   await page.waitForURL('**/entrar/escolher');
+  // Aparelho compartilhado: o ERP fica os 7 dias pedidos; a administração sai quando o navegador fecha.
+  expect((((await cookie(context, 'ff_erp'))?.expires ?? 0) - Date.now() / 1000) / 86400).toBeGreaterThan(6.9);
+  expect((await cookie(context, 'next-auth.session-token'))?.expires).toBe(-1);
   await expect(page.getByRole('heading', { name: 'Onde você vai trabalhar?' })).toBeVisible();
   await page.getByRole('link', { name: /Administração FlowFoods/ }).click();
   await page.waitForURL((u) => u.pathname === '/rodolfo');

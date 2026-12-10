@@ -5,8 +5,10 @@
  * (`getServerSession`) já leem. Aqui só muda quem a abre: a action do `/entrar`, no servidor, depois de
  * `conferirAdministracao`. Não toca no cookie do ERP (`ff_erp`): as duas sessões continuam separadas.
  *
- * "Manter conectado": marcado, o cookie dura o mesmo que o JWT (7 dias, como antes); sem marcar, é cookie de sessão do
- * navegador (sai quando o navegador fecha). O teto de 7 dias do JWT vale nos dois casos.
+ * "Manter conectado" não vale para a administração (decisão de Rodolfo, 10/12/2026): o cookie dela é sempre de sessão do
+ * navegador e sai quando o navegador fecha, mesmo com a caixa marcada e mesmo quando o ERP abre junto e fica os 7 dias.
+ * Num aparelho compartilhado da loja, quem entra com a mesma senha nos dois não deixa a administração aberta por dias. O
+ * teto de 7 dias do JWT continua valendo.
  */
 
 import { cookies } from 'next/headers';
@@ -51,14 +53,14 @@ export async function tokenDaAdministracao(conta: ContaAdministrativa, env: Env 
   });
 }
 
-export async function gravarSessaoAdministrativa(conta: ContaAdministrativa, persistente: boolean, agora = new Date()): Promise<void> {
+/** Sem `expires` nem `maxAge`: cookie de sessão do navegador, com ou sem "manter conectado" (ver o topo). */
+export async function gravarSessaoAdministrativa(conta: ContaAdministrativa): Promise<void> {
   const token = await tokenDaAdministracao(conta);
   (await cookies()).set(nomeDoCookieAdministrativo(), token, {
     httpOnly: true,
     secure: sessaoAdministrativaSegura(),
     sameSite: 'lax',
     path: '/',
-    ...(persistente ? { expires: new Date(agora.getTime() + VALIDADE_DA_SESSAO_ADMINISTRATIVA_S * 1000) } : {}),
   });
 }
 

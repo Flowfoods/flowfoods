@@ -149,18 +149,14 @@ describe('login unificado · sessão da administração aberta no servidor', () 
     expect(await getToken({ req, secret: SEGREDO, secureCookie: true })).toMatchObject({ uid: conta.id });
   });
 
-  it('"manter conectado": marcado, o cookie dura os 7 dias do JWT; sem marcar, é cookie de sessão do navegador', async () => {
+  it('a sessão da administração é sempre cookie de sessão do navegador: sem expires nem maxAge (decisão de 10/12)', async () => {
     vi.stubEnv('NEXTAUTH_SECRET', SEGREDO);
     vi.stubEnv('NEXTAUTH_URL', 'https://erp.example.test');
     const set = vi.fn();
     m.cookies.mockResolvedValue({ set, getAll: () => [] });
     const { gravarSessaoAdministrativa } = await import('@/lib/rodolfo/sessao');
-    const agora = new Date('2026-12-01T12:00:00Z');
-    await gravarSessaoAdministrativa(conta, true, agora);
-    expect(set).toHaveBeenLastCalledWith('__Secure-next-auth.session-token', expect.any(String), {
-      httpOnly: true, secure: true, sameSite: 'lax', path: '/', expires: new Date('2026-12-08T12:00:00Z'),
-    });
-    await gravarSessaoAdministrativa(conta, false, agora);
+    await gravarSessaoAdministrativa(conta);
+    expect(set).toHaveBeenCalledTimes(1);
     expect(set).toHaveBeenLastCalledWith('__Secure-next-auth.session-token', expect.any(String), {
       httpOnly: true, secure: true, sameSite: 'lax', path: '/',
     });
