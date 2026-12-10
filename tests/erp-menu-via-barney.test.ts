@@ -16,6 +16,7 @@ import { comParceiroAtual, navegacaoDoNivel1 } from '@/lib/rodolfo/modulos';
 import { NavLateral } from '@/components/erp/shell/NavLateral';
 import { JanelaDeModulos } from '@/components/erp/shell/JanelaDeModulos';
 import { CartaoModulo } from '@/components/erp/ui/hub';
+import { HubDoParceiro } from '@/components/erp/telas/hub-do-parceiro';
 
 vi.mock('next/navigation', () => ({ useSelectedLayoutSegments: () => [], usePathname: () => '/rodolfo/erp/alfa', useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -74,12 +75,30 @@ describe('B0.1 · janela de Módulos, card do hub e barra na operação aberta p
     expect(html).not.toMatch(/Editar barra/);
   });
 
-  it('card do hub: o selo "Não liberado" com cadeado, diferente do "Em breve"', () => {
-    const html = renderToStaticMarkup(createElement(CartaoModulo, { c: { chave: 'pedidos-na-cozinha', nome: 'Pedidos na Cozinha (KDS)', subtitulo: 'Fila', icone: 'cozinha', cor: '#000', href: '/rodolfo/erp/alfa/pedidos-na-cozinha', naoLiberado: true } }));
+  it('card do hub (o real, com abas): o selo "Não liberado" com cadeado, e o link do título o lê como descrição', () => {
+    const abas = [{ rotulo: 'Fila da cozinha', href: '/rodolfo/erp/alfa/pedidos-na-cozinha' }];
+    const html = renderToStaticMarkup(createElement(CartaoModulo, { c: { chave: 'pedidos-na-cozinha', nome: 'Pedidos na Cozinha (KDS)', subtitulo: 'Fila', icone: 'cozinha', cor: '#000', href: '/rodolfo/erp/alfa/pedidos-na-cozinha', abas, naoLiberado: true } }));
+    expect(html).toContain('<span id="nao-liberado-pedidos-na-cozinha"');
     expect(html).toContain('Não liberado<span class="sr-only"> para este parceiro</span>');
+    // Revisão do PR 168: o selo fica fora do link do título; quem chega ao link por Tab ouve o estado como descrição.
+    expect(link(html, '/rodolfo/erp/alfa/pedidos-na-cozinha')).toMatch(/aria-describedby="nao-liberado-pedidos-na-cozinha"/);
     expect(html).not.toContain('Em breve');
-    const semMarca = renderToStaticMarkup(createElement(CartaoModulo, { c: { chave: 'x', nome: 'X', subtitulo: 'Y', icone: 'cozinha', cor: '#000', href: '/x' } }));
-    expect(semMarca).not.toContain('Não liberado');
+    const semMarca = renderToStaticMarkup(createElement(CartaoModulo, { c: { chave: 'x', nome: 'X', subtitulo: 'Y', icone: 'cozinha', cor: '#000', href: '/x', abas: [{ rotulo: 'X', href: '/x' }] } }));
+    expect(semMarca).not.toMatch(/Não liberado|aria-describedby/);
+  });
+
+  it('hub: as áreas não liberadas ficam numa seção própria, fora do "Em uso"; para o parceiro a seção não existe', () => {
+    const hub = (modulos: typeof NAV.modulos) =>
+      renderToStaticMarkup(createElement(HubDoParceiro, { titulo: 'Casa Alfa', subtitulo: 's', modulos, semAcesso: false }));
+    const html = hub(NAV.modulos);
+    const emUso = html.slice(html.indexOf('aria-label="Em uso"'), html.indexOf('aria-label="Não liberados para este parceiro"'));
+    const naoLib = html.slice(html.indexOf('aria-label="Não liberados para este parceiro"'), html.indexOf('aria-label="Em breve"'));
+    expect(emUso).toContain('Consultoria de Delivery');
+    expect(emUso).not.toMatch(/Pedidos na Cozinha|Não liberado/);
+    expect(naoLib).toContain('Pedidos na Cozinha (KDS)');
+    expect(naoLib).toContain('É por eles que se libera.');
+    const dono = navegacaoDoParceiro(resolverAlcance({ perfilBase: 'DONO', perfilProprio: null, permissoesExtras: [], permissoesRemovidas: [], redeInteira: true, lojaIds: [] }), TODOS_OS_MODULOS_COM_LIBERACAO);
+    expect(hub(dono.modulos)).not.toMatch(/Não liberad/);
   });
 
   it('o layout do Barney não passa a barra da pessoa: a barra de Módulos do nível 1 é a padrão, sem editar nem gravar', () => {

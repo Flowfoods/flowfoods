@@ -39,29 +39,32 @@ const parceirosDoShell = cache(() =>
 
 /**
  * B0.1 · o que cada parceiro NÃO tem liberado, para o menu da operação aberta pelo Barney marcar as abas desses módulos
- * ("Não liberado"). Só leitura, pelo portão de tenant, uma consulta curta por parceiro (como a Central de Integrações).
- * Se a leitura de um parceiro falhar, ele fica sem a lista e o menu não marca nada: falta de dado não vira estado.
+ * ("Não liberado"). Só leitura, pelo portão de tenant, uma consulta curta por parceiro (como a Central de Integrações),
+ * em paralelo com as outras leituras do layout. Se a leitura de um parceiro falhar, ele fica sem a lista e o menu não
+ * marca nada (falta de dado não vira estado); o log avisa, sem dado do parceiro, para uma falha repetida não passar calada.
  */
-const naoLiberadosDoShell = cache(async (ids: string) =>
-  Promise.all(
-    ids.split(',').filter(Boolean).map((id) =>
+function naoLiberadosDe(ids: readonly string[]): Promise<(string[] | undefined)[]> {
+  return Promise.all(
+    ids.map((id) =>
       modulosLiberados(leituraDoParceiro(id)).then(
         (liberados) => modulosNaoLiberados(liberados) as string[],
-        () => undefined,
+        (erro: unknown) => {
+          console.warn('B0.1 · menu do Barney sem a marca de liberação de um parceiro:', erro instanceof Error ? erro.name : 'erro');
+          return undefined;
+        },
       ),
     ),
-  ),
-);
+  );
+}
 
 export default async function PainelLayout({ children }: { children: React.ReactNode }) {
   const sessao = await exigirNivel1();
-  const [parceiros, semClassificar, pedidos, fotoArquivo] = await Promise.all([
-    parceirosDoShell(),
+  const [[parceiros, naoLiberados], semClassificar, pedidos, fotoArquivo] = await Promise.all([
+    parceirosDoShell().then(async (ps) => [ps, await naoLiberadosDe(ps.map((p) => p.id))] as const),
     contarRespostasSemClassificar(),
     contarPedidosAbertos(),
     obterFotoPessoalNivel1(sessao),
   ]);
-  const naoLiberados = await naoLiberadosDoShell(parceiros.map((p) => p.id).join(','));
   const c = await cookies();
 
   const notificacoes: Notificacao[] = [];

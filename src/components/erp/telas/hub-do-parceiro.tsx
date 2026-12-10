@@ -41,7 +41,9 @@ export function HubDoParceiro({
   /** Veio da tela de um módulo que depende de liberação para o parceiro. */
   semModulo?: ModuloComLiberacao;
 }) {
-  const emUso = modulos.filter((m) => m.href);
+  // B0.1: só o nível 1 recebe áreas marcadas; elas vão numa seção própria, porque não estão "em uso" no parceiro.
+  const emUso = modulos.filter((m) => m.href && !m.naoLiberado);
+  const naoLiberados = modulos.filter((m) => m.href && m.naoLiberado);
   const futuros = modulos.filter((m) => !m.href);
   const analitico = painel?.analitico;
   const lojaAnalitica = analitico?.tipo === 'loja' ? analitico : null;
@@ -82,7 +84,20 @@ export function HubDoParceiro({
               cor: m.cor,
               href: m.href,
               abas: m.grupos.flatMap((g) => g.itens.map((i) => ({ rotulo: i.rotulo, href: i.href }))),
-              ...(m.naoLiberado ? { naoLiberado: true } : {}),
+            })),
+          },
+          {
+            rotulo: 'Não liberados para este parceiro',
+            descricao: 'Módulos que existem, mas ainda não foram liberados para este parceiro. É por eles que se libera.',
+            cartoes: naoLiberados.map((m) => ({
+              chave: m.chave,
+              nome: m.nome,
+              subtitulo: m.subtitulo,
+              icone: m.icone,
+              cor: m.cor,
+              href: m.href,
+              abas: m.grupos.flatMap((g) => g.itens.map((i) => ({ rotulo: i.rotulo, href: i.href }))),
+              naoLiberado: true,
             })),
           },
           {

@@ -21,14 +21,15 @@ export default async function HubDoParceiroNoNivel1(props: { params: Promise<{ s
   const { visao } = await visaoDaRequisicao({ parceiro, alcance });
   const [painel, liberados] = await Promise.all([
     painelDoDia(cliente, alcance, `/rodolfo/erp/${parceiro.slug}`, undefined, visao),
-    modulosLiberados(cliente),
+    // Se a leitura falhar, o hub abre sem a marca (como o menu): falta de dado não vira estado nem página de erro.
+    modulosLiberados(cliente).catch(() => null),
   ]);
   return (
     <HubDoParceiro
       titulo={parceiro.nome}
       subtitulo={`Parceiro Flow · ${STATUS_DO_PARCEIRO[parceiro.status].rotulo} · ${rotuloDaVisao(visao)} · visto pelo nível 1`}
       // B0.1: o nível 1 vê as áreas de todos os módulos (é quem libera); as que não estão liberadas aqui levam o selo.
-      modulos={modulosDoParceiro(alcance, `/rodolfo/erp/${parceiro.slug}`, TODOS_OS_MODULOS_COM_LIBERACAO, new Set(modulosNaoLiberados(liberados)))}
+      modulos={modulosDoParceiro(alcance, `/rodolfo/erp/${parceiro.slug}`, TODOS_OS_MODULOS_COM_LIBERACAO, liberados ? new Set(modulosNaoLiberados(liberados)) : undefined)}
       semAcesso={false}
       painel={painel}
     />

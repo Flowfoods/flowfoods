@@ -465,7 +465,7 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
     // A linha de quem voltou fica marcada pelo endereço (?parceiro=), comparado ao slug da própria linha.
     expect(lista).toMatch(/deOndeVeio === p\.slug \? 'bg-destaque'/);
     // Além do fundo: o texto "Você estava aqui" e o link marcado como atual (revisão do PR 165: não só a cor).
-    expect(lista).toMatch(/deOndeVeio === p\.slug && <span[^>]*>· Você estava aqui<\/span>/);
+    expect(lista).toMatch(/<span aria-hidden>· <\/span>Você estava aqui/);
     expect(lista).toMatch(/aria-current=\{deOndeVeio === p\.slug \? 'true' : undefined\}/);
   });
 
@@ -524,7 +524,12 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
     expect(layout).toMatch(/modulosLiberados\(leituraDoParceiro\(id\)\)/);
     expect(layout).not.toMatch(/doParceiro\(/);
     const hub = readFileSync(join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]', 'page.tsx'), 'utf8');
-    expect(hub).toMatch(/new Set\(modulosNaoLiberados\(liberados\)\)/);
+    expect(hub).toMatch(/liberados \? new Set\(modulosNaoLiberados\(liberados\)\) : undefined/);
+    // Revisão do PR 168: a falha da leitura não derruba o hub (abre sem a marca, como o menu).
+    expect(hub).toMatch(/modulosLiberados\(cliente\)\.catch\(\(\) => null\)/);
+    // A leitura do layout corre junto com as outras (não depois), e a falha fica no log, sem dado do parceiro.
+    expect(layout).toMatch(/parceirosDoShell\(\)\.then\(async \(ps\) => \[ps, await naoLiberadosDe\(/);
+    expect(layout).toMatch(/console\.warn\('B0\.1 · menu do Barney sem a marca de liberação de um parceiro:'/);
     for (const acoes of [
       join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]', 'pedidos-na-cozinha', 'actions.ts'),
       join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]', 'consultoria-delivery', 'actions.ts'),

@@ -83,12 +83,17 @@ export function CartaoModulo({ c }: { c: CartaoDoHub }) {
     <div className={`${CAIXA} relative ${HOVER}`} style={identidade}>
       <IconeDoModulo icone={c.icone} cor={c.cor} tamanho={40} />
       <span className="mt-3 block min-w-0">
-        <Link href={c.href} className="ff-cartao-titulo block text-[14px] font-semibold leading-snug text-texto [overflow-wrap:anywhere] sm:text-[15px]">
+        <Link
+          href={c.href}
+          // O selo fica fora do link (o título estica sobre o card): quem chega ao link por Tab ouve o estado como descrição.
+          aria-describedby={c.naoLiberado ? `nao-liberado-${c.chave}` : undefined}
+          className="ff-cartao-titulo block text-[14px] font-semibold leading-snug text-texto [overflow-wrap:anywhere] sm:text-[15px]"
+        >
           {c.nome}
         </Link>
         <span className="mt-0.5 line-clamp-3 block text-[13px] leading-snug text-suave [text-wrap:pretty] sm:line-clamp-none">{c.subtitulo}</span>
       </span>
-      {c.naoLiberado && <SeloNaoLiberado className="mt-3" />}
+      {c.naoLiberado && <SeloNaoLiberado id={`nao-liberado-${c.chave}`} className="mt-3" />}
       {/* pointer-events-none: o espaço vazio ao lado do botão continua levando à área (camada do título); botão e lista recebem o clique. */}
       <div className="pointer-events-none relative z-10 mt-4 hidden w-full border-t border-linha pt-1 min-[600px]:block">
         <AtalhosDoCartao nome={c.nome} abas={c.abas} />

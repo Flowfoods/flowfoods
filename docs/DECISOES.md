@@ -4913,6 +4913,13 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 - O teste deixou de prometer slug com caractere especial na âncora. O slug só tem minúsculas, números e hífen, e o Next decodifica o fragmento antes de procurar o id.
 - Novos testes de renderização (`erp-menu-via-barney`): menu lateral aberto e recolhido, janela de Módulos, card do hub e o layout do Barney sem a barra da pessoa.
 
+**Ajustes da revisão independente do PR 168** (aprovado com ressalvas, sem bloqueio):
+
+- No hub do nível 1, as áreas não liberadas ficam numa seção própria, "Não liberados para este parceiro", fora do "Em uso". No card real, que tem abas, o link do título lê o selo como descrição (`aria-describedby`).
+- Se a leitura da liberação falhar no hub, ele abre sem a marca, em vez de mostrar a página de erro.
+- O layout lê a liberação em paralelo com as outras leituras, não depois delas. Uma falha fica no log, sem dado do parceiro. Continua sendo uma consulta por parceiro a cada página do Barney, aceitável com poucos parceiros. Se o número crescer, ler só o parceiro do caminho.
+- O "·" antes de "Você estava aqui" não é lido em voz alta.
+
 **Sem** mudança de permissão, rota, sessão, liberação ou dado. A página continua conferindo a liberação e o acesso; a marca é só apresentação.
 
 **Limite:** conferido em navegador headless com massa sintética. Safari no iPhone físico, VoiceOver e contas reais seguem no aceite do gerente.

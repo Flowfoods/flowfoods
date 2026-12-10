@@ -122,7 +122,11 @@ export default async function ErpPage(props: { searchParams: Promise<{ parceiro?
                           <Ponto tom={s.tom} />
                           <span className="truncate">{s.rotulo}</span>
                           {/* B0.1: o sinal de "de onde você veio" também em texto, não só no fundo da linha. */}
-                          {deOndeVeio === p.slug && <span className="font-medium text-texto">· Você estava aqui</span>}
+                          {deOndeVeio === p.slug && (
+                            <span className="font-medium text-texto">
+                              <span aria-hidden>· </span>Você estava aqui
+                            </span>
+                          )}
                           {presos.has(p.id) ? (
                             <span className="basis-full text-erro sm:basis-auto">
                               <span aria-hidden className="hidden sm:inline">· </span>

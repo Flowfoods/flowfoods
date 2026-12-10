@@ -29,9 +29,10 @@ export function SeloEmBreve({ cadeado = false, className = '' }: { cadeado?: boo
  * tela) e da falta de permissão da pessoa. Sempre com a palavra (cor não é o sinal); o "para este parceiro" é lido por
  * leitor de tela. Só apresentação: quem decide o acesso é a página, que confere a liberação de novo.
  */
-export function SeloNaoLiberado({ className = '' }: { className?: string }) {
+export function SeloNaoLiberado({ className = '', id }: { className?: string; id?: string }) {
   return (
     <span
+      id={id}
       className={`inline-flex w-max shrink-0 items-center gap-1 rounded-[7px] border border-linha-forte px-2 py-0.5 text-[12px] font-medium text-suave ${className}`}
     >
       <Lock size={12} aria-hidden />
