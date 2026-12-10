@@ -5,7 +5,7 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { versionarReviewPolitica, resolverReviewPolitica } from '@/lib/integracoes/ifood/review-politica';
-import { executarPsqlDeTeste } from './erp-psql-apoio';
+import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql } from './erp-psql-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const AUTOR = { userId: 'autor-sintetico-nivel1', autorNome: 'Autor de teste' };
@@ -37,10 +37,8 @@ describe.skipIf(!URL_TESTE)('Review · fila editorial persistente em PostgreSQL 
       expect(criar.ok, criar.aviso).toBe(true); criado = true;
       if (papel !== 'ff') sql(`ALTER SCHEMA public OWNER TO ${papel}`, false);
       const raiz = join(process.cwd(), 'prisma', 'migrations');
-      for (const migration of readdirSync(raiz).filter((n) => /^\d{14}_/.test(n) && n < MIGRACAO).sort()) {
-        const r = executarPsqlDeTeste(url(banco, papel), ['-f', join(raiz, migration, 'migration.sql')]);
-        expect(r.ok, `${migration}: ${r.aviso}`).toBe(true);
-      }
+      const prefixo = executarPsqlDeTeste(url(banco, papel), argumentosDoPrefixo(readdirSync(raiz).filter((n) => /^\d{14}_/.test(n) && n < MIGRACAO).sort().map((migration) => join(raiz, migration, 'migration.sql'))));
+      expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
       sql(`INSERT INTO "ParceiroFlow"(id,nome,slug,status) VALUES ('preexistente','Sintético anterior','preexistente','ATIVO')`);
       const r = executarPsqlDeTeste(url(banco, papel), ['-f', join(raiz, MIGRACAO, 'migration.sql')]);
       expect(r.ok, r.aviso).toBe(true);

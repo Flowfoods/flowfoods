@@ -11,7 +11,7 @@
  *   ERP_DB_TESTE=postgresql://ff:ff@localhost:5432/ff_dev npx vitest run tests/erp-documento-fiscal-cnpj-repetido.db.test.ts
  */
 import { spawnSync } from 'node:child_process';
-import { executarPsqlDeTeste } from './erp-psql-apoio';
+import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql } from './erp-psql-apoio';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
@@ -62,10 +62,8 @@ describe.skipIf(!URL_TESTE || !temPsql || !ehSuper)('ERP F.1b · dois cadastros 
 
   beforeAll(async () => {
     expect(psql(urlDe('postgres'), ['-c', `CREATE DATABASE ${banco}`]).ok).toBe(true);
-    for (const m of readdirSync(MIGRACOES).filter((n) => /^\d{14}_/.test(n)).sort()) {
-      const r = psql(urlDe(banco), ['-f', join(MIGRACOES, m, 'migration.sql')]);
-      expect(r.ok, `${m}: ${r.aviso.slice(0, 300)}`).toBe(true);
-    }
+    const prefixo = psql(urlDe(banco), argumentosDoPrefixo(readdirSync(MIGRACOES).filter((n) => /^\d{14}_/.test(n)).sort().map((m) => join(MIGRACOES, m, 'migration.sql'))));
+    expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
     expect(psql(urlDe(banco), ['-c', 'DROP INDEX "Fornecedor_parceiroId_documento_key"']).ok).toBe(true);
     db = new PrismaClient({ datasources: { db: { url: urlDe(banco) } } });
     const c = await montarCenario(db, 'dup', globalThis.crypto.randomUUID().slice(0, 8));
