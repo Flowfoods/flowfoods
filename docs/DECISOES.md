@@ -4768,3 +4768,23 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Decisão:** entram já, sem mudar o visual, duas correções do rascunho que não dependem das folhas: (1) o diálogo de título escondido (só a busca ⌘K usa) deixa de renderizar a barra em `sr-only`; fica só o título, para o leitor de tela. O "Fechar" daquela barra seguia na ordem do Tab: Shift+Tab a partir do campo caía num botão invisível. A busca tem o próprio "Fechar a busca", e o Escape fecha. (2) As ressalvas da confirmação da A4 (hífen nos insumos abaixo de 360 px e "ligue/desligue" nas mensagens dos interruptores), trazidas do commit 95559043. A barra das folhas, o fechar redondo e a folha que sobe de baixo (o resto da 534) continuam no rascunho, à espera da decisão visual de Rodolfo.
 
 **Sem** regra de negócio, permissão, rota, schema, migration ou dado. Teste: `tests/erp-dialogo-titulo-escondido.test.ts`; sem a correção, ele falha.
+
+### 542. 2026-12-10 · O build confere os tipos do código da imagem; os testes ficam no passo de tipos
+
+**Contexto:** em 10/12 o "Build de produção" do portão falhou duas vezes, na master `0e3c4fa9` (execução 535, merge do PR 161) e no PR 162 (execução 536). O Next compilou e, ao conferir os tipos, estourou a memória: "JavaScript heap out of memory" perto do limite de 6 GB do `scripts/build.mjs`. Os builds anteriores passaram (o TypeScript levou de 106 s a 118 s), e o passo "Tipos" da execução 535 também passou. Nesta máquina, o mesmo build passou, mas com pico de 6,46 GB de memória residente: o portão estava no limite e passava ou não por variação.
+
+**Causa:** o `next build` usava o `tsconfig.json`, que inclui `**/*.ts`: além do app, os 444 arquivos de `tests/` e `e2e/`. A imagem de produção não tem esses arquivos (o `.dockerignore` os deixa fora), então lá o build já conferia só o app. O portão conferia os testes duas vezes: no passo "Tipos" e de novo dentro do build.
+
+**Decisão:**
+1. `tsconfig.build.json` herda tudo do `tsconfig.json` e acrescenta só `tests` e `e2e` ao `exclude`.
+2. `next.config.js` aponta o build para ele (`typescript.tsconfigPath`). O build do portão passa a conferir o mesmo código que o build da imagem.
+3. O `npm run typecheck` continua com o `tsconfig.json` inteiro e roda antes do build no portão: os testes continuam com tipos conferidos.
+4. O limite de 6 GB do build não muda; não há custo nem máquina nova.
+
+**Medido nesta máquina** (4 núcleos, mesmo limite de 6 GB, `.next` apagado antes, uma rodada de cada): antes, pico de 6,46 GB de memória residente e TypeScript em 2,6 min; depois, pico de 2,75 GB e TypeScript em 45 s. O build passou nas duas e o Next não reescreveu nenhum tsconfig. No runner do GitHub, o efeito fica medido no portão do PR.
+
+**Sem** regra de negócio, permissão, rota, schema, migration ou dado. O editor continua lendo o `tsconfig.json`.
+
+**Teste:** `tests/build-tsconfig.test.ts` confere o apontamento do `next.config.js`, que o build só deixa de fora `tests/` e `e2e/`, que eles também ficam fora da imagem e que o passo de tipos usa o `tsconfig.json` inteiro antes do build.
+
+**Reversão:** reverter o commit desta decisão.
