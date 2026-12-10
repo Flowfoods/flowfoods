@@ -13,7 +13,12 @@
  * enxerga as chamadas do código.
  */
 
+import { vi } from 'vitest';
+
 export const CUSTO_DE_TESTE = 4;
+
+/** Tempo de uma conferência de senha com o custo de produção (~0,25 a 0,3 s), para testes de corrida. */
+export const ATRASO_DE_PRODUCAO_MS = 300;
 
 /** Custo pedido pelo código em cada `hash`/`hashSync`, na ordem das chamadas. */
 export const custosPedidos: number[] = [];
@@ -25,6 +30,19 @@ function custoDoTeste(custo: number | string | undefined): number | string | und
   if (typeof custo !== 'number') return custo; // sal pronto: o custo já está nele; não é o caso no código do ERP
   custosPedidos.push(custo);
   return CUSTO_DE_TESTE;
+}
+
+/**
+ * Testes de corrida que precisam de um login em voo: a conferência de senha volta a demorar o que demora em produção,
+ * para a disputa acontecer como antes, sem depender do custo do hash. Devolve o espião (conta as chamadas); restaurar
+ * com `mockRestore()`.
+ */
+export function atrasarComparacao(bcrypt: { compare: (senha: string, hash: string) => Promise<boolean> }, ms = ATRASO_DE_PRODUCAO_MS) {
+  const comparar = bcrypt.compare.bind(bcrypt);
+  return vi.spyOn(bcrypt, 'compare').mockImplementation(async (senha: string, hash: string) => {
+    await new Promise((pronto) => setTimeout(pronto, ms));
+    return comparar(senha, hash);
+  });
 }
 
 export function bcryptDeTeste<M extends { default?: unknown }>(modulo: M): M {

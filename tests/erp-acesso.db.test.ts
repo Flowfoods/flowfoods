@@ -43,7 +43,7 @@ import { doParceiro, ErroDeTenant } from '@/lib/erp/tenant';
 import type { ParceiroFlow } from '@prisma/client';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 import { criarAutenticador } from './erp-autenticador-sintetico';
-import { CUSTO_DE_TESTE, custosPedidos } from './erp-bcrypt-teste';
+import { CUSTO_DE_TESTE, atrasarComparacao, custosPedidos } from './erp-bcrypt-teste';
 
 // bcrypt com custo de teste: o de produção leva ~0,3 s por operação e estes testes entram dezenas de vezes. O teste do
 // link confere que o código continua pedindo CUSTO_BCRYPT (ver erp-bcrypt-teste).
@@ -236,7 +236,8 @@ describe.skipIf(!URL_TESTE)('ERP 0.3 · login das pessoas dos parceiros (Postgre
 
   it('pedidos SIMULTÂNEOS no mesmo e-mail: só 5 chegam ao bcrypt (contar e reservar é atômico)', async () => {
     const e = await pessoaComSenha(A, 'Nina', 'nina');
-    const compare = vi.spyOn(bcrypt, 'compare');
+    // Conferência com o tempo de produção: as tentativas ficam em voo juntas, como com o bcrypt de custo 12.
+    const compare = atrasarComparacao(bcrypt);
     try {
       const rs = await Promise.all(
         Array.from({ length: 20 }, (_, i) => entrarComSenha({ email: e, senha: `chute ${i} errado`, ip: ip(10) }, o())),
@@ -260,7 +261,8 @@ describe.skipIf(!URL_TESTE)('ERP 0.3 · login das pessoas dos parceiros (Postgre
 
   it('pedidos SIMULTÂNEOS do mesmo IP com e-mails diferentes: só 20 chegam ao bcrypt', async () => {
     const meuIp = ip(12);
-    const compare = vi.spyOn(bcrypt, 'compare');
+    // Conferência com o tempo de produção: as tentativas ficam em voo juntas, como com o bcrypt de custo 12.
+    const compare = atrasarComparacao(bcrypt);
     try {
       const rs = await Promise.all(
         Array.from({ length: 30 }, (_, i) => entrarComSenha({ email: email(`par${i}`), senha: 'x', ip: meuIp }, o())),
@@ -437,5 +439,10 @@ describe.skipIf(!URL_TESTE)('ERP 0.3 · login das pessoas dos parceiros (Postgre
     await mudarStatusDoAcesso(B, sessao.acessoId!, 'DESATIVADO', 'Rodolfo', o());
     const ent = await iniciarEntradaComRosto(ip(8), { ...o(), rosto });
     expect((await entrarComRosto(aut.entrar(ent.challenge), ip(9), { ...o(), rosto })).ok).toBe(false);
+  });
+
+  it('todo hash de senha pedido neste arquivo usa o custo de produção, inclusive o de mentira', () => {
+    expect(custosPedidos.length).toBeGreaterThan(0);
+    expect(new Set(custosPedidos)).toEqual(new Set([12]));
   });
 });

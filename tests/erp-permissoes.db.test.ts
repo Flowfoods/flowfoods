@@ -9,6 +9,7 @@
  *
  *   ERP_DB_TESTE=postgresql://ff:ff@localhost:5432/ff_dev npx vitest run tests/erp-permissoes.db.test.ts
  */
+import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ContextoDaPessoa } from '@/lib/erp/contexto-base';
@@ -16,6 +17,7 @@ import type { ContextoDaPessoa } from '@/lib/erp/contexto-base';
 // bcrypt com custo de teste: o de produção leva ~0,3 s por operação, e estes testes entram com senha várias vezes.
 // A prova de que o código pede o custo de produção está em erp-acesso.db.test.ts (ver erp-bcrypt-teste).
 vi.mock('bcryptjs', async (original) => (await import('./erp-bcrypt-teste')).bcryptDeTeste(await original()));
+import { atrasarComparacao } from './erp-bcrypt-teste';
 
 // A action de verdade (src/app/erp/actions.ts), com o contexto da sessão
 // apontado para o banco de teste: o que a action decide é o que vale.
@@ -806,22 +808,28 @@ describe.skipIf(!URL_TESTE)('ERP 0.4 · permissões (Postgres real)', { timeout:
   });
 
   it('Guardião, volta 3: logins em rajada durante a limpeza — nenhuma sessão viva depois', async () => {
-    for (let rodada = 0; rodada < 3; rodada++) {
-      const atk = await plantada(`raj${rodada}`);
-      const voos: Promise<Awaited<ReturnType<typeof entrarComSenha>>>[] = [];
-      let limpeza: ReturnType<typeof criarAcesso> | null = null;
-      for (let i = 0; i < 4; i++) {
-        voos.push(entrarComSenha({ email: email(`raj${rodada}`), senha: 'senha do dono de a', ip: ip() }, o()));
-        if (i === 1) {
-          await new Promise((ok) => setTimeout(ok, 120));
-          limpeza = criarAcesso(B, { nome: `Raj${rodada}`, email: email(`raj${rodada}`), perfil: 'DONO' }, 'Rodolfo', o());
+    // Conferência com o tempo de produção: os atrasos de 60/120 ms deixam os primeiros logins em voo durante a limpeza.
+    const comparacao = atrasarComparacao(bcrypt);
+    try {
+      for (let rodada = 0; rodada < 3; rodada++) {
+        const atk = await plantada(`raj${rodada}`);
+        const voos: Promise<Awaited<ReturnType<typeof entrarComSenha>>>[] = [];
+        let limpeza: ReturnType<typeof criarAcesso> | null = null;
+        for (let i = 0; i < 4; i++) {
+          voos.push(entrarComSenha({ email: email(`raj${rodada}`), senha: 'senha do dono de a', ip: ip() }, o()));
+          if (i === 1) {
+            await new Promise((ok) => setTimeout(ok, 120));
+            limpeza = criarAcesso(B, { nome: `Raj${rodada}`, email: email(`raj${rodada}`), perfil: 'DONO' }, 'Rodolfo', o());
+          }
+          await new Promise((ok) => setTimeout(ok, 60));
         }
-        await new Promise((ok) => setTimeout(ok, 60));
+        const res = await Promise.all(voos);
+        expect((await limpeza!).ok).toBe(true);
+        expect(await sessoesVivas(atk.s.usuario.id)).toBe(0);
+        for (const r of res) if (r.ok) expect(await validarSessao(r.token, o())).toBeNull();
       }
-      const res = await Promise.all(voos);
-      expect((await limpeza!).ok).toBe(true);
-      expect(await sessoesVivas(atk.s.usuario.id)).toBe(0);
-      for (const r of res) if (r.ok) expect(await validarSessao(r.token, o())).toBeNull();
+    } finally {
+      comparacao.mockRestore();
     }
   });
 
