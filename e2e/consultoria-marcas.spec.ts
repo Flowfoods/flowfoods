@@ -22,6 +22,8 @@ async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: 
     await campoSenha.fill(senha);
     await expect(usuario).toHaveValue(email);
     await acionar(page.getByRole('button', { name: 'Entrar', exact: true }));
+    // Login unificado: /rodolfo/login encaminha para a porta única (/entrar) com a página pedida; o destino final
+    // continua sendo o ambiente da conta.
     const destino = caminho === '/entrar' ? '/erp' : '/rodolfo';
     await expect(page).toHaveURL(url => url.pathname === destino, { timeout: 12_000 });
   });
@@ -87,6 +89,9 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     if (!url || !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('A prova exige ERP e banco locais.');
   }
   const id = randomUUID(), slug = 'qa-marcas-' + id, email = id + '@example.invalid', senha = randomUUID();
+  // Login unificado: mesmo e-mail com a mesma senha abre ERP e administração juntos. A administração tem senha própria para
+  // a gerente entrar só no ERP, e a prova de que ela não alcança o Barney continuar valendo.
+  const senhaDaAdministracao = randomUUID();
   const db = new PrismaClient();
   const { isMobile, hasTouch } = test.info().project.use;
   const contexto = await browser.newContext({ baseURL, viewport: page.viewportSize(), isMobile, hasTouch });
@@ -101,9 +106,9 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
   try {
     await db.integracaoControle.update({ where, data: { pausada: false, bloqueadaAte: null, proximaChamadaEm: null } });
     const { loja, vizinha, principal, segunda, restrita, externa } = await test.step('Preparar as lojas, marcas e leituras locais',
-      () => prepararMarcas(db, slug, email, senha));
+      () => prepararMarcas(db, slug, email, senha, senhaDaAdministracao));
     const admin = await contexto.newPage();
-    await entrar(admin, '/rodolfo/login', email, senha);
+    await entrar(admin, '/rodolfo/login', email, senhaDaAdministracao);
     await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery`);
     const recorte = admin.getByRole('combobox', { name: 'Loja e origem Analytics' });
     await recorte.selectOption(principal.id);
@@ -740,8 +745,10 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     } finally {
       await contextoDaDona.close();
     }
-    await page.goto('/rodolfo/erp/' + slug + '/crm-clube/voz-do-cliente?loja=' + loja.id + '&exemplo=1');
-    await expect(page).toHaveURL(/\/rodolfo\/login(?:\?|$)/);
+    const pedida = '/rodolfo/erp/' + slug + '/crm-clube/voz-do-cliente?loja=' + loja.id + '&exemplo=1';
+    await page.goto(pedida);
+    // Sem sessão da administração, o /rodolfo leva à porta única com a página pedida.
+    await expect(page).toHaveURL(url => url.pathname === '/entrar' && url.searchParams.get('callbackUrl') === pedida);
     await expect(page.getByLabel('Rascunho de resposta')).toHaveCount(0);
   } finally {
     await contexto.close();

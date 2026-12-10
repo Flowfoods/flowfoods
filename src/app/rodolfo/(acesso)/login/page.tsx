@@ -1,102 +1,20 @@
-'use client';
+/**
+ * Endereço antigo do login da administração. Desde o login unificado, a entrada é a porta única (`/entrar`): aqui só se
+ * encaminha para lá, com a página pedida. Link salvo, favorito e `exigirNivel1` continuam funcionando.
+ *
+ * Sem página pedida, o retorno é o início da administração (quem abriu este endereço queria o `/rodolfo`). O retorno só
+ * escolhe a página: a conta conferida no `/entrar` é quem decide se a administração abre.
+ */
 
-import { useEffect, useState } from 'react';
-import { signIn } from 'next-auth/react';
-import { useSearchParams } from 'next/navigation';
-import { Suspense } from 'react';
-import { CAMPO, ROTULO } from '@/components/erp/ui/campos';
-import { CampoDeSenha } from '@/components/erp/ui/campo-senha';
-import { classeDeBotao } from '@/components/erp/ui/estilos';
-import { limparRascunhos } from '@/components/erp/telas/cadastro/rascunho';
-import { AREA_DO_RODOLFO, destinoSeguro } from '@/lib/destino-seguro';
+import { redirect } from 'next/navigation';
+import { INICIO_DA_ADMINISTRACAO, lerRetorno } from '@/lib/entrada-destino';
+import { origemDoSite } from '@/lib/erp/sessao';
 
-function Formulario() {
-  const params = useSearchParams();
-  const [email, setEmail] = useState('');
-  const [senha, setSenha] = useState('');
-  const [erro, setErro] = useState('');
-  const [enviando, setEnviando] = useState(false);
-  // Quem chega à tela de entrar não herda o que a pessoa anterior deixou preenchido neste aparelho.
-  useEffect(() => limparRascunhos(), []);
+export const dynamic = 'force-dynamic';
 
-  async function entrar(e: React.FormEvent) {
-    e.preventDefault();
-    setEnviando(true);
-    setErro('');
-
-    const r = await signIn('credentials', { email, senha, redirect: false });
-
-    if (r?.ok) {
-      // Navegação completa, não `router.push`: os links do menu do /rodolfo
-      // são pré-carregados ainda SEM sessão, e o router do Next reaproveitava
-      // esse cache — o redirect para o login — logo depois de entrar.
-      // O destino vem da URL: só caminho interno do /rodolfo (nada de
-      // `javascript:` nem outro site).
-      window.location.assign(destinoSeguro(params.get('callbackUrl'), window.location.origin, AREA_DO_RODOLFO, '/rodolfo'));
-    } else {
-      // Mensagem única para senha errada, e-mail inexistente e rate limit: dizer
-      // qual dos três é entregar meio caminho a quem está tentando adivinhar.
-      setErro('E-mail ou senha incorretos.');
-      setEnviando(false);
-    }
-  }
-
-  return (
-    <form onSubmit={entrar} className="space-y-4">
-      <div>
-        <label htmlFor="email" className={ROTULO}>
-          E-mail
-        </label>
-        <input
-          id="email"
-          type="email"
-          required
-          autoComplete="username"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className={CAMPO}
-          placeholder="voce@exemplo.com"
-        />
-      </div>
-
-      <div>
-        <label htmlFor="senha" className={ROTULO}>
-          Senha
-        </label>
-        <CampoDeSenha
-          id="senha"
-          required
-          autoComplete="current-password"
-          value={senha}
-          onChange={(e) => setSenha(e.target.value)}
-          className={CAMPO}
-          placeholder="••••••••"
-        />
-      </div>
-
-      {erro && (
-        <p role="alert" className="rounded-[7px] border border-erro/40 px-3 py-2 text-sm text-erro">
-          {erro}
-        </p>
-      )}
-
-      <button type="submit" disabled={enviando} className={classeDeBotao('primario', 'w-full')}>
-        {enviando ? 'Entrando…' : 'Entrar'}
-      </button>
-    </form>
-  );
-}
-
-export default function LoginPage() {
-  return (
-    <div className="flex min-h-[70vh] items-center justify-center">
-      <div className="w-full max-w-sm">
-        <h1 className="font-display text-[28px] font-bold leading-tight">Espaço do Rodolfo</h1>
-        <p className="mb-6 mt-1 text-sm text-suave">Área privada da FlowFoods.</p>
-        <Suspense fallback={null}>
-          <Formulario />
-        </Suspense>
-      </div>
-    </div>
-  );
+export default async function LoginDaAdministracao(props: { searchParams: Promise<{ callbackUrl?: string | string[] }> }) {
+  const { callbackUrl } = await props.searchParams;
+  const pedido = lerRetorno(typeof callbackUrl === 'string' ? callbackUrl : null, await origemDoSite());
+  const retorno = pedido?.area === 'administracao' ? pedido.caminho : INICIO_DA_ADMINISTRACAO;
+  redirect(`/entrar?retorno=${encodeURIComponent(retorno)}`);
 }

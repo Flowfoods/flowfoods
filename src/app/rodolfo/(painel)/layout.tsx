@@ -27,6 +27,7 @@ import { escolherMarcaDoParceiro, identidadeDoParceiro } from '@/components/erp/
 import { obterFotoPessoalNivel1 } from '@/lib/erp/identidade';
 import { EscopoDoRascunho } from '@/components/erp/telas/cadastro/rascunho';
 import type { Notificacao } from '@/components/erp/shell/tipos';
+import { acaoSair } from '@/app/entrar/actions';
 import { acaoBuscarNoParceiro, acaoEscolherVisaoDoParceiro, acaoVisaoDoParceiro } from './acoes-do-shell';
 
 export const dynamic = 'force-dynamic';
@@ -83,7 +84,8 @@ export default async function PainelLayout({ children }: { children: React.React
       }}
       notificacoes={notificacoes}
       links={[{ rotulo: 'Meu perfil', href: '/rodolfo/perfil' }, { rotulo: 'Regras de envio', href: '/rodolfo/config' }]}
-      sair={null}
+      // Login unificado: o mesmo Sair do /erp encerra as duas sessões deste aparelho e volta à porta única.
+      sair={acaoSair}
       buscarInsumosDoParceiro={acaoBuscarNoParceiro}
       // Nível 1: só o botão "?" dentro do parceiro (a ajuda lê o mesmo registro). Sem caixa, sem pergunta e sem preferência.
       ajuda={{ entradas: ajudaParaATela(ALCANCE_FLOWFOODS), preferencia: null, acoes: null, hoje: diaDe(new Date()), contato: AJUDA_DE_USO_ERP }}

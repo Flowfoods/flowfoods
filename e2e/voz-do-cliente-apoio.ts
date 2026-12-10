@@ -24,7 +24,8 @@ export async function entrarNoBarney(page: Page, usuario: { email: string; senha
   await page.locator('#email').fill(usuario.email);
   await page.locator('#senha').fill(usuario.senha);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-  await page.waitForURL(url => url.pathname !== '/rodolfo/login');
+  // Login unificado: /rodolfo/login encaminha para a porta única (/entrar) antes do envio; espera sair das duas.
+  await page.waitForURL(url => !['/rodolfo/login', '/entrar'].includes(url.pathname));
 }
 
 export async function prepararOrigem(db: PrismaClient, slug: string) {
