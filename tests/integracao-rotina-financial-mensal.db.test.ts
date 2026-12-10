@@ -1,0 +1,160 @@
+/**
+ * Coleta Financial mensal pelo worker no PostgreSQL descartável: só entram conexões FINANCIAL autorizadas em produção
+ * de parceiros ativos, fora da homologação e com o módulo de integração liberado; a leitura grava o recibo pelo mesmo
+ * caminho do comando manual, e a volta seguinte não lê de novo a competência confirmada. iFood simulado, dados sintéticos.
+ */
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { mudarLiberacao } from '@/lib/erp/liberacao';
+import { doParceiro } from '@/lib/erp/tenant';
+import { registrarEvidenciaEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
+import {
+  criarRotinaFinancialMensal, ESPERA_ENTRE_TENTATIVAS_MS, fontesDoBanco, type DependenciasFinancialMensal,
+} from '@/lib/integracoes/core/rotina-financial-mensal';
+import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import { conferirFinancialProducao } from '@/lib/integracoes/ifood/leitura-financial-producao';
+import { buscarOrigemFinancialProducao } from '@/lib/integracoes/ifood/origem-financial-producao';
+import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+
+const url = process.env.ERP_DB_TESTE;
+const autor = 'QA sintético da coleta Financial mensal';
+
+describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () => {
+  let db: PrismaClient, perfil: PerfilDoBanco, appFinanceiro: string, appBi: string;
+  const parceiros: string[] = [], apps: string[] = [];
+
+  beforeAll(async () => {
+    if (!['localhost', '127.0.0.1'].includes(new URL(url!).hostname)) throw new Error('Use o PostgreSQL local descartável.');
+    db = new PrismaClient({ datasources: { db: { url } } });
+    perfil = await perfilDoBanco(db);
+    const criarApp = async (categoria: 'FINANCAS' | 'BI', modulos: ('FINANCIAL' | 'MERCHANT' | 'ANALYTICS')[], nomeDoSegredo: string) => {
+      const app = await db.integracaoApp.create({ data: {
+        nome: autor, provedor: 'IFOOD', ambiente: 'PRODUCAO', categoria, estadoHomologacao: 'HOMOLOGADO',
+        clientId: randomUUID(), modulos, nomeDoSegredo, criadoPorNome: autor,
+      } });
+      apps.push(app.id);
+      return app.id;
+    };
+    appFinanceiro = await criarApp('FINANCAS', ['FINANCIAL', 'MERCHANT'], 'IFOOD_FIN_CLIENT_SECRET');
+    appBi = await criarApp('BI', ['ANALYTICS'], 'IFOOD_BI_CLIENT_SECRET');
+  });
+
+  afterAll(async () => {
+    if (!db) return;
+    try {
+      if (parceiros.length) await limparParceiros(db, perfil, parceiros);
+      if (apps.length) await db.$transaction(async tx => {
+        await tx.$executeRaw`ALTER TABLE "IntegracaoApp" DISABLE TRIGGER "IntegracaoApp_nao_apaga"`;
+        await tx.integracaoApp.deleteMany({ where: { id: { in: apps } } });
+        await tx.$executeRaw`ALTER TABLE "IntegracaoApp" ENABLE TRIGGER "IntegracaoApp_nao_apaga"`;
+      });
+    } finally {
+      await db.$disconnect();
+    }
+  }, 60_000);
+
+  async function criarParceiro(o: { homologacao?: boolean; liberado?: boolean } = {}) {
+    const parceiro = await db.parceiroFlow.create({ data: {
+      nome: autor, slug: randomUUID(), status: 'ATIVO', homologacaoDeIntegracao: o.homologacao ?? false,
+    } });
+    parceiros.push(parceiro.id);
+    const cliente = doParceiro(parceiro.id, db);
+    if (o.liberado ?? true) expect(await mudarLiberacao(cliente, 'integracao', true, autor)).toMatchObject({ ok: true });
+    const loja = await cliente.loja.create({ data: { parceiroId: parceiro.id, nome: 'Loja sintética', slug: randomUUID() } });
+    return { parceiroId: parceiro.id, cliente, lojaId: loja.id };
+  }
+
+  async function criarConexao(local: Awaited<ReturnType<typeof criarParceiro>>, o: {
+    estado?: 'SOLICITADO' | 'AUTORIZADO'; modulo?: 'FINANCIAL' | 'ANALYTICS';
+  } = {}) {
+    const merchantId = randomUUID();
+    const conexao = await local.cliente.integracaoConexao.create({ data: {
+      parceiroId: local.parceiroId, lojaId: local.lojaId, provedor: 'IFOOD', ambiente: 'PRODUCAO',
+      idExterno: merchantId, nomeExterno: 'Loja externa sintética', criadoPorNome: autor,
+    } });
+    const estado = o.estado ?? 'AUTORIZADO';
+    await local.cliente.integracaoConexaoModulo.create({ data: {
+      parceiroId: local.parceiroId, conexaoId: conexao.id, appId: o.modulo === 'ANALYTICS' ? appBi : appFinanceiro,
+      modulo: o.modulo ?? 'FINANCIAL', estado,
+      autorizadoEm: estado === 'AUTORIZADO' ? new Date() : null, criadoPorNome: autor,
+    } });
+    return { conexaoId: conexao.id, merchantId };
+  }
+
+  it('lista só parceiros ativos fora da homologação e, deles, só conexões FINANCIAL autorizadas em produção', async () => {
+    const fontes = fontesDoBanco(db);
+    const a = await criarParceiro();
+    const autorizada = await criarConexao(a);
+    await criarConexao(a, { estado: 'SOLICITADO' });
+    // Conexão TEST fora do parceiro de homologação o próprio banco recusa; o parceiro de homologação fica fora da lista.
+    await criarConexao(a, { modulo: 'ANALYTICS' });
+    const semLiberacao = await criarParceiro({ liberado: false });
+    await criarConexao(semLiberacao);
+    const suspenso = await criarParceiro();
+    await criarConexao(suspenso);
+    await db.parceiroFlow.update({ where: { id: suspenso.parceiroId }, data: { status: 'SUSPENSO' } });
+    const emHomologacao = await criarParceiro({ homologacao: true });
+
+    const lista = await fontes.parceiros();
+    expect(lista).toEqual(expect.arrayContaining([a.parceiroId, semLiberacao.parceiroId]));
+    expect(lista).not.toContain(suspenso.parceiroId);
+    expect(lista).not.toContain(emHomologacao.parceiroId);
+    expect(await fontes.conexoes(a.parceiroId)).toEqual([autorizada.conexaoId]);
+    expect(await fontes.conexoes(semLiberacao.parceiroId)).toEqual([]);
+    // Conexão de outro parceiro não aparece pelo parceiro errado.
+    expect(await fontes.conexoes(semLiberacao.parceiroId)).not.toContain(autorizada.conexaoId);
+  });
+
+  it('coleta a competência anterior, grava o recibo e não lê de novo a competência confirmada', async () => {
+    const local = await criarParceiro();
+    const { conexaoId, merchantId } = await criarConexao(local);
+    const fontes = fontesDoBanco(db);
+    let agora = new Date('2024-03-10T15:00:00Z');
+    const json = (dados: unknown) => ({ status: 200, cabecalhos: {}, corpo: JSON.stringify(dados) });
+    const transporte = vi.fn(async (pedido: { url: string }) => {
+      const { pathname } = new URL(pedido.url);
+      if (pathname === '/authentication/v1.0/oauth/token') return json({ accessToken: 'token-ficticio', expiresIn: 3600 });
+      if (pathname === '/merchant/v1.0/merchants/' + merchantId) return json({ id: merchantId });
+      expect(pathname).toBe('/financial/v3.0/merchants/' + merchantId + '/financial-events');
+      return json({ page: 1, size: 100, hasNextPage: false, merchantId, beginDate: '2024-02-01', endDate: '2024-02-29',
+        financialEvents: [{ hasTransferImpact: true, product: 'IFOOD', competence: '2024-02',
+          amount: { value: '-3.05', currency: 'BRL' }, receiver: { merchantId },
+          settlement: { expectedDate: '2024-03-05' }, reference: { id: 'referencia-sintetica' } }] });
+    });
+    const conferir = vi.fn<DependenciasFinancialMensal['conferir']>(entrada => conferirFinancialProducao(entrada, {
+      env: { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
+        IFOOD_FIN_CLIENT_SECRET: 'exemplo-local', INTEGRACAO_CHAVE_CIFRAGEM: 'a'.repeat(64) },
+      armazem: armazemEmMemoria(), origem: ent => buscarOrigemFinancialProducao(ent, db),
+      registrar: (ent, orig, recibo) => registrarEvidenciaEventosFinancial(ent, orig, recibo, db),
+      transporte,
+    }));
+    const logs: { estado: string; detalhe?: Record<string, string | number> }[] = [];
+    const volta = criarRotinaFinancialMensal((estado, detalhe) => logs.push({ estado, detalhe }), {
+      // Outros parceiros do banco compartilhado ficam fora desta volta.
+      fontes: { ...fontes, parceiros: async () => (await fontes.parceiros()).filter(p => p === local.parceiroId) },
+      conferir, ativa: () => true, agora: () => agora, posse: async executar => executar(async () => true),
+    });
+
+    await volta();
+    expect(conferir).toHaveBeenCalledTimes(1);
+    expect(conferir.mock.calls[0][0]).toEqual({ parceiroId: local.parceiroId, conexaoId, competencia: '2024-02' });
+    expect(logs).toEqual([{ estado: 'coletada', detalhe: {
+      parceiroId: local.parceiroId, conexaoId, competencia: '2024-02', codigo: 0, motivo: '', eventos: 1 } }]);
+    expect(JSON.stringify(logs)).not.toMatch(/3[.,]05|305/);
+    const gravados = await doParceiro(local.parceiroId, db, { somenteLeitura: true }).integracaoEvidenciaEventosFinancial
+      .findMany({ where: { conexaoId }, select: { competencia: true } });
+    expect(gravados).toEqual([{ competencia: '2024-02' }]);
+    expect(await fontes.confirmada(local.parceiroId, conexaoId, '2024-02')).toBe(true);
+    expect(await fontes.confirmada(local.parceiroId, conexaoId, '2024-01')).toBe(false);
+
+    // Um dia depois: competência confirmada, nenhuma chamada nova ao iFood nem recibo novo.
+    agora = new Date(agora.getTime() + ESPERA_ENTRE_TENTATIVAS_MS + 1);
+    const chamadas = transporte.mock.calls.length;
+    await volta();
+    expect(conferir).toHaveBeenCalledTimes(1);
+    expect(transporte).toHaveBeenCalledTimes(chamadas);
+    expect(await doParceiro(local.parceiroId, db, { somenteLeitura: true }).integracaoEvidenciaEventosFinancial
+      .count({ where: { conexaoId } })).toBe(1);
+  });
+});
