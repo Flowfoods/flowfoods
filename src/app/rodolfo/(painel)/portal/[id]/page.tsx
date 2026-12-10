@@ -16,7 +16,7 @@ import { calcularProgresso, type EstadoItem } from '@/lib/portal/progresso';
 import { blocosNoPainel, contagemDoBloco, FILTROS_DE_ITEM, lerFiltroDeItem, mostradosNoBloco, resumoDoProgresso, vazioDoFiltro } from '@/lib/portal/painel';
 import { formatarTamanho } from '@/lib/portal/arquivos';
 import { ehAudio } from '@/lib/portal/audio';
-import { origemPublica } from '@/lib/portal/http';
+import { linkDoFormulario } from '@/lib/portal/http';
 import { COR } from '@/lib/erp/modulos';
 import { BotaoAcao } from '@/components/erp/ui/botoes';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
@@ -93,7 +93,7 @@ export default async function PortalClientePage(
       )}
 
       <Painel titulo="Link do cliente">
-        <CopiarLink url={`${origemPublica()}/portal/${cliente.token}`} />
+        <CopiarLink url={linkDoFormulario(cliente.token)} />
         <p className="mt-2 text-[13px] text-suave">
           O contexto (.md, no botão do topo) traz tudo que o cliente respondeu, marcou e enviou, item a item. Guarde em{' '}
           <code className="break-all">clientes/{cliente.slug}/</code> no repositório.

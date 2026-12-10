@@ -22,10 +22,67 @@ async function cadastrarComModeloGeral(painel: Page, nome: string, baseURL: stri
   await painel.getByRole('button', { name: 'Cadastrar e gerar o link' }).click();
   await expect(painel.getByRole('heading', { level: 1, name: nome, exact: true })).toBeVisible();
   await expect(painel.getByRole('button', { name: 'Copiar link' })).toBeVisible();
-  const codigo = painel.locator('code').filter({ hasText: /\/portal\/[a-f0-9]{32}$/ });
+  const codigo = painel.locator('code').filter({ hasText: /\/portal\/[a-f0-9]{32}\?convite=1$/ });
   const link = new URL(await codigo.innerText());
   expect(link.origin).toBe(new URL(baseURL).origin);
-  return { link: link.href, detalhes: painel.url() };
+  const detalhes = painel.url();
+  await painel.goto('/rodolfo/portal');
+  const cartao = painel.locator('section').filter({ has: painel.getByRole('heading', { name: nome, exact: true }) });
+  await expect(cartao.locator('code')).toHaveText(link.href);
+  return { link: link.href, detalhes };
+}
+
+async function conferirPreviaWhatsApp(cliente: Page, link: string, nomeCliente: string, respostaPrivada: string) {
+  const previa = await cliente.request.get(link, { headers: { 'User-Agent': 'WhatsApp/2.24.1.78 A' } });
+  expect(previa.status()).toBe(200);
+  const html = await previa.text();
+  expect(html).not.toContain(respostaPrivada);
+  const composta = await cliente.request.get(link, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; facebookexternalhit/1.1; +http://www.facebook.com/externalhit_uatext.php)' },
+  });
+  expect(composta.status()).toBe(200);
+  const htmlComposto = await composta.text();
+  expect(htmlComposto).not.toContain(nomeCliente);
+  expect(htmlComposto).not.toContain(respostaPrivada);
+
+  // Mensageiros leem o HTML entregue pelo servidor, antes da hidratação.
+  const cabecalho = html.match(/<head\b[^>]*>[\s\S]*?<\/head>/i);
+  if (!cabecalho) throw new Error('O convite não trouxe um head no HTML.');
+  const metadados = await cliente.evaluate(fragmento => {
+    const doc = new DOMParser().parseFromString(fragmento, 'text/html');
+    const meta = (seletor: string) => doc.head.querySelector<HTMLMetaElement>(seletor)?.content;
+    return {
+      titulo: meta('meta[property="og:title"]'),
+      descricao: meta('meta[property="og:description"]'),
+      imagens: Array.from(doc.head.querySelectorAll<HTMLMetaElement>('meta[property="og:image"]'), el => el.content),
+      tituloTwitter: meta('meta[name="twitter:title"]'),
+      descricaoTwitter: meta('meta[name="twitter:description"]'),
+      imagemTwitter: meta('meta[name="twitter:image"]'),
+      url: meta('meta[property="og:url"]'),
+      canonical: doc.head.querySelector('link[rel="canonical"]')?.getAttribute('href'),
+    };
+  }, cabecalho[0]);
+  expect(metadados.titulo).toBe('Preencha o formulário inicial | FlowFoods');
+  expect(metadados.descricao).toMatch(/restaurante|negócio|operação|consultoria/i);
+  expect(metadados.tituloTwitter).toBe(metadados.titulo);
+  expect(metadados.descricaoTwitter).toBe(metadados.descricao);
+  expect(metadados.imagens).toHaveLength(1);
+  const imagem = new URL(metadados.imagens[0]);
+  expect(imagem.pathname).toBe('/identidade/flowfoods-escuro.jpeg');
+  expect(metadados.imagemTwitter).toBe(imagem.href);
+  expect([new URL(link).host, 'consultoriaflowfoods.com.br']).toContain(imagem.host);
+  for (const destino of [metadados.url, metadados.canonical]) {
+    if (destino) {
+      expect(new URL(destino, link).pathname).not.toBe('/');
+      expect(destino).not.toContain(new URL(link).pathname);
+    }
+  }
+
+  // O domínio público é fixo nos metadados. Verifica o mesmo recurso no build local.
+  const arquivo = await cliente.request.get(new URL(imagem.pathname, link).href);
+  expect(arquivo.status()).toBe(200);
+  expect(arquivo.headers()['content-type']).toContain('image/jpeg');
+  expect((await arquivo.body()).subarray(0, 3).toString('hex')).toBe('ffd8ff');
 }
 
 test('o cliente recebe o diagnóstico geral por link próprio e a resposta aparece no cadastro correto', async ({ page, browser, baseURL, isMobile, hasTouch }) => {
@@ -58,7 +115,10 @@ test('o cliente recebe o diagnóstico geral por link próprio e a resposta apare
     await cliente.goto(beta.link);
     await expect(cliente.getByRole('heading', { level: 1, name: nomes[1], exact: true })).toBeVisible();
     await expect(pergunta).toHaveValue('');
-    await cliente.goto(alfa.link);
+    await conferirPreviaWhatsApp(cliente, alfa.link, nomes[0], resposta);
+    const linkAnterior = new URL(alfa.link);
+    linkAnterior.search = '';
+    await cliente.goto(linkAnterior.href);
     await expect(pergunta).toHaveValue(resposta);
 
     await page.goto(alfa.detalhes);

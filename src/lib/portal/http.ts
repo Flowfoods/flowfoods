@@ -27,3 +27,8 @@ export function falha(e: unknown) {
 export function origemPublica(): string {
   return (process.env.NEXTAUTH_URL || 'https://consultoriaflowfoods.com.br').replace(/\/+$/, '');
 }
+
+// A versão do convite permite copiar uma URL nova para formulários que já tinham uma prévia em cache.
+export function linkDoFormulario(token: string): string {
+  return `${origemPublica()}/portal/${token}?convite=1`;
+}

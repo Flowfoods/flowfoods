@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { prisma } from '@/lib/db';
 import { opcoesDeQuestionario, QUESTIONARIO_PADRAO, questionario } from '@/lib/portal/questionario';
 import { progressoDoCliente } from '@/lib/portal/dados';
-import { origemPublica } from '@/lib/portal/http';
+import { linkDoFormulario } from '@/lib/portal/http';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
@@ -62,7 +62,7 @@ export default async function PortalPage() {
               )
             }
           >
-            <CopiarLink url={`${origemPublica()}/portal/${c.token}`} />
+            <CopiarLink url={linkDoFormulario(c.token)} />
 
             {p ? (
               <>
