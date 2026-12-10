@@ -145,7 +145,7 @@ export function GraficoDeColunas({
           tabIndex={0}
           width={largura}
           height={ALTURA}
-          className="block max-w-full touch-pan-y select-none rounded-[6px] outline-none focus-visible:ring-2 focus-visible:ring-texto/40"
+          className="block max-w-full touch-pan-y select-none rounded-[6px] focus:outline-none focus-visible:ring-2 focus-visible:ring-texto/40"
           onPointerMove={(e) => setAtivo(indiceDoPonteiro(e))}
           onPointerLeave={() => setAtivo(null)}
           onPointerDown={(e) => setAtivo(indiceDoPonteiro(e))}

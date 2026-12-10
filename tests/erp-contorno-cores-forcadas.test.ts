@@ -5,11 +5,12 @@ import ts from 'typescript';
 
 // Decisão 543. O `outline-none` do Tailwind é um contorno transparente; no modo
 // de cores forçadas (alto contraste) o navegador pinta esse contorno. Num
-// elemento que só recebe foco por programa (`tabIndex={-1}`: título, aviso,
-// painel), o `outline-none` sempre ligado desenha uma caixa em volta dele mesmo
-// sem foco. O certo é `focus:outline-none`: tira o contorno só com o foco, e nas
-// cores forçadas ele aparece como indicador de foco. Campos e botões têm o
-// anel próprio e ficam fora desta regra.
+// elemento que não é campo nem botão e recebe foco por `tabIndex` (título,
+// aviso, painel, gráfico), o `outline-none` sempre ligado desenha uma caixa em
+// volta dele mesmo sem foco. O certo é `focus:outline-none`: tira o contorno só
+// com o foco, e nas cores forçadas ele aparece como indicador de foco. Campos e
+// botões têm o anel próprio e ficam fora desta regra. Limites conhecidos: não vê
+// `className` vindo de variável nem `tabindex` posto por `setAttribute`.
 const raiz = process.cwd();
 const CONTROLES = new Set(['input', 'textarea', 'select', 'button', 'a']);
 
@@ -19,9 +20,9 @@ function arquivos(pasta: string): string[] {
     .map((d) => join(d.parentPath, d.name));
 }
 
-type Alvo = { onde: string; tag: string; classes: string };
+type Alvo = { onde: string; tag: string; tab: string; classes: string };
 
-function focaveisPorPrograma(): Alvo[] {
+function focaveisPorTabIndex(): Alvo[] {
   const achados: Alvo[] = [];
   for (const arquivo of [...arquivos(join(raiz, 'src'))]) {
     const texto = readFileSync(arquivo, 'utf8');
@@ -30,13 +31,14 @@ function focaveisPorPrograma(): Alvo[] {
       if (ts.isJsxOpeningElement(no) || ts.isJsxSelfClosingElement(no)) {
         const atributos = no.attributes.properties.filter(ts.isJsxAttribute);
         const tab = atributos.find((a) => a.name.getText(fonte) === 'tabIndex');
-        const valor = tab?.initializer && ts.isJsxExpression(tab.initializer) ? tab.initializer.expression?.getText(fonte) : undefined;
-        if (valor === '-1') {
+        if (tab) {
+          const valor = tab.initializer && ts.isJsxExpression(tab.initializer) ? tab.initializer.expression?.getText(fonte) : tab.initializer?.getText(fonte);
           const classe = atributos.find((a) => a.name.getText(fonte) === 'className');
           const { line } = fonte.getLineAndCharacterOfPosition(no.getStart(fonte));
           achados.push({
             onde: `${relative(raiz, arquivo)}:${line + 1}`,
             tag: no.tagName.getText(fonte),
+            tab: valor ?? '',
             classes: classe?.initializer?.getText(fonte) ?? '',
           });
         }
@@ -48,17 +50,25 @@ function focaveisPorPrograma(): Alvo[] {
   return achados;
 }
 
-const temOutlineNoneSempre = (classes: string) => /(?<![\w:-])outline-none(?![\w-])/.test(classes);
-
-describe('contorno nas cores forçadas', () => {
-  const alvos = focaveisPorPrograma().filter((a) => !CONTROLES.has(a.tag));
-
-  it('a varredura acha os elementos focáveis só por programa', () => {
-    expect(alvos.length).toBeGreaterThanOrEqual(20);
-    expect(alvos.filter((a) => a.classes.includes('focus:outline-none')).length).toBeGreaterThanOrEqual(10);
+// Cada classe com `outline-none`, com ou sem variantes (`md:`, `dark:`): só vale
+// se alguma variante for de foco (`focus:`, `focus-visible:`, `focus-within:`).
+const temOutlineNoneSempre = (classes: string) =>
+  (classes.match(/[^\s"'`{}()]*outline-none(?![\w-])/g) ?? []).some((classe) => {
+    const variantes = classe.split(':').slice(0, -1);
+    return classe.endsWith('outline-none') && !variantes.some((v) => v.startsWith('focus'));
   });
 
-  it('nenhum título, aviso ou painel focável por programa tem o outline-none sempre ligado', () => {
+describe('contorno nas cores forçadas', () => {
+  const alvos = focaveisPorTabIndex().filter((a) => !CONTROLES.has(a.tag));
+
+  it('a varredura acha os elementos focáveis por tabIndex, por programa e pelo Tab', () => {
+    expect(alvos.filter((a) => a.tab === '-1').length).toBeGreaterThanOrEqual(20);
+    expect(alvos.filter((a) => a.tab === '0').length).toBeGreaterThanOrEqual(15);
+    expect(alvos.filter((a) => a.classes.includes('focus:outline-none')).length).toBeGreaterThanOrEqual(12);
+    expect(alvos.some((a) => a.onde.startsWith('src/components/erp/ui/grafico-colunas.tsx'))).toBe(true);
+  });
+
+  it('nenhum título, aviso, painel ou gráfico focável tem o outline-none sempre ligado', () => {
     expect(alvos.filter((a) => temOutlineNoneSempre(a.classes)).map((a) => a.onde)).toEqual([]);
   });
 
@@ -68,5 +78,10 @@ describe('contorno nas cores forçadas', () => {
     expect(temOutlineNoneSempre('"mt-1 focus:outline-none"')).toBe(false);
     expect(temOutlineNoneSempre('"focus-visible:outline-none"')).toBe(false);
     expect(temOutlineNoneSempre('"outline-none-x"')).toBe(false);
+    expect(temOutlineNoneSempre('"md:outline-none"')).toBe(true);
+    expect(temOutlineNoneSempre('"dark:outline-none focus:ring-2"')).toBe(true);
+    expect(temOutlineNoneSempre('"focus-within:outline-none"')).toBe(false);
+    expect(temOutlineNoneSempre('"md:focus:outline-none"')).toBe(false);
+    expect(temOutlineNoneSempre('`a ${b ? "outline-none" : ""}`')).toBe(true);
   });
 });
