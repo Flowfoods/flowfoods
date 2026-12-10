@@ -106,7 +106,7 @@ describe('coleta Financial mensal · volta', () => {
     expect(conferir).toHaveBeenCalledTimes(6);
   });
 
-  it('do dia 1 ao 7 nada é lido; no dia 8 entra a competência nova, mesmo com tentativa recente da anterior', async () => {
+  it('do dia 1 ao 7 nada é lido; no dia 8 entra a competência nova', async () => {
     const { volta, conferir, avancar } = montar({ agora: new Date('2026-12-31T20:00:00Z'), resultado: recusada });
     await volta();
     expect(conferir).toHaveBeenCalledTimes(3);

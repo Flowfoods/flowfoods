@@ -66,11 +66,11 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
   }
 
   async function criarConexao(local: Awaited<ReturnType<typeof criarParceiro>>, o: {
-    estado?: 'SOLICITADO' | 'AUTORIZADO'; modulo?: 'FINANCIAL' | 'ANALYTICS';
+    estado?: 'SOLICITADO' | 'AUTORIZADO'; modulo?: 'FINANCIAL' | 'ANALYTICS'; marcaId?: string;
   } = {}) {
     const merchantId = randomUUID();
     const conexao = await local.cliente.integracaoConexao.create({ data: {
-      parceiroId: local.parceiroId, lojaId: local.lojaId, provedor: 'IFOOD', ambiente: 'PRODUCAO',
+      parceiroId: local.parceiroId, lojaId: local.lojaId, marcaId: o.marcaId ?? null, provedor: 'IFOOD', ambiente: 'PRODUCAO',
       idExterno: merchantId, nomeExterno: 'Loja externa sintética', criadoPorNome: autor,
     } });
     const estado = o.estado ?? 'AUTORIZADO';
@@ -82,7 +82,7 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     return { conexaoId: conexao.id, merchantId };
   }
 
-  it('lista só parceiros ativos fora da homologação e, deles, só conexões FINANCIAL autorizadas em produção', async () => {
+  it('lista só parceiros ativos fora da homologação e, deles, só conexões FINANCIAL autorizadas em produção, de loja e marca ativas', async () => {
     const fontes = fontesDoBanco(db);
     const a = await criarParceiro();
     const autorizada = await criarConexao(a);
@@ -98,6 +98,13 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     const lojaInativa = await criarParceiro();
     await criarConexao(lojaInativa);
     await lojaInativa.cliente.loja.update({ where: { id: lojaInativa.lojaId }, data: { ativa: false } });
+    // Marca desligada fica fora, como na origem da leitura; a conexão da marca ativa entra.
+    const comMarcas = await criarParceiro();
+    const marcaAtiva = await comMarcas.cliente.marca.create({ data: { parceiroId: comMarcas.parceiroId, nome: randomUUID() } });
+    const marcaDesligada = await comMarcas.cliente.marca.create({ data: { parceiroId: comMarcas.parceiroId, nome: randomUUID() } });
+    const daMarcaAtiva = await criarConexao(comMarcas, { marcaId: marcaAtiva.id });
+    await criarConexao(comMarcas, { marcaId: marcaDesligada.id });
+    await comMarcas.cliente.marca.update({ where: { id: marcaDesligada.id }, data: { ativa: false } });
     const b = await criarParceiro();
     const deB = await criarConexao(b);
 
@@ -108,6 +115,7 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     expect(await fontes.conexoes(a.parceiroId)).toEqual([autorizada.conexaoId]);
     expect(await fontes.conexoes(semLiberacao.parceiroId)).toEqual([]);
     expect(await fontes.conexoes(lojaInativa.parceiroId)).toEqual([]);
+    expect(await fontes.conexoes(comMarcas.parceiroId)).toEqual([daMarcaAtiva.conexaoId]);
     // Dois parceiros liberados, cada um com a sua conexão autorizada: um não vê a do outro.
     expect(await fontes.conexoes(b.parceiroId)).toEqual([deB.conexaoId]);
   });

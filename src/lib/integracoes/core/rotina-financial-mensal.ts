@@ -77,7 +77,8 @@ export function fontesDoBanco(banco?: PrismaClient): FontesFinancialMensal {
         if (!await moduloLiberado(tx, 'integracao')) return [];
         return tx.integracaoConexaoModulo.findMany({
           where: { parceiroId, modulo: 'FINANCIAL', estado: { in: ['AUTORIZADO', 'ATIVO'] },
-            conexao: { provedor: 'IFOOD', ambiente: 'PRODUCAO', estado: 'ATIVA', loja: { ativa: true } } },
+            conexao: { provedor: 'IFOOD', ambiente: 'PRODUCAO', estado: 'ATIVA', loja: { ativa: true },
+              OR: [{ marcaId: null }, { marca: { ativa: true } }] } },
           orderBy: { conexaoId: 'asc' }, select: { conexaoId: true },
         });
       });

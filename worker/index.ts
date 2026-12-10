@@ -127,7 +127,7 @@ async function principal(): Promise<void> {
   const catalogTest = executarRotinaCatalogTest(encerrarAnalytics.signal, () => log('aviso', 'Conferência de catálogo TEST interrompida.'));
   const reviewTest = executarRotinaConsultaPeriodoReviewTest(encerrarAnalytics.signal, () => log('aviso', 'Conferência de avaliações TEST interrompida.'));
   // Coleta Financial mensal (decisão de 10/12/2026): competência anterior das conexões já autorizadas, só leitura.
-  // Coleta Financial mensal (decisão de 10/12/2026): só "coletada" e "sem-posse" são informativos; recusa, leitura
+  // Só "coletada" e "sem-posse" são informativos; recusa, leitura
   // inconclusiva e falha vão como aviso, para não passarem despercebidas.
   const financialMensal = executarRotinaFinancialMensal(encerrarAnalytics.signal, (estado, detalhe) =>
     log(estado === 'coletada' || estado === 'sem-posse' ? 'info' : 'aviso', 'financial-mensal', { estado, ...detalhe }));
