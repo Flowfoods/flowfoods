@@ -838,7 +838,7 @@ export const MODULOS_FUTUROS: readonly ModuloFuturo[] = [
   { chave: 'entregas', nome: 'Entregas', subtitulo: 'Rotas, distribuição e acompanhamento das entregas', icone: 'entregas' },
   { chave: 'monitoramento-por-cameras', nome: 'Monitoramento por Câmeras', subtitulo: 'Eventos da operação observados por câmera', icone: 'cameras' },
   { chave: 'patrimonio-e-dispositivos', nome: 'Patrimônio e Dispositivos', subtitulo: 'Equipamentos e dispositivos: manutenção, garantia e estado', icone: 'patrimonio' },
-  { chave: 'anuncios', nome: 'Anúncios', subtitulo: 'Campanhas de anúncios nas plataformas de mídia', icone: 'anuncios' },
+  { chave: 'anuncios', nome: 'Agência de Marketing', subtitulo: 'Conteúdo, anúncios, ações locais e resultados por loja', icone: 'anuncios' },
   { chave: 'contratos-e-royalties', nome: 'Contratos e Royalties', subtitulo: 'Parâmetros e histórico do contrato de cada unidade', icone: 'contratos' },
   { chave: 'implantacao', nome: 'Implantação', subtitulo: 'A jornada de implantação das unidades', icone: 'implantacao' },
   { chave: 'rotinas-e-inspecoes', nome: 'Rotinas e Inspeções', subtitulo: 'Checklists do dia a dia e inspeções por visita', icone: 'rotinas' },

@@ -57,7 +57,7 @@ const AREAS = ['Ficha Técnica', 'Compras e Fornecedores', 'Estoque e Movimenta�
 // o enxerga (hoje, o nível 1); para as pessoas do parceiro não há módulo futuro na navegação.
 const FUTUROS: string[] = [
   'CRM Time', 'CRM Clube', 'Divulgação em TVs', 'Atendimento com IA', 'Pedidos Próprios', 'Equipe e RH', 'Freelancers',
-  'Entregas', 'Monitoramento por Câmeras', 'Patrimônio e Dispositivos', 'Anúncios', 'Contratos e Royalties', 'Implantação',
+  'Entregas', 'Monitoramento por Câmeras', 'Patrimônio e Dispositivos', 'Agência de Marketing', 'Contratos e Royalties', 'Implantação',
   'Rotinas e Inspeções', 'Supervisão da Rede', 'Página da Unidade',
 ];
 const ACOES = ['Nova ficha', 'Importar planilha', 'Lançar nota', 'Importar XML', 'Novo fornecedor', 'Novo insumo', 'Nova produção', 'Lançar o dia', 'Importar faturamento', 'Lançar despesa'];

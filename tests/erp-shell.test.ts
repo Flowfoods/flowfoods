@@ -74,7 +74,7 @@ const NOMES_EM_BREVE = [
   'Entregas',
   'Monitoramento por Câmeras',
   'Patrimônio e Dispositivos',
-  'Anúncios',
+  'Agência de Marketing',
   'Contratos e Royalties',
   'Implantação',
   'Rotinas e Inspeções',
