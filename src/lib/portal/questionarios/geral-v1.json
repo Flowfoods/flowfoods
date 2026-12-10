@@ -1,0 +1,124 @@
+{
+  "marca": null,
+  "versao": "1",
+  "marcacoes": [
+    "NAO_TENHO",
+    "NAO_SEI",
+    "AGORA_NAO"
+  ],
+  "arquivos_e_acessos": [
+    {
+      "bloco": "A",
+      "titulo": "A. Empresa e equipe",
+      "itens": [
+        { "id": "a1", "nome": "Identificação do negócio", "detalhe": "Informe o nome comercial e, se já estiver formalizado, a razão social e o CNPJ. Identifique as unidades ou marcas, se houver mais de uma." },
+        { "id": "a2", "nome": "Locais e horários de atendimento", "detalhe": "Informe o endereço comercial ou a região atendida, os dias e horários de funcionamento. Se ainda vai abrir, indique a previsão." },
+        { "id": "a3", "nome": "Responsável pelo projeto", "detalhe": "Indique como devemos chamar a pessoa que vai acompanhar a consultoria e um e-mail ou telefone de trabalho para contato." },
+        { "id": "a4", "nome": "Contato do financeiro", "detalhe": "Informe o canal comercial de quem cuida das cobranças e dos documentos de faturamento. Se for o contato acima, basta indicar isso." },
+        { "id": "a5", "nome": "Equipe por turno", "detalhe": "Quantas pessoas trabalham em cada função e turno? Inclua quem cobre a liderança e indique se você trabalha sozinho." }
+      ]
+    },
+    {
+      "bloco": "B",
+      "titulo": "B. Cardápio, canais e sistemas",
+      "itens": [
+        { "id": "b1", "nome": "Cardápio e preços", "detalhe": "Anexe o cardápio ou cole um link público. Se os preços mudam entre salão, retirada, entrega ou outros canais, indique as diferenças." },
+        { "id": "b2", "nome": "Onde o cliente encontra o negócio", "detalhe": "Cole os links públicos que utiliza, como site, mapa, rede social, cardápio digital ou loja em aplicativo." },
+        { "id": "b3", "nome": "Sistemas usados na operação", "detalhe": "Liste os sistemas ou planilhas de caixa, pedidos, estoque e financeiro. Para cada um, indique quais relatórios consegue exportar." }
+      ]
+    },
+    {
+      "bloco": "C",
+      "titulo": "C. Vendas e custos",
+      "itens": [
+        { "id": "c1", "nome": "Faturamento mensal", "detalhe": "Informe as vendas de cada mês dos últimos 12 meses ou desde a abertura, se for mais recente. Identifique os meses e as unidades a que os valores se referem." },
+        { "id": "c2", "nome": "Vendas e pedidos por canal", "detalhe": "Para um mesmo período, informe o valor vendido e a quantidade de pedidos ou atendimentos por canal. Inclua o ticket médio se já acompanhar." },
+        { "id": "c3", "nome": "Produtos mais vendidos", "detalhe": "Envie o relatório de vendas por produto ou liste os itens que mais saem. Indique o período e, se tiver, as quantidades." },
+        { "id": "c4", "nome": "Despesas fixas mensais", "detalhe": "Informe os totais de aluguel, folha de pagamento, contas e outras despesas recorrentes. Separe por unidade, se possível." },
+        { "id": "c5", "nome": "Compras, estoque e despesas por venda", "detalhe": "Informe o total mensal de compras e o custo da mercadoria vendida (CMV), se acompanhar. Indique também os gastos com embalagem, taxas de cartão, comissões ou frete que se aplicarem." }
+      ]
+    },
+    {
+      "bloco": "D",
+      "titulo": "D. Rotina de operação",
+      "itens": [
+        { "id": "d1", "nome": "Receitas e fichas técnicas", "detalhe": "Envie uma ficha de um produto importante ou descreva os ingredientes, as quantidades e o rendimento de uma receita." },
+        { "id": "d2", "nome": "Produção e abastecimento", "detalhe": "Indique o que é feito na própria unidade, comprado pronto ou recebido de outra cozinha. Inclua como acompanha estoque, compras e perdas." },
+        { "id": "d3", "nome": "Padrões de trabalho e horários de pico", "detalhe": "Envie os checklists que usar no preparo ou atendimento. Se souber, informe quantos pedidos ou pessoas atende na hora mais movimentada." },
+        { "id": "d4", "nome": "Metas e movimentação da equipe", "detalhe": "Se acompanhar, informe as metas da equipe, os critérios de incentivo e o total de entradas e saídas de funcionários no último ano." }
+      ]
+    },
+    {
+      "bloco": "E",
+      "titulo": "E. Clientes e divulgação",
+      "itens": [
+        { "id": "e1", "nome": "Perfil de compra e frequência de retorno", "detalhe": "Se tiver esses números, compartilhe os totais de clientes novos e recorrentes em um período e a frequência de compra." },
+        { "id": "e2", "nome": "Ações para trazer clientes de volta", "detalhe": "Descreva promoções, parcerias ou programas de fidelidade. Se mediu o resultado, diga quantas pessoas participaram e em qual período." },
+        { "id": "e3", "nome": "Materiais da marca", "detalhe": "Se disponíveis, envie logo, fotos de produtos e exemplos de embalagens, cardápios ou peças de divulgação que usa hoje." }
+      ]
+    }
+  ],
+  "perguntas": [
+    {
+      "bloco": "1",
+      "titulo": "1. Momento e prioridades",
+      "itens": [
+        { "id": "p1.1", "texto": "Em que fase está o negócio e o que levou você a procurar a consultoria agora?" },
+        { "id": "p1.2", "texto": "Se pudesse resolver um problema nos próximos 30 dias, qual escolheria?" },
+        { "id": "p1.3", "texto": "Que resultado gostaria de alcançar em seis meses e como perceberia que chegou lá?" }
+      ]
+    },
+    {
+      "bloco": "2",
+      "titulo": "2. Marca e proposta",
+      "itens": [
+        { "id": "p2.1", "texto": "Como descreveria o seu negócio em uma frase para quem nunca comprou de você?" },
+        { "id": "p2.2", "texto": "Qual produto ou experiência melhor representa a marca? Por que alguém escolheria você?" },
+        { "id": "p2.3", "texto": "O que você quer preservar mesmo que a operação cresça?" }
+      ]
+    },
+    {
+      "bloco": "3",
+      "titulo": "3. Quem compra",
+      "itens": [
+        { "id": "p3.1", "texto": "Quem costuma comprar de você, ou quem gostaria de atender? Em que ocasiões esse público procura seu produto?" },
+        { "id": "p3.2", "texto": "O que faz as pessoas voltarem? Se já testou alguma ação para isso, o que aprendeu?" },
+        { "id": "p3.3", "texto": "Que elogio, reclamação ou pedido de cliente mais se repete? Conte um exemplo recente, se tiver." }
+      ]
+    },
+    {
+      "bloco": "4",
+      "titulo": "4. Dia a dia da operação",
+      "itens": [
+        { "id": "p4.1", "texto": "Pense no horário de maior movimento. Em qual etapa costuma haver espera, erro ou retrabalho?" },
+        { "id": "p4.2", "texto": "Que tarefa é mais difícil de fazer sempre do mesmo jeito? Como percebe quando o padrão muda?" },
+        { "id": "p4.3", "texto": "Onde há mais desperdício de tempo, insumos ou dinheiro? Qual situação mostrou isso?" }
+      ]
+    },
+    {
+      "bloco": "5",
+      "titulo": "5. Gestão e equipe",
+      "itens": [
+        { "id": "p5.1", "texto": "Quem toma as decisões sobre compras, preços e pessoas? Quando há mais de um responsável, como chegam a uma decisão?" },
+        { "id": "p5.2", "texto": "Quais tarefas dependem diretamente de você hoje? Qual delas gostaria de conseguir delegar primeiro?" },
+        { "id": "p5.3", "texto": "Como quem trabalha na operação aprende a rotina e sabe se fez um bom trabalho?" }
+      ]
+    },
+    {
+      "bloco": "6",
+      "titulo": "6. Canais e mercado",
+      "itens": [
+        { "id": "p6.1", "texto": "Por onde chegam as vendas hoje e qual canal gostaria de desenvolver? Se ainda vai abrir, qual será o primeiro canal?" },
+        { "id": "p6.2", "texto": "Que mudança nas vendas ou na procura chamou sua atenção nos últimos meses? O que pode ter contribuído?" },
+        { "id": "p6.3", "texto": "Que outras opções seu público considera quando decide onde comprar? Há algum negócio que você usa como referência?" }
+      ]
+    }
+  ],
+  "texto_de_abertura": {
+    "instrucao": "Queremos entender como seu negócio funciona e o que você quer melhorar. Na primeira parte, escreva os dados que tiver, cole um link público ou anexe um relatório. Na segunda, conte o que acontece na prática. Se ainda estiver preparando a abertura, responda com o que já definiu e identifique as estimativas.",
+    "marcacoes": "Marque NÃO TENHO quando algo não existir ou não se aplicar à sua operação, NÃO SEI quando não souber a resposta e AGORA NÃO se preferir compartilhar depois. Nos anexos, use totais sem dados pessoais de clientes ou funcionários. Guarde senhas e códigos de acesso fora do formulário.",
+    "fechamento": "",
+    "assinatura": "Rodolfo Cavalcante · FlowFoods",
+    "tagline": "Gastronomia que flui. Negócio que cresce."
+  }
+}

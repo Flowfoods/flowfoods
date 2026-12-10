@@ -1,11 +1,4 @@
-/**
- * Cadastrar um cliente no Portal pela tela (decisão 477): antes, uma linha no banco por comando (`docs/PORTAL.md`).
- * O questionário continua vindo do código (um JSON por marca em `questionarios/`, com o hash fixado em teste): a tela só
- * escolhe entre os que existem. Como cada questionário é de uma marca e cita a marca nas perguntas, a tela não marca nenhum
- * por padrão e pede a confirmação de que o cliente é daquela marca — senão um cliente novo receberia o formulário de outro.
- * O link é um código aleatório de 32 caracteres, como os de antes.
- */
-
+/** Cadastro com link individual e confirmação dos modelos exclusivos de marca. */
 import { randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
@@ -41,12 +34,12 @@ export type NovoCliente = { ok: true; nome: string; questionario: string } | { o
 
 /**
  * Confere o formulário: nome de 2 a 80 caracteres, com letra ou número, sem caractere de controle e sem palavra maior que 24
- * letras; questionário entre os que existem no código; a marca do questionário confirmada; nome que ainda não existe (sem
+ * letras; questionário entre os que existem no código; a marca confirmada para modelos exclusivos; nome que ainda não existe (sem
  * contar acento, caixa, apóstrofo e símbolo).
  */
 export function lerNovoCliente(
   entrada: { nome: unknown; questionario: unknown; confirmaMarca: unknown },
-  disponiveis: readonly { chave: string; marca: string }[],
+  disponiveis: readonly { chave: string; marca: string | null }[],
   nomesExistentes: readonly string[],
 ): NovoCliente {
   const bruto = typeof entrada.nome === 'string' ? entrada.nome : '';
@@ -58,7 +51,7 @@ export function lerNovoCliente(
   if (nome.split(/[\s-]+/).some((p) => p.length > PALAVRA_MAXIMA)) return { ok: false, erro: `Separe o nome com espaços: uma palavra vai até ${PALAVRA_MAXIMA} letras.` };
   const q = disponiveis.find((d) => d.chave === entrada.questionario);
   if (!q) return { ok: false, erro: 'Escolha um dos questionários da lista.' };
-  if (entrada.confirmaMarca !== 'on') return { ok: false, erro: `O questionário cita o ${q.marca} nas perguntas. Confirme que este cliente é do ${q.marca}.` };
+  if (q.marca !== null && entrada.confirmaMarca !== 'on') return { ok: false, erro: `O questionário cita o ${q.marca} nas perguntas. Confirme que este cliente é do ${q.marca}.` };
   const chave = chaveDoNome(nome);
   const repetido = nomesExistentes.find((n) => chaveDoNome(n) === chave);
   if (repetido) {

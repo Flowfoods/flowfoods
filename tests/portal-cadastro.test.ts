@@ -104,6 +104,21 @@ describe('decisão 477 · a ação', () => {
     expect(banco.redirecionou).toBe('/rodolfo/portal/portal_grupo-teste-2?feito=cadastrado');
   });
 
+  it('gera links individuais para clientes do diagnóstico geral sem confirmar uma marca', async () => {
+    for (const nome of ['Restaurante Teste Um', 'Restaurante Teste Dois']) {
+      expect(await rodar(form({ nome, questionario: 'geral-v1' }))).toBe('redirecionou');
+      expect(banco.redirecionou).toBe(`/rodolfo/portal/portal_${slugDoNome(nome)}?feito=cadastrado`);
+    }
+
+    const cadastros = banco.criados as { token: string; questionario: string }[];
+    expect(cadastros).toHaveLength(2);
+    for (const cadastro of cadastros) {
+      expect(cadastro.questionario).toBe('geral-v1');
+      expect(cadastro.token).toMatch(/^[0-9a-f]{32}$/);
+    }
+    expect(cadastros[0].token).not.toBe(cadastros[1].token);
+  });
+
   it('inválido, sem confirmar a marca ou com nome repetido: diz o motivo e não grava nada', async () => {
     expect(await rodar(form({ ...VALIDO, nome: 'A' }))).toMatchObject({ ok: false });
     expect(await rodar(form({ ...VALIDO, questionario: '../../etc' }))).toMatchObject({ ok: false, mensagem: 'Escolha um dos questionários da lista.' });

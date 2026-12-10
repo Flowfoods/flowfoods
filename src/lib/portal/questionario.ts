@@ -1,30 +1,8 @@
-/**
- * Questionário do Portal do cliente.
- *
- * O conteúdo mora num JSON por cliente, copiado byte a byte do arquivo que o
- * Rodolfo fechou com o consultor (`questionarios/*.json`). Este módulo só LÊ:
- * nenhum texto é reescrito, abreviado ou "melhorado" aqui. O teste
- * `portal-questionario.test.ts` fixa o hash do arquivo — se alguém editar uma
- * vírgula, o portão acusa.
- *
- * O que este módulo acrescenta é estrutura: a lista plana de itens (arquivo ou
- * pergunta), com o bloco de cada um, para a tela, o painel e o disco.
- */
-
+/** Modelos do Portal. O cadastro guarda a chave para reabrir a mesma versão. */
+import geral from './questionarios/geral-v1.json';
 import valentins from './questionarios/valentins.json';
-
-export const MARCACOES = ['NAO_TENHO', 'NAO_SEI', 'AGORA_NAO'] as const;
-export type Marcacao = (typeof MARCACOES)[number];
-
-/**
- * Rótulo na tela. É a grafia do próprio texto de abertura ("marque NÃO TENHO
- * (não existe hoje), NÃO SEI (...) ou AGORA NÃO (...)"), não uma invenção.
- */
-export const ROTULO_MARCACAO: Record<Marcacao, string> = {
-  NAO_TENHO: 'NÃO TENHO',
-  NAO_SEI: 'NÃO SEI',
-  AGORA_NAO: 'AGORA NÃO',
-};
+import { MARCACOES, type Marcacao } from './marcacoes';
+export { MARCACOES, ROTULO_MARCACAO, type Marcacao } from './marcacoes';
 
 interface ItemArquivoBruto {
   id: string;
@@ -38,7 +16,7 @@ interface ItemPerguntaBruto {
 }
 
 export interface QuestionarioBruto {
-  marca: string;
+  marca: string | null;
   versao: string;
   marcacoes: string[];
   arquivos_e_acessos: { bloco: string; titulo: string; itens: ItemArquivoBruto[] }[];
@@ -79,7 +57,7 @@ export interface Bloco {
 
 export interface Questionario {
   chave: string;
-  marca: string;
+  marca: string | null;
   versao: string;
   blocos: Bloco[];
   itens: Item[];
@@ -127,14 +105,22 @@ export function montarQuestionario(chave: string, q: QuestionarioBruto): Questio
   };
 }
 
-const REGISTRO: Record<string, Questionario> = {
-  valentins: montarQuestionario('valentins', valentins as QuestionarioBruto),
-};
+export const QUESTIONARIO_PADRAO = 'geral-v1';
 
-export const QUESTIONARIOS_DISPONIVEIS = Object.keys(REGISTRO);
+const modelos = [
+  montarQuestionario(QUESTIONARIO_PADRAO, geral),
+  montarQuestionario('valentins', valentins),
+];
+const registro = new Map(modelos.map((q) => [q.chave, q]));
+export const QUESTIONARIOS_DISPONIVEIS = modelos.map((q) => q.chave);
+export const opcoesDeQuestionario = modelos.map((q) => ({
+  chave: q.chave,
+  marca: q.marca,
+  rotulo: `${q.marca ?? 'Diagnóstico inicial FlowFoods'} (${q.itens.length} itens)`,
+}));
 
 export function questionario(chave: string): Questionario | null {
-  return REGISTRO[chave] ?? null;
+  return registro.get(chave) ?? null;
 }
 
 export function acharItem(q: Questionario, itemId: string): Item | null {

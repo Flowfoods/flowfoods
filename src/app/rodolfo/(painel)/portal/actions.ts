@@ -13,7 +13,7 @@ import { authOptions } from '@/lib/rodolfo/auth';
 import { prisma } from '@/lib/db';
 import { zerarCliente } from '@/lib/portal/dados';
 import { cadastrarCliente, lerNovoCliente } from '@/lib/portal/cadastro';
-import { QUESTIONARIOS_DISPONIVEIS, questionario } from '@/lib/portal/questionario';
+import { QUESTIONARIOS_DISPONIVEIS, opcoesDeQuestionario } from '@/lib/portal/questionario';
 import type { Resposta } from '../actions';
 
 async function exigirSessao(): Promise<string> {
@@ -44,14 +44,10 @@ export async function acaoZerarPortal(clienteId: string): Promise<Resposta> {
  */
 export async function acaoCadastrarCliente(_anterior: unknown, form: FormData): Promise<Resposta> {
   const userId = await exigirSessao();
-  const disponiveis = QUESTIONARIOS_DISPONIVEIS.flatMap((chave) => {
-    const q = questionario(chave);
-    return q ? [{ chave, marca: q.marca }] : [];
-  });
   let id: string;
   try {
     const existentes = (await prisma.portalCliente.findMany({ select: { nome: true } })).map((c) => c.nome);
-    const lido = lerNovoCliente({ nome: form.get('nome'), questionario: form.get('questionario'), confirmaMarca: form.get('confirmaMarca') }, disponiveis, existentes);
+    const lido = lerNovoCliente({ nome: form.get('nome'), questionario: form.get('questionario'), confirmaMarca: form.get('confirmaMarca') }, opcoesDeQuestionario, existentes);
     if (!lido.ok) return { ok: false, mensagem: lido.erro };
     // O cadastro e o registro de quem cadastrou vão juntos (mesma transação).
     id = (await cadastrarCliente(lido.nome, lido.questionario, QUESTIONARIOS_DISPONIVEIS, { userId })).id;
