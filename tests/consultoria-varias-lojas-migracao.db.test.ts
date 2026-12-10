@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { argumentosDoPrefixo, falhaDoPsql } from './erp-psql-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 if (URL_TESTE && !['localhost', '127.0.0.1'].includes(new URL(URL_TESTE).hostname)) throw new Error('Migration de teste exige banco local.');
@@ -34,10 +35,8 @@ describe.skipIf(!URL_TESTE || !temPsql)('Consultoria com várias lojas: migratio
       criados.push(nome);
       const dono = urlDe(nome, perfil.papel), admin = urlDe(nome);
       if (perfil.papel) expect(psql(admin, ['-c', `ALTER SCHEMA public OWNER TO ${perfil.papel}`]).ok).toBe(true);
-      for (const m of readdirSync(MIGRACOES).filter(m => /^\d{14}_/.test(m) && m < ESTA).sort()) {
-        const r = psql(dono, ['-f', join(MIGRACOES, m, 'migration.sql')]);
-        expect(r.ok, `${m}: ${r.aviso.slice(0, 300)}`).toBe(true);
-      }
+      const prefixo = psql(dono, argumentosDoPrefixo(readdirSync(MIGRACOES).filter(m => /^\d{14}_/.test(m) && m < ESTA).sort().map((m) => join(MIGRACOES, m, 'migration.sql'))));
+      expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
       const rls = () => psql(admin, ['-c', `SELECT relrowsecurity::text || relforcerowsecurity::text FROM pg_class WHERE relname = 'ConsultoriaFonteAdicional'`]).saida;
       const rlsAntes = rls();
       expect(rlsAntes).toBe(perfil.rls ? 'truetrue' : 'falsefalse');

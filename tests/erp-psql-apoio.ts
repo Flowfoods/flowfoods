@@ -14,6 +14,25 @@ export function prepararPsqlDeTeste(url: string, args: string[], plataforma: Nod
   return { args: [...OPCOES, ...args, url] };
 }
 
+/**
+ * Argumentos para aplicar o prefixo de migrations de um teste numa única chamada do psql: um processo e uma conexão,
+ * em vez de um por arquivo. Os arquivos rodam na ordem dada; com ON_ERROR_STOP, o psql para no primeiro erro e o aviso
+ * aponta arquivo e linha (`psql:<arquivo>:<linha>: ERROR: ...`). A mesma sessão serve porque cada migration desfaz o
+ * estado de sessão que altera; `erp-psql-apoio.test.ts` confere isso em todas as migrations do projeto.
+ * A migration em teste continua sendo aplicada à parte, com o aviso dela conferido pelo próprio teste.
+ */
+export function argumentosDoPrefixo(arquivos: string[]): string[] {
+  if (arquivos.length === 0) throw new Error('Prefixo de migrations vazio: confira a pasta e o corte da migration em teste.');
+  return arquivos.flatMap((arquivo) => ['-f', arquivo]);
+}
+
+/** O erro do psql e o que vem depois, sem os NOTICE das migrations anteriores na frente da mensagem do teste. */
+export function falhaDoPsql(aviso: string, limite = 600): string {
+  const linhas = aviso.replace(/\r\n/g, '\n').split('\n');
+  const inicio = linhas.findIndex((linha) => /\b(ERROR|FATAL|PANIC):|psql: error:/.test(linha));
+  return (inicio < 0 ? aviso : linhas.slice(inicio).join('\n')).slice(0, limite);
+}
+
 export function executarPsqlDeTeste(url: string, args: string[], plataforma: NodeJS.Platform = process.platform) {
   const comando = prepararPsqlDeTeste(url, args, plataforma);
   const r = spawnSync('psql', comando.args, {

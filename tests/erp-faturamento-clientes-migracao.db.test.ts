@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { CHECK_DOS_CLIENTES_DO_FATURAMENTO, conferirClientesDoFaturamento, conferirMigracao } from '../scripts/erp-conferir-migracao';
-import { executarPsqlDeTeste } from './erp-psql-apoio';
+import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql } from './erp-psql-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const MIGRACAO = '20261124000000_erp_faturamento_clientes_ausentes';
@@ -67,10 +67,8 @@ describe.skipIf(!URL_TESTE || !temPsql)('INT-1.7A · clientes ausentes, migratio
       exigir(psql(urlDe('postgres'), ['-c', `CREATE DATABASE ${banco}${perfil.papel ? ` OWNER ${perfil.papel}` : ''}`]));
       bancos.push(banco);
       if (perfil.papel) exigir(psql(administrador, ['-c', `ALTER SCHEMA public OWNER TO ${perfil.papel}`]));
-      for (const anterior of readdirSync(RAIZ).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort()) {
-        const r = psql(dono, ['-f', join(RAIZ, anterior, 'migration.sql')]);
-        expect(r.ok, `${anterior}: ${r.aviso}`).toBe(true);
-      }
+      const prefixo = psql(dono, argumentosDoPrefixo(readdirSync(RAIZ).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort().map((anterior) => join(RAIZ, anterior, 'migration.sql'))));
+      expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
       const como = (parceiro: string, sql: string) => psql(dono, ['-c',
         `SELECT set_config('app.parceiro_id','${parceiro}',true)${perfil.rls ? ",set_config('role','erp_tenant',true)" : ''}; ${sql}`]);
       const db = new PrismaClient({ datasources: { db: { url: administrador } } });

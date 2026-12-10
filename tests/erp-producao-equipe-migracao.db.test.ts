@@ -14,7 +14,7 @@
  *   ERP_DB_TESTE=postgresql://ff:ff@localhost:5432/ff npx vitest run tests/erp-producao-equipe-migracao.db.test.ts
  */
 import { spawnSync } from 'node:child_process';
-import { executarPsqlDeTeste } from './erp-psql-apoio';
+import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql } from './erp-psql-apoio';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
@@ -74,10 +74,8 @@ describe.skipIf(!URL_TESTE || !temPsql)('ERP 3.3 · migration de quem pegou o lo
         expect(psql(urlDe('postgres'), ['-c', `CREATE DATABASE ${banco}${perfil.papel ? ` OWNER ${perfil.papel}` : ''}`]).ok, `criar ${banco}`).toBe(true);
         criados.push(banco);
         if (perfil.papel) expect(psql(superuser, ['-c', `ALTER SCHEMA public OWNER TO ${perfil.papel}`]).ok).toBe(true);
-        for (const m of antes(DA_3_3)) {
-          const r = psql(dono, ['-f', join(MIGRACOES, m, 'migration.sql')]);
-          expect(r.ok, `${m}: ${r.aviso.slice(0, 300)}`).toBe(true);
-        }
+        const prefixo = psql(dono, argumentosDoPrefixo(antes(DA_3_3).map((m) => join(MIGRACOES, m, 'migration.sql'))));
+        expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
         const comRls = psql(superuser, ['-c', `SELECT relforcerowsecurity FROM pg_class WHERE relname = 'OrdemProducao'`]).saida === 't';
         expect(comRls, `RLS forçada esperada = ${perfil.rls}`).toBe(perfil.rls);
         const noContexto = (parceiro: string, sql: string) => (comRls ? `SELECT set_config('app.parceiro_id','${parceiro}',true), set_config('role','erp_tenant',true); ${sql}` : sql);

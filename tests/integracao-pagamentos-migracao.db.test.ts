@@ -7,7 +7,7 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { comPosseAnalytics } from '@/lib/integracoes/core/posse-analytics';
 import { conferirMigracao, conferirPagamentosAnalytics } from '../scripts/erp-conferir-migracao';
-import { executarPsqlDeTeste } from './erp-psql-apoio';
+import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql } from './erp-psql-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const MIGRACAO = '20261126000000_erp_integracao_pagamentos';
@@ -68,10 +68,8 @@ describe.skipIf(!URL_TESTE || !temPsql)('INT-1.8C · migration marginal e catál
     const exigir = (r: ReturnType<typeof psql>) => { expect(r.ok, r.aviso).toBe(true); return r.saida; };
     exigir(psql(urlDe('postgres'), ['-c', `CREATE DATABASE ${banco}${perfil.papel ? ` OWNER ${perfil.papel}` : ''}`])); bancos.push(banco);
     if (perfil.papel) exigir(psql(administrador, ['-c', `ALTER SCHEMA public OWNER TO ${perfil.papel}`]));
-    for (const anterior of readdirSync(RAIZ).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort()) {
-      const r = psql(dono, ['-f', join(RAIZ, anterior, 'migration.sql')]);
-      expect(r.ok, `${anterior}: ${r.aviso}`).toBe(true);
-    }
+    const prefixo = psql(dono, argumentosDoPrefixo(readdirSync(RAIZ).filter(n => /^\d{14}_/.test(n) && n < MIGRACAO).sort().map((anterior) => join(RAIZ, anterior, 'migration.sql'))));
+    expect(prefixo.ok, falhaDoPsql(prefixo.aviso)).toBe(true);
     const como = (parceiro: string, sql: string, papel = perfil.rls) => psql(dono, ['-c', `SELECT set_config('app.parceiro_id',${literal(parceiro)},true)${papel ? ",set_config('role','erp_tenant',true)" : ''}; ${sql}`]);
     const recusar = (sql: string, trecho: string | RegExp, papel = perfil.rls) => {
       const r = como('p1', sql, papel); expect(r.ok, r.saida).toBe(false); expect(r.aviso).toMatch(trecho);
