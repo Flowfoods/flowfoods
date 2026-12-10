@@ -7,15 +7,18 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
+import { ALCANCE_FLOWFOODS, type Alcance } from '@/lib/erp/permissoes';
 import { doParceiro } from '@/lib/erp/tenant';
+import { lerConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
 import { registrarEvidenciaEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
 import {
   criarRotinaFinancialMensal, ESPERA_ENTRE_TENTATIVAS_MS, fontesDoBanco, type DependenciasFinancialMensal,
 } from '@/lib/integracoes/core/rotina-financial-mensal';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { conferirFinancialProducao } from '@/lib/integracoes/ifood/leitura-financial-producao';
+import { listarUltimasTentativasFinancial, registrarTentativaFinancial } from '@/lib/integracoes/core/tentativas-financial';
 import { buscarOrigemFinancialProducao } from '@/lib/integracoes/ifood/origem-financial-producao';
-import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+import { cru, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
 const url = process.env.ERP_DB_TESTE;
 const autor = 'QA sintético da coleta Financial mensal';
@@ -173,4 +176,101 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     expect(await doParceiro(local.parceiroId, db, { somenteLeitura: true }).integracaoEvidenciaEventosFinancial
       .count({ where: { conexaoId } })).toBe(1);
   });
+
+  it('registra cada tentativa sem valores; a mesa mostra a última da loja, só a quem vê Integração e Faturamento dela', async () => {
+    const local = await criarParceiro();
+    const { conexaoId, merchantId } = await criarConexao(local);
+    const fontes = fontesDoBanco(db);
+    let agora = new Date('2024-03-10T15:00:00Z');
+    let merchant = 503;
+    const json = (dados: unknown, status = 200) => ({ status, cabecalhos: {}, corpo: JSON.stringify(dados) });
+    const transporte = vi.fn(async (pedido: { url: string }) => {
+      const { pathname } = new URL(pedido.url);
+      if (pathname === '/authentication/v1.0/oauth/token') return json({ accessToken: 'token-ficticio', expiresIn: 3600 });
+      if (pathname === '/merchant/v1.0/merchants/' + merchantId) return merchant === 200 ? json({ id: merchantId }) : json({}, merchant);
+      expect(pathname).toBe('/financial/v3.0/merchants/' + merchantId + '/financial-events');
+      return json({ page: 1, size: 100, hasNextPage: false, merchantId, beginDate: '2024-02-01', endDate: '2024-02-29', financialEvents: [] });
+    });
+    const volta = criarRotinaFinancialMensal(() => {}, {
+      fontes: { ...fontes, parceiros: async () => (await fontes.parceiros()).filter(p => p === local.parceiroId) },
+      conferir: entrada => conferirFinancialProducao(entrada, {
+        env: { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
+          IFOOD_FIN_CLIENT_SECRET: 'exemplo-local', INTEGRACAO_CHAVE_CIFRAGEM: 'a'.repeat(64) },
+        armazem: armazemEmMemoria(), origem: ent => buscarOrigemFinancialProducao(ent, db),
+        registrar: (ent, orig, recibo) => registrarEvidenciaEventosFinancial(ent, orig, recibo, db),
+        transporte,
+      }),
+      ativa: () => true, agora: () => agora, posse: async executar => executar(async () => true),
+    });
+
+    await volta(); // o iFood não confirma a loja
+    agora = new Date(agora.getTime() + ESPERA_ENTRE_TENTATIVAS_MS + 1);
+    merchant = 200;
+    await volta(); // a loja é confirmada, mas o mês vem sem eventos
+    const leitura = doParceiro(local.parceiroId, db, { somenteLeitura: true });
+    const linhas = await leitura.integracaoTentativaFinancial.findMany({ where: { conexaoId }, orderBy: { tentadaEm: 'asc' },
+      select: { lojaId: true, competencia: true, estado: true, motivo: true, http: true, eventos: true, pendencias: true } });
+    expect(linhas).toEqual([
+      { lojaId: local.lojaId, competencia: '2024-02', estado: 'INCONCLUSIVA', motivo: 'consulta-merchant', http: 503, eventos: null, pendencias: [] },
+      { lojaId: local.lojaId, competencia: '2024-02', estado: 'INCONCLUSIVA', motivo: null, http: null, eventos: 0, pendencias: ['SEM_EVENTOS'] },
+    ]);
+    // Nenhuma leitura confirmada: a mesa não ganha recibo, só a tentativa.
+    expect(await leitura.integracaoEvidenciaEventosFinancial.count({ where: { conexaoId } })).toBe(0);
+
+    const listar = (alcance: Alcance = ALCANCE_FLOWFOODS, filtro: { lojaId?: string; competencia?: string; conexaoId?: string } = {},
+      cliente = leitura) => listarUltimasTentativasFinancial(cliente, alcance, {
+      lojaId: filtro.lojaId ?? local.lojaId, ambiente: 'PRODUCAO', competencia: filtro.competencia ?? '2024-02',
+      ...(filtro.conexaoId && { conexaoId: filtro.conexaoId }) });
+    expect(await listar()).toEqual([expect.objectContaining({
+      conexaoId, nomeConexao: 'Loja externa sintética', nomeMarca: null, estado: 'INCONCLUSIVA', motivo: null, eventos: 0,
+      pendencias: ['SEM_EVENTOS'], tentadaEm: expect.any(Date) })]);
+    expect(await listar(ALCANCE_FLOWFOODS, { conexaoId })).toHaveLength(1);
+    expect(await listar(ALCANCE_FLOWFOODS, { conexaoId: 'outra-conexao' })).toEqual([]);
+    expect(await listar(ALCANCE_FLOWFOODS, { competencia: '2024-01' })).toEqual([]);
+    const lojaDaConexao = { nivel: 'LOJA' as const, lojas: [local.lojaId] };
+    expect(await listar({ ...lojaDaConexao, permissoes: new Set(['integracao.ver']) })).toEqual([]);
+    expect(await listar({ ...lojaDaConexao, permissoes: new Set(['faturamento.ver']) })).toEqual([]);
+    expect(await listar({ ...lojaDaConexao, permissoes: new Set(['integracao.ver', 'faturamento.ver']) })).toHaveLength(1);
+    const outraLoja = await local.cliente.loja.create({ data: { parceiroId: local.parceiroId, nome: 'Outra loja', slug: randomUUID() } });
+    expect(await listar(ALCANCE_FLOWFOODS, { lojaId: outraLoja.id })).toEqual([]);
+    expect(await listarUltimasTentativasFinancial(leitura, ALCANCE_FLOWFOODS, { lojaId: local.lojaId, ambiente: 'TEST', competencia: '2024-02' })).toEqual([]);
+
+    // A mesa de fechamento recebe a mesma tentativa.
+    const mesa = await lerConferenciaFinancial(leitura, ALCANCE_FLOWFOODS, { parceiroId: local.parceiroId, homologacaoDeIntegracao: false },
+      { lojaId: local.lojaId, competencia: '2024-02' });
+    expect(mesa).toMatchObject({ ok: true, evidenciasEventos: [], tentativasColeta: [{ conexaoId, pendencias: ['SEM_EVENTOS'] }] });
+
+    // Outro parceiro não vê nem grava na conexão deste, nem por SQL sem o filtro do parceiro.
+    const outro = await criarParceiro();
+    expect(await listar(ALCANCE_FLOWFOODS, {}, doParceiro(outro.parceiroId, db, { somenteLeitura: true }))).toEqual([]);
+    if (perfil.rls) {
+      const [vistas] = await doParceiro(outro.parceiroId, db, { somenteLeitura: true })
+        .sql<{ n: number }>`SELECT count(*)::int AS n FROM "IntegracaoTentativaFinancial"`;
+      expect(vistas.n).toBe(0);
+    }
+    const resumo = { estado: 'RECUSADA' as const, motivo: 'origem-nao-autorizada', http: null, eventos: null, pendencias: [] };
+    expect(await registrarTentativaFinancial({ parceiroId: outro.parceiroId, conexaoId, competencia: '2024-02' }, resumo, db)).toBe(false);
+    expect(await leitura.integracaoTentativaFinancial.count({ where: { conexaoId } })).toBe(2);
+  }, 60_000);
+
+  it('a tentativa é só de inclusão e o banco recusa resultado incoerente', async () => {
+    const local = await criarParceiro();
+    const { conexaoId } = await criarConexao(local);
+    const entrada = { parceiroId: local.parceiroId, conexaoId, competencia: '2024-02' };
+    expect(await registrarTentativaFinancial(entrada, { estado: 'COLETADA', motivo: null, http: null, eventos: 3, pendencias: [] }, db)).toBe(true);
+    await expect(cru(db, perfil, local.parceiroId, `UPDATE "IntegracaoTentativaFinancial" SET eventos = 4 WHERE "conexaoId" = $1`, conexaoId)).rejects.toThrow();
+    await expect(cru(db, perfil, local.parceiroId, `DELETE FROM "IntegracaoTentativaFinancial" WHERE "conexaoId" = $1`, conexaoId)).rejects.toThrow();
+    const gravar = (dados: Record<string, unknown>) => local.cliente.integracaoTentativaFinancial.create({ data: {
+      parceiroId: local.parceiroId, lojaId: local.lojaId, conexaoId, competencia: '2024-02', estado: 'RECUSADA', motivo: 'origem-nao-autorizada',
+      ...dados,
+    } });
+    for (const incoerente of [
+      { estado: 'COLETADA', motivo: 'origem-nao-autorizada', eventos: 2 }, { estado: 'COLETADA', motivo: null, eventos: 0 },
+      { estado: 'RECUSADA', motivo: null }, { estado: 'INCONCLUSIVA', motivo: null, pendencias: [] }, { estado: 'OUTRO' },
+      { motivo: 'Texto livre' }, { http: 42 }, { eventos: -1 }, { pendencias: ['texto livre'] }, { competencia: '2024-13' },
+    ]) await expect(gravar(incoerente), JSON.stringify(incoerente)).rejects.toThrow();
+    await expect(gravar({ lojaId: (await local.cliente.loja.create({ data: { parceiroId: local.parceiroId, nome: 'Outra', slug: randomUUID() } })).id }))
+      .rejects.toThrow();
+    expect(await local.cliente.integracaoTentativaFinancial.count({ where: { conexaoId } })).toBe(1);
+  }, 60_000);
 });

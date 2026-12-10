@@ -4853,3 +4853,22 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Sem** regra de negócio, permissão, rota, texto, schema, migration ou dado.
 
 **Reversão:** reverter o commit desta decisão.
+
+### 544. 2026-12-10 · A mesa do Financial mostra a última tentativa da coleta automática
+
+**Contexto:** a coleta Financial mensal pelo worker (decisões de Rodolfo de 10/12/2026: "Worker coleta todo mês", a partir do dia 8) foi publicada às 12h24. Na conferência autenticada das 12h49, a mesa de fechamento mostrava "Nenhuma leitura da API disponível" para a competência de novembro. A leitura grava só o recibo confirmado; recusa e leitura inconclusiva ficavam só no log do worker. Sem esse log, não havia como distinguir "não rodou" de "rodou e o iFood não devolveu eventos".
+
+**Decisão:** cada tentativa da rotina fica registrada em `IntegracaoTentativaFinancial`, uma tabela só de inclusão, com RLS por parceiro. Cada linha guarda conexão, loja, competência, resultado (`COLETADA`, `RECUSADA`, `INCONCLUSIVA`), motivo em código, código HTTP, contagem de eventos, pendências em código e o instante da tentativa. Não guarda valores, token, resposta do iFood nem texto de erro. No painel "Leituras da API Financial Events", a seção "Coleta automática" mostra a última tentativa de cada conexão da loja na competência, com data, resultado e motivo em português. Também diz quando não há tentativa registrada.
+
+- A seção aparece só em produção e exige as mesmas permissões das leituras, Integração e Faturamento da loja. A consulta filtra parceiro, loja e conexão.
+- O registro é acessório. Se falhar, a coleta segue e o log ganha `tentativa-nao-registrada`, como aviso. Uma leitura que estoura sem resultado fica registrada como inconclusiva, com motivo `falha-interna`.
+- O comando manual não registra tentativa: o recibo confirmado dele já aparece nas leituras.
+- O banco recusa resultado incoerente, como coletada sem eventos, recusada sem motivo ou motivo fora do padrão de código, e também recusa alteração e exclusão.
+
+**Volume:** no máximo uma tentativa por conexão a cada 24 horas no mesmo processo, do dia 8 ao fim do mês, mais uma a cada reinício do worker. Uma conexão sem recibo gera poucas dezenas de linhas por mês.
+
+**Limite:** tentativas anteriores a esta publicação ficaram só no log. Depois do deploy, o worker reinicia e, sem recibo de novembro, tenta de novo um minuto depois; a mesa passa a mostrar esse resultado. Uma tentativa registrada prova que a coleta rodou, não que a competência está coberta, que o repasse foi previsto ou que o crédito caiu no banco.
+
+**Sem** regra financeira, lançamento, valor ou mudança de permissão. Migração aditiva `20261224000000_erp_financial_tentativas`.
+
+**Reversão:** reverter o commit; a tabela pode ficar, sem leitor nem escritor.

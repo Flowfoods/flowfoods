@@ -634,6 +634,7 @@ model ParceiroFlow {
   erpIntegracaoFaturamentoFontes IntegracaoFaturamentoFonte[]
   erpIntegracaoRecibosFinancial IntegracaoReciboFinancial[]
   erpEvidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
+  erpTentativasFinancial      IntegracaoTentativaFinancial[]
   erpIntegracaoSomasFinancial IntegracaoSomasFinancial[]
   erpIntegracaoEventosIfood    IntegracaoEventoIfood[]
   erpIntegracaoEventosIfoodAck IntegracaoEventoIfoodAck[]
@@ -3351,6 +3352,7 @@ model IntegracaoConexao {
   recibosFinancial IntegracaoReciboFinancial[]
   recortesConsultoria LiberacaoDeModulo[]
   evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
+  tentativasFinancial IntegracaoTentativaFinancial[]
   fontesAdicionaisConsultoria ConsultoriaFonteAdicional[]
   eventosIfood IntegracaoEventoIfood[]
   pedidosVenda PedidoVenda[]
@@ -3874,6 +3876,25 @@ model IntegracaoEvidenciaEventosFinancial {
 
   @@unique([parceiroId, conexaoId, competencia, reciboSha256], map: "IFE_recibo_key")
   @@index([parceiroId, lojaId, competencia, conexaoId, marcaId, observadoEm(sort: Desc), id(sort: Desc)], map: "IFE_loja_mes_idx")
+}
+
+// Cada tentativa da coleta Financial mensal pelo worker (coletada, recusada ou inconclusiva), sem valores. Só inclusão.
+model IntegracaoTentativaFinancial {
+  id          String   @id @default(cuid())
+  parceiroId  String
+  lojaId      String
+  conexaoId   String
+  competencia String
+  estado      String
+  motivo      String?
+  http        Int?
+  eventos     Int?
+  pendencias  String[] @default([])
+  tentadaEm   DateTime @default(now()) @db.Timestamptz(3)
+  parceiro ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, map: "IFT_parceiro_fk")
+  conexao  IntegracaoConexao @relation(fields: [parceiroId, lojaId, conexaoId], references: [parceiroId, lojaId, id], onDelete: Restrict, onUpdate: Restrict, map: "IFT_conexao_fk")
+
+  @@index([parceiroId, lojaId, competencia, conexaoId, tentadaEm(sort: Desc), id(sort: Desc)], map: "IFT_loja_mes_idx")
 }
 
 // Complemento opcional dos recibos antigos, calculado somente ao apresentar as fontes.

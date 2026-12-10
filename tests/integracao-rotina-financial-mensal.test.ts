@@ -8,6 +8,7 @@ import {
   competenciaAnterior, competenciaDaColeta, criarRotinaFinancialMensal, executarRotinaFinancialMensal, ESPERA_ENTRE_TENTATIVAS_MS,
   type DependenciasFinancialMensal,
 } from '@/lib/integracoes/core/rotina-financial-mensal';
+import { FALHA_INTERNA, resumirTentativaFinancial, type ResumoTentativaFinancial } from '@/lib/integracoes/core/tentativas-financial';
 
 type Conferir = DependenciasFinancialMensal['conferir'];
 const coletada: Awaited<ReturnType<Conferir>> = {
@@ -23,23 +24,36 @@ const recusada: Awaited<ReturnType<Conferir>> = {
   recibo: { fonte: 'FINANCIAL_EVENTS_V3', coberturaMensal: 'NAO_COMPROVADA', estado: 'RECUSADA', motivo: 'origem-nao-autorizada', http: null, impactoCentavos: null },
 };
 
+const inconclusiva: Awaited<ReturnType<Conferir>> = {
+  codigo: 1,
+  recibo: {
+    fonte: 'FINANCIAL_EVENTS_V3', coberturaMensal: 'NAO_COMPROVADA', estado: 'INCONCLUSIVA', origemSha256: 'b'.repeat(64),
+    competencia: '2026-11', inicio: '2026-11-01', fim: '2026-11-30', observadoEm: '2026-12-10T12:00:00.000Z',
+    paginacao: 'CONCLUIDA', paginas: 1, eventos: 0, impactoCentavos: null, pendencias: ['SEM_EVENTOS'],
+  },
+};
+
+type Registrar = DependenciasFinancialMensal['fontes']['registrar'];
+
 function montar(opcoes: {
   agora?: Date; ativa?: boolean; posse?: boolean; confirmadas?: Set<string>; resultado?: Awaited<ReturnType<Conferir>>;
-  conexoes?: DependenciasFinancialMensal['fontes']['conexoes'];
+  conexoes?: DependenciasFinancialMensal['fontes']['conexoes']; registrar?: Registrar; conferir?: Conferir;
 } = {}) {
   let agora = opcoes.agora ?? new Date('2026-12-10T15:00:00Z');
   const confirmadas = opcoes.confirmadas ?? new Set<string>();
-  const conferir = vi.fn<Conferir>(async e => {
+  const conferir = vi.fn<Conferir>(opcoes.conferir ?? (async e => {
     const r = opcoes.resultado ?? coletada;
     if (r.codigo === 0) confirmadas.add(`${e.parceiroId}:${e.conexaoId}:${e.competencia}`);
     return r;
-  });
+  }));
+  const registrar = vi.fn<Registrar>(opcoes.registrar ?? (async () => true));
   const logs: { estado: string; detalhe?: Record<string, string | number> }[] = [];
   const d: DependenciasFinancialMensal = {
     fontes: {
       parceiros: async () => ['p1', 'p2'],
       conexoes: opcoes.conexoes ?? (async p => (p === 'p1' ? ['c1', 'c2'] : ['c3'])),
       confirmada: async (p, c, m) => confirmadas.has(`${p}:${c}:${m}`),
+      registrar,
     },
     conferir,
     ativa: () => opcoes.ativa ?? true,
@@ -47,7 +61,7 @@ function montar(opcoes: {
     posse: async executar => (opcoes.posse === false ? null : executar(async () => true)),
   };
   const volta = criarRotinaFinancialMensal((estado, detalhe) => logs.push({ estado, detalhe }), d);
-  return { volta, conferir, logs, avancar: (ms: number) => { agora = new Date(agora.getTime() + ms); } };
+  return { volta, conferir, registrar, logs, avancar: (ms: number) => { agora = new Date(agora.getTime() + ms); } };
 }
 
 describe('coleta Financial mensal · competência', () => {
@@ -145,12 +159,89 @@ describe('coleta Financial mensal · volta', () => {
     const { conferir } = montar();
     let confirmacoes = 0;
     const d: DependenciasFinancialMensal = {
-      fontes: { parceiros: async () => ['p1'], conexoes: async () => ['c1', 'c2'], confirmada: async () => false },
+      fontes: { parceiros: async () => ['p1'], conexoes: async () => ['c1', 'c2'], confirmada: async () => false, registrar: async () => true },
       conferir, ativa: () => true, agora: () => new Date('2026-12-10T15:00:00Z'),
       posse: async executar => executar(async () => ++confirmacoes === 1),
     };
     await criarRotinaFinancialMensal(() => {}, d)();
     expect(conferir).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('coleta Financial mensal · registro de cada tentativa', () => {
+  const resumoDe = (registrar: ReturnType<typeof montar>['registrar']) => registrar.mock.calls.map(c => c[1]);
+
+  it('registra o resultado de cada tentativa na conexão e competência lidas, sem valores', async () => {
+    const { volta, registrar } = montar();
+    await volta();
+    expect(registrar.mock.calls.map(c => c[0])).toEqual([
+      { parceiroId: 'p1', conexaoId: 'c1', competencia: '2026-11' },
+      { parceiroId: 'p1', conexaoId: 'c2', competencia: '2026-11' },
+      { parceiroId: 'p2', conexaoId: 'c3', competencia: '2026-11' },
+    ]);
+    expect(resumoDe(registrar)[0]).toEqual({ estado: 'COLETADA', motivo: null, http: null, eventos: 7, pendencias: [] });
+    expect(JSON.stringify(registrar.mock.calls)).not.toContain('123456');
+  });
+
+  it('recusa e leitura sem eventos ficam registradas com o motivo, e a volta seguinte respeita as 24 horas', async () => {
+    const recusa = montar({ resultado: recusada });
+    await recusa.volta();
+    expect(resumoDe(recusa.registrar)[0]).toEqual({ estado: 'RECUSADA', motivo: 'origem-nao-autorizada', http: null, eventos: null, pendencias: [] });
+    recusa.avancar(6 * 60 * 60 * 1000);
+    await recusa.volta();
+    expect(recusa.registrar).toHaveBeenCalledTimes(3);
+    const semEventos = montar({ resultado: inconclusiva });
+    await semEventos.volta();
+    expect(resumoDe(semEventos.registrar)[0]).toEqual({ estado: 'INCONCLUSIVA', motivo: null, http: null, eventos: 0, pendencias: ['SEM_EVENTOS'] });
+  });
+
+  it('falha ao registrar fica no log sem o texto do erro, e a coleta segue para as outras conexões', async () => {
+    const { volta, conferir, logs } = montar({ registrar: async () => { throw new Error('detalhe interno do banco'); } });
+    await volta();
+    expect(conferir).toHaveBeenCalledTimes(3);
+    expect(logs.filter(l => l.estado === 'tentativa-nao-registrada')).toHaveLength(3);
+    expect(logs[1]).toEqual({ estado: 'tentativa-nao-registrada', detalhe: { parceiroId: 'p1', conexaoId: 'c1', competencia: '2026-11', erro: 'Error' } });
+    expect(JSON.stringify(logs)).not.toContain('detalhe interno');
+  });
+
+  it('leitura que estoura fica registrada como falha interna, e o erro segue como falha do parceiro', async () => {
+    const { volta, registrar, logs } = montar({ conferir: async e => {
+      if (e.parceiroId === 'p1') throw new Error('detalhe interno');
+      return coletada;
+    } });
+    await volta();
+    expect(registrar.mock.calls.map(c => [c[0].conexaoId, c[1].estado, c[1].motivo])).toEqual([
+      ['c1', 'INCONCLUSIVA', 'falha-interna'], ['c3', 'COLETADA', null],
+    ]);
+    expect(logs.map(l => l.estado)).toEqual(['falha-parceiro', 'coletada']);
+  });
+});
+
+describe('coleta Financial mensal · resumo da tentativa', () => {
+  const recusa = (motivo: unknown, http: unknown = null, estado = 'RECUSADA') => resumirTentativaFinancial({ codigo: estado === 'RECUSADA' ? 2 : 1,
+    recibo: { fonte: 'FINANCIAL_EVENTS_V3', coberturaMensal: 'NAO_COMPROVADA', estado, motivo, http, impactoCentavos: null },
+  } as Awaited<ReturnType<Conferir>>);
+
+  it('guarda só estado, motivo em código, código HTTP válido e contagem', () => {
+    expect(resumirTentativaFinancial(coletada)).toEqual({ estado: 'COLETADA', motivo: null, http: null, eventos: 7, pendencias: [] });
+    expect(recusa('consulta-merchant', 503, 'INCONCLUSIVA')).toEqual<ResumoTentativaFinancial>(
+      { estado: 'INCONCLUSIVA', motivo: 'consulta-merchant', http: 503, eventos: null, pendencias: [] });
+    expect(recusa('consulta-merchant', 42, 'INCONCLUSIVA').http).toBeNull();
+    expect(recusa('Texto Livre com espaço').motivo).toBe('motivo-desconhecido');
+    expect(recusa(undefined).motivo).toBe('motivo-desconhecido');
+  });
+
+  it('leitura inconclusiva guarda as pendências em código, sem repetir nem aceitar texto livre', () => {
+    const r = resumirTentativaFinancial({ ...inconclusiva, recibo: { ...inconclusiva.recibo,
+      pendencias: ['SEM_EVENTOS', 'SEM_EVENTOS', 'texto livre', 'MOEDA_NAO_COMPROVADA'] } } as Awaited<ReturnType<Conferir>>);
+    expect(r).toEqual({ estado: 'INCONCLUSIVA', motivo: null, http: null, eventos: 0, pendencias: ['SEM_EVENTOS', 'MOEDA_NAO_COMPROVADA'] });
+    const vazia = resumirTentativaFinancial({ ...inconclusiva, recibo: { ...inconclusiva.recibo, pendencias: ['texto livre'] } } as Awaited<ReturnType<Conferir>>);
+    expect(vazia).toMatchObject({ estado: 'INCONCLUSIVA', motivo: 'leitura-inconclusiva', pendencias: [] });
+  });
+
+  it('recibo confirmado sem contagem válida não vira coleta', () => {
+    const semContagem = { ...coletada, recibo: { ...coletada.recibo, eventos: 0 } } as Awaited<ReturnType<Conferir>>;
+    expect(resumirTentativaFinancial(semContagem)).toEqual({ ...FALHA_INTERNA, motivo: 'recibo-sem-contagem' });
   });
 });
 
@@ -164,7 +255,7 @@ describe('coleta Financial mensal · laço do worker', () => {
       const d: DependenciasFinancialMensal = {
         fontes: {
           parceiros: async () => { voltas++; if (voltas === 1) throw new Error('banco fora'); return []; },
-          conexoes: async () => [], confirmada: async () => false,
+          conexoes: async () => [], confirmada: async () => false, registrar: async () => true,
         },
         conferir: vi.fn(), ativa: () => true, agora: () => new Date('2026-12-10T15:00:00Z'),
         posse: async executar => executar(async () => true),

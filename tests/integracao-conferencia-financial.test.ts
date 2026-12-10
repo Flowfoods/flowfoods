@@ -4,10 +4,14 @@ import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { lerConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
 import { listarRecibosFontesFinancial } from '@/lib/integracoes/core/fontes-financial';
 import { listarEvidenciasEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
+import { listarUltimasTentativasFinancial } from '@/lib/integracoes/core/tentativas-financial';
 
 vi.mock('@/lib/integracoes/core/evidencias-eventos-financial', () => ({
   LEITURAS_POR_PAGINA: 10, listarOrigensDeLeituraFinancial: vi.fn(async () => []),
   listarEvidenciasEventosFinancial: vi.fn(async () => []),
+}));
+vi.mock('@/lib/integracoes/core/tentativas-financial', () => ({
+  listarUltimasTentativasFinancial: vi.fn(async () => []),
 }));
 vi.mock('@/lib/integracoes/core/fontes-financial', () => ({
   listarRecibosFontesFinancial: vi.fn(async () => ({ total: 0, pagina: 1, paginas: 0, itens: [] })),
@@ -111,7 +115,7 @@ describe('conferência mensal Financial · leitura por loja', () => {
     expect(resultado).toEqual({
       ok: true, lojas: [m.loja], loja: m.loja, competencia: '2026-02', ambiente: 'PRODUCAO',
       conexoes: [{ id: 'c1', nome: 'Vínculo sintético', estado: 'ATIVA', estadoFinancial: 'ATIVO' }], fonteMensal: 'SEM_DADOS',
-      recibos: { total: 0, pagina: 1, paginas: 0, itens: [] }, evidenciasEventos: [],
+      recibos: { total: 0, pagina: 1, paginas: 0, itens: [] }, evidenciasEventos: [], tentativasColeta: [],
       filtroEventos: { origens: [], conexaoId: null, antes: null, proxima: null },
     });
   });
@@ -126,6 +130,27 @@ describe('conferência mensal Financial · leitura por loja', () => {
       .toMatchObject({ evidenciasEventos: [leitura], fonteMensal: 'SEM_DADOS' });
     expect(listarEvidenciasEventosFinancial).toHaveBeenLastCalledWith(expect.anything(), alcance,
       { lojaId: m.loja.id, competencia: '2026-02', ambiente: 'PRODUCAO' });
+  });
+
+  it('traz a última tentativa da coleta automática no mesmo recorte de loja, competência e origem', async () => {
+    const m = clienteDeTeste();
+    const alcance = acesso();
+    const tentativa = { conexaoId: 'c1', nomeConexao: 'Conexão da loja', nomeMarca: null, estado: 'INCONCLUSIVA' as const,
+      motivo: null, http: null, eventos: 0, pendencias: ['SEM_EVENTOS'], tentadaEm: new Date('2026-03-08T12:00:00Z') };
+    vi.mocked(listarUltimasTentativasFinancial).mockResolvedValueOnce([tentativa]);
+    expect(await lerConferenciaFinancial(m.cliente, alcance, contexto, { lojaId: m.loja.id, competencia: '2026-02' }))
+      .toMatchObject({ ok: true, tentativasColeta: [tentativa], evidenciasEventos: [], fonteMensal: 'SEM_DADOS' });
+    expect(listarUltimasTentativasFinancial).toHaveBeenLastCalledWith(expect.anything(), alcance,
+      { lojaId: m.loja.id, competencia: '2026-02', ambiente: 'PRODUCAO' });
+    await lerConferenciaFinancial(m.cliente, alcance, contexto, { lojaId: m.loja.id, competencia: '2026-02', conexaoLeitura: 'c1' });
+    expect(listarUltimasTentativasFinancial).toHaveBeenLastCalledWith(expect.anything(), alcance,
+      { lojaId: m.loja.id, competencia: '2026-02', ambiente: 'PRODUCAO', conexaoId: 'c1' });
+    // Em TEST não há coleta automática: nada é consultado.
+    vi.mocked(listarUltimasTentativasFinancial).mockClear();
+    m.consultarConexoes.mockResolvedValueOnce([]);
+    expect(await lerConferenciaFinancial(m.cliente, alcance, { ...contexto, homologacaoDeIntegracao: true }))
+      .toMatchObject({ ok: true, ambiente: 'TEST', tentativasColeta: [] });
+    expect(listarUltimasTentativasFinancial).not.toHaveBeenCalled();
   });
 
   it('reserva o merchant do modelo para a central e lê a página dos recibos no mesmo recorte', async () => {

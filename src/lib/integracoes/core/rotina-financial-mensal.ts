@@ -9,7 +9,9 @@
  * - Nenhuma conexão é criada, autorizada ou ativada aqui. A lista é só de candidatas: a leitura reconfere parceiro,
  *   módulo liberado, vínculo, app homologado e segredo antes de qualquer chamada.
  * - Competência com recibo confirmado não é lida de novo. Sem recibo, cada conexão tem no máximo uma tentativa por dia
- *   neste processo; recusas e leituras inconclusivas ficam só no log, como no comando manual.
+ *   neste processo.
+ * - Cada tentativa (coletada, recusada ou inconclusiva) fica registrada para a mesa de fechamento, sem valores
+ *   (`tentativas-financial.ts`). Se o registro falhar, a coleta segue e o resultado continua no log.
  * - Um processo por vez (trava de sessão no banco), inclusive na troca de containers do deploy. O comando manual não
  *   pega essa trava: rodado junto, pode deixar duas observações da mesma competência (sem lançamento).
  * - Erro de banco num parceiro não impede os demais: fica no log com o parceiro, e a volta segue.
@@ -22,6 +24,7 @@ import { doParceiro } from '@/lib/erp/tenant';
 import { conferirFinancialProducao } from '../ifood/leitura-financial-producao';
 import { integracaoIfoodAtiva } from './cofre';
 import { comPosseFinancialMensal } from './posse-analytics';
+import { FALHA_INTERNA, registrarTentativaFinancial, resumirTentativaFinancial, type ResumoTentativaFinancial } from './tentativas-financial';
 
 type Log = (estado: string, detalhe?: Record<string, string | number>) => void;
 
@@ -60,6 +63,8 @@ export interface FontesFinancialMensal {
   conexoes(parceiroId: string): Promise<string[]>;
   /** Já há recibo confirmado desta conexão na competência? */
   confirmada(parceiroId: string, conexaoId: string, competencia: string): Promise<boolean>;
+  /** Registra o resultado da tentativa para a mesa de fechamento. */
+  registrar(entrada: { parceiroId: string; conexaoId: string; competencia: string }, resumo: ResumoTentativaFinancial): Promise<boolean>;
 }
 
 export function fontesDoBanco(banco?: PrismaClient): FontesFinancialMensal {
@@ -89,6 +94,7 @@ export function fontesDoBanco(banco?: PrismaClient): FontesFinancialMensal {
         .findFirst({ where: { parceiroId, conexaoId, competencia }, select: { id: true } });
       return recibo !== null;
     },
+    registrar: (entrada, resumo) => registrarTentativaFinancial(entrada, resumo, banco),
   };
 }
 
@@ -134,11 +140,28 @@ export function criarRotinaFinancialMensal(log: Log, d: DependenciasFinancialMen
             if (ultima !== undefined && d.agora().getTime() - ultima < ESPERA_ENTRE_TENTATIVAS_MS) continue;
             if (await d.fontes.confirmada(parceiroId, conexaoId, competencia)) continue;
             tentativas.set(chave, d.agora().getTime());
-            const { codigo, recibo } = await d.conferir({ parceiroId, conexaoId, competencia });
+            const entrada = { parceiroId, conexaoId, competencia };
+            const registrar = async (resumo: ResumoTentativaFinancial) => {
+              try {
+                await d.fontes.registrar(entrada, resumo);
+              } catch (e) {
+                // O registro é acessório: a coleta segue e o resultado já está no log.
+                log('tentativa-nao-registrada', { ...entrada, erro: e instanceof Error ? e.name : 'desconhecido' });
+              }
+            };
+            let resultado: Awaited<ReturnType<DependenciasFinancialMensal['conferir']>>;
+            try {
+              resultado = await d.conferir(entrada);
+            } catch (e) {
+              await registrar(FALHA_INTERNA);
+              throw e;
+            }
+            const { codigo, recibo } = resultado;
             const motivo = 'motivo' in recibo ? recibo.motivo : 'pendencias' in recibo ? recibo.pendencias.join(',') : '';
             const eventos = 'eventos' in recibo ? recibo.eventos : 0;
             log(codigo === 0 ? 'coletada' : recibo.estado === 'RECUSADA' ? 'recusada' : 'inconclusiva',
               { parceiroId, conexaoId, competencia, codigo, motivo, eventos });
+            await registrar(resumirTentativaFinancial(resultado));
           }
         } catch (e) {
           // Um parceiro com erro de banco não tira a coleta dos seguintes; o texto do erro não vai ao log.

@@ -63,7 +63,7 @@ function ConsultaDaLoja({ consulta, base, retornoLeituras }: { consulta: Consult
       </form>
     </Painel>
     {ambiente === 'PRODUCAO' && <LeiturasEventosFinancial loja={loja} competencia={competencia} evidenciasEventos={consulta.evidenciasEventos}
-      filtroEventos={consulta.filtroEventos} retorno={retornoLeituras} />}
+      tentativasColeta={consulta.tentativasColeta} filtroEventos={consulta.filtroEventos} retorno={retornoLeituras} />}
     <Painel titulo="Pacotes mensais de arquivos" subtitulo={`${loja.nome} · ${formatarCompetenciaFinancial(competencia)} · ${rotuloAmbiente}`}
       acessorio={<Selo>{consulta.fonteMensal === 'SEM_DADOS' ? 'Sem dados' : 'Recebido para conferência'}</Selo>}>
       <p className="text-sm text-texto">{consulta.fonteMensal === 'SEM_DADOS'

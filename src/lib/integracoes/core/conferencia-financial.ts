@@ -8,6 +8,7 @@ import type { EstadoDoModulo } from './estados';
 import { listarRecibosFontesFinancial } from './fontes-financial';
 import { LEITURAS_POR_PAGINA, listarEvidenciasEventosFinancial, listarOrigensDeLeituraFinancial,
   type OrigemDeLeituraFinancial } from './evidencias-eventos-financial';
+import { listarUltimasTentativasFinancial, type TentativaFinancial } from './tentativas-financial';
 
 type Loja = { id: string; nome: string };
 type Conexao = { id: string; nome: string; estado: 'ATIVA' | 'DESLIGADA'; estadoFinancial: EstadoDoModulo | null; merchantDoModelo?: string };
@@ -24,6 +25,8 @@ export type ResultadoConferenciaFinancial =
     conexoes: Conexao[];
     fonteMensal: 'SEM_DADOS' | 'RECEBIDA_PARA_CONFERENCIA';
     evidenciasEventos: Awaited<ReturnType<typeof listarEvidenciasEventosFinancial>>;
+    /** Última tentativa da coleta automática por conexão, na competência (só produção). */
+    tentativasColeta: TentativaFinancial[];
     filtroEventos: {
       origens: OrigemDeLeituraFinancial[]; conexaoId: string | null; antes: string | null; proxima: string | null;
     } | null;
@@ -93,7 +96,7 @@ export async function lerConferenciaFinancial(
       });
       const loja = lojaId === undefined ? lojas[0] ?? null : lojas.find(l => l.id === lojaId) ?? null;
       if (lojaId !== undefined && !loja) return lojaIndisponivel();
-      if (!loja) return { ok: true, lojas, loja: null, competencia, ambiente, conexoes: [], evidenciasEventos: [], filtroEventos: null, fonteMensal: 'SEM_DADOS',
+      if (!loja) return { ok: true, lojas, loja: null, competencia, ambiente, conexoes: [], evidenciasEventos: [], tentativasColeta: [], filtroEventos: null, fonteMensal: 'SEM_DADOS',
         recibos: { total: 0, pagina: 1, paginas: 0, itens: [] } };
       if (!podeVerConferenciaFinancial(alcance, loja.id)) return lojaIndisponivel();
 
@@ -122,7 +125,10 @@ export async function lerConferenciaFinancial(
         conexaoId: conexaoLeitura ?? null, antes: antesLeitura ?? null, proxima: null as string | null,
       } : null;
       let evidenciasEventos: Awaited<ReturnType<typeof listarEvidenciasEventosFinancial>> = [];
+      let tentativasColeta: TentativaFinancial[] = [];
       if (filtroEventos) {
+        tentativasColeta = await listarUltimasTentativasFinancial(tx, alcance, { lojaId: loja.id, competencia, ambiente,
+          ...(conexaoLeitura !== undefined && { conexaoId: conexaoLeitura }) });
         evidenciasEventos = await listarEvidenciasEventosFinancial(tx, alcance, { lojaId: loja.id, competencia, ambiente,
           ...(conexaoLeitura !== undefined && { conexaoId: conexaoLeitura }), ...(antesLeitura !== undefined && { antes: antesLeitura }) });
         if (conexaoLeitura && evidenciasEventos.length > LEITURAS_POR_PAGINA) {
@@ -130,7 +136,7 @@ export async function lerConferenciaFinancial(
           filtroEventos.proxima = evidenciasEventos[LEITURAS_POR_PAGINA - 1].id;
         }
       }
-      return { ok: true, lojas, loja, competencia, ambiente, conexoes, recibos, evidenciasEventos, filtroEventos,
+      return { ok: true, lojas, loja, competencia, ambiente, conexoes, recibos, evidenciasEventos, tentativasColeta, filtroEventos,
         fonteMensal: recibos.total ? 'RECEBIDA_PARA_CONFERENCIA' : 'SEM_DADOS' };
     }, { repetivel: true, relatorio: {} });
   } catch (erro) {
