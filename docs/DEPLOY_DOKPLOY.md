@@ -80,6 +80,14 @@ painel — e o token é de uso único.)
 ./scripts/verificar-deploy.sh https://<seu-dominio>
 ```
 
+### ERP no celular e avisos de movimentação
+
+A instalação parte de `/entrar`. No iPhone, use **Compartilhar → Adicionar à Tela de Início** no Safari. No Android, use **Instalar aplicativo** ou **Adicionar à tela inicial** no menu do navegador. Abra o FlowFoods ERP pelo ícone, entre na conta, toque no sino e escolha **Ativar avisos**. Cada aparelho pede a própria permissão.
+
+O Barney recebe avisos de formulário enviado, solicitação de acesso, mensagem recebida, pedidos de venda em produção, compras e estoque. A operação do parceiro recebe os eventos das lojas e módulos que a sessão pode consultar. Os avisos levam à tela autenticada correspondente. Movimentos de estoque de uma mesma loja gravados na mesma transação geram um aviso.
+
+O Compose mantém a chave de assinatura Web Push no volume privado de segredos. Preserve esse volume nos backups e redeploys. Em instalação manual, a aplicação web e o worker precisam compartilhar uma `PWA_VAPID_SEED` estável de 32 bytes aleatórios em hexadecimal, fornecida pelo gerenciador de segredos. O worker envia os avisos após a gravação do evento e repete falhas temporárias. A entrega imediata no celular depende de conexão. Sair da conta ou trocar de acesso neste aparelho exige ativar os avisos novamente.
+
 ### Quando o WhatsApp entrar
 
 No painel do serviço, preencha `EVOLUTION_API_URL` e `EVOLUTION_API_KEY` e

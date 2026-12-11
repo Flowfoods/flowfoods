@@ -9,9 +9,10 @@
 import Link from 'next/link';
 import { Bell } from 'lucide-react';
 import { BOTAO_ICONE, Popover } from './Popover';
+import { AvisosNoAparelho } from './AvisosNoAparelho';
 import type { Notificacao } from './tipos';
 
-export function Notificacoes({ itens }: { itens: Notificacao[] }) {
+export function Notificacoes({ itens, area, contexto }: { itens: Notificacao[]; area: 'barney' | 'erp'; contexto?: string }) {
   const n = itens.length;
   return (
     <Popover
@@ -34,26 +35,29 @@ export function Notificacoes({ itens }: { itens: Notificacao[] }) {
         </>
       }
     >
-      {(fechar) =>
-        n === 0 ? (
-          <p className="px-3 py-4 text-[14px] text-suave">Nada novo por aqui.</p>
-        ) : (
-          <ul aria-label="Notificações">
-            {itens.map((i) => (
-              <li key={i.href + i.titulo}>
-                <Link
-                  href={i.href}
-                  onClick={fechar}
-                  className="ff-transicao block rounded-[8px] px-3 py-2.5 hover:bg-texto/5"
-                >
-                  <span className="block text-[14px] font-medium text-texto">{i.titulo}</span>
-                  <span className="block text-[12px] text-suave">{i.detalhe}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )
-      }
+      {(fechar) => (
+        <>
+          {n === 0 ? (
+            <p className="px-3 py-4 text-[14px] text-suave">Nada novo por aqui.</p>
+          ) : (
+            <ul aria-label="Notificações">
+              {itens.map((i) => (
+                <li key={i.href + i.titulo}>
+                  <Link
+                    href={i.href}
+                    onClick={fechar}
+                    className="ff-transicao block rounded-[8px] px-3 py-2.5 hover:bg-texto/5"
+                  >
+                    <span className="block text-[14px] font-medium text-texto">{i.titulo}</span>
+                    <span className="block text-[12px] text-suave">{i.detalhe}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {contexto && <AvisosNoAparelho key={contexto} area={area} contexto={contexto} />}
+        </>
+      )}
     </Popover>
   );
 }

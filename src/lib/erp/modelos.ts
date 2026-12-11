@@ -260,3 +260,10 @@ export class ErroDeTenant extends Error {
     this.name = 'ErroDeTenant';
   }
 }
+
+// A mesma instalação pode receber avisos de uma conta administrativa ou da operação de um parceiro.
+// O escopo do evento é opcional. Estas tabelas são privadas do serviço de notificações.
+export const TABELAS_DE_PUSH = ['PwaAssinatura', 'PwaEntrega', 'PwaSessaoEncerrada'] as const;
+export function ehModeloDePush(model: string | undefined): boolean {
+  return TABELAS_DE_PUSH.some((nome) => nome === model);
+}

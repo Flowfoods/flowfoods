@@ -10,6 +10,8 @@
  */
 
 import type { Metadata } from 'next';
+import { metadadosPwaErp } from '@/lib/erp/pwa-metadata';
+import { RegistroDoPwa } from '@/components/erp/shell/RegistroDoPwa';
 import { cookies } from 'next/headers';
 import { ajudaParaATela } from '@/lib/erp/ajuda';
 import { diaDe } from '@/lib/erp/ajuda-rota';
@@ -27,6 +29,7 @@ import { acaoSair } from '../entrar/actions';
 import { acaoAjudaDicas, acaoAjudaFechar, acaoAjudaPontoNunca, acaoAjudaPontosVistos, acaoBuscarNoErp, acaoEscolherVisao, acaoSalvarAtalhosDaBarra } from './actions';
 
 export const metadata: Metadata = {
+  ...metadadosPwaErp,
   title: 'FlowFoods ERP',
   robots: 'noindex, nofollow, noarchive',
 };
@@ -79,6 +82,7 @@ export default async function ErpLayout({ children }: { children: React.ReactNod
       }}
     >
       <div className="space-y-6">
+        <RegistroDoPwa />
         {bloqueio && (parceiro.status === 'SUSPENSO' || parceiro.status === 'RASCUNHO') && (
           <Aviso tom={parceiro.status === 'SUSPENSO' ? 'erro' : 'alerta'} titulo={`${status.rotulo}.`}>
             {AVISO[parceiro.status]}

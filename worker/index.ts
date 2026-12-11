@@ -19,6 +19,7 @@
  */
 
 import { DateTime } from 'luxon';
+import { executarRotinaPush } from '../src/lib/pwa/movimentacoes';
 import { prisma } from '../src/lib/db';
 import { TIMEZONE } from '../src/lib/barney/regras';
 import { sortearIntervaloSegundos } from '../src/lib/barney/tetos';
@@ -123,6 +124,7 @@ async function principal(): Promise<void> {
   let ultimaChecagem = 0;
   let parar = false;
   const encerrarAnalytics = new AbortController();
+  const push = executarRotinaPush(encerrarAnalytics.signal);
   const analytics = executarRotinaAnalytics(encerrarAnalytics.signal, (estado, detalhe) => log(estado === 'falha' ? 'aviso' : 'info', 'analytics', { estado, ...detalhe }));
   const catalogTest = executarRotinaCatalogTest(encerrarAnalytics.signal, () => log('aviso', 'Conferência de catálogo TEST interrompida.'));
   const reviewTest = executarRotinaConsultaPeriodoReviewTest(encerrarAnalytics.signal, () => log('aviso', 'Conferência de avaliações TEST interrompida.'));
@@ -171,7 +173,7 @@ async function principal(): Promise<void> {
   }
 
   encerrarAnalytics.abort();
-  await Promise.all([analytics, catalogTest, reviewTest, financialMensal]);
+  await Promise.all([analytics, catalogTest, reviewTest, financialMensal, push]);
   await prisma.$disconnect();
   log('info', 'worker encerrado');
 }

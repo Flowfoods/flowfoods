@@ -17,6 +17,7 @@
 
 import type { NextAuthOptions } from 'next-auth';
 import bcrypt from 'bcryptjs';
+import { revogarPushDoAparelho, sessaoDoTokenPush } from '@/lib/pwa/aparelho';
 import { prisma } from '@/lib/db';
 
 /** Vida da sessão da administração (JWT do next-auth). */
@@ -73,9 +74,16 @@ export const authOptions: NextAuthOptions = {
   pages: { signIn: '/entrar' },
   // Nenhum provedor: a sessão nasce só pela porta única (`gravarSessaoAdministrativa`).
   providers: [],
+  events: {
+    async signOut({ token }) {
+      await revogarPushDoAparelho(undefined, sessaoDoTokenPush(token));
+    },
+  },
   callbacks: {
     async jwt({ token, user }) {
       if (user) token.uid = user.id;
+      // Preserva a identidade desta sessão, inclusive na renovação de um JWT anterior ao PWA.
+      token.pwaSid ??= token.jti;
       return token;
     },
     async session({ session, token }) {

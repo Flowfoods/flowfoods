@@ -13,6 +13,7 @@
 
 seg() { cat "/segredos/$1" 2>/dev/null || true; }
 
+export PWA_VAPID_SEED="${PWA_VAPID_SEED:-$(seg pwa_vapid_seed)}"
 export NEXTAUTH_SECRET="${NEXTAUTH_SECRET:-$(seg nextauth_secret)}"
 export ADMIN_SETUP_TOKEN="${ADMIN_SETUP_TOKEN:-$(seg admin_setup_token)}"
 export LEADS_IMPORT_TOKEN="${LEADS_IMPORT_TOKEN:-$(seg leads_import_token)}"

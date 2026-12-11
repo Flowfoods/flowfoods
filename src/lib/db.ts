@@ -3,6 +3,7 @@ import {
   ErroDeTenant,
   ehModeloDeCredencial,
   ehModeloDePedido,
+  ehModeloDePush,
   ehModeloDeTenant,
   RELACOES_DE_CREDENCIAL,
   RELACOES_DE_PEDIDO,
@@ -47,6 +48,9 @@ export function travarTenant(base: PrismaClient) {
           }
           if (ehModeloDeCredencial(model)) {
             throw new ErroDeTenant(`${model} (acesso das pessoas do ERP) só se acessa por src/lib/erp/credenciais.ts.`);
+          }
+          if (ehModeloDePush(model)) {
+            throw new ErroDeTenant(`${model} é privativo do serviço de notificações do ERP.`);
           }
           if (ehModeloDePedido(model)) {
             throw new ErroDeTenant(`${model} (pedido de acesso do onboarding) só se acessa por src/lib/erp/pedidos.ts.`);
