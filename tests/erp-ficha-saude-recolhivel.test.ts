@@ -39,7 +39,8 @@ vi.mock('@/lib/erp/contexto', async () => {
 });
 vi.mock('@/lib/rodolfo/sessao', () => ({ sessaoAdministrativaDaRequisicao: async () => estado.barney }));
 
-const { PainelDeSaude, resumoDoCanal } = await import('@/components/erp/telas/fichas/saude');
+const { PainelDeSaude, novaGeracao, resumoDoCanal } = await import('@/components/erp/telas/fichas/saude');
+const { entradaDaRota } = await import('@/components/erp/telas/fichas/saude-recolhivel');
 const { guardarSaudeDaPessoa } = await import('@/lib/erp/saude-preferencia-rota');
 const rotaDoErp = await import('@/app/erp/fichas/saude/route');
 const rotaDoBarney = await import('@/app/rodolfo/(painel)/erp/[slug]/fichas/saude/route');
@@ -106,16 +107,34 @@ describe('Saúde do cardápio recolhível', () => {
   });
 
   it('o resumo do canal usa as três contas da barra, sem zeros, com milhar', () => {
-    expect(resumoDoCanal(canal({ ofertados: 13, acima: 3, semPreco: 10 }))).toBe('Loja: 3 acima, 10 sem dados');
-    expect(resumoDoCanal(canal({ ofertados: 13, dentro: 2, semCusto: 5, semMeta: 6 }))).toBe('Loja: 2 na meta, 11 sem dados');
+    // Dentro de cada conta, espaço sem quebra (\u00a0): no celular, o número não fica numa linha e o rótulo na outra.
+    const nb = (t: string) => t.replace(/(\d) (na meta|acima|sem dados)/g, (_, n: string, r: string) => `${n}\u00a0${r.replace(' ', '\u00a0')}`);
+    expect(resumoDoCanal(canal({ ofertados: 13, acima: 3, semPreco: 10 }))).toBe(nb('Loja: 3 acima, 10 sem dados'));
+    expect(resumoDoCanal(canal({ ofertados: 13, dentro: 2, semCusto: 5, semMeta: 6 }))).toBe(nb('Loja: 2 na meta, 11 sem dados'));
     expect(resumoDoCanal(canal({ canal: 'DELIVERY_PROPRIO' }))).toBe('Delivery: nenhum prato oferecido');
-    expect(resumoDoCanal(canal({ canal: 'IFOOD', ofertados: 1500, dentro: 1500 }))).toBe('iFood: 1.500 na meta');
+    expect(resumoDoCanal(canal({ canal: 'IFOOD', ofertados: 1500, dentro: 1500 }))).toBe(nb('iFood: 1.500 na meta'));
+    expect(nb('Loja: 2 na meta, 1 acima, 10 sem dados')).toBe('Loja: 2\u00a0na\u00a0meta, 1\u00a0acima, 10\u00a0sem\u00a0dados');
+    // Entre uma conta e outra, e depois do nome do canal, a linha pode quebrar.
+    expect(resumoDoCanal(canal({ ofertados: 13, dentro: 2, acima: 1, semPreco: 10 }))).toMatch(/^Loja: 2[^ ,]+, 1[^ ,]+, 10[^ ,]+$/);
     // As contas citadas somam os pratos oferecidos do canal: nada some do resumo.
     for (const [dentro, acima, semCusto, semMeta, semPreco] of [[0, 0, 1, 0, 0], [1, 0, 0, 0, 0], [0, 2, 0, 3, 4], [5, 6, 7, 8, 9]]) {
       const c = canal({ ofertados: dentro + acima + semCusto + semMeta + semPreco, dentro, acima, semCusto, semMeta, semPreco });
-      const soma = [...resumoDoCanal(c).matchAll(/([\d.]+) (?:na meta|acima|sem dados)/g)].reduce((t, m) => t + Number(m[1].replace(/\./g, '')), 0);
+      const soma = [...resumoDoCanal(c).matchAll(/([\d.]+)\s(?:na\smeta|acima|sem\sdados)/g)].reduce((t, m) => t + Number(m[1].replace(/\./g, '')), 0);
       expect(soma).toBe(c.ofertados);
     }
+  });
+
+  it('cada montagem da Saúde no servidor tem uma geração própria, sem pessoa, loja ou dado', () => {
+    const geracoes = new Set(Array.from({ length: 50 }, () => novaGeracao()));
+    expect(geracoes.size).toBe(50);
+    for (const g of geracoes) expect(g).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it('a memória da aba separa as entradas como o cookie: o Barney (/rodolfo) e o ERP são pessoas distintas', () => {
+    expect(entradaDaRota(ROTA)).toBe('erp');
+    expect(entradaDaRota('/rodolfo/erp/parceiro-x/fichas/saude')).toBe('barney');
+    // Os mesmos caminhos das duas rotas que gravam (a do ERP usa a sessão do parceiro; a do Barney, a da administração).
+    expect(entradaDaRota('/erp/fichas/saude')).toBe('erp');
   });
 
   it('os detalhes continuam iguais: barras, "o que falta" e os mesmos atalhos', () => {

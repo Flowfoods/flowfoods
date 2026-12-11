@@ -4981,10 +4981,11 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 - O resumo de todos os canais aparece em qualquer largura. Do xl (1280 px) em diante, a linha tem três colunas: título, resumo e "Ver detalhes". Quando as contas não cabem, o resumo quebra dentro da coluna do meio e "Ver detalhes" continua na primeira linha. Abaixo do xl, título e "Ver detalhes" ficam em cima e o resumo inteiro embaixo. Nenhum canal é escondido.
 - "Lembrados no aparelho": cookie `ff_saude`, só HTTP (o JavaScript da página não o lê), lido pelo servidor ao montar a página. Guarda a lista de quem deixou a Saúde aberta neste navegador (`erp:` ou `barney:` mais o id interno da conta, até 8 pessoas), por um ano, como as preferências de menu e tema. Sem nome, e-mail ou loja.
 - Por isso a página já chega aberta ou fechada, sem pular depois de carregar. Em aparelho compartilhado, quem entra depois não abre a Saúde por causa da escolha de outra pessoa, e quem abre o parceiro pelo Barney é outra pessoa, mesmo no mesmo aparelho.
-- Abrir ou fechar grava a escolha pela rota `POST /erp/fichas/saude` (pelo Barney, `/rodolfo/erp/<parceiro>/fichas/saude`), com o corpo `{"aberta": true|false}`. A rota tira a pessoa da sessão, nunca do pedido. Sem sessão, ela responde 401. Recebe 403 quem não vê a Saúde (no ERP, sem "ver fichas técnicas" e "ver preços e margens", como a página) e o pedido de outra origem. Corpo fora do formato recebe 400. Nesses casos o cookie não muda. Gravando, responde 204, sem corpo.
+- Abrir ou fechar grava a escolha pela rota `POST /erp/fichas/saude` (pelo Barney, `/rodolfo/erp/<parceiro>/fichas/saude`), com o corpo `{"aberta": true|false}`. A rota tira a pessoa da sessão, nunca do pedido. Sem cookie de sessão, o middleware desvia o pedido para a tela de entrar (307) antes de chegar à rota, e a página não segue o desvio: nada é baixado nem gravado. Com uma sessão que não vale mais, a própria rota responde 401. Recebe 403 quem não vê a Saúde (no ERP, sem "ver fichas técnicas" e "ver preços e margens", como a página) e o pedido de outra origem. Corpo fora do formato recebe 400. Nesses casos o cookie não muda. Gravando, responde 204, sem corpo.
 - Não é uma ação do servidor porque, neste Next, gravar cookie numa ação faz a página inteira ser montada de novo a cada toque (cerca de 1 MB, medido na revisão).
 - Os pedidos saem em fila, na ordem dos toques. Um toque feito antes de a página terminar de carregar também é guardado: ao carregar, a página confere como a Saúde ficou. Se gravar falhar, a Saúde abre e fecha igual; só não fica lembrada.
-- O navegador anuncia sozinho se o `<details>` está aberto; não há `aria-expanded`, que ficaria velho antes de a página carregar. Números do painel aberto com separador de milhar, como na linha.
+- Voltar pelo histórico (no celular, o gesto de voltar): o Next reaproveita a página que guardou, com o aberto ou fechado de quando o servidor a montou. Cada montagem da Saúde no servidor tem uma geração aleatória, sem pessoa, loja ou dado. A aba lembra a ordem em que cada geração apareceu e a última escolha de cada entrada (ERP ou Barney; uma pessoa em cada, como no cookie). Página guardada mais velha que a escolha mostra a escolha, sem pedir nada ao servidor; página nova já chega com o cookie e vale como veio. A memória é só da aba e some ao recarregar, quando o servidor já entrega a escolha.
+- O navegador anuncia sozinho se o `<details>` está aberto; não há `aria-expanded`, que ficaria velho antes de a página carregar. Números do painel aberto com separador de milhar, como na linha. Na linha, número e rótulo de cada conta não se separam na quebra (espaço sem quebra): no celular, nunca "123" numa linha e "acima" na seguinte.
 
 **Medido** (build de produção local, PostgreSQL descartável, massa sintética de 58 fichas; dono e Barney; antes = master `a693a7d4`; topo da primeira ficha em px):
 
@@ -5000,7 +5001,8 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 | Barney, celular | 677 → 106 | 1318 → 747 |
 
 - A massa sintética não tem preço nem custo, então cada canal mostra só "58 sem dados". Com contas típicas de dois e três dígitos ("Loja: 2 na meta, 1 acima, 55 sem dados · Delivery: nenhum prato oferecido · iFood: 40 sem dados"), a linha fechada mede 48 px a partir de 1366 px, 59 px em 1280 (o resumo quebra em duas linhas, com "Ver detalhes" na primeira), 81 px no tablet e 122 px no celular.
-- No pior caso medido (três contas de três dígitos em cada canal), a linha mede 59 px de 1280 a 1542 px, com "Ver detalhes" na primeira linha, e cabe numa linha só em 1920 px. Na versão revisada em 11/12, o mesmo caso media 98 px em 1366 px, com "Ver detalhes" sozinho numa linha.
+- Com contas de dois e três dígitos em cada canal ("Loja: 12 na meta, 31 acima, 115 sem dados" e parecidas nos outros), a linha mede 59 px de 1280 a 1542 px e cabe numa linha só a partir de 1920 px. Na versão revisada em 11/12, esse caso media 98 px em 1366 px, com "Ver detalhes" sozinho numa linha.
+- Com três contas de três dígitos em cada canal, e também com quatro dígitos, a linha mede 59 px de 1280 a 2560 px: o resumo quebra em duas linhas, com "Ver detalhes" na primeira. No tablet, 81 px; no celular, 140 px com três dígitos e 157 px com quatro (175 px em 320 px).
 - Aberta, a Saúde mede 361 px na referência (antes 348), 565 no tablet e 754 no celular (antes 677): a linha do resumo continua em cima.
 - Sem rolagem lateral em nenhum cenário. Claro e escuro conferidos.
 
@@ -5016,6 +5018,13 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 - faltava separador de milhar no painel aberto.
 
 Esta versão troca a ação pela rota, tira a pessoa da sessão e corrige os demais pontos.
+
+A terceira rodada aprovou com ressalvas, sem nada que bloqueasse:
+- voltar pelo histórico mostrava a escolha anterior;
+- sem sessão, cada toque baixava a tela de entrar (o texto dizia 401);
+- o pior caso descrito não era o medido.
+
+A versão final corrige os três pontos. O portão do GitHub da terceira versão falhou num teste de navegador que lia o corpo da resposta 204: o Chrome do runner não entregou esse corpo vazio ao teste (o pedido é keepalive). O teste passou a conferir só o status 204, que por definição não tem corpo.
 
 **Limite:** conferido em Chromium sem tela (Playwright). Safari no iPhone físico e VoiceOver ficam para o aceite de Rodolfo.
 

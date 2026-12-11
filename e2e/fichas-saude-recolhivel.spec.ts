@@ -5,6 +5,8 @@
  * começa fechada, e quem abre o parceiro pelo Barney é outra pessoa (outra entrada), mesmo no mesmo aparelho. Quem
  * grava é a rota `POST .../fichas/saude` (204 com o cookie, a pessoa vem da sessão): uma ação do servidor faria o Next
  * montar a página inteira de novo a cada toque. Se a Saúde voltar a gravar por ação, `guardaSaude` não vê o pedido.
+ * Voltar pelo histórico mostra a escolha de agora (o Next reaproveita a página guardada), sem pedir nada; sem sessão,
+ * o toque não baixa a tela de entrar.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -49,16 +51,16 @@ test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo 
   await expect(linha).toContainText(/\d+ de \d+ pratos? prontos? · Loja: /);
   await expect(linha).toContainText('Delivery: ');
   await expect(linha).toContainText('iFood: ');
-  await expect(linha).not.toContainText(/(?<![\d.])0 (na meta|acima|sem dados)/);
+  await expect(linha).not.toContainText(/(?<![\d.])0\s(na\smeta|acima|sem\sdados)/);
   await expect(saude.getByText('Pratos prontos para decidir o preço', { exact: true })).toBeHidden();
 
   const guardou = guardaSaude(page, '/erp/fichas');
   await linha.click();
   await expect(saude).toHaveAttribute('open', '');
-  // Guardou pela rota, com só a escolha no corpo (a pessoa vem da sessão), e a resposta é só o 204.
+  // Guardou pela rota, com só a escolha no corpo (a pessoa vem da sessão), e a resposta é só o 204 (que não tem corpo; o
+  // Chrome nem guarda o corpo de um pedido keepalive para o teste ler).
   const resposta = await guardou;
   expect(resposta.status()).toBe(204);
-  expect(await resposta.body()).toHaveLength(0);
   expect(resposta.request().postDataJSON()).toEqual({ aberta: true });
   await expect(saude.getByText('Pratos prontos para decidir o preço', { exact: true })).toBeVisible();
   await expect(saude.getByText('Ocultar detalhes')).toBeVisible();
@@ -125,6 +127,76 @@ test('um toque antes de a página terminar de carregar também fica guardado', a
   await saude.locator('summary').click();
   expect((await fechou).request().postDataJSON()).toEqual({ aberta: false });
   await expect.poll(() => cookieDaSaude(page.context())).toBe('');
+});
+
+/** Todos os pedidos que guardam a Saúde nesta página, na ordem (o corpo de cada um). */
+function pedidosDaSaude(page: Page, lista: string) {
+  const corpos: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === `${lista}/saude`) corpos.push(r.postData() ?? '');
+  });
+  return corpos;
+}
+
+test('voltar pelo histórico mostra a escolha de agora, sem pedir nada', async ({ page }) => {
+  await fecharAjudaQuandoAbrir(page);
+  const pedidos = pedidosDaSaude(page, '/erp/fichas');
+  const ficha = () => page.locator(`a[href="/erp/fichas/${dados().alfa.ficha.id}"]:visible`).first();
+  const lista = (url: URL) => url.pathname === '/erp/fichas';
+
+  // A página chegou fechada; a pessoa abre, vai a uma ficha e volta pelo navegador (no celular, o gesto de voltar).
+  await abrir(page, '/erp/fichas');
+  const guardou = guardaSaude(page, '/erp/fichas');
+  await saudeDa(page).locator('summary').click();
+  expect((await guardou).status()).toBe(204);
+  await ficha().click();
+  await expect(page).toHaveURL((url) => url.pathname === `/erp/fichas/${dados().alfa.ficha.id}`);
+  await page.goBack();
+  await expect(page).toHaveURL(lista);
+  // O Next reaproveita a página de antes (que veio fechada), mas a Saúde aparece como a pessoa deixou.
+  await expect(saudeDa(page)).toHaveAttribute('open', '');
+  await expect(saudeDa(page).getByText('Pratos prontos para decidir o preço', { exact: true })).toBeVisible();
+
+  // O contrário: a página chega aberta, a pessoa fecha, vai à ficha e volta: fechada.
+  await page.reload();
+  await expect(saudeDa(page)).toHaveAttribute('open', '');
+  const fechou = guardaSaude(page, '/erp/fichas');
+  await saudeDa(page).locator('summary').click();
+  expect((await fechou).status()).toBe(204);
+  await ficha().click();
+  await expect(page).toHaveURL((url) => url.pathname === `/erp/fichas/${dados().alfa.ficha.id}`);
+  await page.goBack();
+  await expect(page).toHaveURL(lista);
+  await expect(saudeDa(page)).not.toHaveAttribute('open');
+
+  // Voltar não pediu nada: só os dois toques foram guardados, e o aparelho ficou com a última escolha.
+  await expect.poll(() => cookieDaSaude(page.context())).toBe('');
+  await page.waitForTimeout(500);
+  expect(pedidos).toEqual([JSON.stringify({ aberta: true }), JSON.stringify({ aberta: false })]);
+  expect(await chegaAberta(page, '/erp/fichas')).toBe(false);
+});
+
+test('sem sessão, o toque não baixa a tela de entrar', async ({ page }) => {
+  await fecharAjudaQuandoAbrir(page);
+  await abrir(page, '/erp/fichas');
+  // A sessão acaba com a página aberta (expirou, ou alguém saiu em outra aba).
+  await page.context().clearCookies();
+  // Só o que viria do desvio do próprio pedido da Saúde. Sem sessão, outros pedidos da página também vão para a tela de
+  // entrar (os links pré-carregados e o card de ajuda); isso não é da Saúde. O Chrome registra o desvio mesmo sem
+  // segui-lo, mas o cancela antes de qualquer resposta: o que conta é a tela de entrar não chegar.
+  const entrar: string[] = [];
+  page.on('response', (r) => {
+    const origem = r.request().redirectedFrom();
+    if (origem && new URL(origem.url()).pathname === '/erp/fichas/saude') entrar.push(`${r.status()} ${r.url()}`);
+  });
+  const guardou = guardaSaude(page, '/erp/fichas');
+  await saudeDa(page).locator('summary').click();
+  await expect(saudeDa(page)).toHaveAttribute('open', '');
+  // O middleware desvia para a tela de entrar antes da rota; o navegador não segue o desvio.
+  expect((await guardou).status()).toBe(307);
+  await page.waitForTimeout(500);
+  expect(entrar).toEqual([]);
+  expect(await cookieDaSaude(page.context())).toBe('');
 });
 
 test('pelo Barney, quem abre o parceiro é outra pessoa: a escolha do dono no mesmo aparelho não vale para ela', async ({ browser, baseURL, page }) => {

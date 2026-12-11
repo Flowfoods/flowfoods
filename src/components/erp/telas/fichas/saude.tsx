@@ -57,13 +57,19 @@ function BarraDoCanal({ s }: { s: SaudeDoCanal }) {
  */
 export function resumoDoCanal(s: SaudeDoCanal): string {
   const semDados = s.semCusto + s.semMeta + s.semPreco;
+  // Espaço sem quebra dentro de cada conta: no celular, "123" não fica numa linha e "acima" na seguinte.
   const contas = [
-    s.dentro > 0 && `${fmt(s.dentro)} na meta`,
-    s.acima > 0 && `${fmt(s.acima)} acima`,
-    semDados > 0 && `${fmt(semDados)} sem dados`,
+    s.dentro > 0 && `${fmt(s.dentro)}\u00a0na\u00a0meta`,
+    s.acima > 0 && `${fmt(s.acima)}\u00a0acima`,
+    semDados > 0 && `${fmt(semDados)}\u00a0sem\u00a0dados`,
   ].filter(Boolean);
   // Cada prato oferecido cai em exatamente uma das três contas (`saudeDoCardapio`).
   return `${CANAIS[s.canal].curto}: ${s.ofertados === 0 ? 'nenhum prato oferecido' : contas.join(', ')}`;
+}
+
+/** Identificador desta montagem da Saúde no servidor (sem relação com pessoa, loja ou dado). */
+export function novaGeracao(): string {
+  return crypto.randomUUID();
 }
 
 export function PainelDeSaude({
@@ -82,6 +88,8 @@ export function PainelDeSaude({
   abertaInicial?: boolean;
 }) {
   if (saude.pratos === 0) return null;
+  // Cada montagem no servidor tem a sua: ao voltar pelo histórico, o navegador sabe que a página é a de antes.
+  const geracao = novaGeracao();
   const semMeta = saude.canais.reduce((n, c) => n + c.semMeta, 0);
   const semPreco = saude.canais.reduce((n, c) => n + c.semPreco, 0);
   const canalSemPreco = saude.canais.find((c) => c.semPreco > 0);
@@ -109,6 +117,7 @@ export function PainelDeSaude({
   return (
     <SaudeRecolhivel
       rota={rota}
+      geracao={geracao}
       abertaInicial={abertaInicial}
       resumo={
         <>
