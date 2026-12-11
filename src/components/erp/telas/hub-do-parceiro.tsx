@@ -88,7 +88,7 @@ export function HubDoParceiro({
           },
           {
             rotulo: 'Não liberados para este parceiro',
-            descricao: 'Módulos que existem, mas ainda não foram liberados para este parceiro. É por eles que se libera.',
+            descricao: 'Módulos que existem, mas ainda não foram liberados para este parceiro. Abra um deles para liberar.',
             cartoes: naoLiberados.map((m) => ({
               chave: m.chave,
               nome: m.nome,

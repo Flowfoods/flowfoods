@@ -525,8 +525,10 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
     expect(layout).not.toMatch(/doParceiro\(/);
     const hub = readFileSync(join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]', 'page.tsx'), 'utf8');
     expect(hub).toMatch(/liberados \? new Set\(modulosNaoLiberados\(liberados\)\) : undefined/);
-    // Revisão do PR 168: a falha da leitura não derruba o hub (abre sem a marca, como o menu).
-    expect(hub).toMatch(/modulosLiberados\(cliente\)\.catch\(\(\) => null\)/);
+    // Revisão do PR 168: a falha da leitura não derruba o hub (abre sem a marca, como o menu) e fica no log,
+    // só com o tipo do erro (nada do parceiro nem a mensagem).
+    expect(hub).toMatch(/modulosLiberados\(cliente\)\.catch\(\(erro: unknown\) => \{/);
+    expect(hub).toMatch(/console\.warn\('B0\.1 · início do parceiro no Barney sem a marca de liberação:', erro instanceof Error \? erro\.name : 'erro'\);\s*return null;/);
     // A leitura do layout corre junto com as outras (não depois), e a falha fica no log, sem dado do parceiro.
     expect(layout).toMatch(/parceirosDoShell\(\)\.then\(async \(ps\) => \[ps, await naoLiberadosDe\(/);
     expect(layout).toMatch(/console\.warn\('B0\.1 · menu do Barney sem a marca de liberação de um parceiro:'/);

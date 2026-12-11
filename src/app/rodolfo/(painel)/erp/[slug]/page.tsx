@@ -22,7 +22,11 @@ export default async function HubDoParceiroNoNivel1(props: { params: Promise<{ s
   const [painel, liberados] = await Promise.all([
     painelDoDia(cliente, alcance, `/rodolfo/erp/${parceiro.slug}`, undefined, visao),
     // Se a leitura falhar, o hub abre sem a marca (como o menu): falta de dado não vira estado nem página de erro.
-    modulosLiberados(cliente).catch(() => null),
+    // O aviso vai ao log sem a mensagem do erro, só o tipo, como no layout do Barney.
+    modulosLiberados(cliente).catch((erro: unknown) => {
+      console.warn('B0.1 · início do parceiro no Barney sem a marca de liberação:', erro instanceof Error ? erro.name : 'erro');
+      return null;
+    }),
   ]);
   return (
     <HubDoParceiro
