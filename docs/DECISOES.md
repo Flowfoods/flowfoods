@@ -4933,29 +4933,37 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Contexto:** na lista de fichas, os filtros ocupavam 445 px no desktop de referência (1542 × 828) e 772 px no celular, antes da Saúde do cardápio e da primeira ficha. A meta do card era reduzir o bloco fechado em pelo menos 35%, sem mudar resultados, endereço, permissões nem o caminho pelo Barney.
 
 **Decisão:** a barra fica em duas linhas.
-- Primeira linha: busca, Seção, Subseção, Tipo e Situação, lado a lado no desktop.
+- A partir de 1180 px de tela, a primeira linha traz busca, Seção, Subseção, Tipo e Situação lado a lado. É a largura em que os cinco campos cabem ao lado do menu lateral; abaixo dela, Situação descia sozinha para outra linha.
 - Segunda linha: "Mais filtros · Custo e CMV" (fechado por padrão, com a contagem do que está aplicado), Aplicar filtros, Limpar e, à direita, Nova seção e Nova subseção, como ações discretas de gestão.
-- Abaixo de 1024 px, os seletores ficam atrás de um botão "Filtros (n)" ao lado da busca. Aberto, ele mostra os seletores, Mais filtros e as ações de gestão.
-- "Filtros aplicados (n)" só aparece quando há filtro. Sem filtro, a barra não mostra resumo vazio.
-- Sem seção escolhida, a Subseção diz "Escolha uma seção antes" e Nova subseção fica desativada, com a orientação lida por leitor de tela.
+- Abaixo de 1180 px (celular, tablet, iPad deitado e notebook com o menu lateral), os seletores, Mais filtros e a criação ficam atrás de um botão "Filtros (n)" ao lado da busca. Sem filtro, o botão diz "Filtros · Ativas", porque o resumo vazio saiu; abaixo de 360 px, "· Ativas" só é lido pelo leitor de tela, para a busca e o botão caberem numa linha.
+- "Filtros aplicados (n)" só aparece quando há filtro.
+- Sem seção escolhida, a Subseção diz "Escolha uma seção" e Nova subseção fica desativada, com a orientação lida pelo leitor de tela, como pedia o card. Com "Sem seção", a Subseção diz "Sem subseção". Com seção arquivada, o motivo continua visível e descreve o botão.
 
 **Medido** em build de produção local, mesma massa sintética (13 fichas na Casa Alfa), antes = master `3c32e6db`, depois = esta mudança:
 
 | Tela | Filtros antes | Filtros depois | Primeira ficha (topo) |
 |---|---|---|---|
 | Desktop de referência 1542 × 828 | 445 px | 126 px (−72%) | 1245 → 926 px |
-| Desktop 1440 × 900 | 445 | 126 (−72%) | 1216 → 896 (passa a aparecer sem rolar) |
-| Tablet 820 × 1180 | 509 | 126 (−75%) | 1501 → 1118 (passa a aparecer) |
+| Desktop 1440 × 900 | 445 | 126 (−72%) | 1216 → 896 (no limite da tela: só 4 px aparecem) |
+| Tablet 820 × 1180 | 509 | 126 (−75%) | 1501 → 1118 (aparece sem rolar) |
 | Celular 390 × 844 | 772 | 126 (−84%) | 1964 → 1318 |
-| 320 px | 790 | 126 (−84%) | 2073 → 1409 |
+| 320 × 700 | 790 | 126 (−84%) | 2073 → 1409 |
 | Zoom 200% | 509 | 126 (−75%) | 1469 → 1086 |
-| Com filtro (busca + tipo), referência | 496 | 182 (−63%) | 924 → 610 |
+| Busca + tipo, referência | 496 | 182 (−63%) | 924 → 610 |
+| Busca + tipo, celular | 822 | 235 (−71%) | 1314 → 727 |
 | Operador sem custos, referência | 317 | 126 (−60%) | — |
+| Operador sem custos, celular | 614 | 126 (−79%) | — |
 | Barney, referência | 445 | 126 (−72%) | 1245 → 926 |
+| Barney, celular | 772 | 126 (−84%) | 1964 → 1318 |
 
-Nos 12 cenários, a lista, o subtítulo e o endereço ficaram iguais, sem rolagem lateral. Buscar com Enter, aplicar Tipo e Limpar geram o mesmo endereço antes e depois. No celular, a Saúde do cardápio passa a aparecer sem rolar.
+- Nos 12 cenários, a lista, o subtítulo e o endereço ficaram iguais, sem rolagem lateral. Buscar com Enter, aplicar Tipo e Limpar geram o mesmo endereço antes e depois.
+- Saúde do cardápio no celular: o topo sobe de 1262 para 616 px (tela de 844) e de 1332 para 668 px em 320 × 700; nos dois casos passa a aparecer sem rolar.
+- De 1024 a 1542 px de largura (1024, 1100, 1179, 1180, 1280, 1366 e 1542), os filtros ficam em 126 px, sem campo cortado.
+- Numa segunda massa sintética (58 fichas, duas seções e duas subseções), no desktop e no celular: Seção → Subseção lista só as subseções da seção; voltar da ficha mantém o recorte; busca sem resultado mostra a mensagem e Limpar; com Tipo aplicado, a página 1 tem 50 fichas e a 2 tem 8, sem a Saúde, e o Tipo continua no campo.
 
 **Limite medido:** no desktop de referência, a primeira ficha continua abaixo da dobra (926 px numa tela de 828). O cabeçalho da página ocupa 333 px e a Saúde do cardápio 348 px; só os filtros não alcançam essa meta. Compactar a Saúde ou o cabeçalho é outra decisão.
+
+**Revisão independente:** aprovada com ressalvas. Os ajustes vieram neste PR: largura de 1180 px, "· Ativas", "Sem subseção", alvos do botão Filtros e testes de alternância, campos com nome e motivo da seção arquivada. Fica como está: o texto de espera da Subseção desativada tem contraste baixo, como todo controle inativo, e a orientação sem seção é só para leitor de tela, como o card pede.
 
 **Sem** mudança de regra, permissão, rota, consulta ou dado. Os nomes dos campos e o GET do formulário são os mesmos; quem não vê custos continua sem Mais filtros.
 
