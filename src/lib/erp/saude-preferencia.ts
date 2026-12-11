@@ -3,7 +3,8 @@
  * no aparelho dela. Um cookie (`ff_saude`) guarda QUEM, neste aparelho, deixou a
  * Saúde aberta; o servidor já entrega a lista de fichas como a pessoa deixou (sem
  * a página pular depois de carregar) e outra pessoa no mesmo aparelho começa
- * fechada. Puro (sem Next), como `tema.ts`; quem grava é `acaoGuardarSaude`.
+ * fechada. Puro (sem Next), como `tema.ts`; quem grava é `guardarSaudeDaPessoa`
+ * (`saude-preferencia-rota.ts`), pelas rotas `POST .../fichas/saude`.
  *
  * A pessoa é "erp:<id do usuário do ERP>" ou "barney:<id do administrador>":
  * só identificadores, nenhum dado da pessoa.

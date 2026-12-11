@@ -66,7 +66,7 @@ export default async function ErpFichasPage(
           saude={saude}
           base={BASE}
           configuracaoHref={`${BASE}/canais`}
-          pessoa={pessoa}
+          rota={`${BASE}/saude`}
           abertaInicial={saudeAberta}
         />
       )}

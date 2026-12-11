@@ -2,7 +2,9 @@
  * Saúde do cardápio recolhível (11/12/2026, decisão de Rodolfo; DECISOES 548): na lista de fichas, a Saúde abre fechada
  * numa linha com pratos prontos e o resumo de cada canal; abre ao tocar e o aparelho lembra a escolha DA PESSOA num cookie
  * que o servidor lê — a página já chega como a pessoa deixou. Outra pessoa no MESMO aparelho (mesmo cookie, outra sessão)
- * começa fechada, e quem abre o parceiro pelo Barney é outra pessoa (outra entrada), mesmo no mesmo aparelho.
+ * começa fechada, e quem abre o parceiro pelo Barney é outra pessoa (outra entrada), mesmo no mesmo aparelho. Quem
+ * grava é a rota `POST .../fichas/saude` (204 com o cookie, a pessoa vem da sessão): uma ação do servidor faria o Next
+ * montar a página inteira de novo a cada toque. Se a Saúde voltar a gravar por ação, `guardaSaude` não vê o pedido.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -26,6 +28,10 @@ async function chegaAberta(page: Page, caminho: string) {
   return /\sopen=""/.test(detalhes!);
 }
 
+/** O pedido que guarda a escolha: só a rota da Saúde, ao lado da lista (`<lista>/saude`). */
+const guardaSaude = (page: Page, lista: string) =>
+  page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `${lista}/saude`);
+
 /** O card "Como funciona esta tela" abre sozinho na primeira visita e, no celular, cobre a linha: a pessoa o fecha. */
 const fecharAjudaQuandoAbrir = (page: Page) =>
   page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async (card) => {
@@ -46,9 +52,14 @@ test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo 
   await expect(linha).not.toContainText(/(?<![\d.])0 (na meta|acima|sem dados)/);
   await expect(saude.getByText('Pratos prontos para decidir o preço', { exact: true })).toBeHidden();
 
+  const guardou = guardaSaude(page, '/erp/fichas');
   await linha.click();
   await expect(saude).toHaveAttribute('open', '');
-  await expect(linha).toHaveAttribute('aria-expanded', 'true');
+  // Guardou pela rota, com só a escolha no corpo (a pessoa vem da sessão), e a resposta é só o 204.
+  const resposta = await guardou;
+  expect(resposta.status()).toBe(204);
+  expect(await resposta.body()).toHaveLength(0);
+  expect(resposta.request().postDataJSON()).toEqual({ aberta: true });
   await expect(saude.getByText('Pratos prontos para decidir o preço', { exact: true })).toBeVisible();
   await expect(saude.getByText('Ocultar detalhes')).toBeVisible();
   // Sinal explícito de que a escolha foi guardada: o cookie do aparelho já tem esta pessoa, e só ela.
@@ -72,12 +83,48 @@ test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo 
   await outro.close();
 
   // Fechar também fica lembrado: o dono sai do cookie e a página chega fechada.
+  const fechou = guardaSaude(page, '/erp/fichas');
   await saudeDa(page).locator('summary').click();
   await expect(saudeDa(page)).not.toHaveAttribute('open');
+  expect((await fechou).request().postDataJSON()).toEqual({ aberta: false });
   await expect.poll(() => cookieDaSaude(page.context())).toBe('');
   expect(await chegaAberta(page, '/erp/fichas')).toBe(false);
   await page.reload();
   await expect(saudeDa(page)).not.toHaveAttribute('open');
+});
+
+test('um toque antes de a página terminar de carregar também fica guardado', async ({ page }) => {
+  // Segura o JavaScript da página: a lista chega do servidor e o <details> já abre e fecha, mas o React ainda não está lá.
+  let liberar!: () => void;
+  const segura = new Promise<void>((r) => {
+    liberar = r;
+  });
+  await page.route('**/_next/static/chunks/**/*.js', async (rota) => {
+    await segura;
+    await rota.continue();
+  });
+  await page.goto('/erp/fichas', { waitUntil: 'domcontentloaded' });
+  const saude = saudeDa(page);
+  await expect(saude).not.toHaveAttribute('open');
+  await saude.locator('summary').click();
+  await expect(saude).toHaveAttribute('open', '');
+
+  // Ao carregar, a página confere como o <details> ficou e guarda a escolha.
+  const guardou = guardaSaude(page, '/erp/fichas');
+  liberar();
+  const resposta = await guardou;
+  expect(resposta.status()).toBe(204);
+  expect(resposta.request().postDataJSON()).toEqual({ aberta: true });
+  await expect.poll(() => cookieDaSaude(page.context())).toMatch(/^erp:[\w-]+$/);
+  expect(await chegaAberta(page, '/erp/fichas')).toBe(true);
+  await page.unroute('**/_next/static/chunks/**/*.js');
+
+  // Depois de carregar, o toque segue o caminho normal (e deixa o aparelho como estava).
+  await fecharAjudaQuandoAbrir(page);
+  const fechou = guardaSaude(page, '/erp/fichas');
+  await saude.locator('summary').click();
+  expect((await fechou).request().postDataJSON()).toEqual({ aberta: false });
+  await expect.poll(() => cookieDaSaude(page.context())).toBe('');
 });
 
 test('pelo Barney, quem abre o parceiro é outra pessoa: a escolha do dono no mesmo aparelho não vale para ela', async ({ browser, baseURL, page }) => {
@@ -109,8 +156,10 @@ test('pelo Barney, quem abre o parceiro é outra pessoa: a escolha do dono no me
     await abrir(admin, caminho);
     const saude = saudeDa(admin);
     await expect(saude).not.toHaveAttribute('open');
+    const guardou = guardaSaude(admin, caminho);
     await saude.locator('summary').click();
     await expect(saude).toHaveAttribute('open', '');
+    expect((await guardou).status()).toBe(204);
     // A administração entra na frente, como outra pessoa; a escolha do dono continua guardada.
     await expect.poll(() => cookieDaSaude(contexto)).toMatch(new RegExp(`^barney:[\\w-]+\\|erp:${donoId}$`));
     expect(await chegaAberta(admin, caminho)).toBe(true);

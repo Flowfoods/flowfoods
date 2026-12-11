@@ -41,7 +41,7 @@ function BarraDoCanal({ s }: { s: SaudeDoCanal }) {
   return (
     <div
       role="img"
-      aria-label={`${CANAIS[s.canal].rotulo}: ${partes.map((p) => `${p.n} ${p.rotulo}`).join(', ') || 'nenhum prato oferecido'}`}
+      aria-label={`${CANAIS[s.canal].rotulo}: ${partes.map((p) => `${fmt(p.n)} ${p.rotulo}`).join(', ') || 'nenhum prato oferecido'}`}
       className="flex h-2 w-full gap-[2px] overflow-hidden rounded-full bg-texto/5"
     >
       {partes.map((p) => (
@@ -70,14 +70,14 @@ export function PainelDeSaude({
   saude,
   base,
   configuracaoHref,
-  pessoa,
+  rota,
   abertaInicial = false,
 }: {
   saude: SaudeDoCardapio;
   base: string;
   configuracaoHref: string;
-  /** Quem está vendo: "erp:<id>" ou "barney:<id>" (o aparelho lembra o aberto/fechado de cada pessoa). */
-  pessoa: string;
+  /** Rota que guarda o aberto/fechado de quem está vendo (`POST`, a pessoa vem da sessão): `${base}/saude`. */
+  rota: string;
   /** Como esta pessoa deixou a Saúde neste aparelho (`saudeAbertaPara`, cookie lido no servidor). */
   abertaInicial?: boolean;
 }) {
@@ -99,7 +99,7 @@ export function PainelDeSaude({
       acao: 'Abrir a Precificação',
     },
     semPreco > 0 && canalSemPreco && {
-      titulo: `Escolher o preço que falta (${semPreco.toLocaleString('pt-BR')})`,
+      titulo: `Escolher o preço que falta (${fmt(semPreco)})`,
       texto: 'O custo e a meta já estão lá: a ficha mostra a sugestão; o preço é escolha sua.',
       href: filtroDoCanal(base, canalSemPreco),
       acao: `Ver os sem preço ${noCanal(canalSemPreco.canal)}`,
@@ -108,7 +108,7 @@ export function PainelDeSaude({
 
   return (
     <SaudeRecolhivel
-      pessoa={pessoa}
+      rota={rota}
       abertaInicial={abertaInicial}
       resumo={
         <>
@@ -134,7 +134,7 @@ export function PainelDeSaude({
                   <span className="text-suave tabular-nums">
                     {s.ofertados === 0
                       ? 'nenhum prato oferecido'
-                      : [s.dentro && `${s.dentro} dentro da meta`, s.acima && `${s.acima} acima`, semDados && `${semDados} sem dados`].filter(Boolean).join(' · ')}
+                      : [s.dentro && `${fmt(s.dentro)} dentro da meta`, s.acima && `${fmt(s.acima)} acima`, semDados && `${fmt(semDados)} sem dados`].filter(Boolean).join(' · ')}
                   </span>
                 </div>
                 {s.ofertados > 0 && <BarraDoCanal s={s} />}
@@ -151,11 +151,11 @@ export function PainelDeSaude({
         <div className="rounded-[10px] border border-linha bg-fundo/60 px-4 py-4">
           <p className="text-[12px] font-medium text-suave">Pratos prontos para decidir o preço</p>
           <p className="mt-1 text-[34px] font-semibold leading-none text-texto">
-            {saude.prontos}
-            <span className="ml-1 text-[16px] font-medium text-suave">de {saude.pratos}</span>
+            {fmt(saude.prontos)}
+            <span className="ml-1 text-[16px] font-medium text-suave">de {fmt(saude.pratos)}</span>
           </p>
           <div className="mt-3">
-            <Barra valor={saude.prontos} total={saude.pratos} tom={saude.prontos === saude.pratos ? 'ok' : 'alerta'} rotulo={`${saude.prontos} de ${saude.pratos} pratos com CMV calculado em todos os canais que oferecem`} />
+            <Barra valor={saude.prontos} total={saude.pratos} tom={saude.prontos === saude.pratos ? 'ok' : 'alerta'} rotulo={`${fmt(saude.prontos)} de ${fmt(saude.pratos)} pratos com CMV calculado em todos os canais que oferecem`} />
           </div>
           {passos.length === 0 ? (
             <p className="mt-3 text-[13px] text-suave">Tudo pronto: cada prato tem CMV calculado nos canais em que vende.</p>

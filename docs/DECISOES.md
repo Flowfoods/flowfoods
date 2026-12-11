@@ -4978,10 +4978,13 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Escolhas de implementação (da sessão, não de Rodolfo):**
 - `<details>` nativo: abre e fecha sem JavaScript. O título continua sendo o `h2` que dá nome à seção; o resumo e "Ver detalhes" ficam dentro do `summary`, só com texto, sem bloco.
 - Linha fechada: "3 de 13 pratos prontos · Loja: 2 na meta, 1 acima, 10 sem dados · Delivery: nenhum prato oferecido · iFood: 5 sem dados". Cada prato oferecido cai em exatamente uma das três contas, e conta zerada não aparece: nunca "0 na meta". As contas são as das barras; não há fórmula nova.
-- O resumo de todos os canais aparece em qualquer largura. Do xl (1280 px) em diante, fica entre o título e "Ver detalhes". Abaixo disso, título e "Ver detalhes" ficam em cima e o resumo inteiro embaixo. Quando as contas não cabem numa linha, o texto quebra; nenhum canal é escondido.
+- O resumo de todos os canais aparece em qualquer largura. Do xl (1280 px) em diante, a linha tem três colunas: título, resumo e "Ver detalhes". Quando as contas não cabem, o resumo quebra dentro da coluna do meio e "Ver detalhes" continua na primeira linha. Abaixo do xl, título e "Ver detalhes" ficam em cima e o resumo inteiro embaixo. Nenhum canal é escondido.
 - "Lembrados no aparelho": cookie `ff_saude`, só HTTP (o JavaScript da página não o lê), lido pelo servidor ao montar a página. Guarda a lista de quem deixou a Saúde aberta neste navegador (`erp:` ou `barney:` mais o id interno da conta, até 8 pessoas), por um ano, como as preferências de menu e tema. Sem nome, e-mail ou loja.
 - Por isso a página já chega aberta ou fechada, sem pular depois de carregar. Em aparelho compartilhado, quem entra depois não abre a Saúde por causa da escolha de outra pessoa, e quem abre o parceiro pelo Barney é outra pessoa, mesmo no mesmo aparelho.
-- Abrir ou fechar grava a escolha por uma ação do servidor. Se gravar falhar, a Saúde abre e fecha igual; só não fica lembrada.
+- Abrir ou fechar grava a escolha pela rota `POST /erp/fichas/saude` (pelo Barney, `/rodolfo/erp/<parceiro>/fichas/saude`), com o corpo `{"aberta": true|false}`. A rota tira a pessoa da sessão, nunca do pedido. Sem sessão, ela responde 401. Recebe 403 quem não vê a Saúde (no ERP, sem "ver fichas técnicas" e "ver preços e margens", como a página) e o pedido de outra origem. Corpo fora do formato recebe 400. Nesses casos o cookie não muda. Gravando, responde 204, sem corpo.
+- Não é uma ação do servidor porque, neste Next, gravar cookie numa ação faz a página inteira ser montada de novo a cada toque (cerca de 1 MB, medido na revisão).
+- Os pedidos saem em fila, na ordem dos toques. Um toque feito antes de a página terminar de carregar também é guardado: ao carregar, a página confere como a Saúde ficou. Se gravar falhar, a Saúde abre e fecha igual; só não fica lembrada.
+- O navegador anuncia sozinho se o `<details>` está aberto; não há `aria-expanded`, que ficaria velho antes de a página carregar. Números do painel aberto com separador de milhar, como na linha.
 
 **Medido** (build de produção local, PostgreSQL descartável, massa sintética de 58 fichas; dono e Barney; antes = master `a693a7d4`; topo da primeira ficha em px):
 
@@ -4996,16 +4999,23 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 | Barney, referência | 348 → 50 | 926 → 628 |
 | Barney, celular | 677 → 106 | 1318 → 747 |
 
-- A massa sintética não tem preço nem custo, então cada canal mostra só "58 sem dados". Com contas típicas de dois e três dígitos ("Loja: 2 na meta, 1 acima, 55 sem dados · Delivery: nenhum prato oferecido · iFood: 40 sem dados"), a linha fechada mede 48 px a partir de 1366 px, 61 px em 1280 ("Ver detalhes" desce), 81 px no tablet e 122 px no celular.
-- No pior caso medido (três contas de três dígitos em cada canal), a linha mede 61 px na referência; ela só cabe inteira numa linha a partir de 1920 px.
+- A massa sintética não tem preço nem custo, então cada canal mostra só "58 sem dados". Com contas típicas de dois e três dígitos ("Loja: 2 na meta, 1 acima, 55 sem dados · Delivery: nenhum prato oferecido · iFood: 40 sem dados"), a linha fechada mede 48 px a partir de 1366 px, 59 px em 1280 (o resumo quebra em duas linhas, com "Ver detalhes" na primeira), 81 px no tablet e 122 px no celular.
+- No pior caso medido (três contas de três dígitos em cada canal), a linha mede 59 px de 1280 a 1542 px, com "Ver detalhes" na primeira linha, e cabe numa linha só em 1920 px. Na versão revisada em 11/12, o mesmo caso media 98 px em 1366 px, com "Ver detalhes" sozinho numa linha.
 - Aberta, a Saúde mede 361 px na referência (antes 348), 565 no tablet e 754 no celular (antes 677): a linha do resumo continua em cima.
 - Sem rolagem lateral em nenhum cenário. Claro e escuro conferidos.
 
 **Limite medido:** em 320 × 700 e no zoom de 200%, a primeira ficha continua abaixo da dobra. O cabeçalho e os filtros já ocupam a maior parte dessas telas.
 
-**Sem** mudança de regra, permissão, rota, consulta ou dado. Quem não vê preços continua sem a Saúde; com filtro ou na página 2, ela não aparece, como antes.
+**Sem** mudança de regra, permissão, consulta ou dado. As duas rotas novas só guardam essa preferência, pela sessão de quem pede e só para quem vê a Saúde; não leem nem gravam dado do parceiro. Quem não vê preços continua sem a Saúde; com filtro ou na página 2, ela não aparece, como antes.
 
-**Revisão independente:** a primeira versão foi reprovada. O resumo por canal sumia abaixo de 1440 px e podia mostrar "0 de N na meta"; a página pulava depois de carregar; o nome acessível juntava número e texto. Esta versão corrige os quatro pontos.
+**Revisão independente:** a primeira versão foi reprovada. O resumo por canal sumia abaixo de 1440 px e podia mostrar "0 de N na meta"; a página pulava depois de carregar; o nome acessível juntava número e texto. A segunda versão corrigiu os quatro pontos e foi aprovada com ressalvas, sem nada que bloqueasse:
+- gravar o cookie por ação do servidor montava a página inteira de novo a cada toque;
+- um toque antes de a página carregar não ficava guardado;
+- do xl em diante, "Ver detalhes" descia sozinho quando o resumo quebrava;
+- a ação aceitava a pessoa enviada pelo navegador;
+- faltava separador de milhar no painel aberto.
+
+Esta versão troca a ação pela rota, tira a pessoa da sessão e corrige os demais pontos.
 
 **Limite:** conferido em Chromium sem tela (Playwright). Safari no iPhone físico e VoiceOver ficam para o aceite de Rodolfo.
 

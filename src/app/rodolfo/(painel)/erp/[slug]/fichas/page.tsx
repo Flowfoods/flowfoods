@@ -62,7 +62,7 @@ export default async function ParceiroFichasPage(
           saude={saude}
           base={base}
           configuracaoHref={`${base}/canais`}
-          pessoa={pessoa}
+          rota={`${base}/saude`}
           abertaInicial={saudeAberta}
         />
       )}

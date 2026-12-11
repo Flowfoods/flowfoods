@@ -15,6 +15,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const atual = vi.hoisted(() => ({ ctx: null as null | (() => unknown) }));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+// Decisão 548: a lista de fichas lê o cookie da Saúde do cardápio; aqui não há requisição (sem cookie, a Saúde chega fechada).
+vi.mock('next/headers', async (orig) => ({ ...(await orig<typeof import('next/headers')>()), cookies: async () => ({ get: () => undefined }) }));
 vi.mock('next/navigation', () => ({
   redirect: (url: string) => {
     throw Object.assign(new Error(`REDIRECT ${url}`), { url });

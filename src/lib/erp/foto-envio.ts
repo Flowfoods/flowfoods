@@ -22,24 +22,13 @@ import { pode } from './permissoes';
 import { LIMITE_DA_FOTO, prepararFoto } from './foto';
 import { faxinarPendentes, salvarFoto } from './arquivos';
 import { lerComTeto } from './corpo-limitado';
+import { mesmaOrigem } from './mesma-origem';
 
 const resposta = (status: number, corpo: Record<string, string>) =>
   new Response(JSON.stringify(corpo), {
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
   });
-
-/** O pedido veio desta mesma origem? Sem Origin (cliente que não é navegador) passa: ele não carrega o cookie de ninguém. */
-function mesmaOrigem(req: Request): boolean {
-  const origem = req.headers.get('origin');
-  if (!origem) return true;
-  const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
-  try {
-    return !!host && new URL(origem).host === host;
-  } catch {
-    return false;
-  }
-}
 
 export const MENSAGEM_SEM_SESSAO_NO_ENVIO = 'Sua sessão terminou. Entre de novo para enviar a foto.';
 

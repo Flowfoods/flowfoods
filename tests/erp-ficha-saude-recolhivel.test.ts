@@ -2,7 +2,8 @@
  * Saúde do cardápio recolhível (11/12/2026, decisão de Rodolfo; DECISOES 548): fechada, uma linha com pratos prontos e o
  * resumo de CADA canal com as mesmas três contas das barras (na meta, acima, sem dados), em qualquer largura; os detalhes
  * (barras, "o que falta" e os atalhos) continuam iguais; o aparelho lembra a escolha de cada pessoa num cookie que o
- * servidor lê, e ERP e Barney são pessoas distintas.
+ * servidor lê, e ERP e Barney são pessoas distintas. Quem grava é uma rota simples (`POST .../fichas/saude`), com a
+ * pessoa tirada da sessão, nunca do pedido.
  */
 
 import { createElement } from 'react';
@@ -18,21 +19,33 @@ import {
   saudeAbertaPara,
 } from '@/lib/erp/saude-preferencia';
 
-const guardados: { nome: string; valor: string; opcoes: Record<string, unknown> }[] = [];
-let cookieAtual: string | undefined;
+const estado = vi.hoisted(() => ({
+  guardados: [] as { nome: string; valor: string; opcoes: Record<string, unknown> }[],
+  cookieAtual: undefined as string | undefined,
+  erp: null as null | { sessao: { userId: string }; alcance: import('@/lib/erp/permissoes').Alcance },
+  barney: null as null | { id: string; email: string },
+}));
 vi.mock('next/headers', () => ({
   cookies: async () => ({
-    get: (nome: string) => (nome === COOKIE_SAUDE && cookieAtual !== undefined ? { name: nome, value: cookieAtual } : undefined),
+    get: (nome: string) => (nome === 'ff_saude' && estado.cookieAtual !== undefined ? { name: nome, value: estado.cookieAtual } : undefined),
     set: (nome: string, valor: string, opcoes: Record<string, unknown>) => {
-      guardados.push({ nome, valor, opcoes });
+      estado.guardados.push({ nome, valor, opcoes });
     },
   }),
 }));
+vi.mock('@/lib/erp/contexto', async () => {
+  const { pode } = await import('@/lib/erp/permissoes');
+  return { parceiroDaSessaoOuNada: async () => estado.erp, pode };
+});
+vi.mock('@/lib/rodolfo/sessao', () => ({ sessaoAdministrativaDaRequisicao: async () => estado.barney }));
 
 const { PainelDeSaude, resumoDoCanal } = await import('@/components/erp/telas/fichas/saude');
-const { acaoGuardarSaude } = await import('@/components/erp/telas/fichas/acoes-saude');
+const { guardarSaudeDaPessoa } = await import('@/lib/erp/saude-preferencia-rota');
+const rotaDoErp = await import('@/app/erp/fichas/saude/route');
+const rotaDoBarney = await import('@/app/rodolfo/(painel)/erp/[slug]/fichas/saude/route');
 
 const BASE = '/erp/fichas';
+const ROTA = `${BASE}/saude`;
 const saude: SaudeDoCardapio = {
   pratos: 13,
   prontos: 3,
@@ -44,7 +57,7 @@ const saude: SaudeDoCardapio = {
   ],
 };
 const html = (s: SaudeDoCardapio = saude, abertaInicial = false) =>
-  renderToStaticMarkup(createElement(PainelDeSaude, { saude: s, base: BASE, configuracaoHref: `${BASE}/canais`, pessoa: 'erp:pessoa-a', abertaInicial }));
+  renderToStaticMarkup(createElement(PainelDeSaude, { saude: s, base: BASE, configuracaoHref: `${BASE}/canais`, rota: ROTA, abertaInicial }));
 const amp = (u: string) => u.replace(/&/g, '&amp;');
 const summaryDe = (h: string) => h.slice(h.indexOf('<summary'), h.indexOf('</summary>') + '</summary>'.length);
 /** Texto como o leitor de tela junta: as tags somem SEM pôr espaço (espaço só o que está no próprio texto). */
@@ -54,7 +67,8 @@ const canal = (c: Partial<SaudeDoCanal>): SaudeDoCanal => ({ canal: 'LOJA', ofer
 describe('Saúde do cardápio recolhível', () => {
   it('abre fechada: a linha tem pratos prontos e cada canal com as três contas das barras', () => {
     const h = html();
-    expect(h).toMatch(/<details class="group">/);
+    // Um <details> com o <summary> como primeiro filho: abre e fecha sem JavaScript.
+    expect(h).toMatch(/<details\b[^>]*><summary\b/);
     expect(h).not.toMatch(/<details[^>]*\sopen/);
     const linha = texto(summaryDe(h));
     expect(linha).toBe(
@@ -65,11 +79,13 @@ describe('Saúde do cardápio recolhível', () => {
     expect(linha).not.toMatch(/(?<![\d.])0 (na meta|acima|sem dados)/);
   });
 
-  it('o summary só tem título e texto, com estado e alvo para o leitor de tela', () => {
+  it('o summary só tem título e texto; o estado é o do próprio <details> e o alvo fica para o leitor de tela', () => {
     const h = html();
     const summary = summaryDe(h);
     expect(summary).not.toMatch(/<(div|p|ul|ol|li|section)\b/);
-    expect(summary).toMatch(/aria-expanded="false"/);
+    // Sem aria-expanded: o navegador anuncia aberto/fechado do <details> (um atributo nosso ficaria velho antes de a
+    // página carregar).
+    expect(h).not.toMatch(/aria-expanded/);
     const alvo = summary.match(/aria-controls="([^"]+)"/)?.[1];
     expect(alvo).toBeTruthy();
     expect(h).toContain(`id="${alvo}"`);
@@ -78,15 +94,15 @@ describe('Saúde do cardápio recolhível', () => {
     expect(summary).toMatch(new RegExp(`<h2 id="${titulo}"[^>]*>Saúde do cardápio</h2>`));
     // Nenhum nó só de espaço entre o número e a frase (o Chromium o descarta do nome: "13pratos"). O HTML hidratável
     // separa nós de texto vizinhos com <!-- -->: o espaço tem de estar DENTRO do texto da frase.
-    const hidratavel = summaryDe(renderToString(createElement(PainelDeSaude, { saude, base: BASE, configuracaoHref: `${BASE}/canais`, pessoa: 'erp:pessoa-a' })));
+    const hidratavel = summaryDe(renderToString(createElement(PainelDeSaude, { saude, base: BASE, configuracaoHref: `${BASE}/canais`, rota: ROTA })));
     expect(hidratavel).toMatch(/>3 de 13<\/span> pratos prontos</);
     expect(hidratavel).not.toMatch(/>\s+<!-- -->/);
   });
 
   it('chega aberta quando a pessoa deixou aberta neste aparelho', () => {
     const h = html(saude, true);
-    expect(h).toMatch(/<details[^>]*\sopen=""/);
-    expect(summaryDe(h)).toMatch(/aria-expanded="true"/);
+    expect(h).toMatch(/<details[^>]*\sopen=""[^>]*><summary\b/);
+    expect(h).not.toMatch(/aria-expanded/);
   });
 
   it('o resumo do canal usa as três contas da barra, sem zeros, com milhar', () => {
@@ -116,19 +132,27 @@ describe('Saúde do cardápio recolhível', () => {
     expect(texto(corpo)).toContain('Ver os sem dados no iFood');
   });
 
-  it('singular, milhar e cardápio vazio', () => {
+  it('singular, milhar e cardápio vazio, na linha e nos detalhes', () => {
     const um = { ...saude, pratos: 1, prontos: 0, custoIncompleto: 1, canais: [canal({ ofertados: 1, semCusto: 1 })] };
     expect(texto(summaryDe(html(um)))).toContain('0 de 1 prato pronto · Loja: 1 sem dados');
-    const grande = { ...saude, pratos: 1234, prontos: 1200, canais: [canal({ ofertados: 1234, dentro: 1200, semPreco: 34 })] };
-    expect(texto(summaryDe(html(grande)))).toContain('1.200 de 1.234 pratos prontos · Loja: 1.200 na meta, 34 sem dados');
+    const grande = { ...saude, pratos: 1234, prontos: 1200, custoIncompleto: 0, canais: [canal({ ofertados: 1234, dentro: 1200, acima: 1000, semPreco: 34 })] };
+    const h = html(grande);
+    expect(texto(summaryDe(h))).toContain('1.200 de 1.234 pratos prontos · Loja: 1.200 na meta, 1.000 acima, 34 sem dados');
+    const corpo = h.slice(h.indexOf('</summary>'));
+    expect(texto(corpo)).toContain('1.200 dentro da meta · 1.000 acima · 34 sem dados');
+    expect(texto(corpo)).toContain('Pratos prontos para decidir o preço1.200de 1.234');
+    expect(corpo).toContain('aria-label="Loja: 1.200 dentro da meta, 1.000 acima da meta, 34 sem dados"');
+    expect(corpo).toContain('1.200 de 1.234 pratos com CMV calculado em todos os canais que oferecem');
     expect(html({ ...saude, pratos: 0, prontos: 0 })).toBe('');
   });
 });
 
 describe('Memória da Saúde no aparelho, por pessoa', () => {
   beforeEach(() => {
-    guardados.length = 0;
-    cookieAtual = undefined;
+    estado.guardados.length = 0;
+    estado.cookieAtual = undefined;
+    estado.erp = null;
+    estado.barney = null;
   });
 
   it('lê só quem deixou aberta, ignorando o que não é pessoa', () => {
@@ -152,22 +176,115 @@ describe('Memória da Saúde no aparelho, por pessoa', () => {
     expect(depois[0]).toBe('barney:novo');
     expect(depois).not.toContain(`erp:p${PESSOAS_LEMBRADAS - 1}`);
   });
+});
 
-  it('a ação grava o cookie de preferência (um ano, só o servidor lê) e apaga quando ninguém deixou aberta', async () => {
-    cookieAtual = 'barney:b';
-    await acaoGuardarSaude('erp:a', true);
-    expect(guardados).toHaveLength(1);
-    expect(guardados[0]).toMatchObject({ nome: COOKIE_SAUDE, valor: 'erp:a|barney:b' });
-    expect(guardados[0].opcoes).toMatchObject({ path: '/', sameSite: 'lax', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
+describe('Rota que guarda a Saúde (POST .../fichas/saude)', () => {
+  const HOST = 'erp.exemplo';
+  const pedido = (corpo: BodyInit | null, cabecalhos: Record<string, string> = {}, url = `https://${HOST}${ROTA}`) =>
+    new Request(url, {
+      method: 'POST',
+      headers: { host: HOST, origin: `https://${HOST}`, 'content-type': 'application/json', ...cabecalhos },
+      body: corpo,
+    });
+  const json = (corpo: unknown) => JSON.stringify(corpo);
 
-    cookieAtual = 'erp:a';
-    await acaoGuardarSaude('erp:a', false);
-    expect(guardados[1]).toMatchObject({ nome: COOKIE_SAUDE, valor: '' });
-    expect(guardados[1].opcoes).toMatchObject({ maxAge: 0 });
+  beforeEach(() => {
+    estado.guardados.length = 0;
+    estado.cookieAtual = undefined;
+    estado.erp = null;
+    estado.barney = null;
+  });
 
-    // Pedido fora do formato não grava nada.
-    await acaoGuardarSaude('qualquer coisa', true);
-    await acaoGuardarSaude('erp:a', 'sim' as unknown as boolean);
-    expect(guardados).toHaveLength(2);
+  it('grava o cookie de preferência (um ano, só o servidor lê) e responde 204 sem corpo nem cache', async () => {
+    estado.cookieAtual = 'barney:b';
+    const r = await guardarSaudeDaPessoa(pedido(json({ aberta: true })), 'erp:a');
+    expect(r.status).toBe(204);
+    expect(await r.text()).toBe('');
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(estado.guardados).toHaveLength(1);
+    expect(estado.guardados[0]).toMatchObject({ nome: COOKIE_SAUDE, valor: 'erp:a|barney:b' });
+    expect(estado.guardados[0].opcoes).toMatchObject({ path: '/', sameSite: 'lax', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
+  });
+
+  it('fechar tira só a pessoa; ninguém mais com a Saúde aberta apaga o cookie', async () => {
+    estado.cookieAtual = 'erp:a|barney:b';
+    expect((await guardarSaudeDaPessoa(pedido(json({ aberta: false })), 'erp:a')).status).toBe(204);
+    expect(estado.guardados[0]).toMatchObject({ nome: COOKIE_SAUDE, valor: 'barney:b' });
+    estado.cookieAtual = 'erp:a';
+    expect((await guardarSaudeDaPessoa(pedido(json({ aberta: false })), 'erp:a')).status).toBe(204);
+    expect(estado.guardados[1]).toMatchObject({ nome: COOKIE_SAUDE, valor: '' });
+    expect(estado.guardados[1].opcoes).toMatchObject({ maxAge: 0 });
+  });
+
+  it('sem pessoa da sessão: 401; sem acesso ou de outra origem: 403; o cookie não muda', async () => {
+    for (const pessoa of [null, '', 'qualquer coisa', 'erp:', 'x:y']) {
+      const r = await guardarSaudeDaPessoa(pedido(json({ aberta: true })), pessoa);
+      expect(r.status).toBe(401);
+    }
+    expect((await guardarSaudeDaPessoa(pedido(json({ aberta: true })), 'erp:a', false)).status).toBe(403);
+    const outra = await guardarSaudeDaPessoa(pedido(json({ aberta: true }), { origin: 'https://outro.exemplo' }), 'erp:a');
+    expect(outra.status).toBe(403);
+    expect(outra.headers.get('cache-control')).toBe('no-store');
+    const invalida = await guardarSaudeDaPessoa(pedido(json({ aberta: true }), { origin: 'sem-esquema' }), 'erp:a');
+    expect(invalida.status).toBe(403);
+    expect(estado.guardados).toHaveLength(0);
+  });
+
+  it('atrás do proxy vale o host repassado; sem Origin (cliente que não é navegador) também passa', async () => {
+    const proxy = pedido(json({ aberta: true }), { host: 'interno:3000', 'x-forwarded-host': HOST });
+    expect((await guardarSaudeDaPessoa(proxy, 'erp:a')).status).toBe(204);
+    const semOrigem = new Request(`https://${HOST}${ROTA}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: json({ aberta: true }) });
+    expect((await guardarSaudeDaPessoa(semOrigem, 'erp:a')).status).toBe(204);
+    expect(estado.guardados).toHaveLength(2);
+  });
+
+  it('pedido fora do formato: 400 e nada gravado', async () => {
+    const ruins: Request[] = [
+      pedido(json({ aberta: true }), { 'content-type': 'text/plain' }),
+      pedido(json({ aberta: true }), { 'content-type': 'application/x-www-form-urlencoded' }),
+      pedido(json({ aberta: 'sim' })),
+      pedido(json({ aberta: 1 })),
+      pedido(json({})),
+      pedido(json(null)),
+      pedido(json([true])),
+      pedido('{"aberta":'),
+      pedido(null),
+      // Acima do teto (64 bytes) nem chega a ser lido inteiro.
+      pedido(json({ aberta: true, sobra: 'x'.repeat(80) })),
+    ];
+    for (const r of ruins) expect((await guardarSaudeDaPessoa(r, 'erp:a')).status).toBe(400);
+    expect(estado.guardados).toHaveLength(0);
+  });
+
+  it('ERP: a pessoa vem da sessão do parceiro, nunca do pedido; sem sessão, 401; quem não vê a Saúde, 403', async () => {
+    let r = await rotaDoErp.POST(pedido(json({ aberta: true, pessoa: 'erp:outra' })));
+    expect(r.status).toBe(401);
+
+    // Quem opera sem ver preços não vê a Saúde: não guarda nada, nem com a própria sessão.
+    const alcance = (permissoes: string[]) => ({ nivel: 'REDE', lojas: 'todas', permissoes: new Set(permissoes) }) as import('@/lib/erp/permissoes').Alcance;
+    for (const permissoes of [['fichas.ver'], ['precos.ver'], []]) {
+      estado.erp = { sessao: { userId: 'usuario-1' }, alcance: alcance(permissoes) };
+      r = await rotaDoErp.POST(pedido(json({ aberta: true })));
+      expect(r.status, permissoes.join(',')).toBe(403);
+    }
+    expect(estado.guardados).toHaveLength(0);
+
+    estado.erp = { sessao: { userId: 'usuario-1' }, alcance: alcance(['fichas.ver', 'precos.ver']) };
+    r = await rotaDoErp.POST(pedido(json({ aberta: true, pessoa: 'erp:outra' })));
+    expect(r.status).toBe(204);
+    expect(estado.guardados[0]).toMatchObject({ nome: COOKIE_SAUDE, valor: 'erp:usuario-1' });
+  });
+
+  it('Barney: a pessoa é a conta da administração (outra pessoa que a do ERP, mesmo id); sem sessão, 401', async () => {
+    const url = `https://${HOST}/rodolfo/erp/parceiro-x/fichas/saude`;
+    let r = await rotaDoBarney.POST(pedido(json({ aberta: true }), {}, url));
+    expect(r.status).toBe(401);
+
+    estado.cookieAtual = 'erp:usuario-1';
+    estado.barney = { id: 'usuario-1', email: 'admin@teste.flow' };
+    r = await rotaDoBarney.POST(pedido(json({ aberta: true, pessoa: 'erp:usuario-1' }), {}, url));
+    expect(r.status).toBe(204);
+    expect(estado.guardados[0]).toMatchObject({ nome: COOKIE_SAUDE, valor: 'barney:usuario-1|erp:usuario-1' });
   });
 });
