@@ -4970,3 +4970,38 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Limite:** conferido em navegador headless (claro, escuro, teclado, painel aberto). Safari no iPhone físico e VoiceOver ficam para o aceite.
 
 **Reversão:** reverter os commits. Não há migração.
+
+### 548. 2026-12-11 · Ficha Técnica · Saúde do cardápio recolhida numa linha
+
+**Decisão de Rodolfo (11/12):** depois dos filtros compactos (547), a primeira ficha ainda ficava abaixo da dobra no desktop de referência. A Saúde do cardápio passa a abrir fechada, numa linha: pratos prontos e, a partir de 1440 px, o resumo de cada canal. As barras, o "o que falta" e os atalhos abrem ao tocar em "Ver detalhes". O aparelho lembra a escolha de cada pessoa.
+
+**Como:**
+- `<details>` nativo: sem JavaScript, abre e fecha do mesmo jeito.
+- Linha fechada: "3 de 13 pratos prontos para decidir o preço". A partir de 1440 px, a frase fica "pratos prontos" e entra cada canal: "Loja: 2 de 13 na meta, 1 acima". Canal sem nenhum prato na meta nem acima mostra quantos estão "sem dados", e não "0 de N na meta". Canal sem pratos mostra "nenhum prato oferecido". As contas são as das barras; não há fórmula nova.
+- Abaixo de 1440 px, a linha mostra só o número principal. Com o texto de cada canal, a linha passaria para duas (medido com contagens de três dígitos em 1180, 1280, 1366, 1440 e 1542 px).
+- No celular, o resumo desce para baixo do título, inteiro.
+- A memória fica só no navegador (`localStorage`), com uma chave por pessoa e por entrada (`erp:` ou `barney:` mais o id da sessão). Em aparelho compartilhado, quem entra depois não abre a saúde por causa da escolha de outra pessoa. Sem `localStorage`, funciona igual, só não lembra.
+
+**Medido** (build de produção local, banco sintético de 58 fichas, dono e Barney; topo da primeira ficha em px):
+
+| Cenário | Saúde antes → fechada | 1ª ficha antes → depois |
+|---|---|---|
+| Referência 1542 × 828 | 348 → 50 | 926 → 628 (aparece sem rolar) |
+| Desktop 1440 × 900 | 348 → 50 | 896 → 598 |
+| Tablet 820 × 1180 | 538 → 50 | 1118 → 630 |
+| Celular 390 × 844 | 677 → 90 | 1318 → 731 (aparece sem rolar) |
+| 320 × 700 | 716 → 109 | 1409 → 802 |
+| Zoom 200% | 538 → 50 | 1086 → 598 |
+| Barney, referência | 348 → 50 | 926 → 628 |
+| Barney, celular | 677 → 90 | 1318 → 731 |
+
+- Aberta, a Saúde mede 361 px na referência (antes 348) e 738 no celular (antes 677): a linha do resumo continua em cima.
+- Sem rolagem lateral em nenhum cenário. Claro e escuro conferidos.
+
+**Limite medido:** em 320 × 700 e no zoom de 200%, a primeira ficha continua abaixo da dobra. O cabeçalho e os filtros já ocupam 644 e 459 px dessas telas.
+
+**Sem** mudança de regra, permissão, rota, consulta ou dado. Quem não vê preços continua sem a Saúde; com filtro ou na página 2, ela não aparece, como antes.
+
+**Limite:** conferido em navegador headless. Safari no iPhone físico e VoiceOver ficam para o aceite.
+
+**Reversão:** reverter os commits. Não há migração. A chave `ff-saude-cardapio:*` esquecida no navegador não afeta nada.

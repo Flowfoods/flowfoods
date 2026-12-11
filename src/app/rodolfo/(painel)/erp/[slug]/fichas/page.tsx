@@ -52,7 +52,7 @@ export default async function ParceiroFichasPage(
       </CabecalhoDasFichas>
       <AvisoDaListaDeFichas cliente={ctx.cliente} base={base} filtros={filtros} feito={searchParams.feito} referencia={searchParams.ref} />
       {pagina.avisoFiltro && <Aviso tom="alerta" titulo={pagina.avisoFiltro} />}
-      {saude && <PainelDeSaude saude={saude} base={base} configuracaoHref={`${base}/canais`} />}
+      {saude && <PainelDeSaude saude={saude} base={base} configuracaoHref={`${base}/canais`} pessoa={`barney:${ctx.sessao.userId}`} />}
       <TelaListaFichas
         base={base}
         {...pagina}

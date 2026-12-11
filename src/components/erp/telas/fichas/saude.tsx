@@ -7,6 +7,11 @@
  *  - o número principal (pratos prontos) e "o que falta", em passos numerados
  *    na ordem de resolver: custo → meta → preço.
  * As contas são as da lista (nenhuma fórmula nova); sem dados não vira zero.
+ *
+ * 11/12/2026 (decisão de Rodolfo): o painel fica recolhido numa linha — pratos
+ * prontos e o resumo por canal, nas mesmas contas — para a primeira ficha
+ * aparecer sem rolar; os detalhes abrem ao tocar e o aparelho lembra a escolha
+ * de cada pessoa (`SaudeRecolhivel`).
  */
 
 import Link from 'next/link';
@@ -14,7 +19,8 @@ import { CANAIS } from '@/lib/erp/canal-campos';
 import { FILTROS_DE_FICHA_PADRAO, queryDosFiltrosDeFicha } from '@/lib/erp/ficha-campos';
 import type { SaudeDoCanal, SaudeDoCardapio } from '@/lib/erp/saude-do-cardapio';
 import { LINK_DE_TEXTO } from '../../ui/estilos';
-import { Barra, Painel } from '../../ui/superficies';
+import { Barra } from '../../ui/superficies';
+import { SaudeRecolhivel } from './saude-recolhivel';
 
 const plural = (n: number, um: string, varios: string) => `${n.toLocaleString('pt-BR')} ${n === 1 ? um : varios}`;
 /** "na Loja", "no Delivery", "no iFood". */
@@ -44,7 +50,28 @@ function BarraDoCanal({ s }: { s: SaudeDoCanal }) {
   );
 }
 
-export function PainelDeSaude({ saude, base, configuracaoHref }: { saude: SaudeDoCardapio; base: string; configuracaoHref: string }) {
+/**
+ * Resumo de um canal na linha fechada, curto para caber: "Loja: 2 de 13 na meta, 1 acima". Sem nenhum prato na meta
+ * nem acima, diz quantos estão sem dados (não "0 na meta" sozinho). As contas são as das barras.
+ */
+function resumoDoCanal(s: SaudeDoCanal): string {
+  if (s.ofertados === 0) return `${CANAIS[s.canal].curto}: nenhum prato oferecido`;
+  if (s.dentro + s.acima === 0) return `${CANAIS[s.canal].curto}: ${s.semCusto + s.semMeta + s.semPreco} sem dados`;
+  return `${CANAIS[s.canal].curto}: ${s.dentro} de ${s.ofertados} na meta${s.acima ? `, ${s.acima} acima` : ''}`;
+}
+
+export function PainelDeSaude({
+  saude,
+  base,
+  configuracaoHref,
+  pessoa,
+}: {
+  saude: SaudeDoCardapio;
+  base: string;
+  configuracaoHref: string;
+  /** Quem está vendo (memória do aberto/fechado no aparelho, por pessoa). */
+  pessoa: string;
+}) {
   if (saude.pratos === 0) return null;
   const semMeta = saude.canais.reduce((n, c) => n + c.semMeta, 0);
   const semPreco = saude.canais.reduce((n, c) => n + c.semPreco, 0);
@@ -71,7 +98,29 @@ export function PainelDeSaude({ saude, base, configuracaoHref }: { saude: SaudeD
   ].filter(Boolean) as { titulo: string; texto: string; href: string; acao: string }[];
 
   return (
-    <Painel titulo="Saúde do cardápio" subtitulo={`${plural(saude.pratos, 'prato ativo', 'pratos ativos')} · comparação do CMV com a meta, canal a canal`}>
+    <SaudeRecolhivel
+      pessoa={pessoa}
+      resumo={
+        <p>
+          <span className="font-semibold tabular-nums text-texto">
+            {saude.prontos} de {saude.pratos}
+          </span>{' '}
+          {saude.pratos === 1 ? 'prato pronto' : 'pratos prontos'}
+          <span className="min-[1440px]:hidden"> para decidir o preço</span>
+          <span className="hidden min-[1440px]:inline">
+            {saude.canais.map((s) => (
+              <span key={s.canal}>
+                {' · '}
+                {resumoDoCanal(s)}
+              </span>
+            ))}
+          </span>
+        </p>
+      }
+    >
+      <p className="mb-4 text-[12px] leading-snug text-suave">
+        {plural(saude.pratos, 'prato ativo', 'pratos ativos')} · comparação do CMV com a meta, canal a canal
+      </p>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
         <ul className="space-y-4">
           {saude.canais.map((s) => {
@@ -128,6 +177,6 @@ export function PainelDeSaude({ saude, base, configuracaoHref }: { saude: SaudeD
           )}
         </div>
       </div>
-    </Painel>
+    </SaudeRecolhivel>
   );
 }

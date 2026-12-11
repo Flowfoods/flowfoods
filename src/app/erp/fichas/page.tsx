@@ -56,7 +56,7 @@ export default async function ErpFichasPage(
       </CabecalhoDasFichas>
       <AvisoDaListaDeFichas cliente={ctx.cliente} base={BASE} filtros={filtros} feito={searchParams.feito} referencia={searchParams.ref} />
       {pagina.avisoFiltro && <Aviso tom="alerta" titulo={pagina.avisoFiltro} />}
-      {saude && <PainelDeSaude saude={saude} base={BASE} configuracaoHref={`${BASE}/canais`} />}
+      {saude && <PainelDeSaude saude={saude} base={BASE} configuracaoHref={`${BASE}/canais`} pessoa={`erp:${ctx.sessao.userId}`} />}
       <TelaListaFichas
         base={BASE}
         {...pagina}
