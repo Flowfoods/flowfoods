@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { metadadosPwaErp } from '@/lib/erp/pwa-metadata';
-import { RegistroDoPwa } from '@/components/erp/shell/RegistroDoPwa';
+import { RegistroDoPwa } from '@/components/erp/RegistroDoPwa';
 
 /**
  * Espaço do Rodolfo (nível 1). Este layout só põe o que vale para tudo sob

@@ -11,7 +11,7 @@
 
 import type { Metadata } from 'next';
 import { metadadosPwaErp } from '@/lib/erp/pwa-metadata';
-import { RegistroDoPwa } from '@/components/erp/shell/RegistroDoPwa';
+import { RegistroDoPwa } from '@/components/erp/RegistroDoPwa';
 import { cookies } from 'next/headers';
 import { ajudaParaATela } from '@/lib/erp/ajuda';
 import { diaDe } from '@/lib/erp/ajuda-rota';
