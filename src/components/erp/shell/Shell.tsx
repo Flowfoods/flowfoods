@@ -377,7 +377,7 @@ function Casca({ props, children }: { props: PropsDoShell; children: ReactNode }
                   </span>
                 </button>
               )}
-              <Notificacoes itens={props.notificacoes} />
+              <Notificacoes itens={props.notificacoes} area={props.visao.modo === 'nivel1' ? 'barney' : 'erp'} contexto={props.chaveDoContexto} />
               <ContaNaBarra props={propsDaConta} />
             </div>
           </header>

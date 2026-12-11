@@ -11,9 +11,11 @@
  * teto de 7 dias do JWT continua valendo.
  */
 
+import { COOKIE_PUSH, revogarPushDoAparelho, sessaoDoTokenPush } from '@/lib/pwa/aparelho';
+import { randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
-import { encode } from 'next-auth/jwt';
+import { decode, encode } from 'next-auth/jwt';
 import { authOptions, NOME_DA_ADMINISTRACAO, VALIDADE_DA_SESSAO_ADMINISTRATIVA_S, type ContaAdministrativa } from './auth';
 
 type Env = Record<string, string | undefined>;
@@ -49,14 +51,27 @@ export async function tokenDaAdministracao(conta: ContaAdministrativa, env: Env 
   return encode({
     secret: segredo(env),
     maxAge: VALIDADE_DA_SESSAO_ADMINISTRATIVA_S,
-    token: { name: NOME_DA_ADMINISTRACAO, email: conta.email, sub: conta.id, uid: conta.id },
+    token: { name: NOME_DA_ADMINISTRACAO, email: conta.email, sub: conta.id, uid: conta.id, pwaSid: randomUUID() },
   });
+}
+
+
+async function encerrarPushDoLogin(lista: { name: string; value: string }[]) {
+  const nome = nomeDoCookieAdministrativo();
+  const pedacos = lista.filter((c) => c.name === nome || c.name.startsWith(nome + '.'))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const bruto = pedacos.map((c) => c.value).join('');
+  const chave = process.env.NEXTAUTH_SECRET ?? process.env.AUTH_SECRET;
+  const token = bruto && chave ? await decode({ token: bruto, secret: chave }).catch(() => null) : null;
+  await revogarPushDoAparelho(lista.find((c) => c.name === COOKIE_PUSH)?.value, sessaoDoTokenPush(token));
 }
 
 /** Sem `expires` nem `maxAge`: cookie de sessão do navegador, com ou sem "manter conectado" (ver o topo). */
 export async function gravarSessaoAdministrativa(conta: ContaAdministrativa): Promise<void> {
   const token = await tokenDaAdministracao(conta);
-  (await cookies()).set(nomeDoCookieAdministrativo(), token, {
+  const jar = await cookies();
+  await encerrarPushDoLogin(jar.getAll());
+  jar.set(nomeDoCookieAdministrativo(), token, {
     httpOnly: true,
     secure: sessaoAdministrativaSegura(),
     sameSite: 'lax',
@@ -67,6 +82,7 @@ export async function gravarSessaoAdministrativa(conta: ContaAdministrativa): Pr
 /** Sair: apaga o cookie da administração (e os pedaços `.0`, `.1`… que o next-auth usa quando o token é grande). */
 export async function apagarSessaoAdministrativa(): Promise<void> {
   const jar = await cookies();
+  await encerrarPushDoLogin(jar.getAll());
   const nome = nomeDoCookieAdministrativo();
   for (const c of jar.getAll()) {
     if (c.name !== nome && !c.name.startsWith(`${nome}.`)) continue;

@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { metadadosPwaErp } from '@/lib/erp/pwa-metadata';
+import { RegistroDoPwa } from '@/components/erp/RegistroDoPwa';
 import { cookies } from 'next/headers';
 import '@/components/erp/tokens.css';
 import './entrada.css';
@@ -6,6 +8,7 @@ import { COOKIE_TEMA, lerTema } from '@/lib/erp/tema';
 import { AssinaturaDaEntrada } from '@/components/erp/ui/AssinaturaDaEntrada';
 
 export const metadata: Metadata = {
+  ...metadadosPwaErp,
   title: 'Entrar — FlowFoods',
   robots: 'noindex, nofollow, noarchive',
   // O link de primeiro acesso leva o token no endereço: não vaza por Referer para fora do site.
@@ -24,6 +27,7 @@ export const metadata: Metadata = {
 export default async function EntrarLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="ff-app min-h-screen bg-fundo font-sans text-texto" data-tema={lerTema((await cookies()).get(COOKIE_TEMA)?.value)}>
+      <RegistroDoPwa />
       <div aria-hidden className="h-[3px] bg-acento" />
       <div className="ff-entrada-coluna">
         <header className="ff-entrada-cabecalho">

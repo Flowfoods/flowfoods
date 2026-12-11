@@ -4,6 +4,7 @@
  * `credenciais.ts` (`validarSessao`), uma ida ao banco por requisição.
  */
 
+import { COOKIE_PUSH, revogarPushDoAparelho } from '@/lib/pwa/aparelho';
 import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { ipDaRequisicao, rotuloDoAparelho } from './acesso';
@@ -20,7 +21,9 @@ export async function tokenDoCookie(): Promise<string | undefined> {
  * dois casos, e sair, trocar a senha ou desativar o acesso continuam derrubando antes.
  */
 export async function gravarCookieDeSessao(token: string, expiraEm: Date, persistente = true): Promise<void> {
-  (await cookies()).set(nomeDoCookie(), token, {
+  const jar = await cookies();
+  await revogarPushDoAparelho(jar.get(COOKIE_PUSH)?.value);
+  jar.set(nomeDoCookie(), token, {
     httpOnly: true,
     secure: sessaoSegura(),
     sameSite: 'lax',

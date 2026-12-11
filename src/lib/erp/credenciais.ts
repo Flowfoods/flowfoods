@@ -1775,9 +1775,32 @@ export interface SessaoValida {
  */
 export async function validarSessao(token: unknown, o?: Opcoes): Promise<SessaoValida | null> {
   if (!tokenTemFormato(token)) return null;
+  return validarSessaoPorChave({ tokenHash: hashDoToken(token) }, o);
+}
+
+/** Entrega assíncrona a uma sessão já identificada pelo servidor. */
+export function validarSessaoDaAssinatura(id: string, o?: Opcoes): Promise<SessaoValida | null> {
+  return validarSessaoPorChave({ id }, o);
+}
+
+
+/** Mantém a autorização da inscrição até o commit, inclusive se o aparelho estiver trocando de parceiro. */
+export async function travarVinculoDaAssinatura(tx: Prisma.TransactionClient, sessaoId: string, usuarioId: string, parceiroId: string) {
+  const linhas = await tx.$queryRaw<{ id: string }[]>`
+    SELECT s.id FROM "SessaoErp" s JOIN "UsuarioErp" u ON u.id = s."usuarioId"
+    JOIN "AcessoParceiro" a ON a."usuarioId" = s."usuarioId" AND a."parceiroId" = s."parceiroId"
+    JOIN "ParceiroFlow" p ON p.id = s."parceiroId"
+    WHERE s.id = ${sessaoId} AND s."usuarioId" = ${usuarioId} AND s."parceiroId" = ${parceiroId}
+      AND s."encerradaEm" IS NULL AND s."expiraEm" > CURRENT_TIMESTAMP AND s."versaoCredencial" = u."versaoCredencial"
+      AND a.status = 'ATIVO' AND p.status <> 'RASCUNHO'
+    FOR SHARE OF s,u,a,p`;
+  return linhas.length > 0;
+}
+
+async function validarSessaoPorChave(where: Prisma.SessaoErpWhereUniqueInput, o?: Opcoes): Promise<SessaoValida | null> {
   const { db, agora } = abrir(o);
   const s = await db.sessaoErp.findUnique({
-    where: { tokenHash: hashDoToken(token) },
+    where,
     include: {
       usuario: {
         // Decisão 92: vínculo com parceiro em RASCUNHO não vale (a sessão já aberta morre aqui).

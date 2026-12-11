@@ -23,6 +23,48 @@ enum Role {
   ADMIN
 }
 
+
+model PwaAssinatura {
+  id           String   @id @default(cuid())
+  area         String
+  usuarioId    String
+  parceiroId   String?
+  sessaoId     String
+  provaAdmin   String?
+  aparelhoHash String   @unique
+  endpoint     String   @unique
+  p256dh       String
+  auth         String
+  expiraEm     DateTime
+  criadoEm     DateTime @default(now())
+  entregas     PwaEntrega[]
+
+  @@index([area, parceiroId, expiraEm])
+}
+
+model PwaSessaoEncerrada {
+  id       String   @id
+  expiraEm DateTime
+
+  @@index([expiraEm])
+}
+
+model PwaEntrega {
+  id           String        @id @default(cuid())
+  assinaturaId String
+  assinatura   PwaAssinatura @relation(fields: [assinaturaId], references: [id], onDelete: Cascade)
+  evento       String
+  tipo         String
+  parceiroId   String?
+  lojaId       String?
+  tentativas   Int           @default(0)
+  proximaEm    DateTime      @default(now())
+  criadoEm     DateTime      @default(now())
+
+  @@unique([assinaturaId, evento])
+  @@index([proximaEm, id])
+}
+
 model User {
   id          String     @id @default(cuid())
   email       String     @unique

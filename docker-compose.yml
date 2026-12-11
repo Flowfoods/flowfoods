@@ -28,9 +28,10 @@ services:
     image: alpine:3.20
     command: >
       sh -c 'set -e; cd /segredos;
-      for f in postgres_password nextauth_secret admin_setup_token leads_import_token webhook_secret integracao_chave_cifragem; do
+      for f in postgres_password nextauth_secret admin_setup_token leads_import_token webhook_secret integracao_chave_cifragem pwa_vapid_seed; do
       if [ ! -s "$$f" ]; then head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > "$$f"; echo "[segredos] gerado: $$f"; fi;
       done;
+      chown 1001:1001 pwa_vapid_seed; chmod 400 pwa_vapid_seed;
       chmod 644 postgres_password nextauth_secret admin_setup_token leads_import_token webhook_secret integracao_chave_cifragem;
       echo "[segredos] prontos"'
     volumes:
@@ -171,6 +172,7 @@ services:
     command: >
       sh -c '. ./scripts/exportar-segredos.sh && npm run worker'
     environment:
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-}
       DATABASE_URL: ${DATABASE_URL:-}
       EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
       EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}

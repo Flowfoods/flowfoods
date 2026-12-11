@@ -21,7 +21,7 @@ import { cadastrarInsumoDeTeste as cadastrarInsumo } from './erp-db-apoio';
 import { cadastrarLoja, cadastrarMarca, listarEstrutura } from '@/lib/erp/estrutura';
 import { criarParceiro, mudarStatusParceiro, renomearParceiro } from '@/lib/erp/parceiros';
 import { listarHistorico } from '@/lib/erp/historico';
-import { MODELOS_DE_CREDENCIAL, MODELOS_DE_PEDIDO } from '@/lib/erp/modelos';
+import { MODELOS_DE_CREDENCIAL, MODELOS_DE_PEDIDO, TABELAS_DE_PUSH, ehModeloDePush } from '@/lib/erp/modelos';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { limparParceiros, perfilDoBanco, TABELAS_DE_TENANT, type PerfilDoBanco } from './erp-db-apoio';
 
@@ -89,7 +89,7 @@ describe.skipIf(!URL_TESTE)('ERP 0.2 · RLS, status e Parceiro Flow (Postgres re
                      WHERE a.attrelid = c.oid AND a.attname = 'parceiroId' AND NOT a.attisdropped)`;
     // Credenciais (0.3) têm parceiroId mas ficam FORA do tenant de propósito (lidas
     // antes de saber o parceiro): sem RLS, sem política, sem GRANT para o papel.
-    const deTenant = linhas.filter((l) => !TABELAS_DE_CREDENCIAL.includes(l.tabela));
+    const deTenant = linhas.filter((l) => !TABELAS_DE_CREDENCIAL.includes(l.tabela) && !ehModeloDePush(l.tabela));
     expect(deTenant.map((l) => l.tabela).sort()).toEqual([...TABELAS_DE_TENANT].sort());
     expect(deTenant.filter((l) => !l.rls || !l.forcada || l.politicas !== 1)).toEqual([]);
     expect(linhas.filter((l) => TABELAS_DE_CREDENCIAL.includes(l.tabela) && (l.rls || l.politicas > 0))).toEqual([]);
@@ -100,7 +100,7 @@ describe.skipIf(!URL_TESTE)('ERP 0.2 · RLS, status e Parceiro Flow (Postgres re
     const [papel] = await db.$queryRaw<{ rolcanlogin: boolean; rolbypassrls: boolean; rolsuper: boolean }[]>`
       SELECT rolcanlogin, rolbypassrls, rolsuper FROM pg_roles WHERE rolname = ${PAPEL_DE_TENANT}`;
     expect(papel).toEqual({ rolcanlogin: false, rolbypassrls: false, rolsuper: false });
-    for (const t of ['User', 'ParceiroFlow', 'Lead', 'AuditLog', 'PortalCliente', '_prisma_migrations', ...TABELAS_DE_CREDENCIAL, ...TABELAS_DE_PEDIDO]) {
+    for (const t of ['User', 'ParceiroFlow', 'Lead', 'AuditLog', 'PortalCliente', '_prisma_migrations', ...TABELAS_DE_CREDENCIAL, ...TABELAS_DE_PEDIDO, ...TABELAS_DE_PUSH]) {
       const [p] = await db.$queryRaw<{ ok: boolean }[]>`
         SELECT has_table_privilege(${PAPEL_DE_TENANT}, quote_ident(${t}), 'SELECT,INSERT,UPDATE,DELETE') AS ok`;
       expect(p.ok, t).toBe(false);

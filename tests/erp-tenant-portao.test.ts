@@ -4,11 +4,11 @@
  * este teste reprova — antes do deploy, não depois do vazamento.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { MODELOS_DE_TENANT, RELACOES_DE_TENANT } from '@/lib/erp/tenant';
-import { MODELOS_DE_CREDENCIAL, MODELOS_DE_PEDIDO, RELACOES_DE_CREDENCIAL, RELACOES_DE_PEDIDO } from '@/lib/erp/modelos';
+import { ehModeloDePush, TABELAS_DE_PUSH, MODELOS_DE_CREDENCIAL, MODELOS_DE_PEDIDO, RELACOES_DE_CREDENCIAL, RELACOES_DE_PEDIDO } from '@/lib/erp/modelos';
 
 const RAIZES = ['src', 'scripts', 'worker'];
 const PORTAO = join('src', 'lib', 'erp', 'tenant.ts');
@@ -54,12 +54,29 @@ describe('ERP · ninguém fura o portão de tenant', () => {
   const delegate = (nome: string) => nome[0].toLowerCase() + nome.slice(1);
   const credenciais = new Set<string>(MODELOS_DE_CREDENCIAL);
   const deTenant = modelos.filter(
-    (m) => m.fields.some((f) => f.name === 'parceiroId') && !credenciais.has(delegate(m.name)),
+    (m) => m.fields.some((f) => f.name === 'parceiroId') && !credenciais.has(delegate(m.name)) && !ehModeloDePush(m.name),
   );
   const nomesDeTenant = new Set(deTenant.map((m) => m.name));
 
   it('MODELOS_DE_TENANT é exatamente o conjunto de modelos com parceiroId', () => {
     expect(deTenant.map((m) => delegate(m.name)).sort()).toEqual([...MODELOS_DE_TENANT].sort());
+  });
+
+  it('mantém assinaturas e entregas privadas do serviço de notificações', () => {
+    const tabelas = modelos.filter((m) => ehModeloDePush(m.name));
+    expect(tabelas).toHaveLength(TABELAS_DE_PUSH.length);
+    const referenciasExternas = modelos.filter((m) => !ehModeloDePush(m.name)
+      && m.fields.some((f) => f.kind === 'object' && ehModeloDePush(f.type)));
+    expect(referenciasExternas).toEqual([]);
+    const fora: string[] = [];
+    for (const raiz of RAIZES) {
+      for (const arquivo of arquivos(raiz)) {
+        if ([join('src','lib','pwa'), join('src','app','api','pwa')].some(dir => arquivo.startsWith(dir + sep))) continue;
+        const texto = readFileSync(arquivo, 'utf8');
+        if (/\bbancoPush\b|\.pwa(?:Assinatura|Entrega|SessaoEncerrada)\s*\.|\$(?:queryRaw|executeRaw)[^`]*`[^`]*"(?:PwaAssinatura|PwaEntrega|PwaSessaoEncerrada)"/.test(texto)) fora.push(arquivo);
+      }
+    }
+    expect(fora).toEqual([]);
   });
 
   it('RELACOES_DE_TENANT cobre toda relação de fora do tenant que chega num modelo de tenant', () => {
@@ -146,15 +163,15 @@ describe('ERP 0.3 · credenciais só em credenciais.ts', () => {
     expect(furos).toEqual([]);
   });
 
-  it('o cliente base sem trava (base.ts) só aparece no portão, em credenciais.ts e em pedidos.ts; o fecharComHistorico, só nos dois primeiros', () => {
+  it('o cliente base sem trava (base.ts) só é importado pelos módulos de infraestrutura autorizados', () => {
     const furos: string[] = [];
     for (const raiz of RAIZES) {
       for (const f of arquivos(raiz)) {
         if (f === MODULO || f === PORTAO || f === join('src', 'lib', 'erp', 'base.ts') || f === join('src', 'lib', 'erp', 'pedidos.ts')) continue;
         const txt = readFileSync(f, 'utf8');
-        if (/from\s+['"](\.\/base|@\/lib\/erp\/base)['"]/.test(txt)) furos.push(`${f}: importa base.ts`);
         if (/\bfecharComHistorico\b/.test(txt)) furos.push(`${f}: fecharComHistorico`);
-        if (/\bbaseDoErp\b/.test(txt)) furos.push(`${f}: baseDoErp`);
+        if (f === join('src', 'lib', 'pwa', 'banco.ts')) continue;
+        if (/from\s+['"](\.\/base|@\/lib\/erp\/base)['"]/.test(txt) || /\bbaseDoErp\b/.test(txt)) furos.push(`${f}: baseDoErp`);
       }
     }
     expect(furos).toEqual([]);

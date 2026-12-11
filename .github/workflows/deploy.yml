@@ -125,6 +125,8 @@ jobs:
           DATABASE_URL: postgresql://ff:ff@localhost:5432/ff?schema=public
           NEXTAUTH_SECRET: e2e-fixture-publica-nao-secreta
           NEXTAUTH_URL: http://localhost:3100
+          # Fixture pública apenas para a inscrição Web Push no ERP de teste local.
+          PWA_VAPID_SEED: "1111111111111111111111111111111111111111111111111111111111111111"
         run: |
           npm run e2e:semear
           npx playwright test
