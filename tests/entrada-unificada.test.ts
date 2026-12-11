@@ -317,6 +317,22 @@ describe('login unificado · tela (referência v3)', () => {
     expect(await pagina({ retorno: '/rodolfo' })).toContain('Acesse sua conta');
   });
 
+  it('depois de Sair: o aviso de sempre; se as notificações podem não ter sido desligadas, o aviso diz o que fazer (549)', async () => {
+    const normal = await pagina({ saiu: '1' });
+    expect(normal).toContain('Você saiu. Até a próxima.');
+    expect(normal).toMatch(/rounded-full bg-ok/);
+    const atencao = await pagina({ saiu: 'avisos' });
+    expect(atencao).toContain(
+      'Você saiu, mas as notificações deste aparelho podem não ter sido desligadas. Se ele for compartilhado, bloqueie as notificações deste site no navegador.',
+    );
+    expect(atencao).toMatch(/role="status"/);
+    expect(atencao).toMatch(/rounded-full bg-atencao/);
+    expect(atencao).not.toContain('Até a próxima');
+    // A senha recém-criada tem a vez; sem `saiu`, nenhum aviso.
+    expect(await pagina({ senha: 'criada', saiu: 'avisos' })).not.toContain('podem não ter sido desligadas');
+    expect(await pagina()).not.toMatch(/role="status"/);
+  });
+
   it('escolha: só parceiros quando é só o ERP; com a administração aberta, os dois ambientes', async () => {
     const { default: EscolherPage } = await import('@/app/entrar/escolher/page');
     const escolher = async (retorno?: string) =>

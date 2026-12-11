@@ -33,7 +33,18 @@ function Botao() {
  * administração nunca sobrevive (decisão de 10/12/2026). Nada é guardado no navegador além dos cookies de sessão, e a
  * senha nunca.
  */
-export function FormEntrar({ aviso, rosto, retorno = '' }: { aviso: string | null; rosto: boolean; retorno?: string }) {
+export function FormEntrar({
+  aviso,
+  avisoDeAtencao = false,
+  rosto,
+  retorno = '',
+}: {
+  aviso: string | null;
+  /** O aviso pede uma ação da pessoa (ponto de atenção, não o verde de "deu certo"). */
+  avisoDeAtencao?: boolean;
+  rosto: boolean;
+  retorno?: string;
+}) {
   const [estado, enviar] = useActionState<EstadoEntrar, FormData>(acaoEntrar, null);
   // Depois de um erro (também no envio sem JS), a caixa volta como a pessoa deixou.
   const [manter, setManter] = useState(estado?.manter ?? false);
@@ -43,7 +54,10 @@ export function FormEntrar({ aviso, rosto, retorno = '' }: { aviso: string | nul
     <div>
       {aviso && !estado && (
         <p role="status" className="mb-5 flex items-start gap-2.5 text-[14px] text-texto">
-          <span aria-hidden className="mt-[7px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-ok" />
+          <span
+            aria-hidden
+            className={`mt-[7px] inline-block h-1.5 w-1.5 shrink-0 rounded-full ${avisoDeAtencao ? 'bg-atencao' : 'bg-ok'}`}
+          />
           {aviso}
         </p>
       )}

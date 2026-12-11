@@ -8,7 +8,9 @@
  * - quem decide o destino é a conta conferida no servidor; o retorno só escolhe a página dentro do ambiente dela;
  * - contas de mesmo e-mail continuam separadas: as duas sessões só quando as duas senhas conferem, e então a escolha;
  * - "manter conectado" decide só a vida do cookie do ERP; a administração fecha com o navegador mesmo com a caixa marcada
- *   (decisão de 10/12/2026); Sair encerra as duas sessões do aparelho.
+ *   (decisão de 10/12/2026); Sair encerra as duas sessões do aparelho;
+ * - se o banco não confirmar que desligou as notificações no Sair, a tela de entrar diz o que fazer (decisão 549), sem
+ *   rolagem lateral.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -138,8 +140,20 @@ test('mesmo e-mail nos dois ambientes: escolha depois de entrar, "manter" só no
   await page.goto('/entrar/escolher');
   await page.getByRole('button', { name: 'Sair' }).click();
   await page.waitForURL('**/entrar?saiu=1');
+  await expect(page.getByRole('status')).toHaveText('Você saiu. Até a próxima.');
   expect(await cookie(context, 'ff_erp')).toBeUndefined();
   expect(await cookie(context, 'next-auth.session-token')).toBeUndefined();
+});
+
+test('Sair sem confirmação do banco para as notificações: o aviso diz o que fazer, inteiro e sem rolagem lateral', async ({ page }) => {
+  await page.goto('/entrar?saiu=avisos');
+  const aviso = page.getByRole('status');
+  await expect(aviso).toHaveText(
+    'Você saiu, mas as notificações deste aparelho podem não ter sido desligadas. Se ele for compartilhado, bloqueie as notificações deste site no navegador.',
+  );
+  await expect(aviso).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'sem rolagem lateral').toBe(true);
+  await expect(page.getByRole('heading', { level: 1, name: 'Acesse sua conta' })).toBeVisible();
 });
 
 test('dois parceiros: erro anunciado, depois escolha do parceiro levando o retorno', async ({ page }) => {

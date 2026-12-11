@@ -119,13 +119,26 @@ export async function acaoEscolherParceiro(form: FormData): Promise<void> {
   redirect(ok ? destinoDepoisDeEscolher(form.get('retorno'), await origemDoSite()) : '/entrar');
 }
 
+/** Para o log: só o tipo e o código do erro. A mensagem pode trazer o que foi pedido ao banco (token, aparelho). */
+function tipoDoErro(erro: unknown): string {
+  if (!(erro instanceof Error)) return 'erro';
+  const codigo = (erro as { code?: unknown }).code;
+  return typeof codigo === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(codigo) ? `${erro.name} ${codigo}` : erro.name;
+}
+
 /**
- * Sair: encerra a sessão do ERP no banco e apaga os cookies das DUAS sessões deste aparelho. Quem entrou pela porta única
- * com as duas contas não deixa a outra aberta para a próxima pessoa do aparelho.
+ * Sair: apaga os cookies das DUAS sessões deste aparelho e só então vai ao banco encerrar a sessão do ERP e desligar as
+ * notificações do aparelho (decisão 549). Quem entrou pela porta única com as duas contas não deixa a outra aberta para a
+ * próxima pessoa do aparelho, nem com o banco fora do ar: a falha fica no log, sem token, e, se as notificações podem não
+ * ter sido desligadas, a tela de entrar avisa.
  */
 export async function acaoSair(): Promise<void> {
-  await encerrarSessao(await tokenDoCookie());
+  const token = await tokenDoCookie();
   await apagarCookieDeSessao();
-  await apagarSessaoAdministrativa();
-  redirect('/entrar?saiu=1');
+  const [erp, notificacoes] = await Promise.allSettled([encerrarSessao(token), apagarSessaoAdministrativa()]);
+  if (erp.status === 'rejected') console.error('[sair] sessão do ERP não encerrada no banco:', tipoDoErro(erp.reason));
+  if (notificacoes.status === 'rejected') {
+    console.error('[sair] notificações do aparelho não desligadas:', tipoDoErro(notificacoes.reason));
+  }
+  redirect(notificacoes.status === 'rejected' ? '/entrar?saiu=avisos' : '/entrar?saiu=1');
 }
