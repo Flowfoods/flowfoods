@@ -52,12 +52,21 @@ describe('FT-FILTROS-UX: resumo da URL aplicada e remoção', () => {
 
 describe('FT-FILTROS-UX: composição e permissões', () => {
   const render = (filtros = todos, verCustos = true) => renderToStaticMarkup(createElement(FiltrosDasFichas, { base: '/erp/fichas', filtros, verCustos, classificacao }));
-  it('busca/classificação precedem os avançados e ações vêm depois do resumo aplicado', () => {
+  it('barra compacta: busca e seletores antes de Mais filtros; Aplicar antes do resumo, que fica junto da lista', () => {
     const h = render();
-    const avancados = h.indexOf('<details');
+    const avancados = h.indexOf('id="fichas-mais-filtros"');
     for (const id of ['fichas-q', 'filtros-secao', 'filtros-subsecao', 'fichas-tipo', 'fichas-situacao']) expect(h.indexOf(`id="${id}"`)).toBeLessThan(avancados);
+    // Mais filtros abre Custo e CMV sob demanda; os campos continuam no formulário (fechado = escondido, não ausente).
+    expect(h).toMatch(/<button type="button" aria-expanded="false" aria-controls="fichas-mais-filtros"[^>]*>/);
+    expect(h).toMatch(/<div id="fichas-mais-filtros" hidden=""/);
+    expect(h).toContain('Mais filtros');
+    expect(h).toContain('Custo e CMV (5 selecionados)');
+    // Em tela estreita, a busca fica à vista e o botão Filtros conta os outros filtros aplicados (10 menos a busca).
+    expect(h).toMatch(/<button type="button" aria-expanded="false" aria-controls="fichas-filtros-painel"[^>]*>[\s\S]*?Filtros \(9\)<\/button>/);
+    expect(h).toMatch(/<div id="fichas-filtros-painel" class="hidden [^"]*lg:contents"/);
     expect(h).toContain('Filtros aplicados (10)');
-    expect(h.indexOf('type="submit"')).toBeGreaterThan(h.indexOf('fichas-aplicados-titulo'));
+    expect(h.indexOf('type="submit"')).toBeLessThan(h.indexOf('fichas-aplicados-titulo'));
+    expect(h.indexOf('type="submit"')).toBeGreaterThan(avancados);
     expect(h).not.toContain('Há alterações não aplicadas');
     expect(h).toContain('Aplicar filtros');
     expect(h).toContain('Nova seção');
@@ -73,14 +82,19 @@ describe('FT-FILTROS-UX: composição e permissões', () => {
   });
   it('acesso operacional não expõe controles, resumo nem links financeiros de uma URL forjada', () => {
     const h = render(todos, false);
-    expect(h).not.toMatch(/name="cmv"|name="faixaCmv"|name="custo"|Meta:|Faixa:|Custo e CMV|custo=incompleto|cmv=/);
+    expect(h).not.toMatch(/name="cmv"|name="faixaCmv"|name="custo"|Meta:|Faixa:|Custo e CMV|Mais filtros|fichas-mais-filtros|custo=incompleto|cmv=/);
     expect(h).toContain('Filtros aplicados (5)');
+    expect(h).toContain('Filtros (4)</button>');
     expect(resumirFiltrosAplicados('/erp/fichas', filtrosDaFichaPermitidos(todos, false), classificacao)).toHaveLength(5);
   });
-  it('estado inicial sem filtro explica a situação padrão e conserva Aplicar/Limpar', () => {
+  it('estado inicial sem filtro não reserva área para o resumo e conserva Aplicar/Limpar', () => {
     const h = render(lerFiltrosDeFicha({}));
-    expect(h).toContain('Filtros aplicados (0)');
-    expect(h).toContain('Exibindo fichas ativas, sem outros filtros.');
+    expect(h).not.toContain('Filtros aplicados');
+    expect(h).not.toContain('fichas-aplicados-titulo');
+    expect(h).toMatch(/aria-controls="fichas-filtros-painel"[^>]*>[\s\S]*?Filtros<\/button>/);
+    expect(h).toContain('Custo e CMV</span>');
+    expect(h).toContain('value="ativas" selected=""');
     expect(h).toContain('aria-label="Limpar filtros"');
+    expect(h).toContain('Aplicar filtros');
   });
 });

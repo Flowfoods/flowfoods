@@ -98,17 +98,20 @@ describe('classificação: criação visível junto ao campo', () => {
 });
 
 describe('classificação: filtros preservam criação separada da aplicação do recorte', () => {
-  it.each(['/erp/fichas', '/rodolfo/erp/casa/fichas'])('criação fica junto ao seletor, antes dos avançados, no filtro %s e mantém o GET', base => {
+  it.each(['/erp/fichas', '/rodolfo/erp/casa/fichas'])('criação fica como ação discreta de gestão na barra, depois dos seletores e do Aplicar, no filtro %s e mantém o GET', base => {
     const html = filtros({ base, filtros: lerFiltrosDeFicha({ q: 'Prato', cmv: ['IFOOD-acima'], faixaCmv: ['LOJA-favoravel'] }), verCustos: true });
     const nova = botao(html, 'Nova seção');
     expect(nova).toContain('type="button"'); expect(nova).toContain('aria-haspopup="dialog"');
-    // FT-FILTROS-UX prioriza a seleção e mantém a criação visível como ação secundária.
-    expect(html.indexOf(nova)).toBeGreaterThan(html.indexOf(input(html, 'filtros-secao')));
-    expect(html.indexOf(nova)).toBeLessThan(html.indexOf(input(html, 'filtros-subsecao')));
-    expect(html.indexOf(botao(html, 'Nova subseção'))).toBeGreaterThan(html.indexOf(input(html, 'filtros-subsecao')));
-    expect(html.indexOf(botao(html, 'Nova subseção'))).toBeLessThan(html.indexOf('<details'));
+    // Filtros compactos: a criação sai de baixo de cada seletor (faixa extra) e vai para a barra de ações.
+    expect(html.indexOf(nova)).toBeGreaterThan(html.indexOf(input(html, 'filtros-subsecao')));
+    expect(html.indexOf(nova)).toBeGreaterThan(html.indexOf('type="submit"'));
+    expect(html.indexOf(botao(html, 'Nova subseção'))).toBeGreaterThan(html.indexOf(nova));
     expect(botao(html, 'Nova subseção')).toContain('disabled=""');
-    expect(html).toContain('Escolha uma seção para filtrar ou criar uma subseção.');
+    // Sem seção, a orientação fica no próprio controle (texto de espera) e é lida pelo leitor de tela.
+    expect(botao(html, 'Nova subseção')).toContain('aria-describedby="filtros-subsecao-orientacao"');
+    expect(input(html, 'filtros-subsecao')).toContain('aria-describedby="filtros-subsecao-orientacao"');
+    expect(input(html, 'filtros-subsecao')).toContain('placeholder="Escolha uma seção antes"');
+    expect(html).toContain('<p id="filtros-subsecao-orientacao" class="sr-only">Escolha uma seção para filtrar ou criar uma subseção.</p>');
     expect(html).toContain(`action="${base}"`);
     expect(html).toContain('value="Prato"');
     const checks = [...html.matchAll(/<input\b[^>]*>/g)].map(([s]) => s).filter(s => s.includes('checked=""'));
