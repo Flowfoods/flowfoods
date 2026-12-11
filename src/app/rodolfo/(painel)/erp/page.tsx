@@ -112,6 +112,8 @@ export default async function ErpPage(props: { searchParams: Promise<{ parceiro?
                         {/* O link cobre a linha inteira (alvo grande), sem virar tabela clicável por JS. */}
                         <Link
                           href={`/rodolfo/erp/${p.slug}`}
+                          // Quem voltou da operação deste parceiro: o leitor de tela ouve que é o item atual, não só a cor.
+                          aria-current={deOndeVeio === p.slug ? 'true' : undefined}
                           className="block truncate font-medium text-texto after:absolute after:inset-0"
                         >
                           {p.nome}
@@ -119,6 +121,12 @@ export default async function ErpPage(props: { searchParams: Promise<{ parceiro?
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-suave">
                           <Ponto tom={s.tom} />
                           <span className="truncate">{s.rotulo}</span>
+                          {/* B0.1: o sinal de "de onde você veio" também em texto, não só no fundo da linha. */}
+                          {deOndeVeio === p.slug && (
+                            <span className="font-medium text-texto">
+                              <span aria-hidden>· </span>Você estava aqui
+                            </span>
+                          )}
                           {presos.has(p.id) ? (
                             <span className="basis-full text-erro sm:basis-auto">
                               <span aria-hidden className="hidden sm:inline">· </span>

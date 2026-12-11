@@ -14,7 +14,8 @@ import { prisma } from '@/lib/db';
 import { AJUDA_DE_USO_ERP } from '@/lib/constants';
 import { ajudaParaATela } from '@/lib/erp/ajuda';
 import { diaDe } from '@/lib/erp/ajuda-rota';
-import { exigirNivel1 } from '@/lib/erp/contexto';
+import { exigirNivel1, leituraDoParceiro } from '@/lib/erp/contexto';
+import { modulosLiberados, modulosNaoLiberados } from '@/lib/erp/liberacao';
 import { VERSAO_DO_ERP } from '@/lib/erp/modulos';
 import { STATUS_DO_PARCEIRO } from '@/lib/erp/parceiros';
 import { COOKIE_MENU, COOKIE_TEMA, lerMenuRecolhido, lerTema } from '@/lib/erp/tema';
@@ -33,13 +34,33 @@ import { acaoBuscarNoParceiro, acaoEscolherVisaoDoParceiro, acaoVisaoDoParceiro 
 export const dynamic = 'force-dynamic';
 
 const parceirosDoShell = cache(() =>
-  prisma.parceiroFlow.findMany({ select: { slug: true, nome: true, status: true }, orderBy: { nome: 'asc' } }),
+  prisma.parceiroFlow.findMany({ select: { id: true, slug: true, nome: true, status: true }, orderBy: { nome: 'asc' } }),
 );
+
+/**
+ * B0.1 · o que cada parceiro NÃO tem liberado, para o menu da operação aberta pelo Barney marcar as abas desses módulos
+ * ("Não liberado"). Só leitura, pelo portão de tenant, uma consulta curta por parceiro (como a Central de Integrações),
+ * em paralelo com as outras leituras do layout. Se a leitura de um parceiro falhar, ele fica sem a lista e o menu não
+ * marca nada (falta de dado não vira estado); o log avisa, sem dado do parceiro, para uma falha repetida não passar calada.
+ */
+function naoLiberadosDe(ids: readonly string[]): Promise<(string[] | undefined)[]> {
+  return Promise.all(
+    ids.map((id) =>
+      modulosLiberados(leituraDoParceiro(id)).then(
+        (liberados) => modulosNaoLiberados(liberados) as string[],
+        (erro: unknown) => {
+          console.warn('B0.1 · menu do Barney sem a marca de liberação de um parceiro:', erro instanceof Error ? erro.name : 'erro');
+          return undefined;
+        },
+      ),
+    ),
+  );
+}
 
 export default async function PainelLayout({ children }: { children: React.ReactNode }) {
   const sessao = await exigirNivel1();
-  const [parceiros, semClassificar, pedidos, fotoArquivo] = await Promise.all([
-    parceirosDoShell(),
+  const [[parceiros, naoLiberados], semClassificar, pedidos, fotoArquivo] = await Promise.all([
+    parceirosDoShell().then(async (ps) => [ps, await naoLiberadosDe(ps.map((p) => p.id))] as const),
     contarRespostasSemClassificar(),
     contarPedidosAbertos(),
     obterFotoPessoalNivel1(sessao),
@@ -74,10 +95,11 @@ export default async function PainelLayout({ children }: { children: React.React
       versao={VERSAO_DO_ERP}
       visao={{
         modo: 'nivel1',
-        parceiros: parceiros.map((p) => ({
+        parceiros: parceiros.map((p, i) => ({
           slug: p.slug,
           nome: p.nome,
           rotuloStatus: STATUS_DO_PARCEIRO[p.status].rotulo,
+          ...(naoLiberados[i] ? { naoLiberados: naoLiberados[i] } : {}),
         })),
         carregar: acaoVisaoDoParceiro,
         escolher: acaoEscolherVisaoDoParceiro,

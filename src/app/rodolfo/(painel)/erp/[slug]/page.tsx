@@ -7,7 +7,7 @@
 
 import { exigirParceiro, visaoDaRequisicao } from '@/lib/erp/contexto';
 import { modulosDoParceiro } from '@/lib/erp/modulos';
-import { TODOS_OS_MODULOS_COM_LIBERACAO } from '@/lib/erp/liberacao';
+import { TODOS_OS_MODULOS_COM_LIBERACAO, modulosLiberados, modulosNaoLiberados } from '@/lib/erp/liberacao';
 import { STATUS_DO_PARCEIRO } from '@/lib/erp/parceiros';
 import { HubDoParceiro } from '@/components/erp/telas/hub-do-parceiro';
 import { painelDoDia } from '@/lib/erp/painel-do-dia';
@@ -19,12 +19,17 @@ export default async function HubDoParceiroNoNivel1(props: { params: Promise<{ s
   const params = await props.params;
   const { parceiro, alcance, cliente } = await exigirParceiro(params.slug);
   const { visao } = await visaoDaRequisicao({ parceiro, alcance });
-  const painel = await painelDoDia(cliente, alcance, `/rodolfo/erp/${parceiro.slug}`, undefined, visao);
+  const [painel, liberados] = await Promise.all([
+    painelDoDia(cliente, alcance, `/rodolfo/erp/${parceiro.slug}`, undefined, visao),
+    // Se a leitura falhar, o hub abre sem a marca (como o menu): falta de dado não vira estado nem página de erro.
+    modulosLiberados(cliente).catch(() => null),
+  ]);
   return (
     <HubDoParceiro
       titulo={parceiro.nome}
       subtitulo={`Parceiro Flow · ${STATUS_DO_PARCEIRO[parceiro.status].rotulo} · ${rotuloDaVisao(visao)} · visto pelo nível 1`}
-      modulos={modulosDoParceiro(alcance, `/rodolfo/erp/${parceiro.slug}`, TODOS_OS_MODULOS_COM_LIBERACAO)}
+      // B0.1: o nível 1 vê as áreas de todos os módulos (é quem libera); as que não estão liberadas aqui levam o selo.
+      modulos={modulosDoParceiro(alcance, `/rodolfo/erp/${parceiro.slug}`, TODOS_OS_MODULOS_COM_LIBERACAO, liberados ? new Set(modulosNaoLiberados(liberados)) : undefined)}
       semAcesso={false}
       painel={painel}
     />

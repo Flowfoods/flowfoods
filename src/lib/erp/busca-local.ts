@@ -34,7 +34,8 @@ function telasEAcoes(nav: Navegacao): LocalDaBusca[] {
     ...telasDaNavegacao(nav).map((t) => ({
       tipo: 'tela' as const,
       rotulo: t.rotulo,
-      detalhe: `${t.modulo} · ${t.subtitulo}`,
+      // B0.1: só no nível 1 o item pode vir marcado; o estado vai no detalhe, em texto.
+      detalhe: `${t.modulo} · ${t.subtitulo}${t.naoLiberado ? ' · Não liberado para este parceiro' : ''}`,
       href: t.href,
       ...juntar(t.termos),
     })),
@@ -42,7 +43,7 @@ function telasEAcoes(nav: Navegacao): LocalDaBusca[] {
     ...acoesDaNavegacao(nav).map((a) => ({
       tipo: 'acao' as const,
       rotulo: a.rotulo,
-      detalhe: `${a.modulo} · ${a.subtitulo}`,
+      detalhe: `${a.modulo} · ${a.subtitulo}${a.naoLiberado ? ' · Não liberado para este parceiro' : ''}`,
       href: a.href,
       ...juntar(a.termos),
     })),
@@ -64,7 +65,15 @@ export function locaisDaNavegacao(
   ];
   const daGestao: LocalDaBusca[] = nav.viaBarney
     ? [
-        { tipo: 'tela', rotulo: 'Voltar ao Barney', detalhe: `Barney · Ficha de ${nav.viaBarney.parceiro}`, href: nav.viaBarney.voltar },
+        // "Ficha" no ERP é a ficha técnica: o destino é a linha do parceiro na lista de Parceiros Flow, e é isso que se diz.
+        { tipo: 'tela', rotulo: 'Voltar ao Barney', detalhe: `Barney · ${nav.viaBarney.parceiro} em Parceiros Flow`, href: nav.viaBarney.voltar },
+        // O Início da gestão: o logo, o Início do menu e a trilha levam ao hub do parceiro; a busca mantém o caminho de um passo.
+        {
+          tipo: 'tela',
+          rotulo: `${nav.viaBarney.inicioDaGestao.titulo} do Barney`,
+          detalhe: `Barney · ${nav.viaBarney.inicioDaGestao.subtitulo}`,
+          href: nav.viaBarney.inicioDaGestao.href,
+        },
         ...telasEAcoes({ ...nav, modulos: nav.viaBarney.gestao }),
       ]
     : [];

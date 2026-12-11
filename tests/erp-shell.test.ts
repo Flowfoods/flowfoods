@@ -29,7 +29,7 @@ import {
   telasDaNavegacao,
   veCatalogoEmBreve,
 } from '@/lib/erp/modulos';
-import { NENHUM_MODULO_LIBERADO, TODOS_OS_MODULOS_COM_LIBERACAO, type ModuloComLiberacao } from '@/lib/erp/liberacao';
+import { MODULOS_COM_LIBERACAO, NENHUM_MODULO_LIBERADO, TODOS_OS_MODULOS_COM_LIBERACAO, modulosNaoLiberados, type ModuloComLiberacao } from '@/lib/erp/liberacao';
 import { ancoraDoParceiro, comParceiroAtual, fichaDoParceiroNoBarney, modulosDoNivel1, navegacaoDoNivel1, slugNoCaminho } from '@/lib/rodolfo/modulos';
 import {
   escolhaDoCookie,
@@ -432,7 +432,12 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
     expect(comTela.map((m) => [m.chave, m.nome, m.icone, m.cor])).toEqual(doErp.map((m) => [m.chave, m.nome, m.icone, m.cor]));
     // A gestão sai do menu da operação: Comercial, Clientes e Parceiros Flow só na busca (viaBarney.gestao).
     for (const chave of ['comercial', 'clientes', 'parceiros']) expect(dentro.modulos.some((m) => m.chave === chave), chave).toBe(false);
-    expect(dentro.viaBarney).toEqual({ parceiro: "Grupo Valentin's", voltar: '/rodolfo/erp?parceiro=valentins#parceiro-valentins', gestao: nav.modulos });
+    expect(dentro.viaBarney).toEqual({
+      parceiro: "Grupo Valentin's",
+      voltar: '/rodolfo/erp?parceiro=valentins#parceiro-valentins',
+      gestao: nav.modulos,
+      inicioDaGestao: nav.inicio,
+    });
     // Decisão 539: no nível 1, a área Integração leva à Central do parceiro (a rota do espelho redireciona para ela).
     const area = (chave: string) => dentro.modulos.find((m) => m.chave === chave)!;
     expect(area('integracao').grupos.flatMap((g) => g.itens).map((i) => i.href)).toEqual([`${base}/integracoes`]);
@@ -450,14 +455,87 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
 
   it('B0.1 · "Voltar ao Barney" leva à linha do mesmo parceiro na lista, e a lista tem a âncora de cada um', () => {
     expect(fichaDoParceiroNoBarney('valentins')).toBe('/rodolfo/erp?parceiro=valentins#parceiro-valentins');
-    // Slug com caractere especial não quebra o endereço nem a âncora (os dois usam a mesma forma).
-    expect(fichaDoParceiroNoBarney('a b')).toBe(`/rodolfo/erp?parceiro=a%20b#${ancoraDoParceiro('a b')}`);
-    expect(ancoraDoParceiro('a b')).toBe('parceiro-a%20b');
+    // O slug só tem minúsculas, números e hífen (SLUG_VALIDO): endereço e âncora usam o slug como ele é. (O Next decodifica o
+    // fragmento antes de procurar o id, então um slug com caractere especial não acharia a linha; por isso não se promete.)
+    expect(fichaDoParceiroNoBarney('casa-alfa-2')).toBe('/rodolfo/erp?parceiro=casa-alfa-2#parceiro-casa-alfa-2');
+    expect(ancoraDoParceiro('casa-alfa-2')).toBe('parceiro-casa-alfa-2');
     const lista = readFileSync(join('src', 'app', 'rodolfo', '(painel)', 'erp', 'page.tsx'), 'utf8');
     expect(lista).toMatch(/id=\{ancoraDoParceiro\(p\.slug\)\}/);
     expect(lista).toMatch(/scroll-mt-24/);
     // A linha de quem voltou fica marcada pelo endereço (?parceiro=), comparado ao slug da própria linha.
     expect(lista).toMatch(/deOndeVeio === p\.slug \? 'bg-destaque'/);
+    // Além do fundo: o texto "Você estava aqui" e o link marcado como atual (revisão do PR 165: não só a cor).
+    expect(lista).toMatch(/<span aria-hidden>· <\/span>Você estava aqui/);
+    expect(lista).toMatch(/aria-current=\{deOndeVeio === p\.slug \? 'true' : undefined\}/);
+  });
+
+  it('B0.1 parte 2 · no Barney, a aba de módulo não liberado para o parceiro fica no menu com a marca; sem a lista, nada é marcado', () => {
+    const base = '/rodolfo/erp/valentins/pedidos-na-cozinha';
+    const marcadas = (nav: ReturnType<typeof navegacaoDoNivel1>) =>
+      nav.modulos.flatMap((m) => m.grupos.flatMap((g) => g.itens.filter((i) => i.naoLiberado).map((i) => i.href)));
+    const areasMarcadas = (nav: ReturnType<typeof navegacaoDoNivel1>) => nav.modulos.filter((m) => m.naoLiberado).map((m) => m.chave);
+
+    // Só a cozinha fora: só a aba e a área dela levam a marca; a Consultoria (liberada) segue sem marca e com a mesma aba.
+    const soCozinha = comParceiroAtual(navegacaoDoNivel1(), base, [{ slug: 'valentins', nome: 'Valentins', naoLiberados: ['pedidos-na-cozinha'] }]);
+    expect(marcadas(soCozinha)).toEqual(['/rodolfo/erp/valentins/pedidos-na-cozinha']);
+    expect(areasMarcadas(soCozinha)).toEqual(['pedidos-na-cozinha']);
+    // A marca não tira nem muda nada: as mesmas áreas, abas e destinos de quando tudo está liberado.
+    const tudo = comParceiroAtual(navegacaoDoNivel1(), base, [{ slug: 'valentins', nome: 'Valentins', naoLiberados: [] }]);
+    const semMarca = (nav: ReturnType<typeof navegacaoDoNivel1>) =>
+      nav.modulos.map((m) => [m.chave, m.href, m.grupos.flatMap((g) => g.itens.map((i) => i.href))]);
+    expect(semMarca(soCozinha)).toEqual(semMarca(tudo));
+    expect(marcadas(tudo)).toEqual([]);
+
+    // Nada liberado: Consultoria e cozinha marcadas; Integração NÃO (a Central é informativa e abre pela permissão, decisão 539).
+    const nada = comParceiroAtual(navegacaoDoNivel1(), base, [{ slug: 'valentins', nome: 'Valentins', naoLiberados: [...MODULOS_COM_LIBERACAO] }]);
+    expect(areasMarcadas(nada)).toEqual(['consultoria-de-delivery', 'pedidos-na-cozinha']);
+    expect(nada.modulos.find((m) => m.chave === 'integracao')?.naoLiberado).toBeUndefined();
+
+    // Falta de dado não vira estado: sem a lista (leitura que falhou), e com nome desconhecido na lista, nada é marcado.
+    expect(marcadas(comParceiroAtual(navegacaoDoNivel1(), base, [{ slug: 'valentins', nome: 'Valentins' }]))).toEqual([]);
+    expect(marcadas(comParceiroAtual(navegacaoDoNivel1(), base, [{ slug: 'valentins', nome: 'Valentins', naoLiberados: ['kds', 'x'] }]))).toEqual([]);
+    // A lista de um parceiro não marca o menu de outro.
+    const outro = comParceiroAtual(navegacaoDoNivel1(), '/rodolfo/erp/beta', [
+      { slug: 'valentins', nome: 'Valentins', naoLiberados: [...MODULOS_COM_LIBERACAO] },
+      { slug: 'beta', nome: 'Beta', naoLiberados: [] },
+    ]);
+    expect(marcadas(outro)).toEqual([]);
+
+    expect(modulosNaoLiberados(new Set(['integracao']))).toEqual(['consultoria-de-delivery', 'pedidos-na-cozinha']);
+    expect(modulosNaoLiberados(TODOS_OS_MODULOS_COM_LIBERACAO)).toEqual([]);
+  });
+
+  it('B0.1 parte 2 · a pessoa do parceiro nunca vê a marca (a aba de módulo não liberado nem entra no /erp dela)', () => {
+    for (const perfil of ['DONO', 'GERENTE', 'OPERADOR'] as const) {
+      for (const liberados of [NENHUM_MODULO_LIBERADO, TODOS_OS_MODULOS_COM_LIBERACAO, new Set<ModuloComLiberacao>(['consultoria-de-delivery'])]) {
+        const nav = navegacaoDoParceiro(alcance({ perfilBase: perfil }), liberados);
+        expect(nav.modulos.some((m) => m.naoLiberado)).toBe(false);
+        expect(nav.modulos.flatMap((m) => [...m.grupos.flatMap((g) => g.itens), ...m.acoes]).some((i) => i.naoLiberado)).toBe(false);
+      }
+    }
+    // O /erp não passa a lista: nenhuma chamada de `navegacaoDoParceiro` ou do hub do /erp marca módulo.
+    const navDoErp = readFileSync(join('src', 'lib', 'erp', 'modulos.ts'), 'utf8');
+    expect(navDoErp).toMatch(/modulos: modulosDoParceiro\(alcance, '\/erp', liberados\),/);
+  });
+
+  it('B0.1 parte 2 · o layout do Barney lê a liberação só para leitura, e liberar ou bloquear faz o menu ler de novo', () => {
+    const layout = readFileSync(join('src', 'app', 'rodolfo', '(painel)', 'layout.tsx'), 'utf8');
+    expect(layout).toMatch(/exigirNivel1\(\)/);
+    expect(layout).toMatch(/modulosLiberados\(leituraDoParceiro\(id\)\)/);
+    expect(layout).not.toMatch(/doParceiro\(/);
+    const hub = readFileSync(join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]', 'page.tsx'), 'utf8');
+    expect(hub).toMatch(/liberados \? new Set\(modulosNaoLiberados\(liberados\)\) : undefined/);
+    // Revisão do PR 168: a falha da leitura não derruba o hub (abre sem a marca, como o menu).
+    expect(hub).toMatch(/modulosLiberados\(cliente\)\.catch\(\(\) => null\)/);
+    // A leitura do layout corre junto com as outras (não depois), e a falha fica no log, sem dado do parceiro.
+    expect(layout).toMatch(/parceirosDoShell\(\)\.then\(async \(ps\) => \[ps, await naoLiberadosDe\(/);
+    expect(layout).toMatch(/console\.warn\('B0\.1 · menu do Barney sem a marca de liberação de um parceiro:'/);
+    for (const acoes of [
+      join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]', 'pedidos-na-cozinha', 'actions.ts'),
+      join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]', 'consultoria-delivery', 'actions.ts'),
+    ]) {
+      expect(readFileSync(acoes, 'utf8')).toMatch(/revalidatePath\('\/rodolfo', 'layout'\)/);
+    }
   });
 
   it('dentro de um parceiro, o catálogo "Em breve" do ERP dele vem depois das áreas (a mesma fonte do hub); fora, não', () => {

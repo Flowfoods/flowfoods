@@ -106,6 +106,12 @@ export interface ItemNav {
    * mudam rota, menu ou permissão; a área passa os dela para as suas abas e ações.
    */
   termos?: string[];
+  /**
+   * B0.1 · só no nível 1 (Barney): a aba existe, mas o módulo dela não está liberado para este parceiro. O menu, o hub, a
+   * janela de Módulos e a busca dizem isso em texto. No /erp nunca aparece: lá a aba de módulo não liberado nem existe.
+   * Não é permissão: a página confere a liberação e o acesso de novo.
+   */
+  naoLiberado?: true;
 }
 
 export interface GrupoNav {
@@ -131,6 +137,8 @@ export interface ModuloNav {
   href: string | null;
   /** Só nos "Em breve": o cadeado previsto no catálogo acompanha o selo (CRM Time e CRM Clube). */
   cadeado?: boolean;
+  /** B0.1 · só no nível 1: TODAS as abas da área são de módulo não liberado para este parceiro (ver `ItemNav.naoLiberado`). */
+  naoLiberado?: true;
   /** Abas: o que o menu lista (um item = uma aba da área). */
   grupos: GrupoNav[];
   /**
@@ -149,9 +157,9 @@ export interface Navegacao {
   /**
    * B0.1 · a operação de um parceiro aberta pelo Barney (nível 1). O menu é o do ERP; isto só identifica o acesso
    * (`parceiro`), leva de volta à ficha do mesmo parceiro no Barney (`voltar`) e mantém as telas da gestão na busca ⌘K
-   * (`gestao`), fora do menu. Ausente no /erp e no Barney fora de um parceiro.
+   * (`gestao`), fora do menu, com o Início da gestão (`inicioDaGestao`). Ausente no /erp e no Barney fora de um parceiro.
    */
-  viaBarney?: { parceiro: string; voltar: string; gestao: ModuloNav[] };
+  viaBarney?: { parceiro: string; voltar: string; gestao: ModuloNav[]; inicioDaGestao: Navegacao['inicio'] };
 }
 
 /** Rodapé do menu lateral: a fase do plano que está no ar. */
@@ -875,7 +883,17 @@ function termosDaAba(area: DefinicaoDeArea, item: ItemNav): { termos?: string[] 
  * catálogo "Em breve" para quem o enxerga (sem link, aba ou ação).
  * A entrada da área é a primeira aba permitida.
  */
-export function modulosDoParceiro(alcance: Alcance, base: string, liberados: ReadonlySet<ModuloComLiberacao>): ModuloNav[] {
+export function modulosDoParceiro(
+  alcance: Alcance,
+  base: string,
+  liberados: ReadonlySet<ModuloComLiberacao>,
+  /**
+   * B0.1 · só o nível 1, que vê as abas de todos os módulos (`liberados` = todos): os módulos que NÃO estão liberados para
+   * este parceiro, para o menu marcar as abas deles. Ausente = nada marcado (o /erp nunca passa: lá a aba nem entra).
+   */
+  naoLiberados?: ReadonlySet<ModuloComLiberacao>,
+): ModuloNav[] {
+  const marca = (t: Tela): { naoLiberado?: true } => (t.modulo && naoLiberados?.has(t.modulo) ? { naoLiberado: true } : {});
   const construidos: ModuloNav[] = [];
   for (const m of areasConstruidas(base, alcance.nivel === 'FLOWFOODS')) {
     const grupos = m.grupos
@@ -884,10 +902,14 @@ export function modulosDoParceiro(alcance: Alcance, base: string, liberados: Rea
         icone: g.icone,
         itens: g.telas
           .filter((t) => liberada(alcance, t) && (!t.modulo || liberados.has(t.modulo)))
-          .map(({ permissao: _p, tambem: _t, entradaPara: _e, modulo: _m, ...item }) => ({ ...item, area: m.nome, ...termosDaAba(m, item) })),
+          .map((t) => {
+            const { permissao: _p, tambem: _t, entradaPara: _e, modulo: _m, ...item } = t;
+            return { ...item, area: m.nome, ...termosDaAba(m, item), ...marca(t) };
+          }),
       }))
       .filter((g) => g.itens.length > 0);
     if (grupos.length === 0) continue;
+    const areaNaoLiberada = grupos.every((g) => g.itens.every((i) => i.naoLiberado));
     // A entrada da área: a aba marcada para o perfil de quem lê (3.3: a cozinha entra pelas Tarefas); senão, a primeira.
     const entrada = m.grupos.flatMap((g) => g.telas).find((t) => t.entradaPara && liberada(alcance, t) && pode(alcance, t.entradaPara.tem) && !pode(alcance, t.entradaPara.semTer));
     construidos.push({
@@ -898,8 +920,12 @@ export function modulosDoParceiro(alcance: Alcance, base: string, liberados: Rea
       icone: m.icone,
       cor: m.cor,
       href: entrada?.href ?? grupos[0].itens[0].href,
+      ...(areaNaoLiberada ? { naoLiberado: true as const } : {}),
       grupos,
-      acoes: m.acoes.filter((t) => liberada(alcance, t) && (!t.modulo || liberados.has(t.modulo))).map(({ permissao: _p, tambem: _t, entradaPara: _e, modulo: _m, ...item }) => ({ ...item, area: m.nome, ...termosDaAba(m, item) })),
+      acoes: m.acoes.filter((t) => liberada(alcance, t) && (!t.modulo || liberados.has(t.modulo))).map((t) => {
+        const { permissao: _p, tambem: _t, entradaPara: _e, modulo: _m, ...item } = t;
+        return { ...item, area: m.nome, ...termosDaAba(m, item), ...marca(t) };
+      }),
     });
   }
   return veCatalogoEmBreve(alcance) ? [...construidos, ...modulosEmBreve()] : construidos;

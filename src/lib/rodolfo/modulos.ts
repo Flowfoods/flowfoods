@@ -9,7 +9,7 @@
  */
 
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
-import { TODOS_OS_MODULOS_COM_LIBERACAO } from '@/lib/erp/liberacao';
+import { TODOS_OS_MODULOS_COM_LIBERACAO, ehModuloComLiberacao } from '@/lib/erp/liberacao';
 import { COR, modulosDoParceiro, type ModuloNav, type Navegacao } from '@/lib/erp/modulos';
 
 export const ROTULO_PARCEIROS = 'Parceiros Flow';
@@ -165,11 +165,16 @@ export function ancoraDoParceiro(slug: string): string {
  * operação e ficam na busca ⌘K (`viaBarney.gestao`); "Voltar ao Barney" leva à ficha do mesmo parceiro. As permissões não
  * mudam: cada página continua conferindo a sessão do nível 1 (`exigirParceiro`). Fora de um parceiro conhecido, a
  * navegação fica como está.
+ *
+ * Parte 2 (acesso indisponível): `naoLiberados` são os módulos com liberação que este parceiro NÃO tem liberados, lidos no
+ * servidor. As abas deles continuam no menu do nível 1 (é por elas que ele libera), marcadas "Não liberado", para não se
+ * confundirem com o "Em breve" (módulo sem tela) nem com um módulo em uso. Sem a lista, nada é marcado: falta de dado não
+ * vira "liberado" nem "não liberado".
  */
 export function comParceiroAtual(
   nav: Navegacao,
   caminho: string,
-  parceiros: readonly { slug: string; nome: string }[],
+  parceiros: readonly { slug: string; nome: string; naoLiberados?: readonly string[] }[],
 ): Navegacao {
   const slug = slugNoCaminho(caminho);
   const parceiro = slug ? parceiros.find((p) => p.slug === slug) : undefined;
@@ -179,7 +184,12 @@ export function comParceiroAtual(
     // O hub do parceiro, com o mesmo nome do Início do /erp (a Home analítica: "Analytics" é o nome curto do plano).
     inicio: { href: base, titulo: 'Áreas da Rede', subtitulo: `Hub de ${parceiro.nome}`, termos: ['Analytics'] },
     rotuloDaArea: 'ERP',
-    modulos: modulosDoParceiro(ALCANCE_FLOWFOODS, base, TODOS_OS_MODULOS_COM_LIBERACAO),
-    viaBarney: { parceiro: parceiro.nome, voltar: fichaDoParceiroNoBarney(parceiro.slug), gestao: nav.modulos },
+    modulos: modulosDoParceiro(
+      ALCANCE_FLOWFOODS,
+      base,
+      TODOS_OS_MODULOS_COM_LIBERACAO,
+      parceiro.naoLiberados ? new Set(parceiro.naoLiberados.filter(ehModuloComLiberacao)) : undefined,
+    ),
+    viaBarney: { parceiro: parceiro.nome, voltar: fichaDoParceiroNoBarney(parceiro.slug), gestao: nav.modulos, inicioDaGestao: nav.inicio },
   };
 }

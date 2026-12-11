@@ -7,6 +7,8 @@ import type { EstadoForm } from '@/components/erp/ui/campos';
 
 function revalidarConsultoria(slug: string) {
   revalidatePath('/erp', 'layout');
+  // B0.1: o menu do Barney marca "Não liberado" pelo que o layout leu; ele precisa ler de novo.
+  revalidatePath('/rodolfo', 'layout');
   revalidatePath(`/rodolfo/erp/${encodeURIComponent(slug)}/consultoria-delivery`);
 }
 

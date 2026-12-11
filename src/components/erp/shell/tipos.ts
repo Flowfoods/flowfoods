@@ -39,7 +39,11 @@ export interface VisaoDoParceiro {
 /** Nível 1: escolhe o parceiro (navega) e, dentro dele, a loja (carregada sob demanda). */
 export interface VisaoDoNivel1 {
   modo: 'nivel1';
-  parceiros: { slug: string; nome: string; rotuloStatus: string }[];
+  /**
+   * `naoLiberados` (B0.1): módulos com liberação que o parceiro não tem liberados, lidos no servidor. O menu da operação
+   * aberta pelo Barney marca as abas deles; ausente, nada é marcado.
+   */
+  parceiros: { slug: string; nome: string; rotuloStatus: string; naoLiberados?: string[] }[];
   carregar: (slug: string) => Promise<{ opcoes: OpcaoDeVisao[]; valor: string | null } | null>;
   escolher: (slug: string, valor: string) => Promise<RespostaDaVisao>;
 }

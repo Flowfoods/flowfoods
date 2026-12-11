@@ -23,7 +23,7 @@ import { useCallback, useId, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeft, ChevronDown, ChevronsUpDown, Home, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { COR, type ModuloNav, type Navegacao } from '@/lib/erp/modulos';
 import { IconeDoModulo } from '../ui/cabecalho';
-import { SeloEmBreve } from '../ui/em-breve';
+import { SeloEmBreve, SeloNaoLiberado } from '../ui/em-breve';
 import { Icone } from './icones';
 import { andarPelaGrade, vizinhoNaGrade } from './grade-teclado';
 import { JanelaDeModulos } from './JanelaDeModulos';
@@ -138,7 +138,7 @@ export function NavLateral({
               .filter((m) => m.href)
               .map((m) => (
                 <li key={m.chave}>
-                  <ItemDoMenu href={m.href!} rotulo={m.nome} icone={m.icone} cor={m.cor} ativo={false} recolhido={recolhido} quadrado />
+                  <ItemDoMenu href={m.href!} rotulo={m.nome} icone={m.icone} cor={m.cor} ativo={false} recolhido={recolhido} quadrado naoLiberado={m.naoLiberado} />
                 </li>
               ))}
           </ul>
@@ -156,6 +156,7 @@ export function NavLateral({
                     cor={modulo.cor}
                     ativo={hrefAtivo === g.itens[0].href}
                     recolhido={recolhido}
+                    naoLiberado={g.itens[0].naoLiberado}
                   />
                 </li>
               </ul>
@@ -170,6 +171,7 @@ export function NavLateral({
                     cor={modulo.cor}
                     ativo={hrefAtivo === i.href}
                     recolhido={recolhido}
+                    naoLiberado={i.naoLiberado}
                   />
                 </li>
               ))}
@@ -207,6 +209,7 @@ function ItemDoMenu({
   ativo,
   recolhido,
   quadrado = false,
+  naoLiberado = false,
 }: {
   href: string;
   rotulo: string;
@@ -216,12 +219,14 @@ function ItemDoMenu({
   recolhido: boolean;
   /** Área no Início: o ícone no quadrado de cor cheia (desenho claro), como nos Ajustes do iPhone. */
   quadrado?: boolean;
+  /** B0.1 · só no nível 1: módulo que existe, mas não está liberado para este parceiro (texto abaixo do nome). */
+  naoLiberado?: boolean;
 }) {
   return (
     <Link
       href={href}
       aria-current={ativo ? 'page' : undefined}
-      title={recolhido ? rotulo : undefined}
+      title={recolhido ? (naoLiberado ? `${rotulo} · não liberado para este parceiro` : rotulo) : undefined}
       className={`${ITEM} ${recolhido ? ITEM_RECOLHIDO : ITEM_ABERTO}`}
       style={{ '--cor-modulo': cor } as CSSProperties}
     >
@@ -232,7 +237,15 @@ function ItemDoMenu({
         <Icone nome={icone} size={recolhido ? 18 : 20} className="ff-nav-icone shrink-0" />
       )}
       {/* O nome de uma área é longo ("Estoque e Movimentações"): quebra em quantas linhas precisar, nunca corta. */}
-      <span className={recolhido ? 'sr-only' : 'ff-nav-rotulo block min-w-0 flex-1 leading-snug'}>{rotulo}</span>
+      <span className={recolhido ? 'sr-only' : 'ff-nav-rotulo block min-w-0 flex-1 leading-snug'}>
+        {rotulo}
+        {naoLiberado && (
+          // Em linha própria, fora da tinta do item ativo: é estado do módulo, não parte do nome.
+          <span className="block text-[12px] font-normal text-suave">
+            Não liberado<span className="sr-only"> para este parceiro</span>
+          </span>
+        )}
+      </span>
     </Link>
   );
 }
@@ -401,6 +414,7 @@ export function AreasDoSeletor({ nav, atual, aoEscolher }: { nav: Navegacao; atu
               cor={m.cor}
               atual={atual?.chave === m.chave}
               aoEscolher={aoEscolher}
+              naoLiberado={m.naoLiberado}
             />
           </li>
         ))}
@@ -444,6 +458,7 @@ function BlocoDeModulo({
   cor,
   atual,
   aoEscolher,
+  naoLiberado = false,
 }: {
   href: string;
   nome: string;
@@ -452,6 +467,8 @@ function BlocoDeModulo({
   cor: string;
   atual: boolean;
   aoEscolher: () => void;
+  /** B0.1 · só no nível 1: o selo "Não liberado" (o módulo existe, mas não está liberado para este parceiro). */
+  naoLiberado?: boolean;
 }) {
   return (
     <Link
@@ -464,6 +481,7 @@ function BlocoDeModulo({
       <IconeDoModulo icone={icone} cor={cor} tamanho={44} variante="cheio" />
       <span className={`ff-bloco-nome ${NOME_DO_BLOCO} font-semibold`}>{nome}</span>
       <span className={FUNCAO_DO_BLOCO}>{sub}</span>
+      {naoLiberado && <SeloNaoLiberado className="mt-1.5" />}
     </Link>
   );
 }

@@ -296,7 +296,7 @@ describe('barra de Módulos · marcação', () => {
     expect(marcar('/erp').match(/data-capsula/g)).toHaveLength(1);
   });
 
-  it('o shell põe a barra depois do conteúdo (ordem do Tab), só no ERP do parceiro; o menu inteiro segue na gaveta do topo', () => {
+  it('o shell põe a barra depois do conteúdo (ordem do Tab), só na operação (ERP do parceiro, pelo login ou pelo Barney); o menu inteiro segue na gaveta do topo', () => {
     const shell = readFileSync('src/components/erp/shell/Shell.tsx', 'utf8');
     expect(shell.indexOf('<BarraDeAbas')).toBeGreaterThan(shell.indexOf('</main>'));
     expect(shell).toMatch(/\{nav\.rotuloDaArea === 'ERP' && <BarraDeAbas nav=\{nav\} caminho=\{caminho\} barra=\{props\.barra\} \/>\}/);
