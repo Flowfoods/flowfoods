@@ -110,7 +110,7 @@ describe('classificação: filtros preservam criação separada da aplicação d
     // Sem seção, a orientação fica no próprio controle (texto de espera) e é lida pelo leitor de tela.
     expect(botao(html, 'Nova subseção')).toContain('aria-describedby="filtros-subsecao-orientacao"');
     expect(input(html, 'filtros-subsecao')).toContain('aria-describedby="filtros-subsecao-orientacao"');
-    expect(input(html, 'filtros-subsecao')).toContain('placeholder="Escolha uma seção antes"');
+    expect(input(html, 'filtros-subsecao')).toContain('placeholder="Escolha uma seção"');
     expect(html).toContain('<p id="filtros-subsecao-orientacao" class="sr-only">Escolha uma seção para filtrar ou criar uma subseção.</p>');
     expect(html).toContain(`action="${base}"`);
     expect(html).toContain('value="Prato"');
@@ -134,6 +134,8 @@ describe('classificação: filtros preservam criação separada da aplicação d
     expect(html).toContain('name="secao" value="secaoA"');
     expect(input(html, 'filtros-subsecao')).not.toContain('disabled=""');
     expect(botao(html, 'Nova subseção')).toContain('disabled=""');
-    expect(html).toContain('Esta seção está arquivada. Escolha uma seção ativa para criar uma subseção.');
+    expect(html).toContain('<p id="filtros-nova-subsecao-motivo" class="basis-full text-[12px] text-suave min-[1180px]:text-right">Esta seção está arquivada. Escolha uma seção ativa para criar uma subseção.</p>');
+    // O motivo visível é a descrição do botão desativado.
+    expect(botao(html, 'Nova subseção')).toContain('aria-describedby="filtros-nova-subsecao-motivo"');
   });
 });

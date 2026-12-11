@@ -57,13 +57,13 @@ describe('FT-FILTROS-UX: composição e permissões', () => {
     const avancados = h.indexOf('id="fichas-mais-filtros"');
     for (const id of ['fichas-q', 'filtros-secao', 'filtros-subsecao', 'fichas-tipo', 'fichas-situacao']) expect(h.indexOf(`id="${id}"`)).toBeLessThan(avancados);
     // Mais filtros abre Custo e CMV sob demanda; os campos continuam no formulário (fechado = escondido, não ausente).
-    expect(h).toMatch(/<button type="button" aria-expanded="false" aria-controls="fichas-mais-filtros"[^>]*>/);
+    expect(h).toMatch(/<button id="fichas-mais-filtros-alternar" type="button" aria-expanded="false" aria-controls="fichas-mais-filtros"[^>]*>/);
     expect(h).toMatch(/<div id="fichas-mais-filtros" hidden=""/);
     expect(h).toContain('Mais filtros');
     expect(h).toContain('Custo e CMV (5 selecionados)');
-    // Em tela estreita, a busca fica à vista e o botão Filtros conta os outros filtros aplicados (10 menos a busca).
-    expect(h).toMatch(/<button type="button" aria-expanded="false" aria-controls="fichas-filtros-painel"[^>]*>[\s\S]*?Filtros \(9\)<\/button>/);
-    expect(h).toMatch(/<div id="fichas-filtros-painel" class="hidden [^"]*lg:contents"/);
+    // Abaixo de 1180 px, a busca fica à vista e o botão Filtros conta os outros filtros aplicados (10 menos a busca).
+    expect(h).toMatch(/<button type="button" aria-expanded="false" aria-controls="fichas-filtros-painel fichas-mais-filtros-alternar fichas-gestao"[^>]*>[\s\S]*?Filtros \(9\)<\/span><\/button>/);
+    expect(h).toMatch(/<div id="fichas-filtros-painel" class="hidden [^"]*min-\[1180px\]:contents"/);
     expect(h).toContain('Filtros aplicados (10)');
     expect(h.indexOf('type="submit"')).toBeLessThan(h.indexOf('fichas-aplicados-titulo'));
     expect(h.indexOf('type="submit"')).toBeGreaterThan(avancados);
@@ -84,14 +84,40 @@ describe('FT-FILTROS-UX: composição e permissões', () => {
     const h = render(todos, false);
     expect(h).not.toMatch(/name="cmv"|name="faixaCmv"|name="custo"|Meta:|Faixa:|Custo e CMV|Mais filtros|fichas-mais-filtros|custo=incompleto|cmv=/);
     expect(h).toContain('Filtros aplicados (5)');
-    expect(h).toContain('Filtros (4)</button>');
+    expect(h).toContain('Filtros (4)</span></button>');
+    // Sem custos, o botão Filtros só controla o painel e a gestão.
+    expect(h).toContain('aria-controls="fichas-filtros-painel fichas-gestao"');
     expect(resumirFiltrosAplicados('/erp/fichas', filtrosDaFichaPermitidos(todos, false), classificacao)).toHaveLength(5);
+  });
+  it('botões de alternância apontam para elementos existentes e o que é do painel some em tela estreita com ele fechado', () => {
+    const h = render();
+    const alternancias = [...h.matchAll(/aria-controls="(fichas-[^"]+)"/g)].map(([, ids]) => ids);
+    expect(alternancias).toHaveLength(2);
+    for (const id of alternancias.flatMap(ids => ids.split(' '))) expect(h, id).toContain(`id="${id}"`);
+    expect(h).toMatch(/<button id="fichas-mais-filtros-alternar"[^>]*class="[^"]*max-\[1179px\]:hidden/);
+    expect(h).toMatch(/<div id="fichas-mais-filtros" hidden="" class="[^"]*max-\[1179px\]:hidden/);
+    expect(h).toMatch(/<div id="fichas-gestao" class="[^"]*max-\[1179px\]:hidden/);
+    // Aplicar e Limpar ficam sempre à vista.
+    expect(h).not.toMatch(/type="submit"[^>]*max-\[1179px\]:hidden/);
+  });
+  it.each([['sem filtro', lerFiltrosDeFicha({})], ['todos os filtros', todos], ['sem seção', lerFiltrosDeFicha({ secao: 'sem' })]])('nenhum campo com nome fica desativado (%s): o GET envia tudo', (_, filtros) => {
+    const h = render(filtros);
+    const comNome = [...h.matchAll(/<(input|select)\b[^>]*\bname="[^"]+"[^>]*>/g)].map(([s]) => s);
+    expect(comNome.length).toBeGreaterThan(4);
+    for (const campo of comNome) expect(campo).not.toMatch(/\sdisabled(=|\s|>)/);
+  });
+  it('com "Sem seção" escolhida, a Subseção diz que não há subseção, em vez de pedir uma seção', () => {
+    const h = render(lerFiltrosDeFicha({ secao: 'sem' }));
+    expect(h).toMatch(/<input id="filtros-subsecao"[^>]*disabled=""[^>]*placeholder="Sem subseção"/);
+    expect(render(lerFiltrosDeFicha({}))).toMatch(/<input id="filtros-subsecao"[^>]*placeholder="Escolha uma seção"/);
   });
   it('estado inicial sem filtro não reserva área para o resumo e conserva Aplicar/Limpar', () => {
     const h = render(lerFiltrosDeFicha({}));
     expect(h).not.toContain('Filtros aplicados');
     expect(h).not.toContain('fichas-aplicados-titulo');
-    expect(h).toMatch(/aria-controls="fichas-filtros-painel"[^>]*>[\s\S]*?Filtros<\/button>/);
+    // Abaixo de 1180 px, sem filtro, o botão diz que a lista mostra só as ativas (o resumo não aparece); abaixo de 360 px,
+    // "· Ativas" só é lido pelo leitor de tela, para a busca e o botão caberem numa linha.
+    expect(h).toMatch(/aria-controls="fichas-filtros-painel[^"]*"[^>]*>[\s\S]*?<span>Filtros <span class="font-normal text-suave max-\[359px\]:sr-only">· Ativas<\/span><\/span><\/button>/);
     expect(h).toContain('Custo e CMV</span>');
     expect(h).toContain('value="ativas" selected=""');
     expect(h).toContain('aria-label="Limpar filtros"');
