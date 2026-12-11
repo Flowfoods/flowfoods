@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const MAX_WAIT_MS = 20 * 60_000;
@@ -214,5 +215,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     emit: (row) => process.stdout.write(`${JSON.stringify(row)}\n`),
     report: (code) => process.stderr.write(`${MESSAGES[code]}\n`),
   });
+  // Decisão 550: o passo seguinte do workflow só confere a versão servida depois de um deploy confirmado ("done").
+  // O código é um dos estados fixos acima; nunca URL, credencial ou resposta do painel.
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `situacao=${result.status}\n`);
   process.exitCode = result.exitCode;
 }

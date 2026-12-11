@@ -5075,3 +5075,26 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 - Na troca de pessoa no aparelho, o erro do banco ainda mostra a página de erro padrão do Next, em inglês, e a entrada da outra pessoa para. Com o banco parado, a entrada espera sem tempo máximo (15 a 29 s na revisão), e o cookie da administração anterior só sai do navegador quando a resposta chega. Os dois casos já existiam antes desta decisão e ficam para outra fatia.
 
 **Reversão:** reverter os dois commits. Não há migração.
+
+### 550. 2026-12-11 · Publicação · Impressão do código servida e conferida depois do deploy
+
+**Decisão de Rodolfo (11/12):** a pergunta foi se o build podia gravar uma impressão digital do código, o site mostrá-la numa rota pública e o deploy conferir, depois de publicar, que a versão no ar é a do commit aprovado, só acrescentando essa conferência, sem que nenhum deploy deixe de acontecer. Ele escolheu "Pode fazer e publicar": "Implemento em PR, testo, passo por revisão independente e pelo portão e publico. O filtro que pula deploys continua desligado até a conferência passar em algumas publicações; depois disso, te pergunto de novo."
+
+**Escolhas de implementação (da sessão, não de Rodolfo):**
+- **Impressão:** `v1:` mais o sha256 da lista "sha256 do conteúdo, caminho" de cada arquivo do contexto do Docker, já sem o que o `.dockerignore` tira, em ordem fixa. Guarda também o número de arquivos e um resumo curto (12 caracteres) por pasta da raiz, para dizer onde está a diferença. Não é o SHA do commit: mudança só em `docs/`, `tests/`, `e2e/`, `.github/` ou nos `.md` da raiz (menos o README) não muda a imagem nem a impressão.
+- **Fora do cálculo**, além do `.dockerignore`: `node_modules`, `.next` e `.git` na raiz, o próprio arquivo da impressão e os arquivos de compose da raiz, que o painel pode reescrever antes do build. Link simbólico, arquivo especial ou nome com quebra de linha fazem o cálculo falhar de propósito; hoje o repositório não tem nenhum.
+- **Imagem:** o Dockerfile calcula no estágio de build, logo depois do `COPY . .` e antes do `npm run build`. Se falhar, grava "indisponivel" e o build segue. A imagem final leva o arquivo para `/app`, e `GET /api/versao` devolve só os campos conhecidos, sem cache e com `noindex`. Sem arquivo, responde `{ "impressao": null, "motivo": "ausente" }`.
+- **Valor esperado:** o job `impressao` do workflow monta o mesmo contexto pelo próprio Docker (`FROM scratch`, `COPY . /`, mesmo `.dockerignore`, sem baixar imagem) e roda o mesmo script. O deploy depende só do portão: se esse job falhar, o deploy sai igual, sem a conferência.
+- **Depois do deploy confirmado (`done`):** o passo "Conferir a versão servida" lê `/api/versao` a cada 10 s, por até 6 min, até ela servir a impressão esperada; depois exige 200 em `/` e `/entrar`. Se não conferir, o job fica vermelho e o resumo mostra o que está no ar e quais pastas diferem. O deploy já aconteceu; o vermelho pede conferência e não desfaz nada.
+- **Antes do deploy:** um passo só de observação registra se o código aprovado já estava no ar. Nunca falha nem atrasa. O filtro que pularia esse deploy continua desligado, como Rodolfo decidiu.
+- O prazo do job de deploy passa de 25 para 30 min. Nenhum segredo entra nos passos de conferência; o disparo do deploy só acrescenta a situação final (`done`, `not_configured`…) à saída do passo.
+
+**Provado (local, 11/12):**
+- O mesmo commit deu a mesma impressão por quatro caminhos: o passo do CI, o mesmo cálculo dentro de `node:22-alpine`, o estágio de build da imagem simulado (com `node_modules` vindo de outro estágio) e o contexto montado pelo Docker com o Node local. Resultado: `v1:e2878ea4…`, 1.312 arquivos.
+- Mudar o workflow, os testes e a documentação não mudou a impressão.
+- No build de produção local, `/api/versao` respondeu 200, com `no-store`, `application/json` e `noindex`, e o corpo igual ao arquivo da imagem. A conferência de antes disse "igual"; a de depois confirmou na primeira leitura, com `/` e `/entrar` em 200. Com uma impressão esperada diferente, ela apontou a pasta (`src`). Sem o arquivo, a rota respondeu "ausente"; com o cálculo indisponível, "indisponivel".
+- Custo: nenhum. O repositório é público, e o job usa runner padrão do GitHub.
+
+**Limite:** a primeira conferência real só acontece no próximo deploy. Não foi provocada falha nem volta de versão em produção. Se o painel acrescentar ao contexto um arquivo que o CI não vê, a conferência fica vermelha mostrando a pasta; o ajuste é tirar esse caminho do cálculo.
+
+**Reversão:** reverter os commits. Não há migração. Revertido, o workflow volta a só disparar o deploy, e `/api/versao` deixa de existir.

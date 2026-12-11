@@ -80,6 +80,33 @@ painel — e o token é de uso único.)
 ./scripts/verificar-deploy.sh https://<seu-dominio>
 ```
 
+Desde a decisão 550, o próprio workflow confere a versão no ar depois de cada
+deploy confirmado. O build grava a **impressão do código** (um resumo sha256 dos
+arquivos que o commit trouxe para a imagem; não é o SHA do commit) e o site a
+serve em `/api/versao`. O job `impressao` calcula o mesmo resumo do commit
+aprovado pelo contexto do Docker, com o mesmo `.dockerignore`. O passo
+"Conferir a versão servida" espera até 6 min o site servir esse resumo e depois
+confere `/` e `/entrar` respondendo 200. O resumo do job diz se confere e, se
+não conferir, quais pastas da raiz diferem. Antes do deploy, um passo só de
+observação registra se o código aprovado já estava no ar (mudança só em
+`docs/`, `tests/`, `e2e/` ou `.github/` não muda a imagem); o filtro que pularia
+esses deploys continua desligado.
+
+Para comparar à mão, num clone limpo do commit, monte o contexto pelo próprio
+Docker (aplica o `.dockerignore` e não baixa imagem nenhuma) e calcule:
+
+```bash
+docker build --quiet --output type=local,dest=/tmp/contexto -f - . <<'DOCKERFILE'
+FROM scratch
+COPY . /
+DOCKERFILE
+node scripts/impressao-do-codigo.mjs --json /tmp/contexto
+node scripts/impressao-do-codigo.mjs --lista /tmp/contexto > esperado.txt
+```
+
+O `--json` dá a mesma impressão que o site serve em `/api/versao`; o
+`--lista` tem uma linha por arquivo, para achar qual difere.
+
 ### ERP no celular e avisos de movimentação
 
 A instalação parte de `/entrar`. No iPhone, use **Compartilhar → Adicionar à Tela de Início** no Safari. No Android, use **Instalar aplicativo** ou **Adicionar à tela inicial** no menu do navegador. Abra o FlowFoods ERP pelo ícone, entre na conta, toque no sino e escolha **Ativar avisos**. Cada aparelho pede a própria permissão.
@@ -385,6 +412,8 @@ Depois: ligar o disparo em Regras de envio → 10 envios manuais, um a um, em Ca
 | Worker reinicia em laço | Olhe o log: quase sempre é `DATABASE_URL` |
 | Deploy falha com "service migrar didn't complete successfully" e o site fica fora | A migration falhou: log do `migrar`, depois docs/RUNBOOK.md 1.2 (corrigir, `prisma migrate resolve --rolled-back <nome>`, redeploy) |
 | Portão do GitHub vermelho em "Testes (com banco)" | Um teste de integridade falhou: o deploy não sai até corrigir (Ponto 4). O resumo do job mostra aprovados e pulados |
+| "Conferir a versão servida" vermelho com o deploy `done` | O site não serve a impressão do commit aprovado em 6 min. O resumo do job mostra o que ele serve e as pastas diferentes. Container antigo ainda no ar, build que não usou o commit ou arquivo que o painel acrescentou ao contexto: confira no painel antes de repetir o deploy |
+| Job `impressao` vermelho | O cálculo falhou (link simbólico ou nome com quebra de linha no commit, ou o Docker do runner não montou o contexto). O deploy sai igual, sem a conferência |
 
 Rollback: o Dokploy guarda o deploy anterior. Como as migrations são só
 aditivas, voltar a versão do app não quebra o banco — EXCETO se o deploy que

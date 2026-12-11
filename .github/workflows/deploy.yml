@@ -59,7 +59,7 @@ jobs:
           npm run ai:test
       # Contrato de correlação/timeout com HTTP inteiramente simulado.
       - name: Contrato da confirmação de deploy
-        run: node --test tests/deploy-confirmacao.node.mjs
+        run: node --test tests/deploy-confirmacao.node.mjs tests/versao-servida.node.mjs
       - name: Lint
         run: npm run lint
       # O portão de conteúdo veio com a F1 do Caminho 1 e rodava só à mão.
@@ -131,24 +131,65 @@ jobs:
           npm run e2e:semear
           npx playwright test
 
-  deploy:
-    name: Deploy no Dokploy
-    needs: portao
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
+  impressao:
+    # Decisão 550: o resumo do código que a imagem deste commit vai servir em /api/versao. O próprio Docker monta o
+    # contexto, com o mesmo .dockerignore da imagem, sem baixar imagem nenhuma (FROM scratch); o cálculo é o mesmo
+    # script que o Dockerfile roda.
+    name: Impressão do código (o que a imagem vai servir)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    concurrency:
-      group: flowfoods-compose-JWsPI2ZLgUrh11MS_EwwB
-      cancel-in-progress: false
+    timeout-minutes: 10
+    outputs:
+      impressao: ${{ steps.calcular.outputs.impressao }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Calcular a impressão pelo contexto do Docker
+        id: calcular
+        run: |
+          docker build --quiet --output type=local,dest="$RUNNER_TEMP/contexto" -f - . <<'DOCKERFILE'
+          FROM scratch
+          COPY . /
+          DOCKERFILE
+          node scripts/impressao-do-codigo.mjs --json "$RUNNER_TEMP/contexto" > "$RUNNER_TEMP/impressao-do-codigo.json"
+          node scripts/conferir-versao-servida.mjs esperada "$RUNNER_TEMP/impressao-do-codigo.json"
+
+  deploy:
+    name: Deploy no Dokploy
+    needs: [portao, impressao]
+    # Só o portão segura o deploy: sem a impressão (job falhou), o deploy sai igual e a conferência fica de fora.
+    if: ${{ !cancelled() && needs.portao.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    # Até 20 min acompanhando o deploy, mais até 6 min esperando o código aprovado no ar.
+    timeout-minutes: 30
+    concurrency:
+      group: flowfoods-compose-JWsPI2ZLgUrh11MS_EwwB
+      cancel-in-progress: false
+    env:
+      SITE: https://consultoriaflowfoods.com.br
+      IMPRESSAO_ESPERADA: ${{ needs.impressao.outputs.impressao }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Observação para um filtro futuro (decisão 550): o código aprovado já estava no ar? Nunca falha nem atrasa.
+      - name: Versão no ar antes do deploy
+        if: env.IMPRESSAO_ESPERADA != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        run: node scripts/conferir-versao-servida.mjs antes
       - name: Disparar e acompanhar o deploy
+        id: deploy
         env:
           DOKPLOY_DEPLOY_WEBHOOK: ${{ secrets.DOKPLOY_DEPLOY_WEBHOOK }}
           DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
           DOKPLOY_API_TOKEN: ${{ secrets.DOKPLOY_API_TOKEN }}
           COMPOSE_ID: JWsPI2ZLgUrh11MS_EwwB
         run: node scripts/disparar-deploy.mjs
+      # Só depois de um deploy confirmado: o site tem de servir a impressão deste commit e as páginas de entrada, 200.
+      - name: Conferir a versão servida
+        if: steps.deploy.outputs.situacao == 'done' && env.IMPRESSAO_ESPERADA != ''
+        timeout-minutes: 8
+        run: node scripts/conferir-versao-servida.mjs depois
