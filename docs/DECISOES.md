@@ -4927,3 +4927,38 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 **Limite:** conferido em navegador headless com massa sintética. Safari no iPhone físico, VoiceOver e contas reais seguem no aceite do gerente.
 
 **Reversão:** reverter o commit. Não há migração.
+
+### 547. 2026-12-11 · Ficha Técnica · filtros compactos na lista de fichas (piloto visual)
+
+**Contexto:** na lista de fichas, os filtros ocupavam 445 px no desktop de referência (1542 × 828) e 772 px no celular, antes da Saúde do cardápio e da primeira ficha. A meta do card era reduzir o bloco fechado em pelo menos 35%, sem mudar resultados, endereço, permissões nem o caminho pelo Barney.
+
+**Decisão:** a barra fica em duas linhas.
+- Primeira linha: busca, Seção, Subseção, Tipo e Situação, lado a lado no desktop.
+- Segunda linha: "Mais filtros · Custo e CMV" (fechado por padrão, com a contagem do que está aplicado), Aplicar filtros, Limpar e, à direita, Nova seção e Nova subseção, como ações discretas de gestão.
+- Abaixo de 1024 px, os seletores ficam atrás de um botão "Filtros (n)" ao lado da busca. Aberto, ele mostra os seletores, Mais filtros e as ações de gestão.
+- "Filtros aplicados (n)" só aparece quando há filtro. Sem filtro, a barra não mostra resumo vazio.
+- Sem seção escolhida, a Subseção diz "Escolha uma seção antes" e Nova subseção fica desativada, com a orientação lida por leitor de tela.
+
+**Medido** em build de produção local, mesma massa sintética (13 fichas na Casa Alfa), antes = master `3c32e6db`, depois = esta mudança:
+
+| Tela | Filtros antes | Filtros depois | Primeira ficha (topo) |
+|---|---|---|---|
+| Desktop de referência 1542 × 828 | 445 px | 126 px (−72%) | 1245 → 926 px |
+| Desktop 1440 × 900 | 445 | 126 (−72%) | 1216 → 896 (passa a aparecer sem rolar) |
+| Tablet 820 × 1180 | 509 | 126 (−75%) | 1501 → 1118 (passa a aparecer) |
+| Celular 390 × 844 | 772 | 126 (−84%) | 1964 → 1318 |
+| 320 px | 790 | 126 (−84%) | 2073 → 1409 |
+| Zoom 200% | 509 | 126 (−75%) | 1469 → 1086 |
+| Com filtro (busca + tipo), referência | 496 | 182 (−63%) | 924 → 610 |
+| Operador sem custos, referência | 317 | 126 (−60%) | — |
+| Barney, referência | 445 | 126 (−72%) | 1245 → 926 |
+
+Nos 12 cenários, a lista, o subtítulo e o endereço ficaram iguais, sem rolagem lateral. Buscar com Enter, aplicar Tipo e Limpar geram o mesmo endereço antes e depois. No celular, a Saúde do cardápio passa a aparecer sem rolar.
+
+**Limite medido:** no desktop de referência, a primeira ficha continua abaixo da dobra (926 px numa tela de 828). O cabeçalho da página ocupa 333 px e a Saúde do cardápio 348 px; só os filtros não alcançam essa meta. Compactar a Saúde ou o cabeçalho é outra decisão.
+
+**Sem** mudança de regra, permissão, rota, consulta ou dado. Os nomes dos campos e o GET do formulário são os mesmos; quem não vê custos continua sem Mais filtros.
+
+**Limite:** conferido em navegador headless (claro, escuro, teclado, painel aberto). Safari no iPhone físico e VoiceOver ficam para o aceite.
+
+**Reversão:** reverter os commits. Não há migração.
