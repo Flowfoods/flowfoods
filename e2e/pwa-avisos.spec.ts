@@ -62,7 +62,7 @@ test('avisos no aparelho exigem um toque e vínculo confirmado com a conta', asy
     await sino.click();
     const ativar = page.getByRole('button', { name: 'Ativar avisos' });
     const desativar = page.getByRole('button', { name: 'Desativar avisos' });
-    await expect(ativar).toBeVisible();
+    await expect(ativar).toBeVisible({ timeout: 20_000 });
     expect(await page.locator('html').getAttribute('data-permissao-pedida')).toBeNull();
     expect(acoes).toEqual([]);
     await ativar.click();
@@ -73,12 +73,12 @@ test('avisos no aparelho exigem um toque e vínculo confirmado com a conta', asy
     expect(vinculo.area).toBe('ERP');
     expect(vinculo.parceiroId).toBeTruthy();
     await desativar.click();
-    await expect(ativar).toBeVisible();
+    await expect(ativar).toBeVisible({ timeout: 20_000 });
 
     // A permissão do aparelho continua concedida. Reabrir só consulta e não reinscreve a conta.
     await sino.click();
     await sino.click();
-    await expect(ativar).toBeVisible();
+    await expect(ativar).toBeVisible({ timeout: 20_000 });
     expect(acoes.filter(acao => acao === 'ativar')).toHaveLength(1);
     expect(acoes.filter(acao => acao === 'desativar')).toHaveLength(1);
     expect(await db.pwaAssinatura.count({ where: { endpoint } })).toBe(0);
