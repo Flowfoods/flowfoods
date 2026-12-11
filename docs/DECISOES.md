@@ -4920,6 +4920,8 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 - O layout lê a liberação em paralelo com as outras leituras, não depois delas. Uma falha fica no log, sem dado do parceiro. Continua sendo uma consulta por parceiro a cada página do Barney, aceitável com poucos parceiros. Se o número crescer, ler só o parceiro do caminho.
 - O "·" antes de "Você estava aqui" não é lido em voz alta.
 
+**Notas finais da segunda rodada, aplicadas depois da publicação (11/12):** a falha da leitura da liberação no hub também vai ao log, só com o tipo do erro, como no layout. A descrição da seção passa a dizer "Abra um deles para liberar.": a liberação fica na página do próprio módulo pelo Barney ou em Integrações.
+
 **Sem** mudança de permissão, rota, sessão, liberação ou dado. A página continua conferindo a liberação e o acesso; a marca é só apresentação.
 
 **Limite:** conferido em navegador headless com massa sintética. Safari no iPhone físico, VoiceOver e contas reais seguem no aceite do gerente.

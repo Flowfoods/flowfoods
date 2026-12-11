@@ -96,7 +96,7 @@ describe('B0.1 · janela de Módulos, card do hub e barra na operação aberta p
     expect(emUso).toContain('Consultoria de Delivery');
     expect(emUso).not.toMatch(/Pedidos na Cozinha|Não liberado/);
     expect(naoLib).toContain('Pedidos na Cozinha (KDS)');
-    expect(naoLib).toContain('É por eles que se libera.');
+    expect(naoLib).toContain('Abra um deles para liberar.');
     const dono = navegacaoDoParceiro(resolverAlcance({ perfilBase: 'DONO', perfilProprio: null, permissoesExtras: [], permissoesRemovidas: [], redeInteira: true, lojaIds: [] }), TODOS_OS_MODULOS_COM_LIBERACAO);
     expect(hub(dono.modulos)).not.toMatch(/Não liberad/);
   });
