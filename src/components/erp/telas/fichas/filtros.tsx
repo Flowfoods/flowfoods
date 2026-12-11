@@ -23,7 +23,7 @@ const BOTAO_DO_FILTRO = 'min-h-11 !whitespace-normal sm:!min-h-11';
 /** Orientação da subseção sem seção: lida pelo leitor de tela; na tela, o próprio controle diz o que falta. */
 const ORIENTACAO_DA_SUBSECAO = 'filtros-subsecao-orientacao';
 /** Na barra de uma linha (tela a partir de 1180 px), encolhe até um mínimo legível. */
-const LARGURA_DA_CLASSIFICACAO = 'min-[1180px]:min-w-40 min-[1180px]:max-w-56 min-[1180px]:flex-[1_1_11rem]';
+const LARGURA_DA_CLASSIFICACAO = 'min-[1180px]:min-w-40 min-[1180px]:max-w-56 min-[1180px]:flex-[1_1_11.5rem]';
 
 function FiltroClassificacao({ nivel, valor, secaoId, semSecaoEscolhida = false, aoEscolher, classificacao, registros, className }: { nivel: 'secao' | 'subsecao'; valor: string | null; secaoId?: string; semSecaoEscolhida?: boolean; aoEscolher: (id: string, registro?: RegistroDeClassificacao) => void; classificacao: ClassificacaoDosFiltros; registros: RegistroDeClassificacao[]; className: string }) {
   const dados = useBuscaClassificacao(classificacao.buscar, { contexto: 'filtro', nivel, secaoId, selecionados: valor && valor !== 'sem' ? [valor] : [] }, nivel === 'secao' ? classificacao.secoesIniciais : classificacao.subsecoesIniciais ?? PAGINA_VAZIA);
@@ -38,7 +38,7 @@ function FiltroClassificacao({ nivel, valor, secaoId, semSecaoEscolhida = false,
   return <div className={`min-w-0 [&_[role=combobox]]:min-h-11 [&_[role=option]]:min-h-11 [&_[role=option]>span]:whitespace-normal [&_[role=option]>span]:overflow-visible [&_[role=option]>span]:break-words ${className}`}>
     <label htmlFor={id} className={ROTULO}>{rotulo}</label>
     <SeletorDeItem id={id} name={nivel} valor={valor ?? ''} aoEscolher={id => aoEscolher(id, [...itens, ...dados.pagina.selecionados].find(r => r.registro.id === id))} opcoes={semSecao ? [] : [...fixas, ...itens.map(opcaoDaClassificacao)]} selecionada={selecionada ? opcaoDaClassificacao(selecionada) : valor && valor !== 'sem' ? { valor, nome: `${rotulo} indisponível`, grupo: 'Filtro', ordemDoGrupo: 0 } : null} rotulo={rotulo} placeholder={semSecao ? semSecaoEscolhida ? 'Sem subseção' : 'Escolha uma seção' : todas} vazio="Nenhum registro encontrado." desabilitado={semSecao} descritoPor={semSecao ? ORIENTACAO_DA_SUBSECAO : undefined} buscaExterna={dados.buscaExterna} />
-    {semSecao && <p id={ORIENTACAO_DA_SUBSECAO} className="sr-only">{classificacao.gerir ? 'Escolha uma seção para filtrar ou criar uma subseção.' : 'Escolha uma seção para filtrar por subseção.'}</p>}
+    {semSecao && <p id={ORIENTACAO_DA_SUBSECAO} className="sr-only">{semSecaoEscolhida ? 'Fichas sem seção não têm subseção. ' : ''}{classificacao.gerir ? 'Escolha uma seção para filtrar ou criar uma subseção.' : 'Escolha uma seção para filtrar por subseção.'}</p>}
     {dados.erro && <p role="status" className="mt-1 text-[12px] text-erro">{dados.erro}</p>}
   </div>;
 }
@@ -71,13 +71,13 @@ export function FiltrosDasFichas({ base, filtros: f, verCustos = true, classific
   const subsecaoIndisponivel = secaoEscolhida?.registro.ativa === false ? 'Esta seção está arquivada. Escolha uma seção ativa para criar uma subseção.' : undefined;
   // Abaixo de 1180 px (celular, tablet e desktop com menu lateral estreito), o que não é busca nem Aplicar/Limpar só
   // aparece com o painel aberto: os cinco campos só cabem numa linha a partir dessa largura.
-  const doPainel = painel ? '' : 'max-[1179px]:hidden';
+  const doPainel = painel ? '' : 'max-[1179.98px]:hidden';
   const controlaPainel = ['fichas-filtros-painel', verCustos && 'fichas-mais-filtros-alternar', classificacao?.gerir && 'fichas-gestao'].filter(Boolean).join(' ');
   function mudar(campos: Partial<FiltrosDeFicha>) { setSelecao(antes => ({ ...antes, ...campos })); }
 
   return <><FormularioComAcao role="search" action={base} className="min-w-0 space-y-3">
     <div className="flex min-w-0 flex-wrap items-end gap-3">
-      <div className="min-w-0 flex-1 basis-40 min-[1180px]:flex-[2_1_12rem]"><label htmlFor="fichas-q" className={ROTULO}>Buscar ficha pelo nome</label><input id="fichas-q" name="q" type="search" value={selecao.q} onChange={e => mudar({ q: e.target.value })} placeholder="Buscar pelo nome" className={CAMPO_DO_FILTRO} /></div>
+      <div className="min-w-0 flex-1 basis-40 min-[1180px]:flex-[2_1_11rem]"><label htmlFor="fichas-q" className={ROTULO}>Buscar ficha pelo nome</label><input id="fichas-q" name="q" type="search" value={selecao.q} onChange={e => mudar({ q: e.target.value })} placeholder="Buscar pelo nome" className={CAMPO_DO_FILTRO} /></div>
       <button type="button" aria-expanded={painel} aria-controls={controlaPainel} onClick={() => setPainel(aberto => !aberto)} className={classeDeBotao('secundario', `${BOTAO_DO_FILTRO} shrink-0 min-[1180px]:hidden`)}><SlidersHorizontal size={16} aria-hidden /><span>Filtros{noPainel ? ` (${noPainel})` : aplicados.situacao === 'ativas' ? <> <span className="font-normal text-suave max-[359px]:sr-only">· Ativas</span></> : ''}</span></button>
       <div id="fichas-filtros-painel" className={`${painel ? 'grid' : 'hidden'} min-w-0 basis-full grid-cols-1 items-end gap-3 sm:grid-cols-2 min-[1180px]:contents`}>
         {classificacao && <><FiltroClassificacao className={LARGURA_DA_CLASSIFICACAO} nivel="secao" valor={secao} aoEscolher={(id, registro) => { setSecaoConsultada(registro); mudar({ secao: id || null, subsecao: null }); }} classificacao={classificacao} registros={registros} /><FiltroClassificacao className={LARGURA_DA_CLASSIFICACAO} nivel="subsecao" valor={subsecao} secaoId={secaoId} semSecaoEscolhida={secao === 'sem'} aoEscolher={id => mudar({ subsecao: id || null })} classificacao={classificacao} registros={registros} /></>}

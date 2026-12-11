@@ -94,11 +94,11 @@ describe('FT-FILTROS-UX: composição e permissões', () => {
     const alternancias = [...h.matchAll(/aria-controls="(fichas-[^"]+)"/g)].map(([, ids]) => ids);
     expect(alternancias).toHaveLength(2);
     for (const id of alternancias.flatMap(ids => ids.split(' '))) expect(h, id).toContain(`id="${id}"`);
-    expect(h).toMatch(/<button id="fichas-mais-filtros-alternar"[^>]*class="[^"]*max-\[1179px\]:hidden/);
-    expect(h).toMatch(/<div id="fichas-mais-filtros" hidden="" class="[^"]*max-\[1179px\]:hidden/);
-    expect(h).toMatch(/<div id="fichas-gestao" class="[^"]*max-\[1179px\]:hidden/);
+    expect(h).toMatch(/<button id="fichas-mais-filtros-alternar"[^>]*class="[^"]*max-\[1179\.98px\]:hidden/);
+    expect(h).toMatch(/<div id="fichas-mais-filtros" hidden="" class="[^"]*max-\[1179\.98px\]:hidden/);
+    expect(h).toMatch(/<div id="fichas-gestao" class="[^"]*max-\[1179\.98px\]:hidden/);
     // Aplicar e Limpar ficam sempre à vista.
-    expect(h).not.toMatch(/type="submit"[^>]*max-\[1179px\]:hidden/);
+    expect(h).not.toMatch(/type="submit"[^>]*max-\[1179\.98px\]:hidden/);
   });
   it.each([['sem filtro', lerFiltrosDeFicha({})], ['todos os filtros', todos], ['sem seção', lerFiltrosDeFicha({ secao: 'sem' })]])('nenhum campo com nome fica desativado (%s): o GET envia tudo', (_, filtros) => {
     const h = render(filtros);
@@ -109,6 +109,7 @@ describe('FT-FILTROS-UX: composição e permissões', () => {
   it('com "Sem seção" escolhida, a Subseção diz que não há subseção, em vez de pedir uma seção', () => {
     const h = render(lerFiltrosDeFicha({ secao: 'sem' }));
     expect(h).toMatch(/<input id="filtros-subsecao"[^>]*disabled=""[^>]*placeholder="Sem subseção"/);
+    expect(h).toContain('<p id="filtros-subsecao-orientacao" class="sr-only">Fichas sem seção não têm subseção. Escolha uma seção para filtrar ou criar uma subseção.</p>');
     expect(render(lerFiltrosDeFicha({}))).toMatch(/<input id="filtros-subsecao"[^>]*placeholder="Escolha uma seção"/);
   });
   it('estado inicial sem filtro não reserva área para o resumo e conserva Aplicar/Limpar', () => {

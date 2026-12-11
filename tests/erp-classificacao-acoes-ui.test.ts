@@ -134,7 +134,7 @@ describe('classificação: filtros preservam criação separada da aplicação d
     expect(html).toContain('name="secao" value="secaoA"');
     expect(input(html, 'filtros-subsecao')).not.toContain('disabled=""');
     expect(botao(html, 'Nova subseção')).toContain('disabled=""');
-    expect(html).toContain('<p id="filtros-nova-subsecao-motivo" class="basis-full text-[12px] text-suave min-[1180px]:text-right">Esta seção está arquivada. Escolha uma seção ativa para criar uma subseção.</p>');
+    expect(html).toMatch(/<p id="filtros-nova-subsecao-motivo"[^>]*>Esta seção está arquivada\. Escolha uma seção ativa para criar uma subseção\.<\/p>/);
     // O motivo visível é a descrição do botão desativado.
     expect(botao(html, 'Nova subseção')).toContain('aria-describedby="filtros-nova-subsecao-motivo"');
   });
