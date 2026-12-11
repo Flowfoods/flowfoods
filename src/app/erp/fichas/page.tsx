@@ -17,6 +17,8 @@ import { Aviso } from '@/components/erp/ui/superficies';
 import { AvisoDaListaDeFichas } from '@/components/erp/telas/fichas/aviso-da-lista';
 import { PainelDeSaude } from '@/components/erp/telas/fichas/saude';
 import { saudeDoCardapio } from '@/lib/erp/saude-do-cardapio';
+import { COOKIE_SAUDE, saudeAbertaPara } from '@/lib/erp/saude-preferencia';
+import { cookies } from 'next/headers';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,6 +44,9 @@ export default async function ErpFichasPage(
   const classificacao = await carregarClassificacaoDosFiltros(acaoBuscarClassificacao, filtros.secao, filtros.subsecao);
   // 24/10 (referência Nina): a saúde do cardápio, só para quem vê preços e na lista sem filtro (com filtro, a lista já é o recorte).
   const saude = verPrecos && !temFiltroDeFicha(filtros) && pagina.pagina === 1 ? await saudeDoCardapio(ctx.cliente) : null;
+  // Decisão 548: a Saúde chega aberta ou fechada como ESTA pessoa a deixou neste aparelho (cookie lido no servidor).
+  const pessoa = `erp:${ctx.sessao.userId}`;
+  const saudeAberta = saude ? saudeAbertaPara((await cookies()).get(COOKIE_SAUDE)?.value, pessoa) : false;
   return (
     <div className="space-y-6">
       <CabecalhoDasFichas
@@ -56,7 +61,15 @@ export default async function ErpFichasPage(
       </CabecalhoDasFichas>
       <AvisoDaListaDeFichas cliente={ctx.cliente} base={BASE} filtros={filtros} feito={searchParams.feito} referencia={searchParams.ref} />
       {pagina.avisoFiltro && <Aviso tom="alerta" titulo={pagina.avisoFiltro} />}
-      {saude && <PainelDeSaude saude={saude} base={BASE} configuracaoHref={`${BASE}/canais`} pessoa={`erp:${ctx.sessao.userId}`} />}
+      {saude && (
+        <PainelDeSaude
+          saude={saude}
+          base={BASE}
+          configuracaoHref={`${BASE}/canais`}
+          pessoa={pessoa}
+          abertaInicial={saudeAberta}
+        />
+      )}
       <TelaListaFichas
         base={BASE}
         {...pagina}

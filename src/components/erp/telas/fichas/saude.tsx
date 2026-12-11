@@ -8,10 +8,10 @@
  *    na ordem de resolver: custo → meta → preço.
  * As contas são as da lista (nenhuma fórmula nova); sem dados não vira zero.
  *
- * 11/12/2026 (decisão de Rodolfo): o painel fica recolhido numa linha — pratos
- * prontos e o resumo por canal, nas mesmas contas — para a primeira ficha
- * aparecer sem rolar; os detalhes abrem ao tocar e o aparelho lembra a escolha
- * de cada pessoa (`SaudeRecolhivel`).
+ * 11/12/2026 (decisão de Rodolfo, 548): o painel fica recolhido numa linha —
+ * pratos prontos e o resumo por canal, nas mesmas contas das barras — para a
+ * primeira ficha aparecer sem rolar; os detalhes abrem ao tocar e o aparelho
+ * lembra a escolha de cada pessoa (`SaudeRecolhivel`).
  */
 
 import Link from 'next/link';
@@ -22,7 +22,8 @@ import { LINK_DE_TEXTO } from '../../ui/estilos';
 import { Barra } from '../../ui/superficies';
 import { SaudeRecolhivel } from './saude-recolhivel';
 
-const plural = (n: number, um: string, varios: string) => `${n.toLocaleString('pt-BR')} ${n === 1 ? um : varios}`;
+const fmt = (valor: number) => valor.toLocaleString('pt-BR');
+const plural = (valor: number, um: string, varios: string) => `${fmt(valor)} ${valor === 1 ? um : varios}`;
 /** "na Loja", "no Delivery", "no iFood". */
 const noCanal = (c: SaudeDoCanal['canal']) => `${c === 'LOJA' ? 'na' : 'no'} ${CANAIS[c].curto}`;
 
@@ -51,13 +52,18 @@ function BarraDoCanal({ s }: { s: SaudeDoCanal }) {
 }
 
 /**
- * Resumo de um canal na linha fechada, curto para caber: "Loja: 2 de 13 na meta, 1 acima". Sem nenhum prato na meta
- * nem acima, diz quantos estão sem dados (não "0 na meta" sozinho). As contas são as das barras.
+ * Resumo de um canal na linha fechada, com as MESMAS três contas da barra do canal: "Loja: 2 na meta, 1 acima, 10 sem
+ * dados". Conta zerada não aparece (nunca "0 na meta" escondendo os sem dados); canal sem prato oferecido diz isso.
  */
-function resumoDoCanal(s: SaudeDoCanal): string {
-  if (s.ofertados === 0) return `${CANAIS[s.canal].curto}: nenhum prato oferecido`;
-  if (s.dentro + s.acima === 0) return `${CANAIS[s.canal].curto}: ${s.semCusto + s.semMeta + s.semPreco} sem dados`;
-  return `${CANAIS[s.canal].curto}: ${s.dentro} de ${s.ofertados} na meta${s.acima ? `, ${s.acima} acima` : ''}`;
+export function resumoDoCanal(s: SaudeDoCanal): string {
+  const semDados = s.semCusto + s.semMeta + s.semPreco;
+  const contas = [
+    s.dentro > 0 && `${fmt(s.dentro)} na meta`,
+    s.acima > 0 && `${fmt(s.acima)} acima`,
+    semDados > 0 && `${fmt(semDados)} sem dados`,
+  ].filter(Boolean);
+  // Cada prato oferecido cai em exatamente uma das três contas (`saudeDoCardapio`).
+  return `${CANAIS[s.canal].curto}: ${s.ofertados === 0 ? 'nenhum prato oferecido' : contas.join(', ')}`;
 }
 
 export function PainelDeSaude({
@@ -65,12 +71,15 @@ export function PainelDeSaude({
   base,
   configuracaoHref,
   pessoa,
+  abertaInicial = false,
 }: {
   saude: SaudeDoCardapio;
   base: string;
   configuracaoHref: string;
-  /** Quem está vendo (memória do aberto/fechado no aparelho, por pessoa). */
+  /** Quem está vendo: "erp:<id>" ou "barney:<id>" (o aparelho lembra o aberto/fechado de cada pessoa). */
   pessoa: string;
+  /** Como esta pessoa deixou a Saúde neste aparelho (`saudeAbertaPara`, cookie lido no servidor). */
+  abertaInicial?: boolean;
 }) {
   if (saude.pratos === 0) return null;
   const semMeta = saude.canais.reduce((n, c) => n + c.semMeta, 0);
@@ -100,22 +109,15 @@ export function PainelDeSaude({
   return (
     <SaudeRecolhivel
       pessoa={pessoa}
+      abertaInicial={abertaInicial}
       resumo={
-        <p>
-          <span className="font-semibold tabular-nums text-texto">
-            {saude.prontos} de {saude.pratos}
-          </span>{' '}
-          {saude.pratos === 1 ? 'prato pronto' : 'pratos prontos'}
-          <span className="min-[1440px]:hidden"> para decidir o preço</span>
-          <span className="hidden min-[1440px]:inline">
-            {saude.canais.map((s) => (
-              <span key={s.canal}>
-                {' · '}
-                {resumoDoCanal(s)}
-              </span>
-            ))}
-          </span>
-        </p>
+        <>
+          <span className="font-semibold tabular-nums text-texto">{`${fmt(saude.prontos)} de ${fmt(saude.pratos)}`}</span>
+          {` ${saude.pratos === 1 ? 'prato pronto' : 'pratos prontos'}`}
+          {saude.canais.map((s) => (
+            <span key={s.canal} className="tabular-nums">{` · ${resumoDoCanal(s)}`}</span>
+          ))}
+        </>
       }
     >
       <p className="mb-4 text-[12px] leading-snug text-suave">

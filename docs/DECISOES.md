@@ -4973,35 +4973,40 @@ A revisão independente dessa mudança fez duas rodadas e uma confirmação:
 
 ### 548. 2026-12-11 · Ficha Técnica · Saúde do cardápio recolhida numa linha
 
-**Decisão de Rodolfo (11/12):** depois dos filtros compactos (547), a primeira ficha ainda ficava abaixo da dobra no desktop de referência. A Saúde do cardápio passa a abrir fechada, numa linha: pratos prontos e, a partir de 1440 px, o resumo de cada canal. As barras, o "o que falta" e os atalhos abrem ao tocar em "Ver detalhes". O aparelho lembra a escolha de cada pessoa.
+**Decisão de Rodolfo (11/12):** depois dos filtros compactos (547), a primeira ficha ainda ficava abaixo da dobra no monitor de referência (1542 × 828). Entre as opções apresentadas, ele escolheu "Saúde vira uma linha": "O painel mostra só o número principal (pratos prontos) e um resumo por canal, numa linha. As barras e o 'o que falta' abrem ao tocar e ficam lembrados no aparelho. As contas e os atalhos para a lista filtrada continuam os mesmos."
 
-**Como:**
-- `<details>` nativo: sem JavaScript, abre e fecha do mesmo jeito.
-- Linha fechada: "3 de 13 pratos prontos para decidir o preço". A partir de 1440 px, a frase fica "pratos prontos" e entra cada canal: "Loja: 2 de 13 na meta, 1 acima". Canal sem nenhum prato na meta nem acima mostra quantos estão "sem dados", e não "0 de N na meta". Canal sem pratos mostra "nenhum prato oferecido". As contas são as das barras; não há fórmula nova.
-- Abaixo de 1440 px, a linha mostra só o número principal. Com o texto de cada canal, a linha passaria para duas (medido com contagens de três dígitos em 1180, 1280, 1366, 1440 e 1542 px).
-- No celular, o resumo desce para baixo do título, inteiro.
-- A memória fica só no navegador (`localStorage`), com uma chave por pessoa e por entrada (`erp:` ou `barney:` mais o id da sessão). Em aparelho compartilhado, quem entra depois não abre a saúde por causa da escolha de outra pessoa. Sem `localStorage`, funciona igual, só não lembra.
+**Escolhas de implementação (da sessão, não de Rodolfo):**
+- `<details>` nativo: abre e fecha sem JavaScript. O título continua sendo o `h2` que dá nome à seção; o resumo e "Ver detalhes" ficam dentro do `summary`, só com texto, sem bloco.
+- Linha fechada: "3 de 13 pratos prontos · Loja: 2 na meta, 1 acima, 10 sem dados · Delivery: nenhum prato oferecido · iFood: 5 sem dados". Cada prato oferecido cai em exatamente uma das três contas, e conta zerada não aparece: nunca "0 na meta". As contas são as das barras; não há fórmula nova.
+- O resumo de todos os canais aparece em qualquer largura. Do xl (1280 px) em diante, fica entre o título e "Ver detalhes". Abaixo disso, título e "Ver detalhes" ficam em cima e o resumo inteiro embaixo. Quando as contas não cabem numa linha, o texto quebra; nenhum canal é escondido.
+- "Lembrados no aparelho": cookie `ff_saude`, só HTTP (o JavaScript da página não o lê), lido pelo servidor ao montar a página. Guarda a lista de quem deixou a Saúde aberta neste navegador (`erp:` ou `barney:` mais o id interno da conta, até 8 pessoas), por um ano, como as preferências de menu e tema. Sem nome, e-mail ou loja.
+- Por isso a página já chega aberta ou fechada, sem pular depois de carregar. Em aparelho compartilhado, quem entra depois não abre a Saúde por causa da escolha de outra pessoa, e quem abre o parceiro pelo Barney é outra pessoa, mesmo no mesmo aparelho.
+- Abrir ou fechar grava a escolha por uma ação do servidor. Se gravar falhar, a Saúde abre e fecha igual; só não fica lembrada.
 
-**Medido** (build de produção local, banco sintético de 58 fichas, dono e Barney; topo da primeira ficha em px):
+**Medido** (build de produção local, PostgreSQL descartável, massa sintética de 58 fichas; dono e Barney; antes = master `a693a7d4`; topo da primeira ficha em px):
 
 | Cenário | Saúde antes → fechada | 1ª ficha antes → depois |
 |---|---|---|
 | Referência 1542 × 828 | 348 → 50 | 926 → 628 (aparece sem rolar) |
 | Desktop 1440 × 900 | 348 → 50 | 896 → 598 |
-| Tablet 820 × 1180 | 538 → 50 | 1118 → 630 |
-| Celular 390 × 844 | 677 → 90 | 1318 → 731 (aparece sem rolar) |
-| 320 × 700 | 716 → 109 | 1409 → 802 |
-| Zoom 200% | 538 → 50 | 1086 → 598 |
+| Tablet 820 × 1180 | 538 → 65 | 1118 → 645 |
+| Celular 390 × 844 | 677 → 106 | 1318 → 747 (aparece sem rolar) |
+| 320 × 700 | 716 → 124 | 1409 → 817 |
+| Zoom 200% | 538 → 65 | 1086 → 613 |
 | Barney, referência | 348 → 50 | 926 → 628 |
-| Barney, celular | 677 → 90 | 1318 → 731 |
+| Barney, celular | 677 → 106 | 1318 → 747 |
 
-- Aberta, a Saúde mede 361 px na referência (antes 348) e 738 no celular (antes 677): a linha do resumo continua em cima.
+- A massa sintética não tem preço nem custo, então cada canal mostra só "58 sem dados". Com contas típicas de dois e três dígitos ("Loja: 2 na meta, 1 acima, 55 sem dados · Delivery: nenhum prato oferecido · iFood: 40 sem dados"), a linha fechada mede 48 px a partir de 1366 px, 61 px em 1280 ("Ver detalhes" desce), 81 px no tablet e 122 px no celular.
+- No pior caso medido (três contas de três dígitos em cada canal), a linha mede 61 px na referência; ela só cabe inteira numa linha a partir de 1920 px.
+- Aberta, a Saúde mede 361 px na referência (antes 348), 565 no tablet e 754 no celular (antes 677): a linha do resumo continua em cima.
 - Sem rolagem lateral em nenhum cenário. Claro e escuro conferidos.
 
-**Limite medido:** em 320 × 700 e no zoom de 200%, a primeira ficha continua abaixo da dobra. O cabeçalho e os filtros já ocupam 644 e 459 px dessas telas.
+**Limite medido:** em 320 × 700 e no zoom de 200%, a primeira ficha continua abaixo da dobra. O cabeçalho e os filtros já ocupam a maior parte dessas telas.
 
 **Sem** mudança de regra, permissão, rota, consulta ou dado. Quem não vê preços continua sem a Saúde; com filtro ou na página 2, ela não aparece, como antes.
 
-**Limite:** conferido em navegador headless. Safari no iPhone físico e VoiceOver ficam para o aceite.
+**Revisão independente:** a primeira versão foi reprovada. O resumo por canal sumia abaixo de 1440 px e podia mostrar "0 de N na meta"; a página pulava depois de carregar; o nome acessível juntava número e texto. Esta versão corrige os quatro pontos.
 
-**Reversão:** reverter os commits. Não há migração. A chave `ff-saude-cardapio:*` esquecida no navegador não afeta nada.
+**Limite:** conferido em Chromium sem tela (Playwright). Safari no iPhone físico e VoiceOver ficam para o aceite de Rodolfo.
+
+**Reversão:** reverter os commits. Não há migração. O cookie `ff_saude` que sobrar no navegador não afeta nada e vence sozinho.
