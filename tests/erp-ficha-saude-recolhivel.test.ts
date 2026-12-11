@@ -40,7 +40,7 @@ vi.mock('@/lib/erp/contexto', async () => {
 vi.mock('@/lib/rodolfo/sessao', () => ({ sessaoAdministrativaDaRequisicao: async () => estado.barney }));
 
 const { PainelDeSaude, novaGeracao, resumoDoCanal } = await import('@/components/erp/telas/fichas/saude');
-const { entradaDaRota } = await import('@/components/erp/telas/fichas/saude-recolhivel');
+const { criarMemoriaDaAba, entradaDaRota } = await import('@/components/erp/telas/fichas/saude-recolhivel');
 const { guardarSaudeDaPessoa } = await import('@/lib/erp/saude-preferencia-rota');
 const rotaDoErp = await import('@/app/erp/fichas/saude/route');
 const rotaDoBarney = await import('@/app/rodolfo/(painel)/erp/[slug]/fichas/saude/route');
@@ -163,6 +163,54 @@ describe('Saúde do cardápio recolhível', () => {
     expect(corpo).toContain('aria-label="Loja: 1.200 dentro da meta, 1.000 acima da meta, 34 sem dados"');
     expect(corpo).toContain('1.200 de 1.234 pratos com CMV calculado em todos os canais que oferecem');
     expect(html({ ...saude, pratos: 0, prontos: 0 })).toBe('');
+  });
+});
+
+describe('Memória da aba: a escolha só vale para página que apareceu antes dela', () => {
+  it('página nova vale como veio do servidor: a primeira vez de uma geração não muda nada', () => {
+    const aba = criarMemoriaDaAba();
+    aba.escolheu('erp', true);
+    expect(aba.aoMostrar('g1', 'erp')).toBeNull();
+  });
+
+  it('voltar pelo histórico: a página vista antes da escolha mostra a escolha, a última que vale', () => {
+    const aba = criarMemoriaDaAba();
+    expect(aba.aoMostrar('g1', 'erp')).toBeNull();
+    aba.escolheu('erp', true);
+    expect(aba.aoMostrar('g1', 'erp')).toBe(true);
+    aba.escolheu('erp', false);
+    expect(aba.aoMostrar('g1', 'erp')).toBe(false);
+  });
+
+  it('outra pessoa entra na mesma aba (sair e entrar não recarregam): a escolha da anterior não passa para ela', () => {
+    const aba = criarMemoriaDaAba();
+    aba.aoMostrar('do-dono', 'erp');
+    aba.escolheu('erp', true); // o dono abriu
+    // A lista do gerente veio do servidor depois da escolha do dono: fica como veio, também ao voltar até ela.
+    expect(aba.aoMostrar('do-gerente', 'erp')).toBeNull();
+    expect(aba.aoMostrar('do-gerente', 'erp')).toBeNull();
+    // Só uma escolha do gerente, feita depois, vale para a página dele.
+    aba.escolheu('erp', false);
+    expect(aba.aoMostrar('do-gerente', 'erp')).toBe(false);
+  });
+
+  it('ERP e Barney não se misturam: cada entrada tem a sua pessoa', () => {
+    const aba = criarMemoriaDaAba();
+    aba.aoMostrar('g-barney', 'barney');
+    aba.aoMostrar('g-erp', 'erp');
+    aba.escolheu('erp', true);
+    expect(aba.aoMostrar('g-barney', 'barney')).toBeNull();
+    expect(aba.aoMostrar('g-erp', 'erp')).toBe(true);
+  });
+
+  it('uma aba aberta o dia todo esquece as gerações mais antigas: voltar até elas mostra como vieram', () => {
+    const aba = criarMemoriaDaAba(2);
+    aba.aoMostrar('g1', 'erp');
+    aba.aoMostrar('g2', 'erp');
+    aba.aoMostrar('g3', 'erp'); // g1 sai da memória
+    aba.escolheu('erp', true);
+    expect(aba.aoMostrar('g3', 'erp')).toBe(true);
+    expect(aba.aoMostrar('g1', 'erp')).toBeNull(); // volta como nova
   });
 });
 

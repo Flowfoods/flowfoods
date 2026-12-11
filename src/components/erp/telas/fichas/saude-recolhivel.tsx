@@ -14,34 +14,67 @@
  * pular depois de carregar, e outra pessoa no mesmo aparelho começa fechada. Cada
  * aba lê a escolha ao abrir a página; uma aba não abre nem fecha a outra.
  *
- * Sem estado do React: quem manda é o <details>. Um toque feito antes de a página
- * terminar de carregar também é guardado (ao montar, o componente confere como o
- * <details> está). Os pedidos saem em fila, na ordem dos toques, e um toque que
- * volta ao que já está guardado não pede nada. Sem sessão, o middleware desvia o
- * pedido para a tela de entrar; o navegador não segue o desvio (nada a baixar).
+ * Quem manda é o <details>: o React só dá o aberto ou fechado da primeira montagem
+ * e nunca o reaplica. Na mesma URL (o link da própria lista, recolher o menu, trocar
+ * o tema), o Next monta a página de novo sem trocar o componente, com o cookie de
+ * quando o servidor a montou; com um toque ainda a caminho, esse cookie é velho, e
+ * reaplicá-lo desfaria o toque e gravaria o valor velho. Um toque feito antes de a
+ * página terminar de carregar também é guardado (ao montar, o componente confere
+ * como o <details> está). Os pedidos saem em fila, na ordem dos toques, e um toque
+ * que volta ao que já está guardado não pede nada. Sem sessão, o middleware desvia
+ * o pedido para a tela de entrar; o navegador não segue o desvio (nada a baixar).
  *
  * Voltar pelo histórico: o Next reaproveita a página que guardou, com o
  * `abertaInicial` de quando o servidor a montou. Por isso cada montagem traz uma
  * `geracao`, e esta aba lembra a ordem em que cada geração apareceu e a última
  * escolha de cada entrada (ERP ou Barney: uma pessoa em cada, como no cookie).
  * Página guardada mais velha que a escolha mostra a escolha, sem pedir nada; página
- * nova do servidor já chega com o cookie e vale como veio.
+ * nova do servidor já chega com o cookie e vale como veio. A regra está em
+ * `criarMemoriaDaAba`, testada sozinha.
  *
  * Dentro do <summary> só vão título e texto (HTML: conteúdo de frase e título).
  */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+
+type Entrada = 'barney' | 'erp';
 
 /** Qual pessoa do cookie a rota usa: a do Barney (`/rodolfo/...`) ou a do ERP. É o mesmo corte da rota no servidor. */
-export function entradaDaRota(rota: string): 'barney' | 'erp' {
+export function entradaDaRota(rota: string): Entrada {
   return rota.startsWith('/rodolfo/') ? 'barney' : 'erp';
 }
 
-/** Memória desta aba (some ao recarregar, quando o servidor já entrega a escolha). Só ordem e aberto/fechado. */
-let relogio = 0;
-const LIMITE_DE_GERACOES = 500;
-const apareceuEm = new Map<string, number>();
-const ultimaEscolha = new Map<'barney' | 'erp', { aberta: boolean; em: number }>();
+/**
+ * Memória de uma aba (some ao recarregar, quando o servidor já entrega a escolha): só ordem e aberto/fechado, sem
+ * pessoa. Uma escolha só vale para a página que apareceu ANTES dela nesta aba (a guardada pelo histórico). Página que
+ * apareceu depois veio do servidor com o cookie da pessoa daquele momento e vale como veio: é o que impede a escolha
+ * de uma pessoa de passar para a próxima que entrar na mesma aba (sair e entrar não recarregam a aba).
+ */
+export function criarMemoriaDaAba(limiteDeGeracoes = 500) {
+  let relogio = 0;
+  const apareceuEm = new Map<string, number>();
+  const ultimaEscolha = new Map<Entrada, { aberta: boolean; em: number }>();
+  return {
+    /** A pessoa abriu ou fechou nesta aba. */
+    escolheu(entrada: Entrada, aberta: boolean): void {
+      ultimaEscolha.set(entrada, { aberta, em: ++relogio });
+    },
+    /** A página desta geração vai aparecer: o que a Saúde deve mostrar, ou `null` para ficar como veio do servidor. */
+    aoMostrar(geracao: string, entrada: Entrada): boolean | null {
+      const vista = apareceuEm.get(geracao);
+      if (vista === undefined) {
+        apareceuEm.set(geracao, ++relogio);
+        // Uma aba aberta o dia todo não acumula sem fim; voltar até uma página tão antiga só mostra como ela veio.
+        if (apareceuEm.size > limiteDeGeracoes) apareceuEm.delete(apareceuEm.keys().next().value!);
+        return null;
+      }
+      const escolha = ultimaEscolha.get(entrada);
+      return escolha && escolha.em > vista ? escolha.aberta : null;
+    },
+  };
+}
+
+const memoriaDaAba = criarMemoriaDaAba();
 
 export function SaudeRecolhivel({
   rota,
@@ -63,6 +96,8 @@ export function SaudeRecolhivel({
   const titulo = useId();
   const corpo = useId();
   const detalhes = useRef<HTMLDetailsElement>(null);
+  // Só a primeira montagem: numa montagem nova na mesma instância, o `abertaInicial` pode ser de antes do último toque.
+  const [abertaNaMontagem] = useState(abertaInicial);
   const guardada = useRef(abertaInicial);
   const fila = useRef<Promise<unknown>>(Promise.resolve());
   const entrada = entradaDaRota(rota);
@@ -71,7 +106,7 @@ export function SaudeRecolhivel({
     (aberta: boolean) => {
       if (aberta === guardada.current) return;
       guardada.current = aberta;
-      ultimaEscolha.set(entrada, { aberta, em: ++relogio });
+      memoriaDaAba.escolheu(entrada, aberta);
       // A tela já mudou; guardar a escolha não segura nada. Sem cookie, só não lembra.
       fila.current = fila.current.then(() =>
         fetch(rota, {
@@ -92,18 +127,11 @@ export function SaudeRecolhivel({
   useLayoutEffect(() => {
     const el = detalhes.current;
     if (!el) return;
-    const vista = apareceuEm.get(geracao);
-    if (vista === undefined) {
-      apareceuEm.set(geracao, ++relogio);
-      // Uma aba aberta o dia todo não acumula sem fim; voltar até uma página tão antiga só mostra como ela veio.
-      if (apareceuEm.size > LIMITE_DE_GERACOES) apareceuEm.delete(apareceuEm.keys().next().value!);
-      return;
-    }
-    const escolha = ultimaEscolha.get(entrada);
-    if (!escolha || escolha.em < vista) return;
+    const escolha = memoriaDaAba.aoMostrar(geracao, entrada);
+    if (escolha === null) return;
     // O cookie já tem esta escolha (o pedido saiu quando ela foi feita): só a tela muda, sem pedir nada.
-    guardada.current = escolha.aberta;
-    if (el.open !== escolha.aberta) el.open = escolha.aberta;
+    guardada.current = escolha;
+    if (el.open !== escolha) el.open = escolha;
   }, [geracao, entrada]);
 
   // Toque antes de a página terminar de carregar: o <details> já mudou, mas o onToggle ainda não existia.
@@ -113,7 +141,7 @@ export function SaudeRecolhivel({
 
   return (
     <section aria-labelledby={titulo} className="ff-painel min-w-0 rounded-cartao border border-linha bg-painel">
-      <details ref={detalhes} open={abertaInicial} onToggle={(e) => guardar(e.currentTarget.open)} className="group">
+      <details ref={detalhes} open={abertaNaMontagem} onToggle={(e) => guardar(e.currentTarget.open)} className="group">
         {/* Celular e tablet: título e "Ver detalhes" em cima, o resumo inteiro embaixo. Do xl (1280 px) em diante, três
             colunas: o resumo fica entre os dois e, se as contas não couberem, quebra dentro da coluna do meio, sem
             esconder canais e sem levar "Ver detalhes" para uma linha sozinho. */}
