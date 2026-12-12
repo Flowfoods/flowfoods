@@ -255,6 +255,40 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     expect(await leitura.integracaoTentativaFinancial.count({ where: { conexaoId } })).toBe(2);
   }, 60_000);
 
+  it('reserva o diagnóstico da configuração à FlowFoods, mesmo quando a rede ou loja pode conferir a tentativa', async () => {
+    const local = await criarParceiro();
+    const { conexaoId } = await criarConexao(local);
+    const transporte = vi.fn();
+    const registrar = vi.fn();
+    const fontes = fontesDoBanco(db);
+    const volta = criarRotinaFinancialMensal(() => {}, {
+      fontes: { ...fontes, parceiros: async () => [local.parceiroId] },
+      conferir: entrada => conferirFinancialProducao(entrada, {
+        env: { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', INTEGRACAO_CHAVE_CIFRAGEM: 'a'.repeat(64) },
+        armazem: armazemEmMemoria(), origem: ent => buscarOrigemFinancialProducao(ent, db), registrar, transporte,
+      }),
+      ativa: () => true, agora: () => new Date('2024-03-10T15:00:00Z'), posse: async executar => executar(async () => true),
+    });
+    await volta();
+    expect(transporte).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
+
+    const leitura = doParceiro(local.parceiroId, db, { somenteLeitura: true });
+    const conferir = (alcance: Alcance) => lerConferenciaFinancial(leitura, alcance,
+      { parceiroId: local.parceiroId, homologacaoDeIntegracao: false },
+      { lojaId: local.lojaId, competencia: '2024-02', conexaoLeitura: conexaoId });
+    const recusa = { conexaoId, estado: 'RECUSADA', eventos: null, http: null, pendencias: [] };
+    const permissoes: Alcance['permissoes'] = new Set(['integracao.ver', 'faturamento.ver']);
+    for (const acesso of [{ nivel: 'REDE', lojas: 'todas' }, { nivel: 'LOJA', lojas: [local.lojaId] }] as const) {
+      const mesa = await conferir({ ...acesso, permissoes });
+      expect(mesa).toMatchObject({ ok: true, evidenciasEventos: [], tentativasColeta: [{ ...recusa, motivo: 'configuracao-do-coletor' }] });
+      expect(JSON.stringify(mesa)).not.toMatch(/configuracao-credencial-ausente|IFOOD_FIN_CLIENT_SECRET/);
+    }
+    expect(await conferir(ALCANCE_FLOWFOODS)).toMatchObject({
+      ok: true, evidenciasEventos: [], tentativasColeta: [{ ...recusa, motivo: 'configuracao-credencial-ausente' }],
+    });
+  });
+
   it('a mesa de produção não mostra tentativa de conexão TEST da loja', async () => {
     const homologacao = await criarParceiro({ homologacao: true });
     const teste = await homologacao.cliente.integracaoConexao.create({ data: {

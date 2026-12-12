@@ -105,6 +105,7 @@ describe('INT-1.2 · conferência e início do serviço', () => {
     try {
       exigirConfiguracao(['IFOOD_TEST_CLIENT_SECRET'], env);
     } catch (e) {
+      expect(e).toMatchObject({ codigo: 'configuracao-base-invalida' });
       mensagem = (e as Error).message;
     }
     expect(mensagem).toMatch(/ligada, mas a configuração não está pronta/);

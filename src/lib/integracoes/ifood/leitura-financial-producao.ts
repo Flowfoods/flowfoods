@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { armazemDoBanco } from '../core/armazem-token';
 import { registrarEvidenciaEventosFinancial } from '../core/evidencias-eventos-financial';
-import { exigirConfiguracao } from '../core/cofre';
+import { ErroDeCofre, exigirConfiguracao } from '../core/cofre';
+import { ehDiagnosticoDoColetor } from '../core/diagnostico-coletor';
 import { lerIdDaLojaIfood } from '../core/campos';
 import { ServicoDeToken, type ArmazemDeToken } from './auth';
 import { consultarEventosFinancialV3, ErroConsultaFinancialV3 } from './financial-v3-consultas';
@@ -43,12 +44,13 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
   if (!parametros.safeParse(entrada).success) return recusar(2, 'parametros-invalidos');
   if (d.env.SERVICO_DA_INTEGRACAO !== '1') return recusar(2, 'fora-do-worker');
   if (d.env.INTEGRACAO_IFOOD_ATIVA !== 'true') return recusar(2, 'integracao-desligada');
-  let fase: 'autorizacao' | 'merchant' | 'eventos' = 'autorizacao';
+  let fase: 'origem' | 'preparo' | 'merchant' | 'eventos' = 'origem';
   let bloqueio: 'origem-alterada' | 'credencial-alterada' | undefined;
   let http: number | null = null;
   try {
     const origem = await d.origem(entrada);
     if (!origem) return recusar(2, 'origem-nao-autorizada');
+    fase = 'preparo';
     if (!exigirConfiguracao([origem.app.nomeDoSegredo], d.env)) return recusar(2, 'configuracao-indisponivel');
     let credencial: string | undefined;
     const transporte: Transporte = async pedido => {
@@ -116,7 +118,12 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
     }
   } catch (erro) {
     if (bloqueio) return recusar(1, bloqueio);
-    if (fase === 'autorizacao') return recusar(2, 'origem-ou-configuracao-indisponivel');
+    if (fase === 'origem') return recusar(2, 'consulta-origem-indisponivel');
+    if (fase === 'preparo') {
+      // O recibo e o log só recebem códigos conhecidos, nunca a mensagem do cofre.
+      const motivo = erro instanceof ErroDeCofre && ehDiagnosticoDoColetor(erro.codigo) ? erro.codigo : 'preparo-indisponivel';
+      return recusar(2, motivo);
+    }
     if (erro instanceof ErroPacoteFontesFinancial) return recusar(1, 'escopo-ou-moeda-divergente');
     if (erro instanceof ErroConsultaFinancialV3 && erro.codigo === 'PAGINACAO') return recusar(1, 'paginacao-inconclusiva');
     return recusar(1, fase === 'merchant' ? 'consulta-merchant' : 'consulta-eventos-inconclusiva',

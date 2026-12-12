@@ -105,6 +105,29 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     expect(secao).toContain('Marca · Vínculo · origem final b1234567</h4>');
   });
 
+  it.each([
+    ['configuracao-referencia-invalida', 'Corrija a referência da credencial no cadastro do app.'],
+    ['configuracao-credencial-ausente', 'Disponibilize a credencial do app ao coletor.'],
+    ['configuracao-chave-ausente', 'Disponibilize ao coletor a chave que protege os tokens.'],
+    ['configuracao-chave-invalida', 'Confira o formato da chave que protege os tokens.'],
+    ['configuracao-base-invalida', 'Confira o endereço da API oficial usado pelo coletor.'],
+    ['consulta-origem-indisponivel', 'O ERP não conseguiu consultar o vínculo da loja.'],
+    ['preparo-indisponivel', 'O serviço não conseguiu preparar a consulta ao iFood.'],
+    ['origem-ou-configuracao-indisponivel', 'Não foi possível conferir o vínculo ou a configuração da coleta.'],
+    ['configuracao-do-coletor', 'A FlowFoods precisa conferir a configuração da coleta.'],
+  ])('traduz a recusa %s sem mostrar o código nem sugerir nova autorização', async (motivo, texto) => {
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', tentativasColeta: [
+      { conexaoId: 'c1', nomeConexao: 'Vínculo', nomeMarca: null, estado: 'RECUSADA', motivo, http: null,
+        eventos: null, pendencias: [], tentadaEm: new Date() },
+    ] });
+    const tela = await html({ loja: loja.id, competencia: '2026-06' }, '/rodolfo/integracoes/rede');
+    const secao = tela.match(/<section aria-labelledby="coleta-automatica".*?<\/section>/s)?.[0] ?? '';
+    expect(secao).toContain(texto);
+    expect(secao).not.toContain(motivo);
+    expect(secao).not.toMatch(/CLIENT_SECRET|INTEGRACAO_|R\$|Código de resposta|autoriza/i);
+    if (motivo === 'configuracao-do-coletor') expect(secao).not.toMatch(/credencial|chave|tokens|API/i);
+  });
+
   it('todo motivo da leitura Financial de produção tem texto na tela', () => {
     const fonte = readFileSync('src/lib/integracoes/ifood/leitura-financial-producao.ts', 'utf8');
     // Todo código em kebab-case do arquivo é motivo, menos a mensagem interna do erro da consulta de eventos.
