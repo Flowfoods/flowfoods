@@ -13,6 +13,7 @@ import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import type { conferirFinancialProducao } from '../ifood/leitura-financial-producao';
 import { diaDoPainelValido } from '../ifood/painel-campos';
+import { ehDiagnosticoDoColetor } from './diagnostico-coletor';
 
 export type EstadoTentativaFinancial = 'COLETADA' | 'RECUSADA' | 'INCONCLUSIVA';
 
@@ -84,7 +85,7 @@ export async function listarUltimasTentativasFinancial(tx: ClienteDoParceiro, al
   const { lojaId, ambiente, competencia, conexaoId } = filtro;
   if (ambiente !== 'PRODUCAO' || !lojaId || !diaDoPainelValido(competencia + '-01') ||
       !pode(alcance, 'integracao.ver', { lojaId }) || !pode(alcance, 'faturamento.ver', { lojaId })) return [];
-  return tx.sql<TentativaFinancial>`SELECT c.id AS "conexaoId", c."nomeExterno" AS "nomeConexao", m.nome AS "nomeMarca",
+  const tentativas = await tx.sql<TentativaFinancial>`SELECT c.id AS "conexaoId", c."nomeExterno" AS "nomeConexao", m.nome AS "nomeMarca",
     t.estado, t.motivo, t.http, t.eventos, t.pendencias, t."tentadaEm"
     FROM "IntegracaoConexao" c
     LEFT JOIN "Marca" m ON m."parceiroId"=c."parceiroId" AND m.id=c."marcaId"
@@ -96,4 +97,7 @@ export async function listarUltimasTentativasFinancial(tx: ClienteDoParceiro, al
     WHERE c."parceiroId"=${tx.parceiroId} AND c."lojaId"=${lojaId} AND c.provedor='IFOOD' AND c.ambiente='PRODUCAO'
       AND (${conexaoId ?? null}::text IS NULL OR c.id=${conexaoId ?? null})
     ORDER BY c."nomeExterno", c.id`;
+  // A configuração é da FlowFoods. O parceiro vê a tentativa, sem receber o diagnóstico técnico.
+  if (alcance.nivel === 'FLOWFOODS') return tentativas;
+  return tentativas.map(t => ehDiagnosticoDoColetor(t.motivo) ? { ...t, motivo: 'configuracao-do-coletor' } : t);
 }

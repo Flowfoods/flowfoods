@@ -74,6 +74,38 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     expect(c.requisicoes).toHaveLength(0);
   });
 
+  it.each([
+    { motivo: 'configuracao-referencia-invalida', nome: 'referencia-privada', alterar: {} },
+    { motivo: 'configuracao-credencial-ausente', alterar: { IFOOD_FIN_CLIENT_SECRET: ' ' } },
+    { motivo: 'configuracao-chave-ausente', alterar: { INTEGRACAO_CHAVE_CIFRAGEM: '' } },
+    { motivo: 'configuracao-chave-invalida', alterar: { INTEGRACAO_CHAVE_CIFRAGEM: 'chave-privada' } },
+    { motivo: 'configuracao-base-invalida', alterar: { IFOOD_API_BASE: 'https://invalida.invalid' } },
+    { motivo: 'configuracao-chave-ausente', alterar: { INTEGRACAO_CHAVE_CIFRAGEM: '', IFOOD_FIN_CLIENT_SECRET: '' } },
+  ])('identifica $motivo antes da saída e não inclui o conteúdo da configuração', async ({ motivo, nome, alterar }) => {
+    const c = cenario();
+    if (nome) c.buscar.mockResolvedValue({ ...origem, app: { ...origem.app, nomeDoSegredo: nome } });
+    const resultado = await conferirFinancialProducao(entrada, { ...c.d, env: { ...env, ...alterar } });
+    expect(resultado).toEqual({ codigo: 2, recibo: { fonte: 'FINANCIAL_EVENTS_V3', estado: 'RECUSADA',
+      coberturaMensal: 'NAO_COMPROVADA', motivo, http: null, impactoCentavos: null } });
+    expect(c.requisicoes).toHaveLength(0);
+    expect(c.registrar).not.toHaveBeenCalled();
+  });
+
+  it('separa falha de consulta do vínculo de falha inesperada de preparo sem repassar exceções', async () => {
+    const c = cenario();
+    const erro = new Error('detalhe-privado');
+    c.buscar.mockRejectedValueOnce(erro);
+    const consulta = await c.executar();
+    expect(consulta).toMatchObject({ codigo: 2, recibo: { motivo: 'consulta-origem-indisponivel', http: null } });
+    const preparo = await conferirFinancialProducao(entrada, {
+      ...c.d, env: { ...env, get IFOOD_FIN_CLIENT_SECRET(): string { throw erro; } },
+    });
+    expect(preparo).toMatchObject({ codigo: 2, recibo: { motivo: 'preparo-indisponivel', http: null } });
+    expect(JSON.stringify([consulta, preparo])).not.toContain(erro.message);
+    expect(c.requisicoes).toHaveLength(0);
+    expect(c.registrar).not.toHaveBeenCalled();
+  });
+
   it.each([{ loja: [] }, { loja: { id: outro } }, { loja: { nome: 'sintético' } }])('verifica o ID do merchant antes de Events', async ({ loja }) => {
     const c = cenario(undefined, loja);
     expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'merchant-nao-confirmado' } });

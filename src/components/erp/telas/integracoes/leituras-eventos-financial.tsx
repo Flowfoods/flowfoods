@@ -3,6 +3,7 @@ import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Painel } from '@/components/erp/ui/superficies';
 import { rotularOrigensDaConsultoria } from '@/lib/erp/consultoria-rotulos';
 import type { ResultadoConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
+import { ehDiagnosticoDoColetor, orientacaoDoColetor } from '@/lib/integracoes/core/diagnostico-coletor';
 import type { TentativaFinancial } from '@/lib/integracoes/core/tentativas-financial';
 import { dinheiroAnalytics, instanteAnalytics } from './formato-analytics';
 import { formatarCompetenciaFinancial, MedidaFinancial } from './medidas-conferencia-financial';
@@ -23,8 +24,10 @@ export const motivosDaTentativa = new Map<string, string>([
   ['integracao-desligada', 'A integração iFood estava desligada.'],
   ['origem-nao-autorizada', 'A conexão não tinha autorização Financial válida (app, vínculo ou loja).'],
   ['configuracao-indisponivel', 'A integração iFood não estava ligada no serviço.'],
-  ['origem-ou-configuracao-indisponivel',
-    'O serviço de integração não conseguiu conferir o vínculo ou a configuração do app Financial (credencial ou banco do ERP).'],
+  ['origem-ou-configuracao-indisponivel', 'Não foi possível conferir o vínculo ou a configuração da coleta.'],
+  ['consulta-origem-indisponivel', 'O ERP não conseguiu consultar o vínculo da loja.'],
+  ['preparo-indisponivel', 'O serviço não conseguiu preparar a consulta ao iFood.'],
+  ['configuracao-do-coletor', 'A FlowFoods precisa conferir a configuração da coleta.'],
   ['consulta-merchant', 'O iFood não confirmou a loja vinculada.'],
   ['merchant-nao-confirmado', 'A loja devolvida pelo iFood não corresponde ao vínculo.'],
   ['origem-alterada', 'O vínculo ou a autorização mudou durante a leitura.'],
@@ -55,7 +58,9 @@ function textosDaTentativa(t: TentativaFinancial): string[] {
     const n = t.eventos ?? 0;
     return [`Leitura confirmada com ${n.toLocaleString('pt-BR')} ${n === 1 ? 'evento' : 'eventos'}.`];
   }
-  const textos = t.motivo ? [motivosDaTentativa.get(t.motivo) ?? 'A leitura não foi concluída.'] : [];
+  const textos: string[] = [];
+  if (t.motivo) textos.push(ehDiagnosticoDoColetor(t.motivo)
+    ? orientacaoDoColetor(t.motivo) : motivosDaTentativa.get(t.motivo) ?? 'A leitura não foi concluída.');
   for (const p of t.pendencias) textos.push(pendenciasDaTentativa.get(p) ?? 'A leitura precisa de conferência.');
   if (t.http !== null) textos.push(`Código de resposta do iFood: ${t.http}.`);
   return textos;

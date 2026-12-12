@@ -120,12 +120,20 @@ export interface SituacaoDaConfiguracao {
  * com estas frases (`exigirConfiguracao`).
  */
 export function conferirConfiguracao(nomesDosSegredos: readonly string[], env: Ambiente = process.env): SituacaoDaConfiguracao {
+  const { ativa, problemas } = avaliarConfiguracao(nomesDosSegredos, env);
+  return { ativa, problemas };
+}
+
+// Mantém a lista completa para a Central e o primeiro diagnóstico para o serviço, sem interpretar mensagens.
+function avaliarConfiguracao(nomesDosSegredos: readonly string[], env: Ambiente) {
   const ativa = integracaoIfoodAtiva(env);
+  let primeiroCodigo: DiagnosticoDoColetor | undefined;
   const problemas: string[] = [];
   const tenta = (f: () => unknown) => {
     try {
       f();
     } catch (e) {
+      if (!problemas.length && e instanceof ErroDeCofre) primeiroCodigo = e.codigo;
       problemas.push(e instanceof ErroDeCofre ? e.message : 'Erro na configuração.');
     }
   };
@@ -133,13 +141,15 @@ export function conferirConfiguracao(nomesDosSegredos: readonly string[], env: A
   tenta(() => baseDaApiIfood(env));
   if (nomesDosSegredos.length === 0) problemas.push('Nenhum app cadastrado na Central de Integrações.');
   for (const nome of nomesDosSegredos) tenta(() => lerSegredo(nome, env));
-  return { ativa, problemas };
+  return { ativa, problemas, primeiroCodigo };
 }
 
 /** Para o início do serviço da integração: ligada e com problema, falha com a lista; desligada, devolve false (não roda). */
 export function exigirConfiguracao(nomesDosSegredos: readonly string[], env: Ambiente = process.env): boolean {
-  const s = conferirConfiguracao(nomesDosSegredos, env);
+  const s = avaliarConfiguracao(nomesDosSegredos, env);
   if (!s.ativa) return false;
-  if (s.problemas.length > 0) throw new ErroDeCofre(`A integração do iFood está ligada, mas a configuração não está pronta:\n- ${s.problemas.join('\n- ')}`);
+  if (s.problemas.length > 0) {
+    throw new ErroDeCofre(`A integração do iFood está ligada, mas a configuração não está pronta:\n- ${s.problemas.join('\n- ')}`, s.primeiroCodigo);
+  }
   return true;
 }
