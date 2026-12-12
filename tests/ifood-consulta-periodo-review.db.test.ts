@@ -43,10 +43,10 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       });
     } finally { await db.$disconnect(); }
   });
-  async function preparar() {
-    const parceiro = await db.parceiroFlow.create({ data: { nome, slug: randomUUID(), status: 'ATIVO', homologacaoDeIntegracao: true } });
+  async function preparar(banco = db) {
+    const parceiro = await banco.parceiroFlow.create({ data: { nome, slug: randomUUID(), status: 'ATIVO', homologacaoDeIntegracao: true } });
     parceiros.push(parceiro.id);
-    const cliente = doParceiro(parceiro.id, db);
+    const cliente = doParceiro(parceiro.id, banco);
     const lojaId = (await cliente.loja.create({ data: { parceiroId: parceiro.id, nome, slug: randomUUID() } })).id;
     const merchantId = randomUUID();
     const conexao = await ligarConexao(cliente, { provedor: 'IFOOD', ambiente: 'TEST', idExterno: merchantId, nomeExterno: nome, lojaId }, { nome });
@@ -110,11 +110,46 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       };
       await processarUmaConsultaPeriodoReviewTest(parceiro.id, {
         env, transporte, armazem: armazemEmMemoria(),
-        buscarApp: id => db.integracaoApp.findUnique({ where: { id } })
-      }, db, opcoes.signal);
+        buscarApp: id => banco.integracaoApp.findUnique({ where: { id } })
+      }, banco, opcoes.signal);
     };
     return { ctx, entrada, solicitar, ler, gerar, cliente, modulo, chamadas, lojaId };
   }
+
+  it.each(['America/Sao_Paulo', 'Asia/Tokyo'])('o fuso da sessão %s não muda a hora do pedido nem a reserva de cinco minutos', async fuso => {
+    const local = new URL(url!);
+    local.searchParams.set('options', [local.searchParams.get('options'), '-c TimeZone=' + fuso].filter(Boolean).join(' '));
+    const banco = new PrismaClient({ datasources: { db: { url: local.toString() } } });
+    try {
+      const [sessao] = await banco.$queryRaw<Array<{ fuso: string }>>`SELECT current_setting('TimeZone') AS fuso`;
+      expect(sessao.fuso).toBe(fuso);
+      const q = await preparar(banco);
+      const inicio = Date.now();
+      expect(await q.solicitar()).toEqual({ ok: true });
+      let prazo = 0;
+      await q.gerar([4], { duranteResumo: async () => {
+        const consulta = await q.cliente.consultaPeriodoReviewTest.findFirst({ where: { estado: 'EM_EXECUCAO' } });
+        prazo = consulta?.expiraEm?.getTime() ?? 0;
+      } });
+      const recibo = (await q.ler())!;
+      expect(recibo.estado).toBe('CONCLUIDA');
+      expect(Math.abs(recibo.solicitadoEm.getTime() - inicio)).toBeLessThan(30_000);
+      expect(Math.abs(prazo - inicio - 300_000)).toBeLessThan(30_000);
+
+      // Uma reserva de fato vencida falha sem outra chamada, mesmo fora de UTC.
+      const expirada = await preparar(banco);
+      expect(await expirada.solicitar()).toEqual({ ok: true });
+      const { id } = (await expirada.ler())!;
+      await expirada.cliente.consultaPeriodoReviewTest.update({ where: { id }, data: {
+        estado: 'EM_EXECUCAO', posse: randomUUID(), expiraEm: new Date(Date.now() - 60_000),
+      } });
+      await expirada.gerar([4]);
+      const fim = (await expirada.ler())!;
+      expect(fim.estado).toBe('FALHA');
+      expect(Math.abs(fim.concluidoEm!.getTime() - Date.now())).toBeLessThan(30_000);
+      expect(expirada.chamadas).toHaveLength(0);
+    } finally { await banco.$disconnect(); }
+  });
 
   it('deduplica formulários e workers; concilia duas páginas e separa o resumo de três meses', async () => {
     const q = await preparar();
