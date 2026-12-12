@@ -212,9 +212,12 @@ export function FiltrosDaLista({
   // "Ver quais são" no aviso), os campos nascem de novo com o valor da URL (um <select defaultValue> não acompanha a mudança
   // sozinho) e o pop-up que estava aberto fecha.
   const chave = queryDosFiltros(f);
+  // A busca não encolhe abaixo de 20rem: onde a linha não comporta busca, "Buscar" e "Filtro" (no celular, abaixo de 430 px), o
+  // Filtro desce para a linha de baixo, como o antigo "Filtros" do celular, e o texto de exemplo da busca aparece inteiro a
+  // partir de 360 px. Sem isso, ele saía cortado no celular ("Buscar ı" em 320 px).
   return (
-    <div className="flex items-start gap-2">
-      <form key={chave} role="search" action={base} className="flex min-w-0 flex-1 gap-2">
+    <div className="flex flex-wrap items-start gap-2">
+      <form key={chave} role="search" action={base} className="flex min-w-[min(20rem,100%)] flex-1 gap-2">
         <OcultosDaOrdem f={f} />
         <OcultosDoPopup f={f} />
         <label htmlFor="insumos-q" className="sr-only">

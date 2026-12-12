@@ -156,6 +156,19 @@ test('no celular, nada rola de lado, os controles têm 44 px e o Aplicar filtros
     await abrir(page, '/erp/insumos?tipo=EMBALAGEM');
     const semRolagemLateral = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     expect(await semRolagemLateral(), `${largura} px, fechado`).toBe(true);
+    // O texto de exemplo da busca aparece inteiro a partir de 360 px: o Filtro desce para a linha de baixo quando falta espaço.
+    if (largura === 390) {
+      const cabe = await busca(page)
+        .getByRole('searchbox')
+        .evaluate((el: HTMLInputElement) => {
+          const cs = getComputedStyle(el);
+          const medida = document.createElement('canvas').getContext('2d')!;
+          medida.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+          const largo = ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((s, k) => s - parseFloat(cs[k as 'paddingLeft']), el.getBoundingClientRect().width);
+          return medida.measureText(el.placeholder).width <= largo;
+        });
+      expect(cabe, '390 px: o texto de exemplo da busca aparece inteiro').toBe(true);
+    }
     await alvoDe44(busca(page).getByRole('searchbox'), `${largura} px · busca`);
     await alvoDe44(busca(page).getByRole('button', { name: 'Buscar' }), `${largura} px · Buscar`);
     await alvoDe44(botaoFiltro(page), `${largura} px · Filtro`);
