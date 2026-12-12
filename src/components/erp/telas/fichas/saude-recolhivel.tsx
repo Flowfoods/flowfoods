@@ -29,8 +29,14 @@
  * `geracao`, e esta aba lembra a ordem em que cada geração apareceu e a última
  * escolha de cada entrada (ERP ou Barney: uma pessoa em cada, como no cookie).
  * Página guardada mais velha que a escolha mostra a escolha, sem pedir nada; página
- * nova do servidor já chega com o cookie e vale como veio. A regra está em
+ * nova do servidor já chega com o cookie e vale como veio, a não ser que a tela já
+ * mostre outra coisa (a mesma página montada de novo com um toque a caminho): aí
+ * vale a tela, também ao voltar até essa página. A regra está em
  * `criarMemoriaDaAba`, testada sozinha.
+ *
+ * Outra pessoa entra por outra aba: a página que monta esta Saúde dá a ela uma chave
+ * por pessoa (`chaveDaPessoaNaSaude`), e a próxima montagem desta aba já troca o
+ * componente e mostra a Saúde de quem está agora, em vez do aberto da pessoa de antes.
  *
  * Dentro do <summary> só vão título e texto (HTML: conteúdo de frase e título).
  */
@@ -59,13 +65,19 @@ export function criarMemoriaDaAba(limiteDeGeracoes = 500) {
     escolheu(entrada: Entrada, aberta: boolean): void {
       ultimaEscolha.set(entrada, { aberta, em: ++relogio });
     },
-    /** A página desta geração vai aparecer: o que a Saúde deve mostrar, ou `null` para ficar como veio do servidor. */
-    aoMostrar(geracao: string, entrada: Entrada): boolean | null {
+    /**
+     * A página desta geração vai aparecer: o que a Saúde deve mostrar, ou `null` para ficar como está. `naTela` é como
+     * o <details> está agora; `doServidor`, como esta geração veio. Numa geração nova, a tela só difere do servidor
+     * quando é a mesma página montada de novo com um toque ainda a caminho (o servidor montou com o cookie de antes do
+     * toque): vale a tela, que entra como a última escolha, depois desta geração, para a volta até ela mostrar o mesmo.
+     */
+    aoMostrar(geracao: string, entrada: Entrada, naTela: boolean, doServidor: boolean): boolean | null {
       const vista = apareceuEm.get(geracao);
       if (vista === undefined) {
         apareceuEm.set(geracao, ++relogio);
         // Uma aba aberta o dia todo não acumula sem fim; voltar até uma página tão antiga só mostra como ela veio.
         if (apareceuEm.size > limiteDeGeracoes) apareceuEm.delete(apareceuEm.keys().next().value!);
+        if (naTela !== doServidor) ultimaEscolha.set(entrada, { aberta: naTela, em: ++relogio });
         return null;
       }
       const escolha = ultimaEscolha.get(entrada);
@@ -127,12 +139,12 @@ export function SaudeRecolhivel({
   useLayoutEffect(() => {
     const el = detalhes.current;
     if (!el) return;
-    const escolha = memoriaDaAba.aoMostrar(geracao, entrada);
+    const escolha = memoriaDaAba.aoMostrar(geracao, entrada, el.open, abertaInicial);
     if (escolha === null) return;
     // O cookie já tem esta escolha (o pedido saiu quando ela foi feita): só a tela muda, sem pedir nada.
     guardada.current = escolha;
     if (el.open !== escolha) el.open = escolha;
-  }, [geracao, entrada]);
+  }, [geracao, entrada, abertaInicial]);
 
   // Toque antes de a página terminar de carregar: o <details> já mudou, mas o onToggle ainda não existia.
   useEffect(() => {

@@ -17,7 +17,7 @@ import { Aviso } from '@/components/erp/ui/superficies';
 import { AvisoDaListaDeFichas } from '@/components/erp/telas/fichas/aviso-da-lista';
 import { PainelDeSaude } from '@/components/erp/telas/fichas/saude';
 import { saudeDoCardapio } from '@/lib/erp/saude-do-cardapio';
-import { COOKIE_SAUDE, saudeAbertaPara } from '@/lib/erp/saude-preferencia';
+import { COOKIE_SAUDE, chaveDaPessoaNaSaude, saudeAbertaPara } from '@/lib/erp/saude-preferencia';
 import { cookies } from 'next/headers';
 
 export const dynamic = 'force-dynamic';
@@ -68,6 +68,7 @@ export default async function ErpFichasPage(
           configuracaoHref={`${BASE}/canais`}
           rota={`${BASE}/saude`}
           abertaInicial={saudeAberta}
+          chavePessoa={chaveDaPessoaNaSaude(pessoa)}
         />
       )}
       <TelaListaFichas

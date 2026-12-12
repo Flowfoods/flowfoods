@@ -7,10 +7,12 @@
  * montar a página inteira de novo a cada toque. Se a Saúde voltar a gravar por ação, `guardaSaude` não vê o pedido.
  * Voltar pelo histórico mostra a escolha de agora (o Next reaproveita a página guardada), sem pedir nada; a página
  * montada de novo na mesma URL (aqui, ao trocar o tema) com um toque ainda a caminho não desfaz o toque nem grava o
- * valor velho; sem sessão, o toque não baixa a tela de entrar.
+ * valor velho, e ir a uma ficha e voltar continua mostrando o que estava na tela; se outra pessoa entra por outra aba,
+ * a próxima montagem desta aba mostra a Saúde dela; sem sessão, o toque não baixa a tela de entrar.
  */
 
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { hash } from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -212,6 +214,44 @@ test('página montada de novo na mesma URL com um toque ainda a caminho: fica co
   expect(pedidos).toEqual([JSON.stringify({ aberta: true }), JSON.stringify({ aberta: false })]);
   await expect(saudeDa(page)).not.toHaveAttribute('open');
   expect(await chegaAberta(page, '/erp/fichas')).toBe(false);
+
+  // Ir a uma ficha e voltar: o Next reaproveita a página montada com o cookie de antes do fechar (aberta), mas a Saúde
+  // mostra o que estava na tela, sem pedir nada.
+  await page.locator(`a[href="/erp/fichas/${dados().alfa.ficha.id}"]:visible`).first().click();
+  await expect(page).toHaveURL((url) => url.pathname === `/erp/fichas/${dados().alfa.ficha.id}`);
+  await page.goBack();
+  await expect(page).toHaveURL((url) => url.pathname === '/erp/fichas');
+  await expect(saudeDa(page)).not.toHaveAttribute('open');
+  await page.waitForTimeout(500);
+  expect(pedidos).toEqual([JSON.stringify({ aberta: true }), JSON.stringify({ aberta: false })]);
+});
+
+test('outra pessoa entra por outra aba: a próxima montagem desta aba mostra a Saúde dela, sem gravar nada', async ({ page }) => {
+  await fecharAjudaQuandoAbrir(page);
+  const pedidos = pedidosDaSaude(page, '/erp/fichas');
+  await abrir(page, '/erp/fichas');
+  const abriu = guardaSaude(page, '/erp/fichas');
+  await saudeDa(page).locator('summary').click();
+  expect((await abriu).status()).toBe(204);
+  await expect.poll(() => cookieDaSaude(page.context())).toMatch(/^erp:[\w-]+$/);
+  const doDono = await cookieDaSaude(page.context());
+
+  // Em outra aba do mesmo navegador, o dono sai e o gerente entra: o aparelho passa a mandar a sessão do gerente.
+  const { cookies } = JSON.parse(readFileSync(sessaoDe('gerente'), 'utf8')) as { cookies: Parameters<BrowserContext['addCookies']>[0] };
+  await page.context().addCookies(cookies);
+
+  // Nesta aba, a mesma URL é montada de novo (trocar o tema): a Saúde passa a ser a do gerente, que não a deixou aberta.
+  const montou = page.waitForResponse(
+    (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/erp/fichas' && r.request().headers()['rsc'] === '1',
+  );
+  await page.getByRole('button', { name: /^Conta de / }).click();
+  await page.getByRole('button', { name: 'Escuro', exact: true }).click();
+  await montou;
+  await expect(saudeDa(page)).not.toHaveAttribute('open');
+  // Nada foi gravado em nome do gerente: só o toque do dono saiu, e o aparelho continua só com o dono.
+  await page.waitForTimeout(500);
+  expect(pedidos).toEqual([JSON.stringify({ aberta: true })]);
+  expect(await cookieDaSaude(page.context())).toBe(doDono);
 });
 
 test('sem sessão, o toque não baixa a tela de entrar', async ({ page }) => {

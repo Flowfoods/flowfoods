@@ -78,6 +78,7 @@ export function PainelDeSaude({
   configuracaoHref,
   rota,
   abertaInicial = false,
+  chavePessoa,
 }: {
   saude: SaudeDoCardapio;
   base: string;
@@ -86,6 +87,8 @@ export function PainelDeSaude({
   rota: string;
   /** Como esta pessoa deixou a Saúde neste aparelho (`saudeAbertaPara`, cookie lido no servidor). */
   abertaInicial?: boolean;
+  /** Quem está vendo, como chave opaca (`chaveDaPessoaNaSaude`): outra pessoa troca o componente na próxima montagem. */
+  chavePessoa?: string;
 }) {
   if (saude.pratos === 0) return null;
   // Cada montagem no servidor tem a sua: ao voltar pelo histórico, o navegador sabe que a página é a de antes.
@@ -116,6 +119,7 @@ export function PainelDeSaude({
 
   return (
     <SaudeRecolhivel
+      key={chavePessoa}
       rota={rota}
       geracao={geracao}
       abertaInicial={abertaInicial}

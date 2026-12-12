@@ -11,9 +11,11 @@ import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FILTROS_DE_FICHA_PADRAO, queryDosFiltrosDeFicha } from '@/lib/erp/ficha-campos';
 import type { SaudeDoCanal, SaudeDoCardapio } from '@/lib/erp/saude-do-cardapio';
+import { readFileSync } from 'node:fs';
 import {
   COOKIE_SAUDE,
   PESSOAS_LEMBRADAS,
+  chaveDaPessoaNaSaude,
   lembrarSaude,
   pessoasComSaudeAberta,
   saudeAbertaPara,
@@ -170,47 +172,70 @@ describe('Memória da aba: a escolha só vale para página que apareceu antes de
   it('página nova vale como veio do servidor: a primeira vez de uma geração não muda nada', () => {
     const aba = criarMemoriaDaAba();
     aba.escolheu('erp', true);
-    expect(aba.aoMostrar('g1', 'erp')).toBeNull();
+    expect(aba.aoMostrar('g1', 'erp', false, false)).toBeNull();
   });
 
   it('voltar pelo histórico: a página vista antes da escolha mostra a escolha, a última que vale', () => {
     const aba = criarMemoriaDaAba();
-    expect(aba.aoMostrar('g1', 'erp')).toBeNull();
+    expect(aba.aoMostrar('g1', 'erp', false, false)).toBeNull();
     aba.escolheu('erp', true);
-    expect(aba.aoMostrar('g1', 'erp')).toBe(true);
+    expect(aba.aoMostrar('g1', 'erp', false, false)).toBe(true);
     aba.escolheu('erp', false);
-    expect(aba.aoMostrar('g1', 'erp')).toBe(false);
+    expect(aba.aoMostrar('g1', 'erp', false, false)).toBe(false);
   });
 
   it('outra pessoa entra na mesma aba (sair e entrar não recarregam): a escolha da anterior não passa para ela', () => {
     const aba = criarMemoriaDaAba();
-    aba.aoMostrar('do-dono', 'erp');
+    aba.aoMostrar('do-dono', 'erp', false, false);
     aba.escolheu('erp', true); // o dono abriu
     // A lista do gerente veio do servidor depois da escolha do dono: fica como veio, também ao voltar até ela.
-    expect(aba.aoMostrar('do-gerente', 'erp')).toBeNull();
-    expect(aba.aoMostrar('do-gerente', 'erp')).toBeNull();
+    expect(aba.aoMostrar('do-gerente', 'erp', false, false)).toBeNull();
+    expect(aba.aoMostrar('do-gerente', 'erp', false, false)).toBeNull();
     // Só uma escolha do gerente, feita depois, vale para a página dele.
     aba.escolheu('erp', false);
-    expect(aba.aoMostrar('do-gerente', 'erp')).toBe(false);
+    expect(aba.aoMostrar('do-gerente', 'erp', false, false)).toBe(false);
   });
 
   it('ERP e Barney não se misturam: cada entrada tem a sua pessoa', () => {
     const aba = criarMemoriaDaAba();
-    aba.aoMostrar('g-barney', 'barney');
-    aba.aoMostrar('g-erp', 'erp');
+    aba.aoMostrar('g-barney', 'barney', false, false);
+    aba.aoMostrar('g-erp', 'erp', false, false);
     aba.escolheu('erp', true);
-    expect(aba.aoMostrar('g-barney', 'barney')).toBeNull();
-    expect(aba.aoMostrar('g-erp', 'erp')).toBe(true);
+    expect(aba.aoMostrar('g-barney', 'barney', false, false)).toBeNull();
+    expect(aba.aoMostrar('g-erp', 'erp', false, false)).toBe(true);
   });
 
   it('uma aba aberta o dia todo esquece as gerações mais antigas: voltar até elas mostra como vieram', () => {
     const aba = criarMemoriaDaAba(2);
-    aba.aoMostrar('g1', 'erp');
-    aba.aoMostrar('g2', 'erp');
-    aba.aoMostrar('g3', 'erp'); // g1 sai da memória
+    aba.aoMostrar('g1', 'erp', false, false);
+    aba.aoMostrar('g2', 'erp', false, false);
+    aba.aoMostrar('g3', 'erp', false, false); // g1 sai da memória
     aba.escolheu('erp', true);
-    expect(aba.aoMostrar('g3', 'erp')).toBe(true);
-    expect(aba.aoMostrar('g1', 'erp')).toBeNull(); // volta como nova
+    expect(aba.aoMostrar('g3', 'erp', false, false)).toBe(true);
+    expect(aba.aoMostrar('g1', 'erp', false, false)).toBeNull(); // volta como nova
+  });
+
+  it('a mesma página montada de novo com um toque a caminho: vale a tela, também ao voltar até ela pelo histórico', () => {
+    const aba = criarMemoriaDaAba();
+    aba.aoMostrar('g1', 'erp', false, false);
+    aba.escolheu('erp', true); // abriu (o cookie já tem)
+    aba.escolheu('erp', false); // fechou; o pedido ainda está a caminho
+    // O servidor montou a mesma página com o cookie de antes do fechar (aberta); a tela continua fechada: fica.
+    expect(aba.aoMostrar('g2', 'erp', false, true)).toBeNull();
+    // Ir a uma ficha e voltar: o Next remonta g2 como veio do servidor (aberta), e a Saúde mostra o que estava na tela.
+    expect(aba.aoMostrar('g2', 'erp', true, true)).toBe(false);
+  });
+
+  it('página nova igual ao servidor não vira escolha: nada muda numa página vista antes dela', () => {
+    const aba = criarMemoriaDaAba();
+    aba.aoMostrar('g1', 'erp', true, true);
+    aba.aoMostrar('g2', 'erp', false, false);
+    expect(aba.aoMostrar('g1', 'erp', true, true)).toBeNull();
+    // Diferente do servidor (toque antes de a página carregar): a tela vira a escolha, depois de g2.
+    aba.aoMostrar('g3', 'erp', true, false);
+    expect(aba.aoMostrar('g1', 'erp', false, false)).toBe(true);
+    expect(aba.aoMostrar('g3', 'erp', false, false)).toBe(true);
+    expect(aba.aoMostrar('g3', 'barney', false, false)).toBeNull();
   });
 });
 
@@ -242,6 +267,21 @@ describe('Memória da Saúde no aparelho, por pessoa', () => {
     expect(depois).toHaveLength(PESSOAS_LEMBRADAS);
     expect(depois[0]).toBe('barney:novo');
     expect(depois).not.toContain(`erp:p${PESSOAS_LEMBRADAS - 1}`);
+  });
+
+  it('a Saúde na tela tem uma chave por pessoa, curta e sem o identificador (outra pessoa troca o componente)', () => {
+    const chaves = ['erp:abc123', 'erp:abd123', 'barney:abc123'].map(chaveDaPessoaNaSaude);
+    for (const chave of chaves) {
+      expect(chave).toMatch(/^[A-Za-z0-9_-]{16}$/);
+      expect(chave).not.toContain('abc');
+    }
+    expect(new Set(chaves).size).toBe(3);
+    expect(chaveDaPessoaNaSaude('erp:abc123')).toBe(chaves[0]);
+    // As duas páginas que montam a Saúde dão a ela a chave de quem está vendo (a mesma pessoa do cookie).
+    for (const pagina of ['src/app/erp/fichas/page.tsx', 'src/app/rodolfo/(painel)/erp/[slug]/fichas/page.tsx']) {
+      expect(readFileSync(pagina, 'utf8'), pagina).toContain('chavePessoa={chaveDaPessoaNaSaude(pessoa)}');
+    }
+    expect(readFileSync('src/components/erp/telas/fichas/saude.tsx', 'utf8')).toMatch(/<SaudeRecolhivel\s+key=\{chavePessoa\}/);
   });
 });
 
