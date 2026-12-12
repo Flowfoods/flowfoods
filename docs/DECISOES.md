@@ -5074,7 +5074,7 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 - O tempo máximo libera a pessoa, não a conexão. Na revisão, 12 Sair ao mesmo tempo com uma tabela travada ocuparam as 9 conexões do Prisma do ERP, e outra entrada falhou até a trava sair. Antes desta decisão, a própria requisição ficava presa do mesmo jeito (inferido, não medido na master). Um tempo máximo no próprio banco (`lock_timeout` ou `statement_timeout` nessas idas) fica para outra fatia.
 - Na troca de pessoa no aparelho, o erro do banco ainda mostra a página de erro padrão do Next, em inglês, e a entrada da outra pessoa para. Com o banco parado, a entrada espera sem tempo máximo (15 a 29 s na revisão), e o cookie da administração anterior só sai do navegador quando a resposta chega. Os dois casos já existiam antes desta decisão e ficam para outra fatia.
 
-**Reversão:** reverter os dois commits. Não há migração.
+**Reversão:** reverter o merge do PR 173 (ou os três commits dele; o terceiro só muda este texto). Não há migração.
 
 ### 550. 2026-12-11 · Publicação · Impressão do código servida e conferida depois do deploy
 
