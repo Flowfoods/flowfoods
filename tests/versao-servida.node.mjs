@@ -2,13 +2,14 @@
 // teste acessa o site.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { arquivosDoContexto, impressaoDoCodigo, manifestoDoContexto, PARTE_DA_RAIZ } from '../scripts/impressao-do-codigo.mjs';
 import {
-  conferirAntes, conferirDepois, lerEsperada, origemDoSite, PAGINAS_DE_SAUDE, partesDiferentes, versaoNoAr,
+  commitDoLsRemote, conferirAntes, conferirDepois, lerEsperada, lerPontaDaMaster, origemDoSite, PAGINAS_DE_SAUDE,
+  partesDiferentes, PRAZO_DA_REQUISICAO_MS, PRAZO_DEPOIS_MS, repositorioPublico, versaoNoAr,
 } from '../scripts/conferir-versao-servida.mjs';
 
 const raizDoRepo = new URL('..', import.meta.url).pathname;
@@ -62,6 +63,17 @@ test('impressão: o que não vem do commit fica de fora (só na raiz)', () => {
     writeFileSync(join(sujo, 'src/node_modules/m.js'), 'b');
     assert.deepEqual(arquivosDoContexto(sujo).filter((c) => c.startsWith('src/')), ['src/a.ts', 'src/b/c.ts', 'src/docker-compose.yml', 'src/node_modules/m.js']);
   } finally { rmSync(limpo, { recursive: true }); rmSync(sujo, { recursive: true }); }
+});
+
+test('impressão: a ordem em que o disco lista as pastas não muda a lista (ela é ordenada no fim)', () => {
+  const pasta = contexto({ ...BASE, 'src/m.ts': 'm', 'src/b/a.ts': 'a', 'z.json': '{}', 'a/b.txt': 'b', 'Z.txt': 'Z' });
+  try {
+    const normal = arquivosDoContexto(pasta);
+    const invertida = arquivosDoContexto(pasta, (caminho) => readdirSync(caminho).reverse());
+    assert.deepEqual(invertida, normal, 'outra ordem do disco, mesma lista');
+    assert.deepEqual(normal, [...normal].sort(), 'ordem das unidades de código');
+    assert.equal(normal.length, 9);
+  } finally { rmSync(pasta, { recursive: true }); }
 });
 
 test('impressão: link simbólico e nome com quebra de linha interrompem o cálculo', () => {
@@ -149,6 +161,9 @@ test('no ar: lê a impressão sem guardar cache e diz por que não há uma', asy
 test('no ar: corpo grande demais ou resposta lenta não travam a conferência', async () => {
   const grande = simulado({ '/api/versao': () => new Response('x'.repeat(70_000), { status: 200 }) });
   assert.deepEqual(await versaoNoAr(config.site, 'g', grande.deps), { impressao: null, motivo: 'resposta fora do formato' });
+  // JSON válido, com a impressão certa, mas maior que 64 KB: o limite é o que barra.
+  const grandeValido = simulado({ '/api/versao': () => json({ ...ESPERADA, enchimento: 'x'.repeat(70_000) }) });
+  assert.deepEqual(await versaoNoAr(config.site, 'gv', grandeValido.deps), { impressao: null, motivo: 'resposta fora do formato' });
   const lenta = simulado({ '/api/versao': () => new Promise(() => {}) });
   assert.deepEqual(await versaoNoAr(config.site, 'l', lenta.deps), { impressao: null, motivo: 'sem resposta no prazo' });
 });
@@ -184,10 +199,70 @@ test('depois do deploy: código errado até o prazo falha e aponta as partes dif
   assert.equal(s.chamadas.some((c) => c.url && new URL(c.url).pathname === '/entrar'), false);
 });
 
-test('depois do deploy: código certo com página de entrada fora do ar também falha', async () => {
+test('depois do deploy: código certo com página de entrada fora do ar até o prazo também falha', async () => {
   const s = simulado({ '/api/versao': json(ESPERADA), '/': html(), '/entrar': html(500) });
   assert.deepEqual(await conferirDepois(config, s.deps), { exitCode: 1, situacao: 'paginas_falharam', tentativas: 1 });
-  assert.match(s.resumos().at(-1), /\/entrar respondeu HTTP 500/);
+  assert.equal(s.chamadas.filter((c) => c.url && new URL(c.url).pathname === '/entrar').length, 7, 'lida a cada 10 s até o prazo');
+  assert.match(s.resumos().at(-1), /até o prazo \(7 leituras\): \/entrar respondeu HTTP 500/);
+});
+
+test('depois do deploy: falha passageira nas páginas de entrada é lida de novo dentro do prazo', async () => {
+  const s = simulado({ '/api/versao': json(ESPERADA), '/': html(), '/entrar': [html(502), new Error('rede'), html()] });
+  assert.deepEqual(await conferirDepois(config, s.deps), { exitCode: 0, situacao: 'confere', tentativas: 1 });
+  assert.equal(s.chamadas.filter((c) => c.url && new URL(c.url).pathname === '/entrar').length, 3);
+});
+
+test('depois do deploy: página de entrada redirecionando (3xx) não conta como no ar', async () => {
+  const s = simulado({ '/api/versao': json(ESPERADA), '/': () => new Response(null, { status: 301, headers: { Location: 'https://outro.test/' } }), '/entrar': html() });
+  assert.deepEqual(await conferirDepois(config, s.deps), { exitCode: 1, situacao: 'paginas_falharam', tentativas: 1 });
+  assert.match(s.resumos().at(-1), /\/ respondeu HTTP 301/);
+});
+
+test('depois do deploy: se a master já avançou, o vermelho diz por quê e pede para não repetir o deploy', async () => {
+  const commit = 'a'.repeat(40);
+  const repositorio = 'https://github.com/Exemplo/repo.git';
+  const pedidas = [];
+  const s = simulado({ '/api/versao': json(OUTRA) });
+  const r = await conferirDepois({ ...config, commit, repositorio }, { ...s.deps, pontaDaMaster: async (url) => { pedidas.push(url); return 'b'.repeat(40); } });
+  assert.deepEqual(r, { exitCode: 1, situacao: 'master_avancou', tentativas: 7 });
+  assert.deepEqual(pedidas, [repositorio], 'só pergunta a ponta quando não confere, uma vez');
+  assert.match(s.resumos().at(-1), /NÃO confere com este commit \(aaaaaaaa.*A master já avançou para bbbbbbbb.*Não repita este deploy/);
+  // Mesma ponta, ou ponta ilegível: o vermelho de sempre.
+  for (const ponta of [commit, null]) {
+    const t = simulado({ '/api/versao': json(OUTRA) });
+    assert.equal((await conferirDepois({ ...config, commit, repositorio }, { ...t.deps, pontaDaMaster: async () => ponta })).situacao, 'nao_confere');
+  }
+  // Conferiu: nem pergunta.
+  let perguntou = false;
+  const u = simulado({ '/api/versao': json(ESPERADA), '/': html(), '/entrar': html() });
+  assert.equal((await conferirDepois({ ...config, commit, repositorio }, { ...u.deps, pontaDaMaster: async () => { perguntou = true; return null; } })).situacao, 'confere');
+  assert.equal(perguntou, false);
+});
+
+test('ponta da master: git fora do checkout, sem configuração nem token; só um commit válido conta', async () => {
+  assert.equal(repositorioPublico({ GITHUB_REPOSITORY: 'Flowfoods/flowfoods' }), 'https://github.com/Flowfoods/flowfoods.git');
+  for (const ruim of [{}, { GITHUB_REPOSITORY: 'x' }, { GITHUB_REPOSITORY: 'x/y;z' }, { GITHUB_SERVER_URL: 'http://github.com', GITHUB_REPOSITORY: 'x/y' },
+    { GITHUB_SERVER_URL: 'https://u:s@github.com', GITHUB_REPOSITORY: 'x/y' }]) assert.equal(repositorioPublico(ruim), null, JSON.stringify(ruim));
+  const sha = 'c'.repeat(40);
+  assert.equal(commitDoLsRemote(`${sha}\trefs/heads/master\n`), sha);
+  for (const ruim of ['', 'erro', `${'C'.repeat(40)}\trefs/heads/master\n`, `${sha}\trefs/heads/mestre\n`, `${sha.slice(1)}\trefs/heads/master\n`]) {
+    assert.equal(commitDoLsRemote(ruim), null, ruim);
+  }
+
+  const chamadas = [];
+  const execFile = (cmd, args, opcoes, fim) => { chamadas.push({ cmd, args, opcoes }); fim(null, `${sha}\trefs/heads/master\n`); };
+  assert.equal(await lerPontaDaMaster('https://github.com/x/y.git', { execFile }), sha);
+  const [{ cmd, args, opcoes }] = chamadas;
+  assert.equal(cmd, 'git');
+  assert.deepEqual(args, ['ls-remote', 'https://github.com/x/y.git', 'refs/heads/master']);
+  assert.equal(opcoes.cwd, tmpdir());
+  assert.equal(opcoes.cwd.startsWith(raizDoRepo.replace(/\/$/, '')), false, 'fora do checkout, que guarda o token do Actions');
+  assert.deepEqual(Object.keys(opcoes.env).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'PATH'], 'nenhuma outra variável, nenhum token');
+  assert.equal(opcoes.env.GIT_CONFIG_GLOBAL, '/dev/null');
+  assert.equal(opcoes.env.GIT_CONFIG_NOSYSTEM, '1');
+  assert.ok(opcoes.timeout > 0 && opcoes.timeout <= PRAZO_DA_REQUISICAO_MS);
+  assert.equal(await lerPontaDaMaster('https://github.com/x/y.git', { execFile: (c, a, o, fim) => fim(new Error('saída 128')) }), null);
+  assert.equal(await lerPontaDaMaster('https://github.com/x/y.git', { execFile: () => { throw new Error('spawn'); } }), null);
 });
 
 test('o deploy entrega a situação final ao workflow (sem canal configurado: not_configured)', () => {
@@ -224,6 +299,32 @@ test('workflow: impressão calculada pelo contexto do Docker; o portão segura o
   assert.match(passoDepois, /if: steps\.deploy\.outputs\.situacao == 'done' && env\.IMPRESSAO_ESPERADA != ''/);
   assert.match(deploy.slice(deploy.lastIndexOf('- name:', disparo), disparo), /id: deploy/);
   assert.doesNotMatch(deploy, /secrets\.[A-Z_]+ *\}\}[^\n]*\n[^\n]*conferir-versao-servida/, 'a conferência não recebe segredo');
+});
+
+test('workflow: segredo só no passo que dispara o deploy; o job da impressão só lê o repositório', () => {
+  const fluxo = ler('.github/workflows/deploy.yml');
+  const linhas = fluxo.split('\n');
+  const usos = linhas.flatMap((linha, i) => (/secrets\./.test(linha) ? [i] : []));
+  assert.ok(usos.length > 0);
+  for (const i of usos) {
+    let j = i;
+    while (j >= 0 && !/^ {6}- /.test(linhas[j]) && !/^ {2}[a-z_-]+:\s*$/.test(linhas[j])) j -= 1;
+    assert.match(linhas[j] ?? '', /^ {6}- name: Disparar e acompanhar o deploy$/, `segredo fora do passo do disparo, na linha ${i + 1}`);
+  }
+  const impressao = fluxo.slice(fluxo.indexOf('  impressao:'), fluxo.indexOf('  deploy:'));
+  assert.match(impressao, /\n {4}permissions:\n {6}contents: read\n/);
+});
+
+test('workflow: o prazo do passo e do job cobre a espera da conferência', () => {
+  const fluxo = ler('.github/workflows/deploy.yml');
+  const deploy = fluxo.slice(fluxo.indexOf('  deploy:'));
+  const passo = deploy.slice(deploy.indexOf('- name: Conferir a versão servida'));
+  const minutosDoPasso = Number(passo.match(/timeout-minutes: (\d+)/)[1]);
+  // A espera (6 min) mais a última leitura da versão, uma das páginas (duas leituras) e a ponta da master.
+  assert.ok(minutosDoPasso * 60_000 >= PRAZO_DEPOIS_MS + 4 * PRAZO_DA_REQUISICAO_MS, `passo de ${minutosDoPasso} min`);
+  const minutosDoJob = Number(deploy.match(/^ {4}timeout-minutes: (\d+)/m)[1]);
+  const minutosDoAntes = Number(deploy.slice(deploy.indexOf('- name: Versão no ar antes do deploy')).match(/timeout-minutes: (\d+)/)[1]);
+  assert.ok(minutosDoJob >= 20 + minutosDoAntes + minutosDoPasso, 'até 20 min acompanhando o deploy, mais os dois passos');
 });
 
 test('Dockerfile: impressão logo depois do COPY do build e servida pela imagem final', () => {

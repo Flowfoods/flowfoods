@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET } from '@/app/api/versao/route';
 import { ARQUIVO_DA_IMPRESSAO, lerVersaoServida, versaoDoConteudo } from '@/lib/versao-servida';
 
@@ -60,5 +60,19 @@ describe('versão servida', () => {
     expect(resposta.headers.get('x-robots-tag')).toBe('noindex');
     // No repositório não há imagem: a pasta do processo não tem o arquivo gravado no build.
     expect(await resposta.json()).toEqual({ impressao: null, motivo: 'ausente' });
+  });
+
+  it('GET /api/versao devolve só os campos conhecidos do arquivo gravado na imagem, nunca o arquivo cru', async () => {
+    const imagem = pasta({ [ARQUIVO_DA_IMPRESSAO]: JSON.stringify({ ...BOA, segredo: 'x', ambiente: { DATABASE_URL: 'y' } }) });
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(imagem);
+    vi.resetModules();
+    try {
+      const { GET: getDaImagem } = await import('@/app/api/versao/route');
+      const resposta = await getDaImagem();
+      expect(resposta.status).toBe(200);
+      expect(await resposta.text()).toBe(JSON.stringify(BOA));
+    } finally {
+      cwd.mockRestore();
+    }
   });
 });

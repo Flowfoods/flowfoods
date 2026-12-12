@@ -4,13 +4,19 @@
  *   esperada <arquivo>  valida a impressão que o CI calculou do commit (contexto montado pelo Docker, mesmo
  *                       `.dockerignore`) e a entrega como saída do job.
  *   antes               lê /api/versao ANTES do deploy e registra se o código aprovado já estava no ar. É só
- *                       observação, para medir quantos deploys um filtro futuro deixaria de fazer: nunca falha.
+ *                       observação, para medir quantos deploys um filtro futuro deixaria de fazer: nunca falha e
+ *                       espera no máximo 15 s.
  *   depois              DEPOIS do deploy, espera /api/versao servir a impressão esperada (até 6 min) e as páginas de
- *                       entrada responderem 200. Falha (código 1) se o site não servir o código aprovado.
+ *                       entrada responderem 200 (repetidas dentro do mesmo prazo). Falha (código 1) se o site não
+ *                       servir o código aprovado. Se a master já avançou para outro commit, o painel publicou a ponta
+ *                       dela, e o resumo diz isso e que este deploy não deve ser repetido.
  *
- * Não lê segredo, não manda credencial e não repete o deploy: só lê páginas públicas do site.
+ * Não lê segredo, não manda credencial e não repete o deploy: só lê páginas públicas do site e, quando não confere, a
+ * ponta pública da master (git ls-remote fora do checkout, sem configuração nem token).
  */
+import { execFile } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 const IMPRESSAO = /^v1:[0-9a-f]{64}$/;
@@ -22,6 +28,7 @@ export const PAGINAS_DE_SAUDE = ['/', '/entrar'];
 export const PRAZO_DEPOIS_MS = 6 * 60_000;
 export const INTERVALO_MS = 10_000;
 export const PRAZO_DA_REQUISICAO_MS = 15_000;
+const COMMIT = /^[0-9a-f]{40}$/;
 
 /** O site público, só a origem (sem caminho, credencial ou fragmento). */
 export function origemDoSite(valor) {
@@ -101,6 +108,39 @@ export async function versaoNoAr(site, marca, deps = {}) {
 }
 
 const curta = (impressao) => (impressao ? `${impressao.slice(0, 15)}…` : '—');
+const leituras = (n) => `${n} ${n === 1 ? 'leitura' : 'leituras'}`;
+
+/** O endereço público do repositório, a partir das variáveis do Actions; fora do formato, nenhum. */
+export function repositorioPublico(env) {
+  const servidor = env.GITHUB_SERVER_URL ?? 'https://github.com';
+  const repositorio = env.GITHUB_REPOSITORY ?? '';
+  if (!/^https:\/\/[a-z0-9.-]+$/.test(servidor) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repositorio)) return null;
+  return `${servidor}/${repositorio}.git`;
+}
+
+/** O commit da linha "sha<TAB>refs/heads/master" do `git ls-remote`; fora disso, nenhum. */
+export function commitDoLsRemote(texto) {
+  const linha = String(texto ?? '').split('\n').find((l) => l.endsWith('\trefs/heads/master'));
+  const commit = linha?.split('\t')[0];
+  return commit && COMMIT.test(commit) ? commit : null;
+}
+
+/**
+ * A ponta pública da master agora. Roda fora do checkout (que guarda o token do Actions na configuração local) e sem
+ * configuração global ou do sistema: o pedido vai sem credencial. Qualquer falha devolve null.
+ */
+export function lerPontaDaMaster(url, deps = {}) {
+  const executar = deps.execFile ?? execFile;
+  return new Promise((ok) => {
+    try {
+      executar('git', ['ls-remote', url, 'refs/heads/master'], {
+        cwd: tmpdir(),
+        timeout: deps.prazoMs ?? PRAZO_DA_REQUISICAO_MS,
+        env: { PATH: process.env.PATH ?? '', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+      }, (erro, saida) => ok(erro ? null : commitDoLsRemote(saida)));
+    } catch { ok(null); }
+  });
+}
 
 /** Antes do deploy: só registra. */
 export async function conferirAntes(config, deps = {}) {
@@ -108,7 +148,7 @@ export async function conferirAntes(config, deps = {}) {
   const noAr = await versaoNoAr(config.site, config.marca, deps);
   const situacao = !noAr.impressao ? 'indisponivel' : noAr.impressao === config.esperada.impressao ? 'igual' : 'diferente';
   const texto = {
-    igual: `Antes do deploy, o site já servia o código aprovado (${curta(noAr.impressao)}). Um filtro futuro poderia pular este deploy.`,
+    igual: `Antes do deploy, o site já servia o código aprovado (${curta(noAr.impressao)}). A impressão não cobre o compose, a imagem base nem as variáveis do painel: só com eles também iguais um filtro futuro poderia pular este deploy.`,
     diferente: `Antes do deploy, o site servia outro código (${curta(noAr.impressao)}; partes diferentes: ${partesDiferentes(config.esperada.partes, noAr.partes).join(', ') || '—'}).`,
     indisponivel: `Antes do deploy, a versão no ar não pôde ser lida (${noAr.motivo}).`,
   }[situacao];
@@ -116,7 +156,24 @@ export async function conferirAntes(config, deps = {}) {
   return { exitCode: 0, situacao };
 }
 
-/** Depois do deploy: espera o código aprovado no ar e as páginas de entrada respondendo. */
+async function paginasDeEntrada(config, deps, fetcher) {
+  const falhas = [];
+  for (const pagina of PAGINAS_DE_SAUDE) {
+    try {
+      const { status } = await obter(fetcher, new URL(pagina, config.site).href, deps.prazoMs ?? PRAZO_DA_REQUISICAO_MS);
+      if (status !== 200) falhas.push(`${pagina} respondeu HTTP ${status}`);
+    } catch (erro) {
+      falhas.push(`${pagina} ${erro?.message === 'prazo' ? 'sem resposta no prazo' : 'sem conexão'}`);
+    }
+  }
+  return falhas;
+}
+
+/**
+ * Depois do deploy: espera o código aprovado no ar e as páginas de entrada respondendo, as duas coisas dentro do mesmo
+ * prazo. As páginas são lidas de novo a cada intervalo enquanto houver prazo (uma falha passageira na troca do
+ * container não fica vermelha), e ao menos uma vez.
+ */
 export async function conferirDepois(config, deps = {}) {
   const resumo = deps.resumo ?? (() => {});
   const sleep = deps.sleep ?? ((ms) => new Promise((ok) => setTimeout(ok, ms)));
@@ -134,23 +191,30 @@ export async function conferirDepois(config, deps = {}) {
       const detalhe = ultima.impressao
         ? `servia ${curta(ultima.impressao)}; partes diferentes: ${partesDiferentes(config.esperada.partes, ultima.partes).join(', ') || '—'}`
         : ultima.motivo;
-      resumo(`A versão servida NÃO confere com o código aprovado (${curta(config.esperada.impressao)}) depois de ${tentativa} leituras: ${detalhe}.`);
+      const ponta = config.commit && config.repositorio
+        ? await (deps.pontaDaMaster ?? ((url) => lerPontaDaMaster(url, deps)))(config.repositorio)
+        : null;
+      if (ponta && ponta !== config.commit) {
+        resumo(`A versão servida NÃO confere com este commit (${config.commit.slice(0, 8)}, ${curta(config.esperada.impressao)}) depois de ${leituras(tentativa)}: ${detalhe}. `
+          + `A master já avançou para ${ponta.slice(0, 8)}, e o painel publica a ponta da master, não este commit. `
+          + `Não repita este deploy: a conferência fica com a execução de ${ponta.slice(0, 8)}.`);
+        return { exitCode: 1, situacao: 'master_avancou', tentativas: tentativa };
+      }
+      resumo(`A versão servida NÃO confere com o código aprovado (${curta(config.esperada.impressao)}) depois de ${leituras(tentativa)}: ${detalhe}.`);
       return { exitCode: 1, situacao: 'nao_confere', tentativas: tentativa };
     }
     await sleep(intervalo);
   }
-  const falhas = [];
-  for (const pagina of PAGINAS_DE_SAUDE) {
-    try {
-      const { status } = await obter(fetcher, new URL(pagina, config.site).href, deps.prazoMs ?? PRAZO_DA_REQUISICAO_MS);
-      if (status !== 200) falhas.push(`${pagina} respondeu HTTP ${status}`);
-    } catch (erro) {
-      falhas.push(`${pagina} ${erro?.message === 'prazo' ? 'sem resposta no prazo' : 'sem conexão'}`);
+  let leiturasDasPaginas = 0;
+  for (;;) {
+    leiturasDasPaginas += 1;
+    const falhas = await paginasDeEntrada(config, deps, fetcher);
+    if (!falhas.length) break;
+    if (agora() + intervalo > prazo) {
+      resumo(`A versão servida confere (${curta(config.esperada.impressao)}), mas as páginas de entrada falharam até o prazo (${leituras(leiturasDasPaginas)}): ${falhas.join('; ')}.`);
+      return { exitCode: 1, situacao: 'paginas_falharam', tentativas: tentativa };
     }
-  }
-  if (falhas.length) {
-    resumo(`A versão servida confere (${curta(config.esperada.impressao)}), mas as páginas de entrada falharam: ${falhas.join('; ')}.`);
-    return { exitCode: 1, situacao: 'paginas_falharam', tentativas: tentativa };
+    await sleep(intervalo);
   }
   resumo(`A versão servida confere com o código aprovado (${curta(config.esperada.impressao)}, ${config.esperada.arquivos} arquivos) na ${tentativa}ª leitura; ${PAGINAS_DE_SAUDE.join(' e ')} responderam 200.`);
   return { exitCode: 0, situacao: 'confere', tentativas: tentativa };
@@ -170,7 +234,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       resumo(`Impressão do código aprovado: ${esperada.impressao} (${esperada.arquivos} arquivos).`);
     } else if (modo === 'antes' || modo === 'depois') {
       const esperada = lerEsperada(process.env.IMPRESSAO_ESPERADA ?? '');
-      const config = { site: origemDoSite(process.env.SITE), esperada, marca };
+      const commit = COMMIT.test(process.env.GITHUB_SHA ?? '') ? process.env.GITHUB_SHA : null;
+      const config = { site: origemDoSite(process.env.SITE), esperada, marca, commit, repositorio: repositorioPublico(process.env) };
       process.exitCode = (await (modo === 'antes' ? conferirAntes(config, { resumo }) : conferirDepois(config, { resumo }))).exitCode;
     } else {
       process.stderr.write('Uso: node scripts/conferir-versao-servida.mjs esperada <arquivo> | antes | depois\n');

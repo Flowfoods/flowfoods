@@ -26,12 +26,16 @@ const COMPOSE = /^(?:docker-)?compose(?:\.[\w.-]+)?\.ya?ml$/i;
 
 const sha256 = (dado) => createHash('sha256').update(dado).digest('hex');
 
-/** Os arquivos do contexto, em caminhos relativos com "/", na ordem das unidades de código (igual em qualquer máquina). */
-export function arquivosDoContexto(pasta) {
+/**
+ * Os arquivos do contexto, em caminhos relativos com "/", na ordem das unidades de código. A ordem em que o disco lista
+ * uma pasta muda de um sistema de arquivos para outro (no ext4, depende de uma semente de cada disco); a ordenação no
+ * fim é o que faz o runner e o servidor chegarem à mesma lista. `lerPasta` existe para os testes provarem isso.
+ */
+export function arquivosDoContexto(pasta, lerPasta = readdirSync) {
   const raiz = resolve(pasta);
   const achados = [];
   const visitar = (relativo) => {
-    for (const nome of readdirSync(join(raiz, relativo))) {
+    for (const nome of lerPasta(join(raiz, relativo))) {
       if (relativo === '' && (FORA_NA_RAIZ.has(nome) || COMPOSE.test(nome))) continue;
       if (/[\r\n]/.test(nome)) throw new Error(`nome com quebra de linha em ${JSON.stringify(relativo || '.')}`);
       const caminho = relativo ? `${relativo}/${nome}` : nome;

@@ -138,6 +138,9 @@ jobs:
     name: Impressão do código (o que a imagem vai servir)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Só lê o repositório: o token do job não precisa de mais nada.
+    permissions:
+      contents: read
     outputs:
       impressao: ${{ steps.calcular.outputs.impressao }}
     steps:
