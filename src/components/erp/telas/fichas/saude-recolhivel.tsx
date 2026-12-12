@@ -67,9 +67,10 @@ export function criarMemoriaDaAba(limiteDeGeracoes = 500) {
     },
     /**
      * A página desta geração vai aparecer: o que a Saúde deve mostrar, ou `null` para ficar como está. `naTela` é como
-     * o <details> está agora; `doServidor`, como esta geração veio. Numa geração nova, a tela só difere do servidor
-     * quando é a mesma página montada de novo com um toque ainda a caminho (o servidor montou com o cookie de antes do
-     * toque): vale a tela, que entra como a última escolha, depois desta geração, para a volta até ela mostrar o mesmo.
+     * o <details> está agora; `doServidor`, como esta geração veio. Numa geração nova, a tela pode diferir do servidor,
+     * por exemplo: a mesma página montada de novo com um toque ainda a caminho (o servidor montou com o cookie de antes
+     * do toque), um toque antes de a página carregar, outra aba da mesma pessoa ou um pedido que falhou. Vale a tela,
+     * que entra como a última escolha, depois desta geração, para a volta até ela mostrar o mesmo.
      */
     aoMostrar(geracao: string, entrada: Entrada, naTela: boolean, doServidor: boolean): boolean | null {
       const vista = apareceuEm.get(geracao);

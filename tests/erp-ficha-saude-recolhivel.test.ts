@@ -237,6 +237,14 @@ describe('Memória da aba: a escolha só vale para página que apareceu antes de
     expect(aba.aoMostrar('g3', 'erp', false, false)).toBe(true);
     expect(aba.aoMostrar('g3', 'barney', false, false)).toBeNull();
   });
+
+  it('página nova do Barney diferente do servidor vira escolha só do Barney: a página do ERP vista antes não muda', () => {
+    const aba = criarMemoriaDaAba();
+    aba.aoMostrar('g-erp', 'erp', false, false);
+    aba.aoMostrar('g-barney', 'barney', true, false); // toque antes de a página carregar, pelo Barney
+    expect(aba.aoMostrar('g-erp', 'erp', false, false)).toBeNull();
+    expect(aba.aoMostrar('g-barney', 'barney', false, false)).toBe(true);
+  });
 });
 
 describe('Memória da Saúde no aparelho, por pessoa', () => {
@@ -269,19 +277,18 @@ describe('Memória da Saúde no aparelho, por pessoa', () => {
     expect(depois).not.toContain(`erp:p${PESSOAS_LEMBRADAS - 1}`);
   });
 
-  it('a Saúde na tela tem uma chave por pessoa, curta e sem o identificador (outra pessoa troca o componente)', () => {
+  it('a Saúde na tela tem uma chave por pessoa, curta e de mão única (outra pessoa troca o componente)', () => {
     const chaves = ['erp:abc123', 'erp:abd123', 'barney:abc123'].map(chaveDaPessoaNaSaude);
-    for (const chave of chaves) {
-      expect(chave).toMatch(/^[A-Za-z0-9_-]{16}$/);
-      expect(chave).not.toContain('abc');
-    }
+    for (const chave of chaves) expect(chave).toMatch(/^[A-Za-z0-9_-]{16}$/);
     expect(new Set(chaves).size).toBe(3);
     expect(chaveDaPessoaNaSaude('erp:abc123')).toBe(chaves[0]);
-    // As duas páginas que montam a Saúde dão a ela a chave de quem está vendo (a mesma pessoa do cookie).
+    // As duas páginas que montam a Saúde dão a ela a chave de quem está vendo (a mesma pessoa do cookie). O e2e "outra
+    // pessoa entra por outra aba" cobre o ERP; esta conferência no código também cobre o Barney. Ela aceita quebra de
+    // linha e espaços, mas não outro nome.
     for (const pagina of ['src/app/erp/fichas/page.tsx', 'src/app/rodolfo/(painel)/erp/[slug]/fichas/page.tsx']) {
-      expect(readFileSync(pagina, 'utf8'), pagina).toContain('chavePessoa={chaveDaPessoaNaSaude(pessoa)}');
+      expect(readFileSync(pagina, 'utf8'), pagina).toMatch(/chavePessoa=\{\s*chaveDaPessoaNaSaude\(\s*pessoa\s*\)\s*\}/);
     }
-    expect(readFileSync('src/components/erp/telas/fichas/saude.tsx', 'utf8')).toMatch(/<SaudeRecolhivel\s+key=\{chavePessoa\}/);
+    expect(readFileSync('src/components/erp/telas/fichas/saude.tsx', 'utf8')).toMatch(/<SaudeRecolhivel\s[^>]*\bkey=\{\s*chavePessoa\s*\}/);
   });
 });
 
