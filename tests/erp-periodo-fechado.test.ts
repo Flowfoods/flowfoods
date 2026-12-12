@@ -179,7 +179,7 @@ describe('ERP 2.2b (hotfix) · o aviso nunca fica sob a barra fixa de salvar', (
 
   it('o rodapé fixo do pop-up de filtros declara `data-rodape-do-dialogo` e nunca `data-barra-fixa`', () => {
     const rodapes = barrasFixas().filter((b) => b.atributos.includes('data-rodape-do-dialogo'));
-    expect(rodapes.map((b) => b.f.split('/src/')[1])).toContain('components/erp/ui/filtros.tsx');
+    expect(rodapes.map((b) => b.f)).toContain(join(__dirname, '..', 'src', 'components', 'erp', 'ui', 'filtros.tsx'));
     expect(rodapes.filter((b) => b.atributos.includes('data-barra-fixa'))).toEqual([]);
   });
 });

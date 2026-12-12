@@ -127,7 +127,7 @@ export function MarcarTodosDaPagina() {
   return (
     <button
       type="button"
-      className={classeDeBotao('fantasma', 'px-2 text-[13px]')}
+      className={classeDeBotao('fantasma', 'max-w-full !whitespace-normal px-2 text-[13px]')}
       onClick={() => {
         marcarTodos(!todos);
         setTodos(!todos);

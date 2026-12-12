@@ -40,6 +40,7 @@ const vermelhoDaAcao = (page: Page) =>
 async function alvoDe44(controle: Locator, nome: string) {
   await expect(controle, nome).toBeVisible();
   const caixa = await controle.boundingBox();
+  expect(caixa?.width ?? 0, nome + ': largura').toBeGreaterThanOrEqual(44);
   expect(caixa?.height ?? 0, `${nome}: altura`).toBeGreaterThanOrEqual(44);
 }
 
@@ -146,6 +147,9 @@ test('aplicar leva os filtros ao endereço; eles valem com o pop-up fechado, na 
   expect(url.searchParams.has('incompleto')).toBe(false);
   await expect(popup(page)).toBeHidden();
   await expect(botaoFiltro(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(busca(page)).toHaveCount(1);
+  await expect(busca(page).getByRole('searchbox')).toHaveValue('guardanapo');
+  await expect(busca(page).locator('input[name="tipo"]')).toHaveCount(0);
 });
 
 test('no celular, nada rola de lado, os controles têm 44 px e o Aplicar filtros fica à vista com o pop-up aberto', async ({ page, isMobile }) => {
@@ -172,6 +176,16 @@ test('no celular, nada rola de lado, os controles têm 44 px e o Aplicar filtros
     await alvoDe44(busca(page).getByRole('searchbox'), `${largura} px · busca`);
     await alvoDe44(busca(page).getByRole('button', { name: 'Buscar' }), `${largura} px · Buscar`);
     await alvoDe44(botaoFiltro(page), `${largura} px · Filtro`);
+    // O texto de seleção cresce para “Desmarcar”. A ajuda deve caber também nesse estado.
+    const marcar = page.getByRole('button', { name: 'Marcar todos desta página', exact: true });
+    const desmarcar = page.getByRole('button', { name: 'Desmarcar todos desta página', exact: true });
+    await alvoDe44(marcar, `${largura} px · Marcar todos`);
+    await marcar.click();
+    await alvoDe44(desmarcar, `${largura} px · Desmarcar todos`);
+    expect(await semRolagemLateral(), `${largura} px, seleção de todos`).toBe(true);
+    await desmarcar.click();
+    await expect(marcar).toBeVisible();
+    expect(await semRolagemLateral(), `${largura} px, seleção limpa`).toBe(true);
     // O rodapé do pop-up não é barra fixa de salvar: abrir não tira a reserva da barra de Módulos nem mexe no conteúdo por baixo.
     const fundo = () =>
       page.evaluate(() => ({
@@ -183,6 +197,10 @@ test('no celular, nada rola de lado, os controles têm 44 px e o Aplicar filtros
     await botaoFiltro(page).click();
     const p = popup(page);
     await expect(p).toBeVisible();
+    // A entrada do diálogo começa em escala 0,98. Meça os alvos só quando ele atingir o tamanho final.
+    await p.evaluate(async el => {
+      await Promise.all(el.getAnimations().map(a => a.finished));
+    });
     expect(await fundo(), `${largura} px: o conteúdo por baixo não mexe`).toEqual(antes);
     expect(antes.barrasDeSalvar).toBe(0);
     expect(await semRolagemLateral(), `${largura} px, aberto`).toBe(true);
@@ -196,6 +214,10 @@ test('no celular, nada rola de lado, os controles têm 44 px e o Aplicar filtros
     await alvoDe44(p.getByRole('button', { name: 'Fechar' }), `${largura} px · Fechar`);
     for (const rotulo of ['Categoria', 'Conservação', 'Tipo', 'Situação', 'Marca de referência']) {
       await alvoDe44(p.getByLabel(rotulo, { exact: true }), `${largura} px · ${rotulo}`);
+    }
+    for (const nome of ['Só sem custo', 'Cadastro incompleto']) {
+      const rotulo = p.locator('label').filter({ has: page.getByRole('checkbox', { name: nome, exact: true }) });
+      await alvoDe44(rotulo, largura + ' px · ' + nome);
     }
     await page.keyboard.press('Escape');
     await expect(p).toBeHidden();

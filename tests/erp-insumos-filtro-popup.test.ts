@@ -119,6 +119,19 @@ describe('INS-FILTROS-POPUP: a página mostra só a busca e o botão; os filtros
     expect(filtrosDe(envioDe(popupForm))).toEqual({ ...lerFiltros(TODOS), pagina: 1 });
   });
 
+  it('ao reaplicar um link antigo, a marca continua selecionada mesmo com outra grafia de maiúsculas ou fora da lista', () => {
+    for (const base of ['/erp/insumos', '/rodolfo/erp/casa-ficticia/insumos']) {
+      for (const [marca, esperada] of [['ypê', 'Ypê'], ['Antiga', 'Antiga'], ['Ypê', 'Ypê']]) {
+        const h = render({ marca, q: 'caixa' }, base);
+        const popup = blocoDe(h, '<div data-pop-up="insumos-filtro"', 'div');
+        const parametros = envioDe(blocoDe(popup, '<form'));
+        expect(parametros.get('marca'), marca).toBe(esperada);
+        expect(parametros.get('q')).toBe('caixa');
+        expect(popup.match(/<option value="ypê"/gi)).toHaveLength(1);
+      }
+    }
+  });
+
   it('Limpar só aparece com filtro do pop-up valendo e tira só os filtros dele: a busca, a ordem e o tamanho da página ficam', () => {
     for (const base of ['/erp/insumos', '/rodolfo/erp/casa-ficticia/insumos']) {
       const popup = blocoDe(render(TODOS, base), '<div data-pop-up="insumos-filtro"', 'div');
