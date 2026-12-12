@@ -183,6 +183,10 @@ test('no celular, nada rola de lado, os controles têm 44 px e o Aplicar filtros
     await botaoFiltro(page).click();
     const p = popup(page);
     await expect(p).toBeVisible();
+    // A entrada do diálogo começa em escala 0,98. Meça os alvos só quando ele atingir o tamanho final.
+    await p.evaluate(async el => {
+      await Promise.all(el.getAnimations().map(a => a.finished));
+    });
     expect(await fundo(), `${largura} px: o conteúdo por baixo não mexe`).toEqual(antes);
     expect(antes.barrasDeSalvar).toBe(0);
     expect(await semRolagemLateral(), `${largura} px, aberto`).toBe(true);
