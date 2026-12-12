@@ -555,9 +555,9 @@ export function TelaListaInsumos({
       {resumo}
       <Painel semRespiro>
         {selecionar && (
-          <div className="flex items-center justify-between gap-2 border-b border-linha px-2 py-1 sm:px-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-linha px-2 py-1 sm:px-3">
             <MarcarTodosDaPagina />
-            <span className="pr-2 text-[12px] text-suave">Marque para mudar a categoria de vários de uma vez.</span>
+            <span className="flex-[1_1_6rem] pr-2 text-[12px] text-suave sm:flex-initial">Marque para mudar a categoria de vários de uma vez.</span>
           </div>
         )}
         {/* Celular: lista agrupada da Apple (decisão 533) com linhas que abrem o detalhe; as ações ficam numa linha própria (nada
