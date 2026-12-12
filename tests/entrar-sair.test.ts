@@ -1,10 +1,11 @@
 /**
- * Sair pela porta única quando o banco falha (decisão 549), sem banco de verdade:
+ * Sair pela porta única quando o banco falha ou fica parado (decisão 549), sem banco de verdade:
  *
- * - os cookies das duas sessões saem sem esperar o banco, e saem mesmo quando ele falha: a próxima pessoa do aparelho não
- *   herda nem o ERP nem a administração;
- * - a falha ao encerrar a sessão do ERP ou ao desligar as notificações do aparelho fica no log só com o tipo do erro, sem
- *   token nem aparelho;
+ * - os cookies das duas sessões saem antes de qualquer ida ao banco, e saem mesmo quando ele falha: a próxima pessoa do
+ *   aparelho não herda nem o ERP nem a administração;
+ * - cada ida ao banco espera no máximo 5 s; banco parado conta como falha, e Sair segue;
+ * - a falha ao encerrar a sessão do ERP ou ao desligar as notificações do aparelho fica no log só com o tipo e o código do
+ *   erro (`code` ou `errorCode`), sem a mensagem: nem token nem aparelho;
  * - quando as notificações podem não ter sido desligadas, a tela de entrar recebe `?saiu=avisos` (e diz o que fazer);
  * - na entrada de outra pessoa, o cookie da administração anterior sai antes do banco, e a falha sobe para a entrada parar.
  */
@@ -56,12 +57,22 @@ const APARELHO = 'a'.repeat(64);
 let tokenAdm = '';
 let log: MockInstance<typeof console.error>;
 
-/** Erro com a cara do Prisma: nome, código e uma mensagem que repete o que foi pedido ao banco. */
+/** Erro de consulta com a cara do Prisma: nome, `code` e uma mensagem que repete o que foi pedido ao banco. */
 function erroDoBanco(codigo: string, ...pedido: string[]): Error {
   const e = new Error(`falha ao gravar ${pedido.join(' ')}`);
   e.name = 'PrismaClientKnownRequestError';
   return Object.assign(e, { code: codigo });
 }
+
+/** Banco fora do ar com a cara do Prisma: o código de conexão vem em `errorCode`, não em `code`. */
+function erroDeConexao(...pedido: string[]): Error {
+  const e = new Error(`Can't reach database server at db:5432 ${pedido.join(' ')}`);
+  e.name = 'PrismaClientInitializationError';
+  return Object.assign(e, { errorCode: 'P1001', clientVersion: '6.19.3' });
+}
+
+/** Promessa que nunca termina: o banco recebeu o pedido e não respondeu. */
+const semResposta = () => new Promise<never>(() => {});
 
 async function sair() {
   const { acaoSair } = await import('@/app/entrar/actions');
@@ -112,19 +123,20 @@ describe('Sair · as sessões saem do aparelho sem depender do banco (decisão 5
       APARELHO,
       expect.objectContaining({ id: 'sessao-push-sintetica', usuarioId: 'adm-sintetico' }),
     );
-    // Cada cookie sai antes da ida ao banco da própria sessão.
-    expect(m.eventos.indexOf(`cookie ${COOKIE_DO_ERP}`)).toBeLessThan(m.eventos.indexOf('banco: sessão do ERP'));
-    expect(m.eventos.indexOf(`cookie ${COOKIE_ADM}`)).toBeLessThan(m.eventos.indexOf('banco: notificações'));
+    // Os dois cookies saem antes de qualquer ida ao banco, e nenhum cookie é mexido depois.
+    const primeiraIdaAoBanco = m.eventos.findIndex((e) => e.startsWith('banco:'));
+    expect(m.eventos.slice(0, primeiraIdaAoBanco)).toEqual([`cookie ${COOKIE_DO_ERP}`, `cookie ${COOKIE_ADM}`]);
+    expect(m.eventos.slice(primeiraIdaAoBanco).sort()).toEqual(['banco: notificações', 'banco: sessão do ERP']);
     expect(log).not.toHaveBeenCalled();
   });
 
   it('banco fora ao encerrar a sessão do ERP: as duas saem do aparelho, e o log não leva o token', async () => {
-    m.encerrarSessao.mockRejectedValue(erroDoBanco('P1001', TOKEN_ERP));
+    m.encerrarSessao.mockRejectedValue(erroDeConexao(TOKEN_ERP));
     await expect(sair()).rejects.toThrow('REDIRECT:/entrar?saiu=1');
     expect(saiuDoAparelho()).toBe(true);
     expect(m.revogarPush).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith('[sair] sessão do ERP não encerrada no banco:', 'PrismaClientKnownRequestError P1001');
+    expect(log).toHaveBeenCalledWith('[sair] sessão do ERP não encerrada no banco:', 'PrismaClientInitializationError P1001');
     expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN_ERP);
   });
 
@@ -141,11 +153,62 @@ describe('Sair · as sessões saem do aparelho sem depender do banco (decisão 5
   });
 
   it('banco fora nas duas idas: o aparelho sai do mesmo jeito e a tela avisa', async () => {
-    m.encerrarSessao.mockRejectedValue(erroDoBanco('P1001'));
-    m.revogarPush.mockRejectedValue(erroDoBanco('P1001'));
+    m.encerrarSessao.mockRejectedValue(erroDeConexao());
+    m.revogarPush.mockRejectedValue(erroDeConexao());
     await expect(sair()).rejects.toThrow('REDIRECT:/entrar?saiu=avisos');
     expect(saiuDoAparelho()).toBe(true);
     expect(log).toHaveBeenCalledTimes(2);
+  });
+
+  describe('banco parado, sem responder', () => {
+    beforeEach(async () => {
+      await import('@/app/entrar/actions'); // carregado antes do relógio falso: o import não depende de tempo
+      // Só o relógio do tempo máximo é falso. A leitura do token da administração usa criptografia de verdade, que
+      // termina no tempo dela; `ate` espera por ela com `setImmediate`, que continua de verdade.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    async function ate(condicao: () => boolean) {
+      const limite = performance.now() + 2000;
+      while (!condicao() && performance.now() < limite) await new Promise((r) => setImmediate(r));
+      expect(condicao()).toBe(true);
+    }
+
+    it('nas duas idas: os cookies já saíram, e depois de 5 s Sair segue para a tela de entrar com o aviso', async () => {
+      m.encerrarSessao.mockImplementation(semResposta);
+      m.revogarPush.mockImplementation(semResposta);
+      const saindo = sair().catch((e: unknown) => e);
+      await ate(() => m.encerrarSessao.mock.calls.length === 1 && m.revogarPush.mock.calls.length === 1);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(m.redirect).not.toHaveBeenCalled();
+      expect(saiuDoAparelho()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await saindo).toEqual(new Error('REDIRECT:/entrar?saiu=avisos'));
+      expect(log.mock.calls).toEqual([
+        ['[sair] sessão do ERP não encerrada no banco:', 'SemResposta'],
+        ['[sair] notificações do aparelho não desligadas:', 'SemResposta'],
+      ]);
+    });
+
+    it('só ao encerrar a sessão do ERP: depois de 5 s, sai sem aviso (as notificações foram desligadas)', async () => {
+      m.encerrarSessao.mockImplementation(semResposta);
+      const saindo = sair().catch((e: unknown) => e);
+      await ate(() => m.revogarPush.mock.calls.length === 1);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await saindo).toEqual(new Error('REDIRECT:/entrar?saiu=1'));
+      expect(saiuDoAparelho()).toBe(true);
+      expect(m.revogarPush).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls).toEqual([['[sair] sessão do ERP não encerrada no banco:', 'SemResposta']]);
+    });
+
+    it('banco que responde a tempo não espera os 5 s nem deixa relógio ligado', async () => {
+      const saindo = sair().catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await saindo).toEqual(new Error('REDIRECT:/entrar?saiu=1'));
+      expect(vi.getTimerCount()).toBe(0);
+      expect(log).not.toHaveBeenCalled();
+    });
   });
 
   it('o log leva só o tipo do erro: sem mensagem, e sem código fora do formato', async () => {
@@ -169,10 +232,10 @@ describe('troca de pessoa no aparelho · a administração anterior sai antes do
   it('com o banco fora, o cookie da administração já saiu e a falha sobe (a entrada da outra pessoa para)', async () => {
     m.revogarPush.mockImplementation(async () => {
       m.eventos.push('banco: notificações');
-      throw erroDoBanco('P1001');
+      throw erroDeConexao();
     });
     const { apagarSessaoAdministrativa } = await import('@/lib/rodolfo/sessao');
-    await expect(apagarSessaoAdministrativa()).rejects.toThrow('falha ao gravar');
+    await expect(apagarSessaoAdministrativa()).rejects.toThrow("Can't reach database server");
     expect(m.jar.has(COOKIE_ADM)).toBe(false);
     // Não mexe na sessão do ERP nem na identificação do aparelho.
     expect(m.jar.get(COOKIE_DO_ERP)).toBe(TOKEN_ERP);
