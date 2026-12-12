@@ -64,6 +64,30 @@ export function FiltroEmLinks({
   );
 }
 
+/**
+ * FILTRO-POPUP (decisão 551): o rodapé do pop-up de filtros, preso embaixo enquanto os campos rolam. "Aplicar filtros" envia
+ * o formulário GET do pop-up. "Limpar" só aparece com algum filtro do pop-up valendo e tira só esses filtros; a busca, que
+ * fica fora do pop-up, continua.
+ *
+ * Marca `data-rodape-do-dialogo`, nunca `data-barra-fixa`: o pop-up fica na camada de cima da página, e a barra fixa de salvar
+ * esconde a barra de Módulos do celular e entra na conta do aviso de período fechado. Com ela, abrir o pop-up mexeria no
+ * conteúdo por baixo.
+ */
+export function RodapeDoFiltro({ limparHref }: { limparHref?: string }) {
+  return (
+    <div data-rodape-do-dialogo className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-linha bg-painel px-4 py-3">
+      {limparHref && (
+        <Link href={limparHref} className={classeDeBotao('secundario')}>
+          Limpar<span className="sr-only"> os filtros</span>
+        </Link>
+      )}
+      <button type="submit" className={classeDeBotao('primario')}>
+        Aplicar filtros
+      </button>
+    </div>
+  );
+}
+
 /** Busca por texto que vai para a URL (GET), com os outros filtros preservados. */
 export function BuscaEmFormulario({
   nome = 'q',
