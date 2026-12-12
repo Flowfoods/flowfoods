@@ -119,8 +119,9 @@ export async function solicitarConsultaPeriodoReviewTest(ctx: ContextoDoParceiro
       const recente = await tx.consultaPeriodoReviewTest.findFirst({ where: origem, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }], select: { id: true } });
       if ((recente?.id ?? null) !== anterior) return { ok: false, mensagem: 'Atualize a página para conferir a última consulta da loja.' };
       // A API filtra createdAt em UTC. Datas civis anteriores respeitam inclusive o horário de verão histórico.
-      const [limites] = await tx.sql<{ inicioApi: string; fimApi: string }>`WITH horario AS (SELECT clock_timestamp() AS agora)
-        SELECT to_char((${de}::date::timestamp AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "inicioApi",
+      const [limites] = await tx.sql<{ inicioApi: string; fimApi: string; solicitadoEm: Date }>`WITH horario AS (SELECT clock_timestamp() AS agora)
+        SELECT agora AT TIME ZONE 'UTC' AS "solicitadoEm",
+          to_char((${de}::date::timestamp AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "inicioApi",
           CASE WHEN ${ate}::date=(agora AT TIME ZONE 'America/Sao_Paulo')::date
             THEN to_char(agora AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
             ELSE to_char((((${ate}::date+1)::timestamp AT TIME ZONE 'America/Sao_Paulo') - interval '1 second') AT TIME ZONE 'UTC',
