@@ -95,6 +95,12 @@ export function FormularioDeFiltrosDaFicha({ base, filtros: f, verCustos = true,
   const subsecaoIndisponivel = secaoEscolhida?.registro.ativa === false ? 'Esta seção está arquivada. Escolha uma seção ativa para criar uma subseção.' : undefined;
   const soBusca = queryDosFiltrosDeFicha({ ...FILTROS_DE_FICHA_PADRAO, q: aplicados.q });
   const limparHref = criteriosDoPopup(aplicados) ? base + (soBusca ? '?' + soBusca : '') : undefined;
+  function abrirCriacao(botao: HTMLButtonElement, nivel: 'secao' | 'subsecao') {
+    // No WebKit, o toque pode deixar o foco no campo anterior. O diálogo guarda o elemento ativo para o retorno.
+    botao.focus({ preventScroll: true });
+    setCriando(nivel);
+  }
+
   function mudar(campos: Partial<FiltrosDeFicha>) { setSelecao(antes => ({ ...antes, ...campos })); }
 
   return <>
@@ -107,8 +113,8 @@ export function FormularioDeFiltrosDaFicha({ base, filtros: f, verCustos = true,
           <div className="min-w-0"><label htmlFor="fichas-situacao" className={ROTULO}>Situação</label><select ref={situacao} id="fichas-situacao" name="situacao" value={selecao.situacao} onChange={e => mudar({ situacao: e.target.value as FiltrosDeFicha['situacao'] })} className={CAMPO_DO_FILTRO}>{Object.entries(SITUACOES_DAS_FICHAS).map(([k, r]) => <option key={k} value={k}>{r}</option>)}</select></div>
         </div>
         {classificacao?.gerir && <div id="fichas-gestao" className="flex min-w-0 flex-wrap items-center gap-x-3">
-          <button type="button" onClick={() => setCriando('secao')} aria-haspopup="dialog" className={classeDeBotao('fantasma', `${BOTAO_DO_FILTRO} px-1 text-[13px]`)}><Plus size={15} aria-hidden />Nova seção</button>
-          <button type="button" disabled={!!subsecaoIndisponivel || !secaoId} onClick={() => setCriando('subsecao')} aria-haspopup="dialog" aria-describedby={subsecaoIndisponivel ? 'filtros-nova-subsecao-motivo' : !secaoId ? ORIENTACAO_DA_SUBSECAO : undefined} className={classeDeBotao('fantasma', `${BOTAO_DO_FILTRO} px-1 text-[13px]`)}><Plus size={15} aria-hidden />Nova subseção</button>
+          <button type="button" onClick={e => abrirCriacao(e.currentTarget, 'secao')} aria-haspopup="dialog" className={classeDeBotao('fantasma', `${BOTAO_DO_FILTRO} px-1 text-[13px]`)}><Plus size={15} aria-hidden />Nova seção</button>
+          <button type="button" disabled={!!subsecaoIndisponivel || !secaoId} onClick={e => abrirCriacao(e.currentTarget, 'subsecao')} aria-haspopup="dialog" aria-describedby={subsecaoIndisponivel ? 'filtros-nova-subsecao-motivo' : !secaoId ? ORIENTACAO_DA_SUBSECAO : undefined} className={classeDeBotao('fantasma', `${BOTAO_DO_FILTRO} px-1 text-[13px]`)}><Plus size={15} aria-hidden />Nova subseção</button>
           {subsecaoIndisponivel && <p id="filtros-nova-subsecao-motivo" className="basis-full text-[12px] text-suave">{subsecaoIndisponivel}</p>}
         </div>}
         {verCustos && <button id="fichas-mais-filtros-alternar" type="button" aria-expanded={maisFiltros} aria-controls="fichas-mais-filtros" onClick={() => setMaisFiltros(aberto => !aberto)} className={classeDeBotao('secundario', `${BOTAO_DO_FILTRO} w-full justify-between text-left`)}><span>Mais filtros <span className="font-normal text-suave">· Custo e CMV{avancados ? ` (${avancados} selecionados)` : ''}</span></span><ChevronDown size={16} aria-hidden className={`shrink-0 ${maisFiltros ? 'rotate-180' : ''}`} /></button>}
