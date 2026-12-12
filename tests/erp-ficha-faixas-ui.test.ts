@@ -11,7 +11,7 @@ vi.mock('react-dom', async original => ({ ...await original<typeof import('react
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useActionState: () => [resposta.estado, undefined] }));
 import { FormFaixasDeCmv } from '@/components/erp/telas/fichas/form-faixas-cmv';
 import { AmostraDaFaixa, APRESENTACAO_DA_FAIXA, FarolDeCmv, IntervalosDoFarol, SeloDaFaixa } from '@/components/erp/telas/fichas/farol';
-import { FiltrosDasFichas } from '@/components/erp/telas/fichas/filtros';
+import { FiltrosDasFichas, FormularioDeFiltrosDaFicha } from '@/components/erp/telas/fichas/filtros';
 import { PrecoEMargemPorCanal, type PrecosParaTela } from '@/components/erp/telas/fichas/custo-por-canal';
 import { FormEmbalagens } from '@/components/erp/telas/fichas/form-embalagens';
 import { precosDasEmbalagens, contaDasEmbalagensNaTela } from '@/components/erp/telas/fichas/conta-das-embalagens';
@@ -171,7 +171,7 @@ describe('3B: configuração chega às prévias, sem alterar a fórmula ou preç
 describe('3B: dois grupos explícitos e retorno completo', () => {
   const filtros = lerFiltrosDeFicha({ cmv: ['LOJA-acima', 'IFOOD-semDados'], faixaCmv: ['LOJA-confortavel', 'DELIVERY_PROPRIO-semDados'], secao: 'secaoA', pagina: '2' });
   it('checkboxes/chips identificam grupo e canal, sem produto cartesiano ou perda do outro grupo', () => {
-    const h = render(FiltrosDasFichas, { base: '/erp/fichas', filtros });
+    const h = render(FormularioDeFiltrosDaFicha, { base: '/erp/fichas', filtros });
     const marcados = (nome: string) => campos(h, nome).filter(s => s.includes('checked=""'));
     expect(campos(h, 'faixaCmv')).toHaveLength(24);
     // A cor de cada faixa vem numa amostra ao lado do nome (5 cores × 3 canais, mais o botão "Loja · Confortável"); os três
@@ -185,8 +185,10 @@ describe('3B: dois grupos explícitos e retorno completo', () => {
     expect(marcados('faixaCmv').join(' ')).toContain('DELIVERY_PROPRIO-semDados');
     expect(h).toContain('Limpar faixas'); expect(h).toContain('Limpar comparação');
     expect(h).toContain('Os canais podem ser diferentes'); expect(h).toContain('Tirar faixa Delivery'); expect(h).toContain('Tirar comparação iFood');
-    const operacional = render(FiltrosDasFichas, { base: '/erp/fichas', filtros, verCustos: false });
-    expect(operacional).not.toMatch(/name="cmv"|name="faixaCmv"|name="custo"|Faixas selecionadas/);
+    for (const componente of [FiltrosDasFichas, FormularioDeFiltrosDaFicha]) {
+      const operacional = render(componente, { base: '/erp/fichas', filtros, verCustos: false });
+      expect(operacional).not.toMatch(/name="cmv"|name="faixaCmv"|name="custo"|Faixas selecionadas/);
+    }
   });
   it('lista mostra os dois mapas de correspondência, sem derivar a faixa do estado da meta', () => {
     const valor = { num: 3000n, den: 1n };

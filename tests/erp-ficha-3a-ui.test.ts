@@ -14,7 +14,7 @@ vi.mock('@/components/erp/telas/cadastro/rascunho', async (orig) => ({ ...(await
 
 import { FormFicha } from '@/components/erp/telas/fichas/form-ficha';
 import { CamposDeClassificacao, type ContextoClassificacao } from '@/components/erp/telas/fichas/campos-classificacao';
-import { FiltrosDasFichas } from '@/components/erp/telas/fichas/filtros';
+import { FiltrosDasFichas, FormularioDeFiltrosDaFicha } from '@/components/erp/telas/fichas/filtros';
 import { TelaFormFicha } from '@/components/erp/telas/fichas/paginas';
 import { FormEmbalagens } from '@/components/erp/telas/fichas/form-embalagens';
 import { concluirEtapaDaFicha } from '@/components/erp/telas/fichas/continuar';
@@ -85,7 +85,7 @@ describe('3A formulário e rascunho', () => {
 describe('3A filtros e apresentação', () => {
   const filtros = lerFiltrosDeFicha({ cmv: ['IFOOD-acima', 'LOJA-dentro'], secao: 'secaoA', subsecao: 'subA', q: 'Prato' });
   it('CMV usa checkboxes por par, duas escolhas exatas e chips removíveis junto ao grupo independente de faixas', () => {
-    const h = renderToStaticMarkup(createElement(FiltrosDasFichas, { base: '/erp/fichas', filtros }));
+    const h = renderToStaticMarkup(createElement(FormularioDeFiltrosDaFicha, { base: '/erp/fichas', filtros }));
     const selecionados = [...h.matchAll(/<input\b[^>]*name="cmv"[^>]*>/g)].map(([s]) => s).filter((s) => s.includes('checked=""'));
     expect(selecionados).toHaveLength(2);
     expect(selecionados.join('')).toContain('value="IFOOD-acima"');
@@ -98,8 +98,10 @@ describe('3A filtros e apresentação', () => {
     expect([...h.matchAll(/<input\b[^>]*name="faixaCmv"[^>]*>/g)].filter(([s]) => s.includes('checked=""'))).toHaveLength(0);
   });
   it('visão operacional oculta todos os controles financeiros mesmo com URL forjada', () => {
-    const h = renderToStaticMarkup(createElement(FiltrosDasFichas, { base: '/erp/fichas', filtros: { ...filtros, incompleto: true }, verCustos: false }));
-    expect(h).not.toMatch(/name="cmv"|name="faixaCmv"|name="custo"|Comparação com a meta|Comparações selecionadas/);
+    for (const componente of [FiltrosDasFichas, FormularioDeFiltrosDaFicha]) {
+      const h = renderToStaticMarkup(createElement(componente, { base: '/erp/fichas', filtros: { ...filtros, incompleto: true }, verCustos: false }));
+      expect(h).not.toMatch(/name="cmv"|name="faixaCmv"|name="custo"|Comparação com a meta|Comparações selecionadas/);
+    }
   });
   it('nomes arquivados são texto operacional com quebra de linha e sem métricas', () => {
     const h = renderToStaticMarkup(createElement(TextoClassificacao, { classificacao: atual }));

@@ -42,7 +42,7 @@ export function CriarClassificacao({ nivel, secaoId, gerir, aoCriar, aoFechar }:
     } finally { enviando.current = false; setPendente(false); }
   }
   const erros = estado && !estado.ok ? estado.erros : {};
-  return <dialog ref={painel} aria-labelledby="criar-classificacao-titulo" onCancel={event => { event.preventDefault(); fechar(); }} onClick={event => {
+  return <dialog ref={painel} aria-labelledby="criar-classificacao-titulo" onCancel={event => { event.stopPropagation(); event.preventDefault(); fechar(); }} onClick={event => {
     if (event.target !== event.currentTarget) return;
     const r = event.currentTarget.getBoundingClientRect();
     if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) fechar();
