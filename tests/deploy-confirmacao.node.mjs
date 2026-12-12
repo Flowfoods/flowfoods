@@ -363,7 +363,9 @@ test('configuração insegura/faltante falha antes de qualquer POST; não cai em
 test('workflow isola concorrência por compose, não cancela ativo e tem prazo maior que o acompanhamento', () => {
   const workflow = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
   const deploy = workflow.slice(workflow.indexOf('  deploy:'));
-  assert.match(deploy, /timeout-minutes: 25/);
+  // Decisão 550: até 1 min antes, até 21 min no disparo (pedido e acompanhamento) e até 8 min na conferência, mais a
+  // preparação. A conta exata está em tests/versao-servida.node.mjs.
+  assert.match(deploy, /\n {4}timeout-minutes: 32\n/);
   assert.match(deploy, /group: flowfoods-compose-JWsPI2ZLgUrh11MS_EwwB/);
   assert.match(deploy, /cancel-in-progress: false/);
   assert.match(deploy, /node-version: '22'/);

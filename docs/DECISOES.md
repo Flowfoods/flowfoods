@@ -5074,4 +5074,55 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 - O tempo máximo libera a pessoa, não a conexão. Na revisão, 12 Sair ao mesmo tempo com uma tabela travada ocuparam as 9 conexões do Prisma do ERP, e outra entrada falhou até a trava sair. Antes desta decisão, a própria requisição ficava presa do mesmo jeito (inferido, não medido na master). Um tempo máximo no próprio banco (`lock_timeout` ou `statement_timeout` nessas idas) fica para outra fatia.
 - Na troca de pessoa no aparelho, o erro do banco ainda mostra a página de erro padrão do Next, em inglês, e a entrada da outra pessoa para. Com o banco parado, a entrada espera sem tempo máximo (15 a 29 s na revisão), e o cookie da administração anterior só sai do navegador quando a resposta chega. Os dois casos já existiam antes desta decisão e ficam para outra fatia.
 
-**Reversão:** reverter os dois commits. Não há migração.
+**Reversão:** reverter o merge do PR 173 (ou os três commits dele; o terceiro só muda este texto). Não há migração.
+
+### 550. 2026-12-11 · Publicação · Impressão do código servida e conferida depois do deploy
+
+**Decisão de Rodolfo (11/12):** a pergunta foi se o build podia gravar uma impressão digital do código, o site mostrá-la numa rota pública e o deploy conferir, depois de publicar, que a versão no ar é a do commit aprovado, só acrescentando essa conferência, sem que nenhum deploy deixe de acontecer. Ele escolheu "Pode fazer e publicar": "Implemento em PR, testo, passo por revisão independente e pelo portão e publico. O filtro que pula deploys continua desligado até a conferência passar em algumas publicações; depois disso, te pergunto de novo."
+
+**Escolhas de implementação (da sessão, não de Rodolfo):**
+- **Impressão:** `v1:` mais o sha256 da lista "sha256 do conteúdo, caminho" de cada arquivo do contexto do Docker, já sem o que o `.dockerignore` tira, em ordem fixa. Guarda também o número de arquivos e um resumo curto (12 caracteres) por pasta da raiz, para dizer onde está a diferença. Não é o SHA do commit: mudança só em `docs/`, `tests/`, `e2e/`, `.github/` ou nos `.md` da raiz (menos o README) não muda a imagem nem a impressão. Qualquer outro arquivo do contexto muda, inclusive `.agents/`, `.claude/` e `clientes/`.
+- **Fora do cálculo**, além do `.dockerignore`: `node_modules`, `.next` e `.git` na raiz, o próprio arquivo da impressão e os arquivos de compose da raiz, que o painel pode reescrever antes do build. Link simbólico, arquivo especial ou nome com quebra de linha fazem o cálculo falhar de propósito; hoje o repositório não tem nenhum.
+- **Imagem:** o Dockerfile calcula no estágio de build, logo depois do `COPY . .` e antes do `npm run build`. Se falhar, grava "indisponivel" e o build segue. A imagem final leva o arquivo para `/app`, e `GET /api/versao` devolve só os campos conhecidos, sem cache e com `noindex`. Sem arquivo, responde `{ "impressao": null, "motivo": "ausente" }`.
+- **Valor esperado:** o job `impressao` do workflow monta o mesmo contexto pelo próprio Docker (`FROM scratch`, `COPY . /`, mesmo `.dockerignore`, sem baixar imagem) e roda o mesmo script. O deploy depende só do portão: se esse job falhar, o deploy sai igual, sem a conferência.
+- **Depois do deploy confirmado (`done`):** o passo "Conferir a versão servida" lê `/api/versao` a cada 10 s, por até 6 min, até ela servir a impressão esperada; depois exige 200 em `/` e `/entrar`, lidas de novo dentro do mesmo prazo. Se não conferir, o job fica vermelho e o resumo mostra o que está no ar e quais pastas diferem. Se a master já estava em outro commit quando o deploy foi disparado, o resumo diz isso e pede para não repetir o deploy. O deploy já aconteceu; o vermelho pede conferência e não desfaz nada.
+- **Antes do disparo:** um passo só de observação registra se o código aprovado já estava no ar e lê a ponta pública da master, que entrega ao passo da conferência. Nunca falha e espera no máximo 15 s. O filtro que pularia esse deploy continua desligado, como Rodolfo decidiu.
+- O prazo do job de deploy passa de 25 para 32 min: até 1 min antes, até 21 min no disparo, até 8 min na conferência e a preparação. Nenhum segredo entra nos passos de conferência; o disparo do deploy só acrescenta a situação final (`done`, `not_configured`…) à saída do passo.
+
+**Provado (local, 11/12):**
+- O mesmo commit deu a mesma impressão por quatro caminhos: o passo do CI, o mesmo cálculo dentro de `node:22-alpine`, o estágio de build da imagem simulado (com `node_modules` vindo de outro estágio) e o contexto montado pelo Docker com o Node local. O valor muda a cada commit que mexe no contexto; por isso não fica registrado aqui.
+- Mudar o workflow, os testes e a documentação não mudou a impressão.
+- No build de produção local, `/api/versao` respondeu 200, com `no-store`, `application/json` e `noindex`, e o corpo igual ao arquivo da imagem. A conferência de antes disse "igual"; a de depois confirmou na primeira leitura, com `/` e `/entrar` em 200. Com uma impressão esperada diferente, ela apontou a pasta (`src`). Sem o arquivo, a rota respondeu "ausente"; com o cálculo indisponível, "indisponivel".
+- Custo: nenhum. O repositório é público, e o job usa runner padrão do GitHub.
+
+**Revisão independente (12/12):** aprovou com ressalvas, sem bloqueio. Ajustes feitos no mesmo PR:
+- **Master que anda durante o portão:** o disparo manda só o compose, e o painel publica a ponta da master na hora do clone. Pelos tempos das execuções, em 3 dos 12 últimos deploys a master já tinha avançado quando o deploy começou. Nesses casos a conferência fica vermelha, e o vermelho é verdadeiro. Quando não confere, o passo lê a ponta pública da master (`git ls-remote` fora do checkout, sem configuração nem token); se ela difere do commit da execução, o resumo diz "A master já avançou para X" e "Não repita este deploy".
+- As páginas de entrada são lidas de novo dentro do prazo, para que uma falha passageira na troca do container não fique vermelha.
+- O job `impressao` declara só `contents: read`.
+- Testes novos, que falham com a mutação correspondente: ordem do disco (a lista é ordenada no fim), JSON válido acima de 64 KB, 3xx nas páginas de entrada, páginas lidas de novo, master que avançou, `git` sem token e fora do checkout, segredo só no passo do disparo, prazo do passo e do job cobrindo a espera, e a rota devolvendo só os campos conhecidos de um arquivo presente.
+- O procedimento manual usa uma pasta nova a cada vez e grava a lista fora do clone. O exportador do Docker não limpa o destino.
+
+**Segunda rodada da revisão independente (12/12):** aprovou com ressalvas, sem bloqueio. Ajustes feitos no mesmo PR:
+- **Causa do vermelho:** lida só no fim da espera, a ponta podia culpar a master por uma falha de outra origem, se ela andasse depois do disparo. Agora o passo de antes lê a ponta logo antes do disparo e a entrega à conferência (`PONTA_NO_DISPARO`). "Não repita este deploy" só sai quando a ponta do disparo era outro commit. Se a master andou depois e a ponta de agora é lida, o resumo diz para onde; se a ponta do disparo não foi lida, ele diz a ponta de agora, quando ela é lida e é outro commit, ou que nenhuma das duas leituras deu certo. Nesses casos, pede para conferir no painel. Quando a ponta de agora é este commit, a master não é a causa, e o resumo não fala dela.
+- O `git` que lê a ponta roda numa pasta nova e vazia, que também é a casa do processo: nenhum `.netrc` entra no pedido.
+- O comentário sobre a ordem dos arquivos estava errado: `readdirSync` já lê cada pasta em ordem. A ordenação no fim existe porque a visita, pasta por pasta, põe "a/x" antes de "a-b", e o caminho inteiro põe "a-b" antes.
+- Testes novos, que falham com a mutação correspondente (17 de 17): ordem do caminho inteiro, corpo cancelado no limite, leituras de antes em paralelo, as três mensagens do vermelho, a linha de comando com um `git` simulado (ponta gravada na saída do passo, sem variável do Actions no `git`), as variáveis do workflow, segredo em qualquer forma fora do disparo e o prazo do job com o minuto do pedido ao painel.
+- Leitura real em 12/12, com um commit inventado: o passo de antes leu a ponta `4aeb3ca0` no GitHub; o de depois disse "A master já estava em 4aeb3ca0 quando o deploy foi disparado".
+
+**Limite:** a primeira conferência real só acontece no próximo deploy. Não foi provocada falha nem volta de versão em produção. Se o painel acrescentar ao contexto um arquivo que o CI não vê, a conferência fica vermelha mostrando a pasta; o ajuste é tirar esse caminho do cálculo. O compose, a imagem base e as variáveis do painel ficam fora da impressão: com mudança só neles, ela sai igual, e a mensagem do passo "antes" diz isso.
+
+**Achado da revisão, anterior a esta decisão:** como o painel publica a ponta da master, um commit pode ir ao ar antes de o próprio portão terminar, ou até com o portão vermelho. Pelos tempos, em 10/12 o deploy de `2c07a2c3` (das 14h06 às 14h12 UTC) teria publicado `0e3c4fa9`, cujo portão falhou no build às 14h08. Isso é inferido; o painel não foi consultado. Corrigir exige deixar de disparar o deploy de uma execução já superada, o que muda a regra "nenhum deploy deixa de acontecer". Por isso foi para Rodolfo.
+
+**Decisão de Rodolfo (12/12):** a pergunta foi se o deploy podia publicar só o que passou no próprio portão, deixando de disparar quando a master já andou. Ele escolheu "Manter como está": "O deploy continua publicando a ponta da master. A conferência depois do deploy segue avisando quando isso acontece." O deploy segue sem esse filtro.
+
+**Terceira rodada da revisão independente (12/12):** aprovou com ressalvas, sem bloqueio. Ajustes feitos no mesmo PR:
+- A mensagem do passo de antes dizia que o deploy "vai publicar" a ponta lida. Como o painel publica a ponta da master na hora do clone, que pode ser ainda mais nova, agora ela diz "a ponta de então (agora X)".
+- Com dois merges seguidos, o GitHub pode cancelar o deploy que ainda esperava a vez. Por isso "Não repita este deploy" agora diz que a conferência fica com a execução mais nova da master (a de X ou uma posterior), se o portão dela passar.
+- Quando nenhuma das duas leituras da ponta dá certo, o resumo agora diz isso e pede para conferir no painel, como a documentação já prometia.
+- O comentário do passo de antes dizia que ele não atrasa nada; ele segura o disparo no máximo 15 s.
+- O teste de segredos passa a pegar também o token do próprio GitHub (`github.token`) fora do passo do disparo. Um teste novo confere que a linha de comando do "depois" entrega ao conferidor a configuração inteira do ambiente, com a ponta do disparo.
+- Os testes novos ou ajustados falham com a mutação correspondente (6 de 6).
+- Fica fora deste PR, como sugestão da revisão: declarar `permissions: contents: read` também no job `deploy`.
+- Verificação dos ajustes pelo mesmo revisor (`2b724d18`): aprovados. De 46 mutações, 42 derrubam algum teste; as quatro restantes são inofensivas ou controles. Ficou só uma imprecisão de texto, corrigida em seguida: a documentação prometia dizer a ponta da master em dois casos raros em que o resumo, com razão, não fala dela.
+
+**Reversão:** reverter os commits. Não há migração. Revertido, o workflow volta a só disparar o deploy, e `/api/versao` deixa de existir.

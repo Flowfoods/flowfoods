@@ -30,6 +30,12 @@ RUN apk add --no-cache libc6-compat openssl
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
+# Impressão do código (decisão 550): o resumo do que o commit trouxe para a imagem, antes de qualquer arquivo gerado
+# pelo build. O site a serve em /api/versao e o CI confere, depois de cada deploy, que é a do commit aprovado. Se o
+# cálculo falhar, o build segue sem impressão e a conferência acusa; o deploy não depende dela.
+RUN node scripts/impressao-do-codigo.mjs --json . > /tmp/impressao-do-codigo.json \
+  || echo '{"impressao":"indisponivel"}' > /tmp/impressao-do-codigo.json
+
 # `npm run build` já roda `prisma generate` antes do `next build`.
 # O DATABASE_URL do build é descartável: o Next não consulta o banco para
 # compilar, e todas as rotas do /rodolfo são `force-dynamic`. O valor real
@@ -60,6 +66,8 @@ COPY --from=build /app/tsconfig.json ./tsconfig.json
 # Rodam no start dos containers: exportar-segredos.sh (fonte dos segredos do
 # volume) e imprimir-setup.mjs (o link de primeiro acesso no log).
 COPY --from=build /app/scripts ./scripts
+# A impressão do código calculada no estágio de build (servida em /api/versao).
+COPY --from=build /tmp/impressao-do-codigo.json ./impressao-do-codigo.json
 
 # Não roda como root. Se um dia alguém achar RCE no app, o processo não é dono
 # do container.

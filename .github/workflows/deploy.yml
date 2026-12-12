@@ -59,7 +59,7 @@ jobs:
           npm run ai:test
       # Contrato de correlação/timeout com HTTP inteiramente simulado.
       - name: Contrato da confirmação de deploy
-        run: node --test tests/deploy-confirmacao.node.mjs
+        run: node --test tests/deploy-confirmacao.node.mjs tests/versao-servida.node.mjs
       - name: Lint
         run: npm run lint
       # O portão de conteúdo veio com a F1 do Caminho 1 e rodava só à mão.
@@ -131,24 +131,74 @@ jobs:
           npm run e2e:semear
           npx playwright test
 
-  deploy:
-    name: Deploy no Dokploy
-    needs: portao
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
+  impressao:
+    # Decisão 550: o resumo do código que a imagem deste commit vai servir em /api/versao. O próprio Docker monta o
+    # contexto, com o mesmo .dockerignore da imagem, sem baixar imagem nenhuma (FROM scratch); o cálculo é o mesmo
+    # script que o Dockerfile roda.
+    name: Impressão do código (o que a imagem vai servir)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    concurrency:
-      group: flowfoods-compose-JWsPI2ZLgUrh11MS_EwwB
-      cancel-in-progress: false
+    timeout-minutes: 10
+    # Só lê o repositório: o token do job não precisa de mais nada.
+    permissions:
+      contents: read
+    outputs:
+      impressao: ${{ steps.calcular.outputs.impressao }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Calcular a impressão pelo contexto do Docker
+        id: calcular
+        run: |
+          docker build --quiet --output type=local,dest="$RUNNER_TEMP/contexto" -f - . <<'DOCKERFILE'
+          FROM scratch
+          COPY . /
+          DOCKERFILE
+          node scripts/impressao-do-codigo.mjs --json "$RUNNER_TEMP/contexto" > "$RUNNER_TEMP/impressao-do-codigo.json"
+          node scripts/conferir-versao-servida.mjs esperada "$RUNNER_TEMP/impressao-do-codigo.json"
+
+  deploy:
+    name: Deploy no Dokploy
+    needs: [portao, impressao]
+    # Só o portão segura o deploy: sem a impressão (job falhou), o deploy sai igual e a conferência fica de fora.
+    if: ${{ !cancelled() && needs.portao.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    # Até 1 min no passo "antes", até 21 min no disparo (1 min no pedido e 20 acompanhando o deploy), até 8 min na
+    # conferência e a preparação do job.
+    timeout-minutes: 32
+    concurrency:
+      group: flowfoods-compose-JWsPI2ZLgUrh11MS_EwwB
+      cancel-in-progress: false
+    env:
+      SITE: https://consultoriaflowfoods.com.br
+      IMPRESSAO_ESPERADA: ${{ needs.impressao.outputs.impressao }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Decisão 550: o código aprovado já estava no ar (observação para um filtro futuro)? E a ponta da master no disparo
+      # (o painel publica a ponta da master na hora do clone), para o passo da conferência. Nunca falha; segura o disparo
+      # no máximo 15 s.
+      - name: Versão no ar antes do deploy
+        id: antes
+        if: env.IMPRESSAO_ESPERADA != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        run: node scripts/conferir-versao-servida.mjs antes
       - name: Disparar e acompanhar o deploy
+        id: deploy
         env:
           DOKPLOY_DEPLOY_WEBHOOK: ${{ secrets.DOKPLOY_DEPLOY_WEBHOOK }}
           DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
           DOKPLOY_API_TOKEN: ${{ secrets.DOKPLOY_API_TOKEN }}
           COMPOSE_ID: JWsPI2ZLgUrh11MS_EwwB
         run: node scripts/disparar-deploy.mjs
+      # Só depois de um deploy confirmado: o site tem de servir a impressão deste commit e as páginas de entrada, 200.
+      - name: Conferir a versão servida
+        if: steps.deploy.outputs.situacao == 'done' && env.IMPRESSAO_ESPERADA != ''
+        timeout-minutes: 8
+        env:
+          PONTA_NO_DISPARO: ${{ steps.antes.outputs.ponta }}
+        run: node scripts/conferir-versao-servida.mjs depois

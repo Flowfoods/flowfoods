@@ -80,6 +80,67 @@ painel — e o token é de uso único.)
 ./scripts/verificar-deploy.sh https://<seu-dominio>
 ```
 
+Desde a decisão 550, o próprio workflow confere a versão no ar depois de cada
+deploy confirmado. O build grava a **impressão do código** e o site a serve em
+`/api/versao`. A impressão é um resumo sha256 dos arquivos do contexto do build,
+isto é, o que o commit leva ao Docker já sem o `.dockerignore`. Não é o SHA do
+commit. O job `impressao` calcula o mesmo resumo do commit aprovado pelo contexto
+do Docker, com o mesmo `.dockerignore`. O passo "Conferir a versão servida"
+espera até 6 min o site servir esse resumo e confere `/` e `/entrar`
+respondendo 200, lendo de novo dentro do mesmo prazo. O resumo do job diz se
+confere e, se não conferir, quais pastas da raiz diferem.
+
+- **Não muda a impressão:** mudança só em `docs/`, `tests/`, `e2e/`, `.github/`
+  ou nos `.md` da raiz, menos o `README.md`. É o que um filtro futuro poderia
+  usar; ele continua desligado.
+- **Muda a impressão:** qualquer outro arquivo do contexto, inclusive `.agents/`,
+  `.claude/`, `clientes/` e arquivos soltos na raiz.
+- **Fica fora da impressão:** os arquivos de compose da raiz (o painel pode
+  reescrevê-los), a imagem base (`node:22-alpine`) e as variáveis do painel.
+  Com mudança só neles, a impressão sai igual.
+
+Antes do disparo, um passo só de observação registra se o código aprovado já
+estava no ar e lê a ponta da master naquele momento (o painel publica a ponta da
+master na hora do clone, que pode ser ainda mais nova). Ele nunca falha e segura
+o disparo no máximo 15 s.
+
+**Quando a master anda durante o portão:** o painel publica a ponta da master na
+hora do clone, não o commit da execução. Se outro merge entrou enquanto o portão
+rodava, o site passa a servir esse commit mais novo, e a conferência desta
+execução fica vermelha. Se a ponta lida antes do disparo já era outro commit, X,
+o resumo diz "A master já estava em X quando o deploy foi disparado" e "Não
+repita este deploy". Repetir dispararia outro deploy à toa. A conferência fica
+com a execução mais nova da master (a de X ou uma posterior), se o portão dela
+passar: com dois merges seguidos, o GitHub pode cancelar o deploy que ainda
+esperava a vez e rodar só o mais novo. Se a master só andou depois do disparo e a
+ponta de agora é lida, o resumo diz para onde ela foi. Se a ponta do disparo não
+foi lida, ele diz a ponta de agora, quando ela é lida e é outro commit, ou que
+nenhuma das duas leituras deu certo. Nesses casos, pede para conferir no painel
+qual commit foi publicado antes de repetir o deploy. Quando a ponta de agora é
+este commit, a master não é a causa, e o resumo não fala dela.
+
+Para comparar à mão, num clone limpo do commit, monte o contexto pelo próprio
+Docker (aplica o `.dockerignore` e não baixa imagem nenhuma) numa pasta nova e
+calcule, gravando a lista fora do clone:
+
+```bash
+contexto=$(mktemp -d)
+docker build --quiet --output type=local,dest="$contexto" -f - . <<'DOCKERFILE'
+FROM scratch
+COPY . /
+DOCKERFILE
+node scripts/impressao-do-codigo.mjs --json "$contexto"
+lista=$(mktemp)
+node scripts/impressao-do-codigo.mjs --lista "$contexto" > "$lista"
+echo "Lista em $lista"
+```
+
+Use sempre uma pasta nova: o exportador do Docker não apaga o que já havia no
+destino. A lista gravada dentro do clone entraria no próximo cálculo.
+
+O `--json` dá a mesma impressão que o site serve em `/api/versao`; o
+`--lista` tem uma linha por arquivo, para achar qual difere.
+
 ### ERP no celular e avisos de movimentação
 
 A instalação parte de `/entrar`. No iPhone, use **Compartilhar → Adicionar à Tela de Início** no Safari. No Android, use **Instalar aplicativo** ou **Adicionar à tela inicial** no menu do navegador. Abra o FlowFoods ERP pelo ícone, entre na conta, toque no sino e escolha **Ativar avisos**. Cada aparelho pede a própria permissão.
@@ -385,6 +446,8 @@ Depois: ligar o disparo em Regras de envio → 10 envios manuais, um a um, em Ca
 | Worker reinicia em laço | Olhe o log: quase sempre é `DATABASE_URL` |
 | Deploy falha com "service migrar didn't complete successfully" e o site fica fora | A migration falhou: log do `migrar`, depois docs/RUNBOOK.md 1.2 (corrigir, `prisma migrate resolve --rolled-back <nome>`, redeploy) |
 | Portão do GitHub vermelho em "Testes (com banco)" | Um teste de integridade falhou: o deploy não sai até corrigir (Ponto 4). O resumo do job mostra aprovados e pulados |
+| "Conferir a versão servida" vermelho com o deploy `done` | O site não serve a impressão do commit aprovado em 6 min. O resumo do job mostra o que ele serve e as pastas diferentes. Se ele disser "A master já estava em X quando o deploy foi disparado", não repita o deploy: a execução mais nova da master (a de X ou uma posterior) confere a versão dela, se o portão dela passar. Nos outros casos (container antigo ainda no ar, build que não usou o commit, arquivo que o painel acrescentou ao contexto), confira no painel antes de repetir o deploy |
+| Job `impressao` vermelho | O cálculo falhou (link simbólico ou nome com quebra de linha no commit, ou o Docker do runner não montou o contexto). O deploy sai igual, sem a conferência |
 
 Rollback: o Dokploy guarda o deploy anterior. Como as migrations são só
 aditivas, voltar a versão do app não quebra o banco — EXCETO se o deploy que
