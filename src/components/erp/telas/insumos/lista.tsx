@@ -207,7 +207,9 @@ export function FiltrosDaLista({
 }) {
   const SELECT = `${CAMPO} pr-8`;
   // A marca do filtro pode não estar entre as 100 mais usadas (link antigo): ela continua escolhível, para o filtro não "sumir".
-  const marcaForaDaLista = f.marca && f.marca !== FILTRO_SEM_MARCA && !marcas.some((m) => m.marca.toLowerCase() === f.marca!.toLowerCase());
+  // A consulta ignora maiúsculas, mas o select exige o valor exato da opção.
+  const marcaAtiva = f.marca && f.marca !== FILTRO_SEM_MARCA ? f.marca : null;
+  const opcaoAtiva = marcaAtiva && marcas.find((m) => m.marca.toLowerCase() === marcaAtiva.toLowerCase());
   // `key` = os filtros de agora: depois de um link que muda o filtro sem recarregar (o X de um filtro ativo, "Limpar" no pop-up,
   // "Ver quais são" no aviso), os campos nascem de novo com o valor da URL (um <select defaultValue> não acompanha a mudança
   // sozinho) e o pop-up que estava aberto fecha.
@@ -216,8 +218,8 @@ export function FiltrosDaLista({
   // Filtro desce para a linha de baixo, como o antigo "Filtros" do celular, e o texto de exemplo da busca aparece inteiro a
   // partir de 360 px. Sem isso, ele saía cortado no celular ("Buscar ı" em 320 px).
   return (
-    <div className="flex flex-wrap items-start gap-2">
-      <form key={chave} role="search" action={base} className="flex min-w-[min(20rem,100%)] flex-1 gap-2">
+    <div key={chave} className="flex flex-wrap items-start gap-2">
+      <form role="search" action={base} className="flex min-w-[min(20rem,100%)] flex-1 gap-2">
         <OcultosDaOrdem f={f} />
         <OcultosDoPopup f={f} />
         <label htmlFor="insumos-q" className="sr-only">
@@ -235,8 +237,8 @@ export function FiltrosDaLista({
           Buscar
         </button>
       </form>
-      <BotaoFiltro key={chave} id="insumos-filtro">
-        <form key={chave} action={base}>
+      <BotaoFiltro id="insumos-filtro">
+        <form action={base}>
           <OcultosDaOrdem f={f} />
           {f.q && <input type="hidden" name="q" value={f.q} />}
           <div className="grid gap-x-3 gap-y-4 p-4 sm:grid-cols-2">
@@ -299,10 +301,10 @@ export function FiltrosDaLista({
               <label htmlFor="insumos-marca" className={ROTULO}>
                 Marca de referência
               </label>
-              <select id="insumos-marca" name="marca" defaultValue={f.marca ?? ''} className={SELECT}>
+              <select id="insumos-marca" name="marca" defaultValue={opcaoAtiva ? opcaoAtiva.marca : f.marca ?? ''} className={SELECT}>
                 <option value="">Todas as marcas</option>
                 <option value={FILTRO_SEM_MARCA}>Sem marca informada</option>
-                {marcaForaDaLista && <option value={f.marca!}>{f.marca}</option>}
+                {marcaAtiva && !opcaoAtiva && <option value={marcaAtiva}>{marcaAtiva}</option>}
                 {marcas.map((m) => (
                   <option key={m.marca} value={m.marca}>
                     {m.marca} ({m.n})

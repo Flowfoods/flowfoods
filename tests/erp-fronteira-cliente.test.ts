@@ -8,7 +8,7 @@
  * (nome em PascalCase) e tipos. Constantes compartilhadas ficam em módulo sem a diretiva (por exemplo, `ui/estilos.ts`).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ehCliente = (texto: string) => /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*['"]use client['"]/.test(texto);
@@ -24,6 +24,7 @@ function furosDaFronteira(arquivos: Map<string, string>, raizDoSrc: string): str
     for (const c of [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')]) if (arquivos.has(c)) return c;
     return null;
   };
+  const caminho = (arquivo: string) => relative(dirname(raizDoSrc), arquivo).split(sep).join('/');
   const furos: string[] = [];
   for (const [arquivo, texto] of arquivos) {
     if (ehCliente(texto)) continue;
@@ -40,7 +41,7 @@ function furosDaFronteira(arquivos: Map<string, string>, raizDoSrc: string): str
       }
       const fora = clausula.replace(/\{[\s\S]*\}/, '').split(',').map((x) => x.trim()).filter(Boolean);
       nomes.push(...fora);
-      for (const nome of nomes) if (!ehComponente(nome)) furos.push(`${relative(dirname(raizDoSrc), arquivo)}: ${nome} (de ${relative(dirname(raizDoSrc), alvo)})`);
+      for (const nome of nomes) if (!ehComponente(nome)) furos.push(`${caminho(arquivo)}: ${nome} (de ${caminho(alvo)})`);
     }
   }
   return furos;
@@ -61,12 +62,12 @@ function lerSrc(raiz: string): Map<string, string> {
 
 describe('Fronteira servidor × cliente', () => {
   it('a regra pega constante e namespace vindos de módulo de cliente, e deixa passar componente e tipo', () => {
-    const raiz = '/projeto/src';
+    const raiz = resolve('projeto', 'src');
     const arquivos = new Map<string, string>([
-      [`${raiz}/ui/barra.tsx`, "'use client';\nexport const BOTAO = 'x';\nexport function Barra() { return null; }\nexport type Props = {};\n"],
-      [`${raiz}/telas/lista.tsx`, "import { Barra, BOTAO, type Props } from '../ui/barra';\nimport * as tudo from '../ui/barra';\nimport './estilo.css';\n"],
-      [`${raiz}/telas/outra.tsx`, "import type { Props } from '@/ui/barra';\nimport { Barra } from '@/ui/barra';\n"],
-      [`${raiz}/telas/cliente.tsx`, "'use client';\nimport { BOTAO } from '../ui/barra';\n"],
+      [join(raiz, 'ui', 'barra.tsx'), "'use client';\nexport const BOTAO = 'x';\nexport function Barra() { return null; }\nexport type Props = {};\n"],
+      [join(raiz, 'telas', 'lista.tsx'), "import { Barra, BOTAO, type Props } from '../ui/barra';\nimport * as tudo from '../ui/barra';\nimport './estilo.css';\n"],
+      [join(raiz, 'telas', 'outra.tsx'), "import type { Props } from '@/ui/barra';\nimport { Barra } from '@/ui/barra';\n"],
+      [join(raiz, 'telas', 'cliente.tsx'), "'use client';\nimport { BOTAO } from '../ui/barra';\n"],
     ]);
     expect(furosDaFronteira(arquivos, raiz)).toEqual(['src/telas/lista.tsx: BOTAO (de src/ui/barra.tsx)', 'src/telas/lista.tsx: * as tudo (de src/ui/barra.tsx)']);
   });
