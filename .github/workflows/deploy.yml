@@ -164,8 +164,9 @@ jobs:
     # Só o portão segura o deploy: sem a impressão (job falhou), o deploy sai igual e a conferência fica de fora.
     if: ${{ !cancelled() && needs.portao.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
-    # Até 20 min acompanhando o deploy, mais até 6 min esperando o código aprovado no ar.
-    timeout-minutes: 30
+    # Até 1 min no passo "antes", até 21 min no disparo (1 min no pedido e 20 acompanhando o deploy), até 8 min na
+    # conferência e a preparação do job.
+    timeout-minutes: 32
     concurrency:
       group: flowfoods-compose-JWsPI2ZLgUrh11MS_EwwB
       cancel-in-progress: false
@@ -177,8 +178,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      # Observação para um filtro futuro (decisão 550): o código aprovado já estava no ar? Nunca falha nem atrasa.
+      # Decisão 550: o código aprovado já estava no ar (observação para um filtro futuro)? E a ponta da master no disparo,
+      # que é o que o painel vai publicar, para o passo da conferência. Nunca falha nem atrasa.
       - name: Versão no ar antes do deploy
+        id: antes
         if: env.IMPRESSAO_ESPERADA != ''
         continue-on-error: true
         timeout-minutes: 1
@@ -195,4 +198,6 @@ jobs:
       - name: Conferir a versão servida
         if: steps.deploy.outputs.situacao == 'done' && env.IMPRESSAO_ESPERADA != ''
         timeout-minutes: 8
+        env:
+          PONTA_NO_DISPARO: ${{ steps.antes.outputs.ponta }}
         run: node scripts/conferir-versao-servida.mjs depois

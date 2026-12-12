@@ -27,9 +27,11 @@ const COMPOSE = /^(?:docker-)?compose(?:\.[\w.-]+)?\.ya?ml$/i;
 const sha256 = (dado) => createHash('sha256').update(dado).digest('hex');
 
 /**
- * Os arquivos do contexto, em caminhos relativos com "/", na ordem das unidades de código. A ordem em que o disco lista
- * uma pasta muda de um sistema de arquivos para outro (no ext4, depende de uma semente de cada disco); a ordenação no
- * fim é o que faz o runner e o servidor chegarem à mesma lista. `lerPasta` existe para os testes provarem isso.
+ * Os arquivos do contexto, em caminhos relativos com "/", na ordem das unidades de código do caminho inteiro. A visita
+ * desce pasta por pasta e, sozinha, não dá essa ordem: "a-b" vem antes de "a/x" pelo caminho, mas a visita entrega
+ * "a/x" primeiro, porque a pasta "a" vem antes do arquivo "a-b". A ordenação no fim fixa a ordem pelo caminho inteiro e
+ * não depende de como as pastas são lidas (`readdirSync` já devolve cada pasta ordenada; `opendir`, não). `lerPasta`
+ * existe para os testes provarem isso.
  */
 export function arquivosDoContexto(pasta, lerPasta = readdirSync) {
   const raiz = resolve(pasta);

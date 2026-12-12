@@ -1,15 +1,16 @@
 // Decisão 550 (ENG-IA): impressão do código servida e conferida depois do deploy. HTTP inteiramente simulado; nenhum
 // teste acessa o site.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile as executarArquivo, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { arquivosDoContexto, impressaoDoCodigo, manifestoDoContexto, PARTE_DA_RAIZ } from '../scripts/impressao-do-codigo.mjs';
 import {
-  commitDoLsRemote, conferirAntes, conferirDepois, lerEsperada, lerPontaDaMaster, origemDoSite, PAGINAS_DE_SAUDE,
-  partesDiferentes, PRAZO_DA_REQUISICAO_MS, PRAZO_DEPOIS_MS, repositorioPublico, versaoNoAr,
+  commitDoLsRemote, conferirAntes, conferirDepois, configDoAmbiente, lerEsperada, lerPontaDaMaster, origemDoSite,
+  PAGINAS_DE_SAUDE, partesDiferentes, PRAZO_DA_REQUISICAO_MS, PRAZO_DEPOIS_MS, repositorioPublico, versaoNoAr,
 } from '../scripts/conferir-versao-servida.mjs';
 
 const raizDoRepo = new URL('..', import.meta.url).pathname;
@@ -65,14 +66,17 @@ test('impressão: o que não vem do commit fica de fora (só na raiz)', () => {
   } finally { rmSync(limpo, { recursive: true }); rmSync(sujo, { recursive: true }); }
 });
 
-test('impressão: a ordem em que o disco lista as pastas não muda a lista (ela é ordenada no fim)', () => {
-  const pasta = contexto({ ...BASE, 'src/m.ts': 'm', 'src/b/a.ts': 'a', 'z.json': '{}', 'a/b.txt': 'b', 'Z.txt': 'Z' });
+test('impressão: a lista sai na ordem do caminho inteiro, qualquer que seja a ordem em que as pastas são lidas', () => {
+  const pasta = contexto({ ...BASE, 'src/m.ts': 'm', 'src/b/a.ts': 'a', 'src/b-c.ts': 'bc', 'z.json': '{}', 'a/b.txt': 'b', 'Z.txt': 'Z' });
   try {
     const normal = arquivosDoContexto(pasta);
-    const invertida = arquivosDoContexto(pasta, (caminho) => readdirSync(caminho).reverse());
-    assert.deepEqual(invertida, normal, 'outra ordem do disco, mesma lista');
+    // A visita entrega "src/b/…" antes de "src/b-c.ts" (a pasta "b" vem antes do arquivo "b-c.ts"); pelo caminho
+    // inteiro, "-" vem antes de "/". Mesmo com cada pasta lida em ordem, só a ordenação do fim acerta.
+    assert.deepEqual(normal.filter((c) => c.startsWith('src/')), ['src/a.ts', 'src/b-c.ts', 'src/b/a.ts', 'src/b/c.ts', 'src/m.ts']);
     assert.deepEqual(normal, [...normal].sort(), 'ordem das unidades de código');
-    assert.equal(normal.length, 9);
+    const invertida = arquivosDoContexto(pasta, (caminho) => readdirSync(caminho).reverse());
+    assert.deepEqual(invertida, normal, 'outra ordem de leitura das pastas, mesma lista');
+    assert.equal(normal.length, 10);
   } finally { rmSync(pasta, { recursive: true }); }
 });
 
@@ -166,6 +170,13 @@ test('no ar: corpo grande demais ou resposta lenta não travam a conferência', 
   assert.deepEqual(await versaoNoAr(config.site, 'gv', grandeValido.deps), { impressao: null, motivo: 'resposta fora do formato' });
   const lenta = simulado({ '/api/versao': () => new Promise(() => {}) });
   assert.deepEqual(await versaoNoAr(config.site, 'l', lenta.deps), { impressao: null, motivo: 'sem resposta no prazo' });
+  // Passou do limite e o servidor não fecha: a leitura para ali (e cancela o corpo), sem esperar o prazo.
+  let cancelado = false;
+  const travada = simulado({
+    '/api/versao': () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(70_000)); }, cancel() { cancelado = true; } }), { status: 200 }),
+  });
+  assert.deepEqual(await versaoNoAr(config.site, 't', { ...travada.deps, prazoMs: 5_000 }), { impressao: null, motivo: 'resposta fora do formato' });
+  assert.equal(cancelado, true, 'o corpo é cancelado');
 });
 
 test('antes do deploy: só registra (igual, diferente ou indisponível) e nunca falha', async () => {
@@ -175,9 +186,42 @@ test('antes do deploy: só registra (igual, diferente ou indisponível) e nunca 
     [json({}, 502), 'indisponivel', /HTTP 502/],
   ]) {
     const s = simulado({ '/api/versao': resposta });
-    assert.deepEqual(await conferirAntes(config, s.deps), { exitCode: 0, situacao });
+    assert.deepEqual(await conferirAntes(config, s.deps), { exitCode: 0, situacao, ponta: null });
+    assert.match(s.resumos()[0], trecho);
+    assert.doesNotMatch(s.resumos()[0], /ponta|master/, 'sem commit da execução, nada sobre a master');
+  }
+});
+
+const COMMIT_A = 'a'.repeat(40);
+const COMMIT_B = 'b'.repeat(40);
+const COMMIT_C = 'c'.repeat(40);
+const REPOSITORIO = 'https://github.com/Exemplo/repo.git';
+
+test('antes do deploy: lê a ponta da master junto com a versão no ar e a devolve para o passo da conferência', async () => {
+  for (const [ponta, devolvida, trecho] of [
+    [COMMIT_A, COMMIT_A, /A ponta da master é este commit \(aaaaaaaa\)\./],
+    [COMMIT_B, COMMIT_B, /A master já está em bbbbbbbb, não neste commit \(aaaaaaaa\): .* vai publicar bbbbbbbb\./],
+    [null, null, /A ponta da master não pôde ser lida\./],
+    ['B'.repeat(40), null, /não pôde ser lida/],
+  ]) {
+    const pedidas = [];
+    const s = simulado({ '/api/versao': json(ESPERADA) });
+    const r = await conferirAntes({ ...config, commit: COMMIT_A, repositorio: REPOSITORIO }, { ...s.deps, pontaDaMaster: async (url) => { pedidas.push(url); return ponta; } });
+    assert.deepEqual(r, { exitCode: 0, situacao: 'igual', ponta: devolvida });
+    assert.deepEqual(pedidas, [REPOSITORIO]);
     assert.match(s.resumos()[0], trecho);
   }
+  // As duas leituras andam juntas: a versão só responde depois que a ponta foi pedida. Em sequência, ela esperaria o
+  // prazo e sairia "indisponível".
+  let liberar;
+  const pedida = new Promise((ok) => { liberar = ok; });
+  const s = simulado({ '/api/versao': () => pedida.then(() => json(ESPERADA)) });
+  const r = await conferirAntes({ ...config, commit: COMMIT_A, repositorio: REPOSITORIO }, { ...s.deps, prazoMs: 2_000, pontaDaMaster: async () => { liberar(); return COMMIT_A; } });
+  assert.equal(r.situacao, 'igual');
+  // Ponta que lança não derruba o passo.
+  const t = simulado({ '/api/versao': json(ESPERADA) });
+  assert.deepEqual(await conferirAntes({ ...config, commit: COMMIT_A, repositorio: REPOSITORIO }, { ...t.deps, pontaDaMaster: async () => { throw new Error('x'); } }),
+    { exitCode: 0, situacao: 'igual', ponta: null });
 });
 
 test('depois do deploy: espera o código aprovado entrar no ar e confere as páginas de entrada', async () => {
@@ -218,24 +262,45 @@ test('depois do deploy: página de entrada redirecionando (3xx) não conta como 
   assert.match(s.resumos().at(-1), /\/ respondeu HTTP 301/);
 });
 
-test('depois do deploy: se a master já avançou, o vermelho diz por quê e pede para não repetir o deploy', async () => {
-  const commit = 'a'.repeat(40);
-  const repositorio = 'https://github.com/Exemplo/repo.git';
+test('depois do deploy: se a master já estava em outro commit no disparo, o vermelho diz por quê e pede para não repetir', async () => {
   const pedidas = [];
   const s = simulado({ '/api/versao': json(OUTRA) });
-  const r = await conferirDepois({ ...config, commit, repositorio }, { ...s.deps, pontaDaMaster: async (url) => { pedidas.push(url); return 'b'.repeat(40); } });
+  const comDisparo = { ...config, commit: COMMIT_A, repositorio: REPOSITORIO, pontaNoDisparo: COMMIT_B };
+  const r = await conferirDepois(comDisparo, { ...s.deps, pontaDaMaster: async (url) => { pedidas.push(url); return COMMIT_C; } });
   assert.deepEqual(r, { exitCode: 1, situacao: 'master_avancou', tentativas: 7 });
-  assert.deepEqual(pedidas, [repositorio], 'só pergunta a ponta quando não confere, uma vez');
-  assert.match(s.resumos().at(-1), /NÃO confere com este commit \(aaaaaaaa.*A master já avançou para bbbbbbbb.*Não repita este deploy/);
-  // Mesma ponta, ou ponta ilegível: o vermelho de sempre.
-  for (const ponta of [commit, null]) {
-    const t = simulado({ '/api/versao': json(OUTRA) });
-    assert.equal((await conferirDepois({ ...config, commit, repositorio }, { ...t.deps, pontaDaMaster: async () => ponta })).situacao, 'nao_confere');
+  assert.deepEqual(pedidas, [], 'a ponta do disparo decide; a de agora nem é lida');
+  assert.match(s.resumos().at(-1), /NÃO confere com este commit \(aaaaaaaa.*A master já estava em bbbbbbbb quando o deploy foi disparado.*Não repita este deploy: a conferência fica com a execução de bbbbbbbb, se o portão dela passar\./);
+
+  // No disparo, a ponta era este commit: a master ter andado depois não é a causa nem autoriza dizer "não repita".
+  const t = simulado({ '/api/versao': json(OUTRA) });
+  const depoisDoDisparo = await conferirDepois({ ...comDisparo, pontaNoDisparo: COMMIT_A }, { ...t.deps, pontaDaMaster: async () => COMMIT_C });
+  assert.equal(depoisDoDisparo.situacao, 'nao_confere');
+  assert.match(t.resumos().at(-1), /No disparo, a master estava neste commit \(aaaaaaaa\); depois ela avançou para cccccccc\. Confira no painel qual commit foi publicado antes de repetir o deploy\./);
+  assert.doesNotMatch(t.resumos().at(-1), /Não repita/);
+
+  // Ponta do disparo desconhecida (ou fora do formato) e master em outro commit agora: só a suspeita, com a ressalva.
+  for (const pontaNoDisparo of [null, undefined, 'B'.repeat(40)]) {
+    const u = simulado({ '/api/versao': json(OUTRA) });
+    const incerta = await conferirDepois({ ...comDisparo, pontaNoDisparo }, { ...u.deps, pontaDaMaster: async () => COMMIT_C });
+    assert.equal(incerta.situacao, 'nao_confere');
+    assert.match(u.resumos().at(-1), /A master está agora em cccccccc, e a ponta no disparo não foi lida\. Se ela já estava lá no disparo, o painel publicou cccccccc/);
   }
-  // Conferiu: nem pergunta.
+
+  // Ponta de agora igual ao commit, ou ilegível: o vermelho de sempre, sem falar da master.
+  for (const [pontaNoDisparo, pontaAgora] of [[COMMIT_A, COMMIT_A], [COMMIT_A, null], [null, COMMIT_A], [null, null]]) {
+    const v = simulado({ '/api/versao': json(OUTRA) });
+    assert.equal((await conferirDepois({ ...comDisparo, pontaNoDisparo }, { ...v.deps, pontaDaMaster: async () => pontaAgora })).situacao, 'nao_confere');
+    assert.doesNotMatch(v.resumos().at(-1), /master/);
+  }
+
+  // Sem o commit da execução, a ponta do disparo não vale nada.
+  const w = simulado({ '/api/versao': json(OUTRA) });
+  assert.equal((await conferirDepois({ ...config, pontaNoDisparo: COMMIT_B }, w.deps)).situacao, 'nao_confere');
+
+  // Conferiu: nem pergunta a ponta, mesmo com a master em outro commit no disparo (a mesma impressão está no ar).
   let perguntou = false;
-  const u = simulado({ '/api/versao': json(ESPERADA), '/': html(), '/entrar': html() });
-  assert.equal((await conferirDepois({ ...config, commit, repositorio }, { ...u.deps, pontaDaMaster: async () => { perguntou = true; return null; } })).situacao, 'confere');
+  const x = simulado({ '/api/versao': json(ESPERADA), '/': html(), '/entrar': html() });
+  assert.equal((await conferirDepois(comDisparo, { ...x.deps, pontaDaMaster: async () => { perguntou = true; return null; } })).situacao, 'confere');
   assert.equal(perguntou, false);
 });
 
@@ -250,19 +315,104 @@ test('ponta da master: git fora do checkout, sem configuração nem token; só u
   }
 
   const chamadas = [];
-  const execFile = (cmd, args, opcoes, fim) => { chamadas.push({ cmd, args, opcoes }); fim(null, `${sha}\trefs/heads/master\n`); };
+  const execFile = (cmd, args, opcoes, fim) => {
+    chamadas.push({ cmd, args, opcoes, vazia: readdirSync(opcoes.cwd).length === 0 });
+    fim(null, `${sha}\trefs/heads/master\n`);
+  };
   assert.equal(await lerPontaDaMaster('https://github.com/x/y.git', { execFile }), sha);
-  const [{ cmd, args, opcoes }] = chamadas;
+  const [{ cmd, args, opcoes, vazia }] = chamadas;
   assert.equal(cmd, 'git');
   assert.deepEqual(args, ['ls-remote', 'https://github.com/x/y.git', 'refs/heads/master']);
-  assert.equal(opcoes.cwd, tmpdir());
+  assert.equal(join(opcoes.cwd, '..'), tmpdir(), 'uma pasta nova dentro da pasta temporária');
+  assert.equal(vazia, true, 'a pasta começa vazia');
+  assert.equal(existsSync(opcoes.cwd), false, 'e é apagada no fim');
   assert.equal(opcoes.cwd.startsWith(raizDoRepo.replace(/\/$/, '')), false, 'fora do checkout, que guarda o token do Actions');
-  assert.deepEqual(Object.keys(opcoes.env).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'PATH'], 'nenhuma outra variável, nenhum token');
+  assert.deepEqual(Object.keys(opcoes.env).sort(), ['GIT_CEILING_DIRECTORIES', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'PATH'],
+    'nenhuma outra variável, nenhum token');
+  assert.equal(opcoes.env.HOME, opcoes.cwd, 'a casa é a pasta nova: nenhum .netrc');
+  assert.equal(opcoes.env.GIT_CEILING_DIRECTORIES, tmpdir(), 'não sobe de pasta atrás de um repositório');
   assert.equal(opcoes.env.GIT_CONFIG_GLOBAL, '/dev/null');
   assert.equal(opcoes.env.GIT_CONFIG_NOSYSTEM, '1');
+  assert.equal(opcoes.env.GIT_TERMINAL_PROMPT, '0');
   assert.ok(opcoes.timeout > 0 && opcoes.timeout <= PRAZO_DA_REQUISICAO_MS);
-  assert.equal(await lerPontaDaMaster('https://github.com/x/y.git', { execFile: (c, a, o, fim) => fim(new Error('saída 128')) }), null);
+  const falhas = [];
+  assert.equal(await lerPontaDaMaster('https://github.com/x/y.git', { execFile: (c, a, o, fim) => { falhas.push(o.cwd); fim(new Error('saída 128')); } }), null);
+  assert.equal(existsSync(falhas[0]), false, 'apagada também na falha');
   assert.equal(await lerPontaDaMaster('https://github.com/x/y.git', { execFile: () => { throw new Error('spawn'); } }), null);
+});
+
+test('configuração do ambiente: commit, repositório e ponta do disparo vêm das variáveis do workflow', () => {
+  const env = {
+    SITE: 'https://exemplo.test/x', IMPRESSAO_ESPERADA: JSON.stringify(ESPERADA), GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '2',
+    GITHUB_SHA: COMMIT_A, GITHUB_REPOSITORY: 'Exemplo/repo', PONTA_NO_DISPARO: COMMIT_B,
+  };
+  assert.deepEqual(configDoAmbiente('depois', env), {
+    site: 'https://exemplo.test', esperada: ESPERADA, marca: '42-2-depois', commit: COMMIT_A, repositorio: REPOSITORIO, pontaNoDisparo: COMMIT_B,
+  });
+  assert.equal(configDoAmbiente('antes', { ...env, GITHUB_RUN_ID: undefined, GITHUB_RUN_ATTEMPT: undefined }).marca, 'local-1-antes');
+  for (const ruim of [undefined, '', 'A'.repeat(40), COMMIT_A.slice(1), `${COMMIT_A}\n`]) {
+    const c = configDoAmbiente('depois', { ...env, GITHUB_SHA: ruim, PONTA_NO_DISPARO: ruim });
+    assert.equal(c.commit, null, JSON.stringify(ruim));
+    assert.equal(c.pontaNoDisparo, null, JSON.stringify(ruim));
+  }
+  assert.equal(configDoAmbiente('depois', { ...env, GITHUB_REPOSITORY: 'x' }).repositorio, null);
+  assert.throws(() => configDoAmbiente('depois', { ...env, IMPRESSAO_ESPERADA: '' }), /impressao_invalida/);
+  assert.throws(() => configDoAmbiente('depois', { ...env, SITE: 'ftp://exemplo.test' }), /site_invalido/);
+});
+
+test('linha de comando: "antes" entrega a ponta da master ao workflow; "depois" confere; o git não recebe token', async () => {
+  const pasta = mkdtempSync(join(tmpdir(), 'linha-de-comando-'));
+  const servidas = [];
+  const servidor = createServer((pedido, resposta) => {
+    const caminho = new URL(pedido.url, 'http://x').pathname;
+    servidas.push(caminho);
+    if (caminho === '/api/versao') { resposta.writeHead(200, { 'Content-Type': 'application/json' }); resposta.end(JSON.stringify(ESPERADA)); return; }
+    resposta.writeHead(PAGINAS_DE_SAUDE.includes(caminho) ? 200 : 404, { 'Content-Type': 'text/html' });
+    resposta.end('<!doctype html><title>ok</title>');
+  });
+  await new Promise((ok) => servidor.listen(0, '127.0.0.1', ok));
+  try {
+    // Um "git" de mentira no PATH: registra onde e com que variáveis rodou e responde a ponta B.
+    const bin = join(pasta, 'bin');
+    mkdirSync(bin);
+    const registro = join(pasta, 'registro.txt');
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n{ printf 'cwd=%s\\n' "$PWD"; printf 'args=%s\\n' "$*"; export -p; } > '${registro}'\nprintf '%s\\trefs/heads/master\\n' ${COMMIT_B}\n`, { mode: 0o755 });
+    const saida = join(pasta, 'saida');
+    const sumario = join(pasta, 'sumario');
+    const env = {
+      PATH: bin, SITE: `http://127.0.0.1:${servidor.address().port}`, IMPRESSAO_ESPERADA: JSON.stringify(ESPERADA),
+      GITHUB_SHA: COMMIT_A, GITHUB_REPOSITORY: 'Exemplo/repo', GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '1',
+      GITHUB_OUTPUT: saida, GITHUB_STEP_SUMMARY: sumario, GITHUB_TOKEN: 'token-de-mentira',
+    };
+    const script = join(raizDoRepo, 'scripts/conferir-versao-servida.mjs');
+    const rodar = (modo, extra = {}) => new Promise((ok) => {
+      executarArquivo(process.execPath, [script, modo], { env: { ...env, ...extra }, encoding: 'utf8' }, (erro, stdout) => ok({ codigo: erro ? erro.code : 0, stdout }));
+    });
+
+    const antes = await rodar('antes');
+    assert.equal(antes.codigo, 0);
+    assert.equal(readFileSync(saida, 'utf8'), `ponta=${COMMIT_B}\n`);
+    assert.match(antes.stdout, /já servia o código aprovado.*A master já está em bbbbbbbb, não neste commit \(aaaaaaaa\)/);
+    assert.equal(readFileSync(sumario, 'utf8'), antes.stdout);
+    const rodou = readFileSync(registro, 'utf8');
+    assert.match(rodou, /^args=ls-remote https:\/\/github\.com\/Exemplo\/repo\.git refs\/heads\/master$/m);
+    const cwd = rodou.match(/^cwd=(.*)$/m)[1];
+    assert.equal(join(cwd, '..'), tmpdir());
+    assert.equal(existsSync(cwd), false, 'a pasta do git foi apagada');
+    assert.doesNotMatch(rodou, /token-de-mentira|GITHUB_TOKEN|GITHUB_/, 'o git não recebe nenhuma variável do Actions');
+    assert.match(rodou, new RegExp(`HOME='?${cwd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'?$`, 'm'));
+
+    const depois = await rodar('depois', { PONTA_NO_DISPARO: COMMIT_B, GITHUB_OUTPUT: join(pasta, 'saida-depois') });
+    assert.equal(depois.codigo, 0);
+    assert.match(depois.stdout, /confere com o código aprovado .* na 1ª leitura/);
+    assert.deepEqual(servidas, ['/api/versao', '/api/versao', '/', '/entrar']);
+
+    const semImpressao = await rodar('antes', { IMPRESSAO_ESPERADA: '' });
+    assert.equal(semImpressao.codigo, 0, '"antes" nunca falha');
+  } finally {
+    servidor.close();
+    rmSync(pasta, { recursive: true, force: true });
+  }
 });
 
 test('o deploy entrega a situação final ao workflow (sem canal configurado: not_configured)', () => {
@@ -295,8 +445,10 @@ test('workflow: impressão calculada pelo contexto do Docker; o portão segura o
   assert.ok(antes > -1 && disparo > antes && depois > disparo, 'antes → deploy → depois');
   const passoAntes = deploy.slice(deploy.lastIndexOf('- name:', antes), antes);
   assert.match(passoAntes, /continue-on-error: true/);
+  assert.match(passoAntes, /id: antes\n/);
   const passoDepois = deploy.slice(deploy.lastIndexOf('- name:', depois), depois);
   assert.match(passoDepois, /if: steps\.deploy\.outputs\.situacao == 'done' && env\.IMPRESSAO_ESPERADA != ''/);
+  assert.match(passoDepois, /\n {8}env:\n {10}PONTA_NO_DISPARO: \$\{\{ steps\.antes\.outputs\.ponta \}\}\n/, 'a ponta lida antes do disparo chega à conferência');
   assert.match(deploy.slice(deploy.lastIndexOf('- name:', disparo), disparo), /id: deploy/);
   assert.doesNotMatch(deploy, /secrets\.[A-Z_]+ *\}\}[^\n]*\n[^\n]*conferir-versao-servida/, 'a conferência não recebe segredo');
 });
@@ -304,7 +456,7 @@ test('workflow: impressão calculada pelo contexto do Docker; o portão segura o
 test('workflow: segredo só no passo que dispara o deploy; o job da impressão só lê o repositório', () => {
   const fluxo = ler('.github/workflows/deploy.yml');
   const linhas = fluxo.split('\n');
-  const usos = linhas.flatMap((linha, i) => (/secrets\./.test(linha) ? [i] : []));
+  const usos = linhas.flatMap((linha, i) => (/\bsecrets\b/.test(linha) ? [i] : []));
   assert.ok(usos.length > 0);
   for (const i of usos) {
     let j = i;
@@ -324,7 +476,13 @@ test('workflow: o prazo do passo e do job cobre a espera da conferência', () =>
   assert.ok(minutosDoPasso * 60_000 >= PRAZO_DEPOIS_MS + 4 * PRAZO_DA_REQUISICAO_MS, `passo de ${minutosDoPasso} min`);
   const minutosDoJob = Number(deploy.match(/^ {4}timeout-minutes: (\d+)/m)[1]);
   const minutosDoAntes = Number(deploy.slice(deploy.indexOf('- name: Versão no ar antes do deploy')).match(/timeout-minutes: (\d+)/)[1]);
-  assert.ok(minutosDoJob >= 20 + minutosDoAntes + minutosDoPasso, 'até 20 min acompanhando o deploy, mais os dois passos');
+  // O disparo: o pedido ao painel (prazo próprio) e o acompanhamento (MAX_WAIT_MS), lidos do próprio script.
+  const disparo = ler('scripts/disparar-deploy.mjs');
+  const minutosAcompanhando = Number(disparo.match(/^const MAX_WAIT_MS = (\d+) \* 60_000;$/m)[1]);
+  const segundosDoPedido = Number(disparo.match(/\}, config\.requestTimeoutMs \?\? (\d+)_000, false\);/)[1]);
+  const preparacao = 60; // checkout e Node, sem prazo próprio
+  const segundos = preparacao + minutosDoAntes * 60 + segundosDoPedido + minutosAcompanhando * 60 + minutosDoPasso * 60;
+  assert.ok(minutosDoJob * 60 >= segundos, `job de ${minutosDoJob} min para ${segundos} s de passos`);
 });
 
 test('Dockerfile: impressão logo depois do COPY do build e servida pela imagem final', () => {

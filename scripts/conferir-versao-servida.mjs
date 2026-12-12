@@ -3,20 +3,22 @@
  *
  *   esperada <arquivo>  valida a impressão que o CI calculou do commit (contexto montado pelo Docker, mesmo
  *                       `.dockerignore`) e a entrega como saída do job.
- *   antes               lê /api/versao ANTES do deploy e registra se o código aprovado já estava no ar. É só
- *                       observação, para medir quantos deploys um filtro futuro deixaria de fazer: nunca falha e
- *                       espera no máximo 15 s.
+ *   antes               ANTES do disparo, lê /api/versao e a ponta pública da master, ao mesmo tempo. Registra se o
+ *                       código aprovado já estava no ar (só observação, para medir quantos deploys um filtro futuro
+ *                       deixaria de fazer) e entrega a ponta ao passo "depois" (saída `ponta`). Nunca falha e espera
+ *                       no máximo 15 s.
  *   depois              DEPOIS do deploy, espera /api/versao servir a impressão esperada (até 6 min) e as páginas de
  *                       entrada responderem 200 (repetidas dentro do mesmo prazo). Falha (código 1) se o site não
- *                       servir o código aprovado. Se a master já avançou para outro commit, o painel publicou a ponta
- *                       dela, e o resumo diz isso e que este deploy não deve ser repetido.
+ *                       servir o código aprovado. Se a master já estava em outro commit no disparo, o painel publicou
+ *                       a ponta dela, e o resumo diz isso e que este deploy não deve ser repetido.
  *
- * Não lê segredo, não manda credencial e não repete o deploy: só lê páginas públicas do site e, quando não confere, a
- * ponta pública da master (git ls-remote fora do checkout, sem configuração nem token).
+ * Não lê segredo, não manda credencial e não repete o deploy: só lê páginas públicas do site e a ponta pública da master
+ * (git ls-remote numa pasta nova, fora do checkout, sem configuração, token nem `.netrc`).
  */
 import { execFile } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const IMPRESSAO = /^v1:[0-9a-f]{64}$/;
@@ -109,6 +111,8 @@ export async function versaoNoAr(site, marca, deps = {}) {
 
 const curta = (impressao) => (impressao ? `${impressao.slice(0, 15)}…` : '—');
 const leituras = (n) => `${n} ${n === 1 ? 'leitura' : 'leituras'}`;
+const commitCurto = (commit) => commit.slice(0, 8);
+const commitValido = (valor) => (typeof valor === 'string' && COMMIT.test(valor) ? valor : null);
 
 /** O endereço público do repositório, a partir das variáveis do Actions; fora do formato, nenhum. */
 export function repositorioPublico(env) {
@@ -126,34 +130,60 @@ export function commitDoLsRemote(texto) {
 }
 
 /**
- * A ponta pública da master agora. Roda fora do checkout (que guarda o token do Actions na configuração local) e sem
- * configuração global ou do sistema: o pedido vai sem credencial. Qualquer falha devolve null.
+ * A ponta pública da master agora. O `git` roda numa pasta nova e vazia, que também é a casa do processo: fora do
+ * checkout (que guarda o token do Actions na configuração local), sem configuração global ou do sistema, sem subir de
+ * pasta atrás de um repositório e sem `.netrc`. O pedido vai sem credencial. Qualquer falha devolve null; a pasta é
+ * apagada no fim.
  */
 export function lerPontaDaMaster(url, deps = {}) {
   const executar = deps.execFile ?? execFile;
   return new Promise((ok) => {
+    let pasta;
+    const fim = (commit) => {
+      if (pasta) { try { rmSync(pasta, { recursive: true, force: true }); } catch { /* o sistema limpa a pasta temporária */ } }
+      ok(commit);
+    };
     try {
+      pasta = mkdtempSync(join(tmpdir(), 'ponta-da-master-'));
       executar('git', ['ls-remote', url, 'refs/heads/master'], {
-        cwd: tmpdir(),
+        cwd: pasta,
         timeout: deps.prazoMs ?? PRAZO_DA_REQUISICAO_MS,
-        env: { PATH: process.env.PATH ?? '', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
-      }, (erro, saida) => ok(erro ? null : commitDoLsRemote(saida)));
-    } catch { ok(null); }
+        env: {
+          PATH: process.env.PATH ?? '', HOME: pasta, GIT_CEILING_DIRECTORIES: tmpdir(),
+          GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+        },
+      }, (erro, saida) => fim(erro ? null : commitDoLsRemote(saida)));
+    } catch { fim(null); }
   });
 }
 
-/** Antes do deploy: só registra. */
+/** A ponta da master por `deps.pontaDaMaster` (testes) ou pelo `git`; só um commit válido conta, e nunca lança. */
+async function pontaDaMaster(config, deps) {
+  if (!config.commit || !config.repositorio) return null;
+  try {
+    return commitValido(await (deps.pontaDaMaster ?? ((url) => lerPontaDaMaster(url, deps)))(config.repositorio));
+  } catch { return null; }
+}
+
+/**
+ * Antes do deploy: só registra o que está no ar e a ponta da master, lidas ao mesmo tempo. A ponta volta para o passo
+ * entregar ao "depois", que assim sabe o que o painel ia publicar quando o deploy foi disparado.
+ */
 export async function conferirAntes(config, deps = {}) {
   const resumo = deps.resumo ?? (() => {});
-  const noAr = await versaoNoAr(config.site, config.marca, deps);
+  const [noAr, ponta] = await Promise.all([versaoNoAr(config.site, config.marca, deps), pontaDaMaster(config, deps)]);
   const situacao = !noAr.impressao ? 'indisponivel' : noAr.impressao === config.esperada.impressao ? 'igual' : 'diferente';
   const texto = {
     igual: `Antes do deploy, o site já servia o código aprovado (${curta(noAr.impressao)}). A impressão não cobre o compose, a imagem base nem as variáveis do painel: só com eles também iguais um filtro futuro poderia pular este deploy.`,
     diferente: `Antes do deploy, o site servia outro código (${curta(noAr.impressao)}; partes diferentes: ${partesDiferentes(config.esperada.partes, noAr.partes).join(', ') || '—'}).`,
     indisponivel: `Antes do deploy, a versão no ar não pôde ser lida (${noAr.motivo}).`,
   }[situacao];
-  resumo(texto);
-  return { exitCode: 0, situacao };
+  const sobreAPonta = !config.commit ? ''
+    : !ponta ? ' A ponta da master não pôde ser lida.'
+    : ponta === config.commit ? ` A ponta da master é este commit (${commitCurto(ponta)}).`
+    : ` A master já está em ${commitCurto(ponta)}, não neste commit (${commitCurto(config.commit)}): o painel publica a ponta da master, então este deploy vai publicar ${commitCurto(ponta)}.`;
+  resumo(texto + sobreAPonta);
+  return { exitCode: 0, situacao, ponta };
 }
 
 async function paginasDeEntrada(config, deps, fetcher) {
@@ -191,16 +221,22 @@ export async function conferirDepois(config, deps = {}) {
       const detalhe = ultima.impressao
         ? `servia ${curta(ultima.impressao)}; partes diferentes: ${partesDiferentes(config.esperada.partes, ultima.partes).join(', ') || '—'}`
         : ultima.motivo;
-      const ponta = config.commit && config.repositorio
-        ? await (deps.pontaDaMaster ?? ((url) => lerPontaDaMaster(url, deps)))(config.repositorio)
-        : null;
-      if (ponta && ponta !== config.commit) {
-        resumo(`A versão servida NÃO confere com este commit (${config.commit.slice(0, 8)}, ${curta(config.esperada.impressao)}) depois de ${leituras(tentativa)}: ${detalhe}. `
-          + `A master já avançou para ${ponta.slice(0, 8)}, e o painel publica a ponta da master, não este commit. `
-          + `Não repita este deploy: a conferência fica com a execução de ${ponta.slice(0, 8)}.`);
+      const noDisparo = config.commit ? commitValido(config.pontaNoDisparo) : null;
+      if (noDisparo && noDisparo !== config.commit) {
+        resumo(`A versão servida NÃO confere com este commit (${commitCurto(config.commit)}, ${curta(config.esperada.impressao)}) depois de ${leituras(tentativa)}: ${detalhe}. `
+          + `A master já estava em ${commitCurto(noDisparo)} quando o deploy foi disparado, e o painel publica a ponta da master, não este commit. `
+          + `Não repita este deploy: a conferência fica com a execução de ${commitCurto(noDisparo)}, se o portão dela passar.`);
         return { exitCode: 1, situacao: 'master_avancou', tentativas: tentativa };
       }
-      resumo(`A versão servida NÃO confere com o código aprovado (${curta(config.esperada.impressao)}) depois de ${leituras(tentativa)}: ${detalhe}.`);
+      // No disparo, a ponta era este commit ou não foi lida: a ponta de agora só orienta, não decide a causa.
+      const pontaAgora = await pontaDaMaster(config, deps);
+      let nota = '';
+      if (pontaAgora && pontaAgora !== config.commit) {
+        nota = noDisparo
+          ? ` No disparo, a master estava neste commit (${commitCurto(config.commit)}); depois ela avançou para ${commitCurto(pontaAgora)}. Confira no painel qual commit foi publicado antes de repetir o deploy.`
+          : ` A master está agora em ${commitCurto(pontaAgora)}, e a ponta no disparo não foi lida. Se ela já estava lá no disparo, o painel publicou ${commitCurto(pontaAgora)} e este deploy não deve ser repetido: confira no painel.`;
+      }
+      resumo(`A versão servida NÃO confere com o código aprovado (${curta(config.esperada.impressao)}) depois de ${leituras(tentativa)}: ${detalhe}.${nota}`);
       return { exitCode: 1, situacao: 'nao_confere', tentativas: tentativa };
     }
     await sleep(intervalo);
@@ -220,23 +256,39 @@ export async function conferirDepois(config, deps = {}) {
   return { exitCode: 0, situacao: 'confere', tentativas: tentativa };
 }
 
+/**
+ * A configuração dos passos "antes" e "depois", das variáveis do workflow: o commit da execução (`GITHUB_SHA`), o
+ * repositório público e, no "depois", a ponta que o "antes" leu no disparo (`PONTA_NO_DISPARO`). Commit fora do formato
+ * vira nenhum; impressão ou site fora do formato, erro.
+ */
+export function configDoAmbiente(modo, env) {
+  const esperada = lerEsperada(env.IMPRESSAO_ESPERADA ?? '');
+  return {
+    site: origemDoSite(env.SITE),
+    esperada,
+    marca: `${env.GITHUB_RUN_ID ?? 'local'}-${env.GITHUB_RUN_ATTEMPT ?? '1'}-${modo}`,
+    commit: commitValido(env.GITHUB_SHA),
+    repositorio: repositorioPublico(env),
+    pontaNoDisparo: commitValido(env.PONTA_NO_DISPARO),
+  };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [modo, arquivo] = process.argv.slice(2);
   const resumo = (texto) => {
     process.stdout.write(`${texto}\n`);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${texto}\n`);
   };
-  const marca = `${process.env.GITHUB_RUN_ID ?? 'local'}-${process.env.GITHUB_RUN_ATTEMPT ?? '1'}-${modo}`;
   try {
     if (modo === 'esperada') {
       const esperada = lerEsperada(readFileSync(arquivo, 'utf8'));
       if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `impressao=${JSON.stringify(esperada)}\n`);
       resumo(`Impressão do código aprovado: ${esperada.impressao} (${esperada.arquivos} arquivos).`);
-    } else if (modo === 'antes' || modo === 'depois') {
-      const esperada = lerEsperada(process.env.IMPRESSAO_ESPERADA ?? '');
-      const commit = COMMIT.test(process.env.GITHUB_SHA ?? '') ? process.env.GITHUB_SHA : null;
-      const config = { site: origemDoSite(process.env.SITE), esperada, marca, commit, repositorio: repositorioPublico(process.env) };
-      process.exitCode = (await (modo === 'antes' ? conferirAntes(config, { resumo }) : conferirDepois(config, { resumo }))).exitCode;
+    } else if (modo === 'antes') {
+      const { ponta } = await conferirAntes(configDoAmbiente(modo, process.env), { resumo });
+      if (ponta && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `ponta=${ponta}\n`);
+    } else if (modo === 'depois') {
+      process.exitCode = (await conferirDepois(configDoAmbiente(modo, process.env), { resumo })).exitCode;
     } else {
       process.stderr.write('Uso: node scripts/conferir-versao-servida.mjs esperada <arquivo> | antes | depois\n');
       process.exitCode = 2;
