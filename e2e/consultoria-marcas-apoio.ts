@@ -103,8 +103,9 @@ export async function prepararMarcas(db: PrismaClient, slug: string, email: stri
         const pedidos = (indice + 1) * multiplicador;
         if (dia === DIA && fonte === principal) {
           await publicar(fonte.moduloId, dia, [grupo('IFOOD', 'CONCLUDED', 2, 22.22, 19)]);
+          // O valor do cancelado aparece no canal, mas não pode compor o GMV nem o ticket dos concluídos.
           await publicar(fonte.moduloId, dia, [grupo('IFOOD', 'CONCLUDED', 2, 20, 18),
-            grupo('EMBEDDED_UBER', 'CONCLUDED', 1, 15.75, 14), grupo('IFOOD', 'CANCELLED', 1, 0, null)], true);
+            grupo('EMBEDDED_UBER', 'CONCLUDED', 1, 15.75, 14), grupo('IFOOD', 'CANCELLED', 1, 7.90, null)], true);
         } else {
           await publicar(fonte.moduloId, dia, dia === DIA_VAZIO ? [] : [grupo('IFOOD', 'CONCLUDED', pedidos, 10 * pedidos, 10 * pedidos)]);
         }
