@@ -5126,3 +5126,44 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 - Verificação dos ajustes pelo mesmo revisor (`2b724d18`): aprovados. De 46 mutações, 42 derrubam algum teste; as quatro restantes são inofensivas ou controles. Ficou só uma imprecisão de texto, corrigida em seguida: a documentação prometia dizer a ponta da master em dois casos raros em que o resumo, com razão, não fala dela.
 
 **Reversão:** reverter os commits. Não há migração. Revertido, o workflow volta a só disparar o deploy, e `/api/versao` deixa de existir.
+
+### 551. 2026-12-12 · Insumos · filtros da lista no botão Filtro, com pop-up (FILTRO-POPUP)
+
+**Pedido de Rodolfo (12/12, INS-FILTROS-POPUP):** na lista de Insumos, todo o bloco de filtros sai da página e fica atrás de um botão vermelho escrito "Filtro", que abre um pop-up com Todas as categorias, Todas as conservações, Todos os tipos, Ativos, Todas as marcas, Só sem custo, Cadastro incompleto e o texto de ajuda do Cadastro incompleto. Aceite: a lista abre sem o bloco de filtros à vista; o botão abre o pop-up com todos esses filtros; os filtros aplicados continuam valendo depois de fechar o pop-up. Busca, Novo insumo, Categorias e a contagem da lista ficam fora do pedido. No mesmo dia, ele estendeu o botão a todos os módulos com filtro (regra geral FILTRO-POPUP). Esta fatia faz o componente comum e a tela de Insumos, no ERP e na operação aberta pelo Barney; as outras telas vêm em fatias próprias. Substitui a fatia local dos filtros compactos de Insumos, que não foi publicada.
+
+**Escolhas de implementação (da sessão, não de Rodolfo):**
+- `BotaoFiltro` (`ui/filtro-popup.tsx`, componente de cliente): o botão principal do kit (vermelho), escrito "Filtro", com `aria-haspopup="dialog"`, `aria-expanded` e `aria-controls`. Abre o `Dialogo` do kit (`<dialog>` nativo, título "Filtros"): Escape, o X e o fundo fecham, e o foco volta ao botão. Os campos só existem na página com o pop-up aberto. Largura de até 36rem; no celular, a tela menos as margens.
+- O pop-up é um formulário GET próprio, fora do formulário da busca (formulário dentro de formulário não vale em HTML). Ele leva a busca, a ordem e o tamanho da página em campos escondidos; a busca leva os filtros do pop-up que estão valendo. Aplicar ou buscar volta à página 1. Os parâmetros da URL são os mesmos de antes: endereços antigos com filtro abrem a lista filtrada.
+- Cada campo ganhou rótulo visível (Categoria, Conservação, Tipo, Situação, Marca de referência); a primeira opção continua "Todas as categorias", "Ativos" e as demais. A ajuda do Cadastro incompleto fica ligada ao campo (`aria-describedby`).
+- `RodapeDoFiltro` (`ui/filtros.tsx`): "Limpar" e "Aplicar filtros" presos no pé do pop-up, como no modelo mostrado a Rodolfo. "Limpar" só aparece com filtro do pop-up valendo e tira só esses: a busca, a ordem e o tamanho da página ficam. O "Limpar" que ficava ao lado da busca saiu; o "Limpar filtros" da linha de filtros ativos continua e faz o mesmo que ele fazia.
+- O botão da busca passou de "Filtrar" para "Buscar": agora ele só busca.
+- O rodapé marca `data-rodape-do-dialogo`, nunca `data-barra-fixa`. A barra fixa de salvar esconde a barra de Módulos do celular, tira a reserva dela do fim do conteúdo e entra na conta do aviso de período fechado: no pop-up, abrir mexeria no conteúdo por baixo. O teste das barras fixas passou a separar os dois casos, e o de navegador confere que o conteúdo por baixo não mexe.
+- A busca não encolhe abaixo de 20rem. Onde a linha não comporta busca, "Buscar" e "Filtro" (no celular, abaixo de 430 px), o Filtro desce para a linha de baixo, como o antigo "Filtros" do celular. Assim o texto de exemplo da busca aparece inteiro a partir de 360 px; em 320 px ele corta no fim, como antes. Na primeira versão, tudo numa linha, o texto saía cortado em qualquer celular ("Buscar ı" em 320 px).
+- Ficam de fora até Rodolfo aprovar, como a regra pede: a contagem no botão ("Filtro · 2"), a folha que sobe de baixo no celular e o movimento de Expansão. O pop-up usa a janela do kit, com o movimento que ela já tem.
+- `FiltrosRecolhiveis` continua no código: os relatórios de Compras e o consumo do Estoque ainda o usam até as fatias deles.
+
+**Medido** (build de produção local, PostgreSQL descartável, a mesma massa sintética nos dois; antes = master `1cf37831`; em px):
+
+| Tela | Filtros na página | 1ª linha da lista |
+|---|---|---|
+| Referência 1542 × 828 | 142 → 42 | 675 → 575 |
+| Desktop 1440 × 900 e 1280 × 800 | 142 → 42 | 675 → 575 |
+| 1024 × 768 | 204 → 42 | 735 → 573 |
+| Tablet 820 × 1180 | 400 → 44 | 977 → 621 |
+| Celular 390 × 844 | 96 → 96 | 776 → 776 |
+| 320 × 700 | 96 → 96 | 830 → 830 |
+| Zoom 200% | 386 → 42 | 918 → 574 |
+| Barney, referência | 142 → 42 | 675 → 575 |
+| Operador, referência | 142 → 42 | 624 → 524 |
+
+- No celular, os filtros já ficavam recolhidos atrás de "Filtros": a altura é a mesma, agora com a busca e o botão Filtro.
+- Pop-up aberto: 576 × 523 px no desktop e 576 × 535 no tablet, com "Aplicar filtros" à vista; 352 × 784 no celular; 282 × 662 em 320 px. No zoom de 200% (414 px de altura), os campos rolam dentro do pop-up e o rodapé continua à vista. Sem rolagem lateral em nenhum caso. Claro e escuro conferidos; Barney e operador conferidos no desktop e no celular.
+- Mesmas ações, mesmo endereço e mesma lista, antes e depois, no desktop e no celular: buscar, escolher o Tipo, somar Só sem custo, Limpar filtros e escolher a Situação. Única diferença: buscar sem filtro não grava mais `situacao=ativos`, que é o padrão; a lista é a mesma.
+
+**Limite medido:** em 320 × 700 e no zoom de 200%, a primeira linha da lista continua abaixo da dobra.
+
+**Sem** mudança de regra, permissão, rota, consulta ou dado.
+
+**Limite:** conferido em Chromium sem tela (Playwright). Safari no iPhone físico e VoiceOver ficam para o aceite de Rodolfo. A publicação depende da aprovação visual de Rodolfo: a fila pede implementar fora do ar, sem publicação automática.
+
+**Reversão:** reverter os commits. Não há migração.

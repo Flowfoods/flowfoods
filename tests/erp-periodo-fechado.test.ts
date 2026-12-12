@@ -158,22 +158,29 @@ describe('ERP 2.2b (hotfix) · o aviso nunca fica sob a barra fixa de salvar', (
     expect(novo.indexOf('data-aviso-periodo-fechado')).toBeGreaterThan(novo.indexOf('A nota</h2>'));
   });
 
-  it('toda barra fixa de salvar (sticky bottom-0) declara `data-barra-fixa`: é por ela que o aviso mede onde parar', () => {
+  // Rodapé fixo de pop-up (decisão 551) não é barra de salvar da página: fica na camada do pop-up e declara
+  // `data-rodape-do-dialogo`, nunca `data-barra-fixa`, que esconderia a barra de Módulos por baixo dele.
+  const barrasFixas = () => {
     const achar = (dir: string): string[] =>
       readdirSync(dir).flatMap((n) => {
         const f = join(dir, n);
         return statSync(f).isDirectory() ? achar(f) : f.endsWith('.tsx') ? [f] : [];
       });
-    const sem: string[] = [];
-    let barras = 0;
-    for (const f of achar(join(__dirname, '..', 'src'))) {
-      for (const m of readFileSync(f, 'utf8').matchAll(/<div([^>]*)className="sticky bottom-0/g)) {
-        barras++;
-        if (!m[1].includes('data-barra-fixa')) sem.push(f);
-      }
-    }
-    expect(barras).toBeGreaterThanOrEqual(6);
-    expect(sem).toEqual([]);
+    return achar(join(__dirname, '..', 'src')).flatMap((f) =>
+      [...readFileSync(f, 'utf8').matchAll(/<div([^>]*)className="sticky bottom-0/g)].map((m) => ({ f, atributos: m[1] })),
+    );
+  };
+
+  it('toda barra fixa de salvar (sticky bottom-0) declara `data-barra-fixa`: é por ela que o aviso mede onde parar', () => {
+    const barras = barrasFixas().filter((b) => !b.atributos.includes('data-rodape-do-dialogo'));
+    expect(barras.length).toBeGreaterThanOrEqual(6);
+    expect(barras.filter((b) => !b.atributos.includes('data-barra-fixa')).map((b) => b.f)).toEqual([]);
+  });
+
+  it('o rodapé fixo do pop-up de filtros declara `data-rodape-do-dialogo` e nunca `data-barra-fixa`', () => {
+    const rodapes = barrasFixas().filter((b) => b.atributos.includes('data-rodape-do-dialogo'));
+    expect(rodapes.map((b) => b.f.split('/src/')[1])).toContain('components/erp/ui/filtros.tsx');
+    expect(rodapes.filter((b) => b.atributos.includes('data-barra-fixa'))).toEqual([]);
   });
 });
 
