@@ -18,6 +18,9 @@ export const dynamic = 'force-dynamic';
 const AVISOS: Record<string, string> = {
   criada: 'Senha criada. Agora entre com o seu e-mail e a senha nova.',
   saiu: 'Você saiu. Até a próxima.',
+  // O Sair apagou as sessões do aparelho, mas o banco não confirmou que desligou as notificações (decisão 549).
+  saiuSemDesligarAvisos:
+    'Você saiu, mas as notificações deste aparelho podem não ter sido desligadas. Se ele for compartilhado, bloqueie as notificações deste site no navegador.',
 };
 
 /** O rosto só funciona em https (ou localhost): em http o botão nem aparece. */
@@ -43,7 +46,15 @@ export default async function EntrarPage(props: { searchParams: Promise<Parametr
     ? null
     : destinoDeQuemJaEntrou({ erp: erp ? { escolher: !erp.parceiro } : null, administracao: !!administracao }, retorno);
   if (destino) redirect(destino);
-  const aviso = searchParams.senha === 'criada' ? AVISOS.criada : searchParams.saiu ? AVISOS.saiu : null;
+  const semDesligarAvisos = searchParams.senha !== 'criada' && searchParams.saiu === 'avisos';
+  const aviso =
+    searchParams.senha === 'criada'
+      ? AVISOS.criada
+      : semDesligarAvisos
+        ? AVISOS.saiuSemDesligarAvisos
+        : searchParams.saiu
+          ? AVISOS.saiu
+          : null;
   const rosto = rostoNoSite();
 
   return (
@@ -53,7 +64,7 @@ export default async function EntrarPage(props: { searchParams: Promise<Parametr
           Acesse sua conta
         </h1>
         <p className="mb-7 mt-1 text-[16px] leading-relaxed text-suave">Entre com seu e-mail e senha.</p>
-        <FormEntrar aviso={aviso} rosto={rosto} retorno={retorno?.caminho ?? ''} />
+        <FormEntrar aviso={aviso} avisoDeAtencao={semDesligarAvisos} rosto={rosto} retorno={retorno?.caminho ?? ''} />
         <div id="esqueci-a-senha" tabIndex={-1} className="ff-entrada-esqueci mt-7 border-t border-linha pt-5">
           <EsqueciASenha />
           <a

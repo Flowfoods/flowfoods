@@ -79,13 +79,33 @@ export async function gravarSessaoAdministrativa(conta: ContaAdministrativa): Pr
   });
 }
 
-/** Sair: apaga o cookie da administração (e os pedaços `.0`, `.1`… que o next-auth usa quando o token é grande). */
-export async function apagarSessaoAdministrativa(): Promise<void> {
+type CookieLido = { name: string; value: string };
+
+/**
+ * Tira do aparelho o cookie da administração (e os pedaços `.0`, `.1`… que o next-auth usa quando o token é grande), sem ir
+ * ao banco (decisão 549). Devolve os cookies de antes: desligar as notificações do aparelho ainda precisa do token e do
+ * aparelho depois que o cookie sair (`desligarNotificacoesDaAdministracao`).
+ */
+export async function tirarSessaoAdministrativaDoAparelho(): Promise<CookieLido[]> {
   const jar = await cookies();
-  await encerrarPushDoLogin(jar.getAll());
+  const antes = jar.getAll().map((c) => ({ name: c.name, value: c.value }));
   const nome = nomeDoCookieAdministrativo();
-  for (const c of jar.getAll()) {
+  for (const c of antes) {
     if (c.name !== nome && !c.name.startsWith(`${nome}.`)) continue;
     jar.set(c.name, '', { httpOnly: true, secure: sessaoAdministrativaSegura(), sameSite: 'lax', path: '/', maxAge: 0 });
   }
+  return antes;
+}
+
+/** Vai ao banco desligar as notificações do aparelho da sessão administrativa que estava nestes cookies. */
+export async function desligarNotificacoesDaAdministracao(antes: CookieLido[]): Promise<void> {
+  await encerrarPushDoLogin(antes);
+}
+
+/**
+ * Entrada de outra pessoa no mesmo aparelho: o cookie da administração anterior sai ANTES de ir ao banco desligar as
+ * notificações do aparelho (decisão 549). Se o banco falhar, o cookie já saiu e o erro sobe: a entrada para.
+ */
+export async function apagarSessaoAdministrativa(): Promise<void> {
+  await desligarNotificacoesDaAdministracao(await tirarSessaoAdministrativaDoAparelho());
 }

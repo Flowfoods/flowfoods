@@ -25,7 +25,14 @@ import type { AuthenticationResponseJSON } from '@/lib/erp/rosto';
 import { apagarCookieDeSessao, gravarCookieDeSessao, ipAtual, origemDoSite, tokenDoCookie } from '@/lib/erp/sessao';
 import { destinoDaEntrada, destinoDepoisDeEscolher, lerRetorno } from '@/lib/entrada-destino';
 import { conferirAdministracao, registrarEntradaAdministrativa } from '@/lib/rodolfo/auth';
-import { apagarSessaoAdministrativa, gravarSessaoAdministrativa, sessaoAdministrativaDaRequisicao } from '@/lib/rodolfo/sessao';
+import {
+  apagarSessaoAdministrativa,
+  desligarNotificacoesDaAdministracao,
+  gravarSessaoAdministrativa,
+  sessaoAdministrativaDaRequisicao,
+  tirarSessaoAdministrativaDoAparelho,
+} from '@/lib/rodolfo/sessao';
+import { noMaximo } from '@/lib/tempo-limite';
 
 export type EstadoEntrar = { erro: string; email: string; manter: boolean; vez: number } | null;
 
@@ -120,12 +127,37 @@ export async function acaoEscolherParceiro(form: FormData): Promise<void> {
 }
 
 /**
- * Sair: encerra a sessão do ERP no banco e apaga os cookies das DUAS sessões deste aparelho. Quem entrou pela porta única
- * com as duas contas não deixa a outra aberta para a próxima pessoa do aparelho.
+ * Para o log: só o tipo e o código do erro (`code` nos erros de consulta do Prisma, `errorCode` nos de conexão). A
+ * mensagem fica de fora: ela pode trazer o que foi pedido ao banco (token, aparelho).
+ */
+function tipoDoErro(erro: unknown): string {
+  if (!(erro instanceof Error)) return 'erro';
+  const { code, errorCode } = erro as { code?: unknown; errorCode?: unknown };
+  const codigo = typeof code === 'string' ? code : errorCode;
+  return typeof codigo === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(codigo) ? `${erro.name} ${codigo}` : erro.name;
+}
+
+/** Quanto Sair espera o banco antes de seguir sem ele (decisão 549). Os cookies já saíram antes. */
+const ESPERA_DO_BANCO_AO_SAIR_MS = 5000;
+
+/**
+ * Sair: apaga os cookies das DUAS sessões deste aparelho e só então vai ao banco encerrar a sessão do ERP e desligar as
+ * notificações do aparelho (decisão 549). Quem entrou pela porta única com as duas contas não deixa a outra aberta para a
+ * próxima pessoa do aparelho, nem com o banco fora do ar ou parado: cada ida ao banco espera no máximo
+ * `ESPERA_DO_BANCO_AO_SAIR_MS`. A falha fica no log com o tipo e o código do erro, sem a mensagem; se as notificações
+ * podem não ter sido desligadas, a tela de entrar avisa.
  */
 export async function acaoSair(): Promise<void> {
-  await encerrarSessao(await tokenDoCookie());
+  const token = await tokenDoCookie();
   await apagarCookieDeSessao();
-  await apagarSessaoAdministrativa();
-  redirect('/entrar?saiu=1');
+  const administracao = await tirarSessaoAdministrativaDoAparelho();
+  const [erp, notificacoes] = await Promise.allSettled([
+    noMaximo(encerrarSessao(token), ESPERA_DO_BANCO_AO_SAIR_MS),
+    noMaximo(desligarNotificacoesDaAdministracao(administracao), ESPERA_DO_BANCO_AO_SAIR_MS),
+  ]);
+  if (erp.status === 'rejected') console.error('[sair] sessão do ERP não encerrada no banco:', tipoDoErro(erp.reason));
+  if (notificacoes.status === 'rejected') {
+    console.error('[sair] notificações do aparelho não desligadas:', tipoDoErro(notificacoes.reason));
+  }
+  redirect(notificacoes.status === 'rejected' ? '/entrar?saiu=avisos' : '/entrar?saiu=1');
 }

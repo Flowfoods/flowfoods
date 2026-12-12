@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
   concluirRegistroDeRosto: vi.fn(), exigirPessoa: vi.fn(), exigirNivel1: vi.fn(), audit: vi.fn(),
   entrarPelaPortaUnica: vi.fn(), conferirAdministracao: vi.fn(), registrarEntradaAdministrativa: vi.fn(),
   gravarSessaoAdministrativa: vi.fn(), apagarSessaoAdministrativa: vi.fn(), sessaoAdministrativaDaRequisicao: vi.fn(),
+  tirarSessaoAdministrativaDoAparelho: vi.fn(), desligarNotificacoesDaAdministracao: vi.fn(),
 }));
 vi.mock('next/headers', () => ({ cookies: m.cookies, headers: m.headers }));
 vi.mock('next/navigation', () => ({ redirect: m.redirect }));
@@ -32,6 +33,8 @@ vi.mock('@/lib/rodolfo/auth', () => ({
 vi.mock('@/lib/rodolfo/sessao', () => ({
   gravarSessaoAdministrativa: m.gravarSessaoAdministrativa, apagarSessaoAdministrativa: m.apagarSessaoAdministrativa,
   sessaoAdministrativaDaRequisicao: m.sessaoAdministrativaDaRequisicao,
+  tirarSessaoAdministrativaDoAparelho: m.tirarSessaoAdministrativaDoAparelho,
+  desligarNotificacoesDaAdministracao: m.desligarNotificacoesDaAdministracao,
 }));
 
 import { aparelhoAtual, apagarCookieDeSessao, gravarCookieDeSessao, ipAtual, linkDePrimeiroAcesso, origemDoSite, sessaoDaRequisicao, tokenDoCookie } from '@/lib/erp/sessao';
@@ -56,6 +59,7 @@ const respostaRosto: AuthenticationResponseJSON = {
   response: { authenticatorData: 'AA', clientDataJSON: 'AA', signature: 'AA' },
 };
 const ator = { nome: 'Admin', acessoId: null, alcance: ALCANCE_FLOWFOODS };
+const cookiesDaAdministracao = [{ name: 'next-auth.session-token', value: 'token-adm-sintetico' }];
 const formulario = () => {
   const f = new FormData();
   f.set('email', 'pessoa@example.test'); f.set('senha', 'senha-digitada');
@@ -78,6 +82,8 @@ beforeEach(() => {
   m.entrarPelaPortaUnica.mockResolvedValue({ ok: true, erp: { token: 'novo-token', expiraEm, escolher: false }, administracao: null });
   m.gravarSessaoAdministrativa.mockImplementation(async () => { eventos.push('sessao-adm'); });
   m.apagarSessaoAdministrativa.mockImplementation(async () => { eventos.push('cookie-adm'); });
+  m.tirarSessaoAdministrativaDoAparelho.mockImplementation(async () => { eventos.push('cookie-adm'); return cookiesDaAdministracao; });
+  m.desligarNotificacoesDaAdministracao.mockResolvedValue(undefined);
   m.sessaoAdministrativaDaRequisicao.mockResolvedValue(null);
   m.entrarComRosto.mockResolvedValue({ ok: true, token: 'novo-token', expiraEm, escolher: true });
   m.definirSenhaPeloLink.mockResolvedValue({ ok: true });
@@ -317,22 +323,31 @@ describe('Actions aguardam a sessão antes do efeito ou confirmação', () => {
     expect(set).not.toHaveBeenCalled();
   });
 
-  it('logout espera revogação e exclusão do cookie antes de navegar', async () => {
-    const revogacao = adiar<void>();
-    m.encerrarSessao.mockReturnValue(revogacao.promessa);
-    const resultado = acaoSair().catch((e: unknown) => e);
-    await vi.waitFor(() => expect(m.encerrarSessao).toHaveBeenCalledWith('token-atual'));
-    expect(set).not.toHaveBeenCalled();
-    expect(m.redirect).not.toHaveBeenCalled();
+  it('logout apaga os dois cookies antes de ir ao banco e só navega quando o banco responde (decisão 549)', async () => {
     const exclusao = adiar<typeof jar>();
-    m.cookies.mockReturnValue(exclusao.promessa);
-    revogacao.liberar();
+    const revogacao = adiar<void>();
+    const notificacoes = adiar<void>();
+    // 1ª leitura: o token; 2ª: a exclusão do cookie do ERP, que fica pendente até ser liberada.
+    m.cookies.mockResolvedValueOnce(jar).mockReturnValueOnce(exclusao.promessa);
+    m.encerrarSessao.mockImplementation(() => { eventos.push('banco: sessão do ERP'); return revogacao.promessa; });
+    m.desligarNotificacoesDaAdministracao.mockImplementation(() => { eventos.push('banco: notificações'); return notificacoes.promessa; });
+    const resultado = acaoSair().catch((e: unknown) => e);
     await vi.waitFor(() => expect(m.cookies).toHaveBeenCalledTimes(2));
-    expect(m.redirect).not.toHaveBeenCalled();
+    // Enquanto o cookie do ERP não saiu, nada vai ao banco e o cookie da administração espera.
+    expect(m.encerrarSessao).not.toHaveBeenCalled();
+    expect(m.tirarSessaoAdministrativaDoAparelho).not.toHaveBeenCalled();
     exclusao.liberar(jar);
+    await vi.waitFor(() => expect(m.desligarNotificacoesDaAdministracao).toHaveBeenCalledWith(cookiesDaAdministracao));
+    expect(m.encerrarSessao).toHaveBeenCalledWith('token-atual');
+    expect(set).toHaveBeenCalledWith('ff_erp', '', expect.objectContaining({ maxAge: 0 }));
+    expect(eventos).toEqual(['cookie', 'cookie-adm', 'banco: sessão do ERP', 'banco: notificações']);
+    // A navegação espera as duas idas ao banco.
+    revogacao.liberar();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m.redirect).not.toHaveBeenCalled();
+    notificacoes.liberar();
     expect(await resultado).toEqual(new Error('REDIRECT:/entrar?saiu=1'));
-    // Login unificado: o Sair apaga também o cookie da administração deste aparelho, antes de navegar.
-    expect(eventos).toEqual(['cookie', 'cookie-adm', 'redirect:/entrar?saiu=1']);
+    expect(eventos.at(-1)).toBe('redirect:/entrar?saiu=1');
   });
 
   it('todas as preferências de ajuda recebem token, sem mudar a operação', async () => {
