@@ -25,15 +25,16 @@ const indisponivel = ({ httpMerchant, httpLista, httpResumo, retomarEm }: Result
   ...vazio(), httpMerchant, httpLista, httpResumo, retomarEm, estado: 'INDISPONIVEL', motivo: 'A autorização da origem TEST não foi confirmada.'
 });
 
+// Os timestamps sem fuso da consulta usam UTC no Prisma, inclusive na comparação final da posse.
 async function reservar(cliente: ClienteDoParceiro): Promise<Tarefa | null> {
   return cliente.transacao(async tx => {
-    await tx.sql`UPDATE "ConsultaPeriodoReviewTest" SET estado='FALHA', "concluidoEm"=clock_timestamp(), posse=NULL,"expiraEm"=NULL,
+    await tx.sql`UPDATE "ConsultaPeriodoReviewTest" SET estado='FALHA', "concluidoEm"=(clock_timestamp() AT TIME ZONE 'UTC'), posse=NULL,"expiraEm"=NULL,
       motivo='O worker foi interrompido antes de registrar o resultado.'
-      WHERE "parceiroId"=${tx.parceiroId} AND estado='EM_EXECUCAO' AND "expiraEm"<=clock_timestamp() RETURNING id`;
+      WHERE "parceiroId"=${tx.parceiroId} AND estado='EM_EXECUCAO' AND "expiraEm"<=(clock_timestamp() AT TIME ZONE 'UTC') RETURNING id`;
     const [tarefa] = await tx.sql<Tarefa>`WITH candidata AS (
       SELECT id FROM "ConsultaPeriodoReviewTest" WHERE "parceiroId"=${tx.parceiroId} AND estado='PENDENTE'
       ORDER BY "solicitadoEm",id LIMIT 1 FOR UPDATE SKIP LOCKED)
-      UPDATE "ConsultaPeriodoReviewTest" r SET estado='EM_EXECUCAO',posse=${randomUUID()}::uuid,"expiraEm"=clock_timestamp()+interval '5 minutes'
+      UPDATE "ConsultaPeriodoReviewTest" r SET estado='EM_EXECUCAO',posse=${randomUUID()}::uuid,"expiraEm"=(clock_timestamp() AT TIME ZONE 'UTC')+interval '5 minutes'
       FROM candidata c WHERE r."parceiroId"=${tx.parceiroId} AND r.id=c.id RETURNING r.*`;
     return tarefa ?? null;
   });
@@ -41,7 +42,7 @@ async function reservar(cliente: ClienteDoParceiro): Promise<Tarefa | null> {
 
 async function vigente(tx: ClienteDoParceiro, r: Tarefa, bloquear = false) {
   const [atual] = await tx.sql`SELECT id FROM "ConsultaPeriodoReviewTest" WHERE "parceiroId"=${tx.parceiroId} AND id=${r.id}
-    AND estado='EM_EXECUCAO' AND posse=${r.posse}::uuid AND "expiraEm">clock_timestamp()`;
+    AND estado='EM_EXECUCAO' AND posse=${r.posse}::uuid AND "expiraEm">(clock_timestamp() AT TIME ZONE 'UTC')`;
   return !!atual && mesmaOrigemReview(await origemDoPeriodoReview(tx, r.lojaId, bloquear), r);
 }
 
