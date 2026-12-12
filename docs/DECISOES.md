@@ -5050,12 +5050,12 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 
 **Decisão:**
 - O Sair apaga primeiro os cookies das duas sessões: o do ERP e depois o da administração, com os pedaços `.0`, `.1`… do next-auth. Só depois vai ao banco encerrar a sessão do ERP e desligar as notificações do aparelho; uma ida não espera a outra.
-- Cada ida ao banco espera no máximo 5 segundos. Banco parado conta como falha: o Sair segue para a tela de entrar, e a ida continua por conta própria, com o resultado ignorado.
-- Uma falha no banco não impede a saída. A linha de log do Sair leva só o tipo e o código do erro (`code` nos erros de consulta, como `PrismaClientKnownRequestError P2021`; `errorCode` nos de conexão, como `PrismaClientInitializationError P1001`; `SemResposta` quando passou o tempo), nunca a mensagem, que pode trazer token ou aparelho. O registro de erros do próprio Prisma (`log: ['error']`) não muda com esta decisão e pode repetir a mensagem do banco; na revisão, com o banco fora, ele não trouxe token.
+- Cada ida ao banco espera no máximo 5 segundos. Banco parado conta como falha: o Sair segue para a tela de entrar, e a ida continua por conta própria, com o resultado ignorado. Enquanto o banco estiver parado, ela segura uma conexão do Prisma. Quando ele volta, a sessão do ERP é encerrada e a transação das notificações é desfeita, com uma linha de erro do próprio Prisma no log, sem token.
+- Uma falha no banco não impede a saída. A linha de log do Sair leva só o tipo e o código do erro (`code` nos erros de consulta, como `PrismaClientKnownRequestError P2021`; `errorCode` quando o erro de conexão traz um, como `PrismaClientInitializationError P1001` numa transação; `SemResposta` quando passou o tempo. No Prisma 6.19.3, uma consulta simples com o banco inacessível dá `PrismaClientInitializationError` sem código, e a linha leva só o nome), nunca a mensagem, que pode trazer token ou aparelho. O registro de erros do próprio Prisma (`log: ['error']`) não muda com esta decisão e pode repetir a mensagem do banco; na revisão, com o banco fora, ele não trouxe token.
 - Se as notificações podem não ter sido desligadas, a tela de entrar abre com `?saiu=avisos` e diz: "Você saiu, mas as notificações deste aparelho podem não ter sido desligadas. Se ele for compartilhado, bloqueie as notificações deste site no navegador." O ponto ao lado do aviso é o de atenção, não o verde.
 - Se só o encerramento da sessão do ERP falhar, o aviso é o de sempre: o cookie já saiu do aparelho, e a sessão no banco vence no prazo dela (até 7 dias) ou cai na troca de senha. A falha fica no log.
 - O cookie que identifica o aparelho para as notificações (`ff_pwa_aparelho`) continua, como antes: a próxima entrada neste aparelho desliga de novo as notificações dele.
-- Na entrada de outra pessoa no mesmo aparelho, o cookie da administração anterior também sai antes do banco. Se o banco falhar ali, a entrada para, como antes, mas a administração anterior já saiu.
+- Na entrada de outra pessoa no mesmo aparelho, o cookie da administração anterior também sai antes do banco. Se o banco devolver erro ali, a entrada para, como antes, e a administração anterior já saiu. Com o banco parado, esse caminho não tem tempo máximo (ver Limites).
 - O Sair pelo next-auth (o `signOut` do menu, quando não há a ação da porta única) já seguia essa regra: o next-auth registra a falha do evento de saída e apaga o cookie do mesmo jeito.
 
 **Testes:**
@@ -5071,6 +5071,7 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 **Limites:**
 - A falha do banco é simulada nos testes sem banco; no navegador, o aviso é conferido pelo endereço.
 - Com o banco parado, o Sair leva até 5 segundos.
-- Na troca de pessoa no aparelho, a falha do banco ainda mostra a página de erro padrão do Next, em inglês. A administração anterior já saiu, mas a entrada da outra pessoa para. Isso já acontecia antes desta decisão e fica para outra fatia.
+- O tempo máximo libera a pessoa, não a conexão. Na revisão, 12 Sair ao mesmo tempo com uma tabela travada ocuparam as 9 conexões do Prisma do ERP, e outra entrada falhou até a trava sair. Antes desta decisão, a própria requisição ficava presa do mesmo jeito (inferido, não medido na master). Um tempo máximo no próprio banco (`lock_timeout` ou `statement_timeout` nessas idas) fica para outra fatia.
+- Na troca de pessoa no aparelho, o erro do banco ainda mostra a página de erro padrão do Next, em inglês, e a entrada da outra pessoa para. Com o banco parado, a entrada espera sem tempo máximo (15 a 29 s na revisão), e o cookie da administração anterior só sai do navegador quando a resposta chega. Os dois casos já existiam antes desta decisão e ficam para outra fatia.
 
-**Reversão:** reverter o commit. Não há migração.
+**Reversão:** reverter os dois commits. Não há migração.
