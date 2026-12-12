@@ -200,7 +200,7 @@ const REPOSITORIO = 'https://github.com/Exemplo/repo.git';
 test('antes do deploy: lê a ponta da master junto com a versão no ar e a devolve para o passo da conferência', async () => {
   for (const [ponta, devolvida, trecho] of [
     [COMMIT_A, COMMIT_A, /A ponta da master é este commit \(aaaaaaaa\)\./],
-    [COMMIT_B, COMMIT_B, /A master já está em bbbbbbbb, não neste commit \(aaaaaaaa\): .* vai publicar bbbbbbbb\./],
+    [COMMIT_B, COMMIT_B, /A master já está em bbbbbbbb, não neste commit \(aaaaaaaa\): o painel publica a ponta da master na hora do clone, então este deploy vai publicar a ponta de então \(agora bbbbbbbb\), não este commit\./],
     [null, null, /A ponta da master não pôde ser lida\./],
     ['B'.repeat(40), null, /não pôde ser lida/],
   ]) {
@@ -269,7 +269,7 @@ test('depois do deploy: se a master já estava em outro commit no disparo, o ver
   const r = await conferirDepois(comDisparo, { ...s.deps, pontaDaMaster: async (url) => { pedidas.push(url); return COMMIT_C; } });
   assert.deepEqual(r, { exitCode: 1, situacao: 'master_avancou', tentativas: 7 });
   assert.deepEqual(pedidas, [], 'a ponta do disparo decide; a de agora nem é lida');
-  assert.match(s.resumos().at(-1), /NÃO confere com este commit \(aaaaaaaa.*A master já estava em bbbbbbbb quando o deploy foi disparado.*Não repita este deploy: a conferência fica com a execução de bbbbbbbb, se o portão dela passar\./);
+  assert.match(s.resumos().at(-1), /NÃO confere com este commit \(aaaaaaaa.*A master já estava em bbbbbbbb quando o deploy foi disparado.*Não repita este deploy: a conferência fica com a execução mais nova da master \(a de bbbbbbbb ou uma posterior\), se o portão dela passar\./);
 
   // No disparo, a ponta era este commit: a master ter andado depois não é a causa nem autoriza dizer "não repita".
   const t = simulado({ '/api/versao': json(OUTRA) });
@@ -286,12 +286,24 @@ test('depois do deploy: se a master já estava em outro commit no disparo, o ver
     assert.match(u.resumos().at(-1), /A master está agora em cccccccc, e a ponta no disparo não foi lida\. Se ela já estava lá no disparo, o painel publicou cccccccc/);
   }
 
-  // Ponta de agora igual ao commit, ou ilegível: o vermelho de sempre, sem falar da master.
-  for (const [pontaNoDisparo, pontaAgora] of [[COMMIT_A, COMMIT_A], [COMMIT_A, null], [null, COMMIT_A], [null, null]]) {
+  // Ponta de agora igual ao commit, ou ilegível com a do disparo neste commit: o vermelho de sempre, sem falar da master.
+  for (const [pontaNoDisparo, pontaAgora] of [[COMMIT_A, COMMIT_A], [COMMIT_A, null], [null, COMMIT_A]]) {
     const v = simulado({ '/api/versao': json(OUTRA) });
     assert.equal((await conferirDepois({ ...comDisparo, pontaNoDisparo }, { ...v.deps, pontaDaMaster: async () => pontaAgora })).situacao, 'nao_confere');
     assert.doesNotMatch(v.resumos().at(-1), /master/);
   }
+
+  // Nenhuma das duas leituras da ponta deu certo: o resumo diz isso e pede para conferir no painel, sem "não repita".
+  for (const pontaNoDisparo of [null, 'B'.repeat(40)]) {
+    const n = simulado({ '/api/versao': json(OUTRA) });
+    assert.equal((await conferirDepois({ ...comDisparo, pontaNoDisparo }, { ...n.deps, pontaDaMaster: async () => null })).situacao, 'nao_confere');
+    assert.match(n.resumos().at(-1), /A ponta da master não pôde ser lida, nem no disparo nem agora\. Confira no painel qual commit foi publicado antes de repetir o deploy\.$/);
+    assert.doesNotMatch(n.resumos().at(-1), /Não repita/);
+  }
+  // Sem o commit da execução, nem essa nota: não há ponta a comparar.
+  const semCommit = simulado({ '/api/versao': json(OUTRA) });
+  await conferirDepois({ ...config, repositorio: REPOSITORIO }, { ...semCommit.deps, pontaDaMaster: async () => null });
+  assert.doesNotMatch(semCommit.resumos().at(-1), /master/);
 
   // Sem o commit da execução, a ponta do disparo não vale nada.
   const w = simulado({ '/api/versao': json(OUTRA) });
@@ -358,6 +370,13 @@ test('configuração do ambiente: commit, repositório e ponta do disparo vêm d
   assert.equal(configDoAmbiente('depois', { ...env, GITHUB_REPOSITORY: 'x' }).repositorio, null);
   assert.throws(() => configDoAmbiente('depois', { ...env, IMPRESSAO_ESPERADA: '' }), /impressao_invalida/);
   assert.throws(() => configDoAmbiente('depois', { ...env, SITE: 'ftp://exemplo.test' }), /site_invalido/);
+});
+
+test('linha de comando: o "depois" entrega ao conferidor a configuração inteira do ambiente, com a ponta do disparo', () => {
+  // O vermelho pela linha de comando só sai no prazo real (6 min); aqui fica a ligação, e o teste de configDoAmbiente
+  // garante que a ponta do disparo está na configuração.
+  const fonte = ler('scripts/conferir-versao-servida.mjs');
+  assert.match(fonte, /\} else if \(modo === 'depois'\) \{\n\s*process\.exitCode = \(await conferirDepois\(configDoAmbiente\(modo, process\.env\), \{ resumo \}\)\)\.exitCode;\n/);
 });
 
 test('linha de comando: "antes" entrega a ponta da master ao workflow; "depois" confere; o git não recebe token', async () => {
@@ -456,7 +475,8 @@ test('workflow: impressão calculada pelo contexto do Docker; o portão segura o
 test('workflow: segredo só no passo que dispara o deploy; o job da impressão só lê o repositório', () => {
   const fluxo = ler('.github/workflows/deploy.yml');
   const linhas = fluxo.split('\n');
-  const usos = linhas.flatMap((linha, i) => (/\bsecrets\b/.test(linha) ? [i] : []));
+  // Segredo do repositório ou o token do próprio GitHub: os dois só no passo do disparo.
+  const usos = linhas.flatMap((linha, i) => (/\bsecrets\b|\bgithub\.token\b/.test(linha) ? [i] : []));
   assert.ok(usos.length > 0);
   for (const i of usos) {
     let j = i;

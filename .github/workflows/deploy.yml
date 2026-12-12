@@ -178,8 +178,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      # Decisão 550: o código aprovado já estava no ar (observação para um filtro futuro)? E a ponta da master no disparo,
-      # que é o que o painel vai publicar, para o passo da conferência. Nunca falha nem atrasa.
+      # Decisão 550: o código aprovado já estava no ar (observação para um filtro futuro)? E a ponta da master no disparo
+      # (o painel publica a ponta da master na hora do clone), para o passo da conferência. Nunca falha; segura o disparo
+      # no máximo 15 s.
       - name: Versão no ar antes do deploy
         id: antes
         if: env.IMPRESSAO_ESPERADA != ''

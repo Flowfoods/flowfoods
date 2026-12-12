@@ -5103,7 +5103,7 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 - O procedimento manual usa uma pasta nova a cada vez e grava a lista fora do clone. O exportador do Docker não limpa o destino.
 
 **Segunda rodada da revisão independente (12/12):** aprovou com ressalvas, sem bloqueio. Ajustes feitos no mesmo PR:
-- **Causa do vermelho:** lida só no fim da espera, a ponta podia culpar a master por uma falha de outra origem, se ela andasse depois do disparo. Agora o passo de antes lê a ponta logo antes do disparo e a entrega à conferência (`PONTA_NO_DISPARO`). "Não repita este deploy" só sai quando a ponta do disparo era outro commit. Se a master andou depois, ou se a ponta do disparo não foi lida, o resumo diz isso e pede para conferir no painel.
+- **Causa do vermelho:** lida só no fim da espera, a ponta podia culpar a master por uma falha de outra origem, se ela andasse depois do disparo. Agora o passo de antes lê a ponta logo antes do disparo e a entrega à conferência (`PONTA_NO_DISPARO`). "Não repita este deploy" só sai quando a ponta do disparo era outro commit. Se a master andou depois, o resumo diz para onde; se a ponta do disparo não foi lida, ele diz a ponta de agora ou que nenhuma das duas leituras deu certo. Nos dois casos, pede para conferir no painel.
 - O `git` que lê a ponta roda numa pasta nova e vazia, que também é a casa do processo: nenhum `.netrc` entra no pedido.
 - O comentário sobre a ordem dos arquivos estava errado: `readdirSync` já lê cada pasta em ordem. A ordenação no fim existe porque a visita, pasta por pasta, põe "a/x" antes de "a-b", e o caminho inteiro põe "a-b" antes.
 - Testes novos, que falham com a mutação correspondente (17 de 17): ordem do caminho inteiro, corpo cancelado no limite, leituras de antes em paralelo, as três mensagens do vermelho, a linha de comando com um `git` simulado (ponta gravada na saída do passo, sem variável do Actions no `git`), as variáveis do workflow, segredo em qualquer forma fora do disparo e o prazo do job com o minuto do pedido ao painel.
@@ -5114,5 +5114,14 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 **Achado da revisão, anterior a esta decisão:** como o painel publica a ponta da master, um commit pode ir ao ar antes de o próprio portão terminar, ou até com o portão vermelho. Pelos tempos, em 10/12 o deploy de `2c07a2c3` (das 14h06 às 14h12 UTC) teria publicado `0e3c4fa9`, cujo portão falhou no build às 14h08. Isso é inferido; o painel não foi consultado. Corrigir exige deixar de disparar o deploy de uma execução já superada, o que muda a regra "nenhum deploy deixa de acontecer". Por isso foi para Rodolfo.
 
 **Decisão de Rodolfo (12/12):** a pergunta foi se o deploy podia publicar só o que passou no próprio portão, deixando de disparar quando a master já andou. Ele escolheu "Manter como está": "O deploy continua publicando a ponta da master. A conferência depois do deploy segue avisando quando isso acontece." O deploy segue sem esse filtro.
+
+**Terceira rodada da revisão independente (12/12):** aprovou com ressalvas, sem bloqueio. Ajustes feitos no mesmo PR:
+- A mensagem do passo de antes dizia que o deploy "vai publicar" a ponta lida. Como o painel publica a ponta da master na hora do clone, que pode ser ainda mais nova, agora ela diz "a ponta de então (agora X)".
+- Com dois merges seguidos, o GitHub pode cancelar o deploy que ainda esperava a vez. Por isso "Não repita este deploy" agora diz que a conferência fica com a execução mais nova da master (a de X ou uma posterior), se o portão dela passar.
+- Quando nenhuma das duas leituras da ponta dá certo, o resumo agora diz isso e pede para conferir no painel, como a documentação já prometia.
+- O comentário do passo de antes dizia que ele não atrasa nada; ele segura o disparo no máximo 15 s.
+- O teste de segredos passa a pegar também o token do próprio GitHub (`github.token`) fora do passo do disparo. Um teste novo confere que a linha de comando do "depois" entrega ao conferidor a configuração inteira do ambiente, com a ponta do disparo.
+- Os testes novos ou ajustados falham com a mutação correspondente (6 de 6).
+- Fica fora deste PR, como sugestão da revisão: declarar `permissions: contents: read` também no job `deploy`.
 
 **Reversão:** reverter os commits. Não há migração. Revertido, o workflow volta a só disparar o deploy, e `/api/versao` deixa de existir.

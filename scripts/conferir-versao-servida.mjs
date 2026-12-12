@@ -181,7 +181,7 @@ export async function conferirAntes(config, deps = {}) {
   const sobreAPonta = !config.commit ? ''
     : !ponta ? ' A ponta da master não pôde ser lida.'
     : ponta === config.commit ? ` A ponta da master é este commit (${commitCurto(ponta)}).`
-    : ` A master já está em ${commitCurto(ponta)}, não neste commit (${commitCurto(config.commit)}): o painel publica a ponta da master, então este deploy vai publicar ${commitCurto(ponta)}.`;
+    : ` A master já está em ${commitCurto(ponta)}, não neste commit (${commitCurto(config.commit)}): o painel publica a ponta da master na hora do clone, então este deploy vai publicar a ponta de então (agora ${commitCurto(ponta)}), não este commit.`;
   resumo(texto + sobreAPonta);
   return { exitCode: 0, situacao, ponta };
 }
@@ -225,7 +225,7 @@ export async function conferirDepois(config, deps = {}) {
       if (noDisparo && noDisparo !== config.commit) {
         resumo(`A versão servida NÃO confere com este commit (${commitCurto(config.commit)}, ${curta(config.esperada.impressao)}) depois de ${leituras(tentativa)}: ${detalhe}. `
           + `A master já estava em ${commitCurto(noDisparo)} quando o deploy foi disparado, e o painel publica a ponta da master, não este commit. `
-          + `Não repita este deploy: a conferência fica com a execução de ${commitCurto(noDisparo)}, se o portão dela passar.`);
+          + `Não repita este deploy: a conferência fica com a execução mais nova da master (a de ${commitCurto(noDisparo)} ou uma posterior), se o portão dela passar.`);
         return { exitCode: 1, situacao: 'master_avancou', tentativas: tentativa };
       }
       // No disparo, a ponta era este commit ou não foi lida: a ponta de agora só orienta, não decide a causa.
@@ -235,6 +235,8 @@ export async function conferirDepois(config, deps = {}) {
         nota = noDisparo
           ? ` No disparo, a master estava neste commit (${commitCurto(config.commit)}); depois ela avançou para ${commitCurto(pontaAgora)}. Confira no painel qual commit foi publicado antes de repetir o deploy.`
           : ` A master está agora em ${commitCurto(pontaAgora)}, e a ponta no disparo não foi lida. Se ela já estava lá no disparo, o painel publicou ${commitCurto(pontaAgora)} e este deploy não deve ser repetido: confira no painel.`;
+      } else if (!pontaAgora && !noDisparo && config.commit) {
+        nota = ' A ponta da master não pôde ser lida, nem no disparo nem agora. Confira no painel qual commit foi publicado antes de repetir o deploy.';
       }
       resumo(`A versão servida NÃO confere com o código aprovado (${curta(config.esperada.impressao)}) depois de ${leituras(tentativa)}: ${detalhe}.${nota}`);
       return { exitCode: 1, situacao: 'nao_confere', tentativas: tentativa };

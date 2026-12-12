@@ -100,17 +100,21 @@ confere e, se não conferir, quais pastas da raiz diferem.
   Com mudança só neles, a impressão sai igual.
 
 Antes do disparo, um passo só de observação registra se o código aprovado já
-estava no ar e lê a ponta da master, que é o que o painel vai publicar. Ele nunca
-falha e espera no máximo 15 s.
+estava no ar e lê a ponta da master naquele momento (o painel publica a ponta da
+master na hora do clone, que pode ser ainda mais nova). Ele nunca falha e segura
+o disparo no máximo 15 s.
 
 **Quando a master anda durante o portão:** o painel publica a ponta da master na
 hora do clone, não o commit da execução. Se outro merge entrou enquanto o portão
 rodava, o site passa a servir esse commit mais novo, e a conferência desta
 execução fica vermelha. Se a ponta lida antes do disparo já era outro commit, X,
 o resumo diz "A master já estava em X quando o deploy foi disparado" e "Não
-repita este deploy". Repetir dispararia outro deploy à toa. A execução de X faz
-a própria conferência, se o portão de X passar. Se a master só andou depois do
-disparo, ou se a ponta do disparo não foi lida, o resumo diz isso e pede para
+repita este deploy". Repetir dispararia outro deploy à toa. A conferência fica
+com a execução mais nova da master (a de X ou uma posterior), se o portão dela
+passar: com dois merges seguidos, o GitHub pode cancelar o deploy que ainda
+esperava a vez e rodar só o mais novo. Se a master só andou depois do disparo, o
+resumo diz para onde ela foi; se a ponta do disparo não foi lida, ele diz a ponta
+de agora ou que nenhuma das duas leituras deu certo. Nos dois casos, pede para
 conferir no painel qual commit foi publicado antes de repetir o deploy.
 
 Para comparar à mão, num clone limpo do commit, monte o contexto pelo próprio
@@ -440,7 +444,7 @@ Depois: ligar o disparo em Regras de envio → 10 envios manuais, um a um, em Ca
 | Worker reinicia em laço | Olhe o log: quase sempre é `DATABASE_URL` |
 | Deploy falha com "service migrar didn't complete successfully" e o site fica fora | A migration falhou: log do `migrar`, depois docs/RUNBOOK.md 1.2 (corrigir, `prisma migrate resolve --rolled-back <nome>`, redeploy) |
 | Portão do GitHub vermelho em "Testes (com banco)" | Um teste de integridade falhou: o deploy não sai até corrigir (Ponto 4). O resumo do job mostra aprovados e pulados |
-| "Conferir a versão servida" vermelho com o deploy `done` | O site não serve a impressão do commit aprovado em 6 min. O resumo do job mostra o que ele serve e as pastas diferentes. Se ele disser "A master já estava em X quando o deploy foi disparado", não repita o deploy: a execução de X confere a versão dela, se o portão de X passar. Nos outros casos (container antigo ainda no ar, build que não usou o commit, arquivo que o painel acrescentou ao contexto), confira no painel antes de repetir o deploy |
+| "Conferir a versão servida" vermelho com o deploy `done` | O site não serve a impressão do commit aprovado em 6 min. O resumo do job mostra o que ele serve e as pastas diferentes. Se ele disser "A master já estava em X quando o deploy foi disparado", não repita o deploy: a execução mais nova da master (a de X ou uma posterior) confere a versão dela, se o portão dela passar. Nos outros casos (container antigo ainda no ar, build que não usou o commit, arquivo que o painel acrescentou ao contexto), confira no painel antes de repetir o deploy |
 | Job `impressao` vermelho | O cálculo falhou (link simbólico ou nome com quebra de linha no commit, ou o Docker do runner não montou o contexto). O deploy sai igual, sem a conferência |
 
 Rollback: o Dokploy guarda o deploy anterior. Como as migrations são só
