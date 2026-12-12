@@ -112,10 +112,12 @@ o resumo diz "A master já estava em X quando o deploy foi disparado" e "Não
 repita este deploy". Repetir dispararia outro deploy à toa. A conferência fica
 com a execução mais nova da master (a de X ou uma posterior), se o portão dela
 passar: com dois merges seguidos, o GitHub pode cancelar o deploy que ainda
-esperava a vez e rodar só o mais novo. Se a master só andou depois do disparo, o
-resumo diz para onde ela foi; se a ponta do disparo não foi lida, ele diz a ponta
-de agora ou que nenhuma das duas leituras deu certo. Nos dois casos, pede para
-conferir no painel qual commit foi publicado antes de repetir o deploy.
+esperava a vez e rodar só o mais novo. Se a master só andou depois do disparo e a
+ponta de agora é lida, o resumo diz para onde ela foi. Se a ponta do disparo não
+foi lida, ele diz a ponta de agora, quando ela é lida e é outro commit, ou que
+nenhuma das duas leituras deu certo. Nesses casos, pede para conferir no painel
+qual commit foi publicado antes de repetir o deploy. Quando a ponta de agora é
+este commit, a master não é a causa, e o resumo não fala dela.
 
 Para comparar à mão, num clone limpo do commit, monte o contexto pelo próprio
 Docker (aplica o `.dockerignore` e não baixa imagem nenhuma) numa pasta nova e
