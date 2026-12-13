@@ -1,0 +1,117 @@
+/**
+ * FILTRO-POPUP (decisão 551) em Rede e Equipe: o histórico de alterações (tipo de registro) e a equipe (setor), no ERP e no
+ * Barney. O diálogo é montado aberto para conferir o GET sem navegador nem banco.
+ */
+import { createElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { TelaHistorico } from '@/components/erp/telas/historico/tela-historico';
+import { TelaEquipe } from '@/components/erp/telas/equipe/tela-equipe';
+import type { LinhaDeAcesso } from '@/lib/erp/credenciais';
+import { ALCANCE_FLOWFOODS, type Setor } from '@/lib/erp/permissoes';
+
+vi.mock('next/navigation', () => ({ usePathname: () => '/erp/equipe', useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }) }));
+vi.mock('@/components/erp/ui/filtro-popup', () => ({
+  BotaoFiltro: ({ id, children }: { id: string; children: ReactNode }) => createElement('dialog', { id, open: true }, children),
+}));
+
+function separar(html: string, caminho: string) {
+  const janelas = html.match(/<dialog\b[\s\S]*?<\/dialog>/g) ?? [];
+  expect(janelas).toHaveLength(1);
+  const popup = janelas[0]!;
+  const fora = html.replace(popup, '');
+  expect(popup).toContain('<form action="' + caminho + '"');
+  expect(popup).toContain('data-rodape-do-dialogo');
+  expect(popup).toContain('Aplicar filtros');
+  return { popup, fora };
+}
+
+const opcoesDe = (popup: string, nome: string) => {
+  const select = new RegExp(`<select[^>]*name="${nome}"[^>]*>([\\s\\S]*?)</select>`).exec(popup)?.[1] ?? '';
+  return [...select.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+};
+
+describe.each(['/erp/historico', '/rodolfo/erp/teste/historico'])('Histórico de alterações em %s', (hrefBase) => {
+  it('o tipo de registro vai para o pop-up; fora dele, o que vale', () => {
+    const { popup, fora } = separar(renderToStaticMarkup(createElement(TelaHistorico, { linhas: [], entidade: 'Loja', hrefBase, verFaturamento: true, verDre: true })), hrefBase);
+    expect(popup).toMatch(/<option value="Loja" selected="">Lojas<\/option>/);
+    expect(opcoesDe(popup, 'entidade')).toContain('FaturamentoLancamento');
+    expect(opcoesDe(popup, 'entidade')).toContain('Despesa');
+    expect(popup).toContain(`href="${hrefBase}"`);
+    expect(fora).toContain('Alterações de: Lojas');
+    expect(fora).not.toMatch(/<select|<a [^>]*href="[^"]*\?entidade=/);
+  });
+
+  it('sem ver faturamento nem DRE, essas opções nem aparecem; sem filtro, sem Limpar', () => {
+    const { popup, fora } = separar(renderToStaticMarkup(createElement(TelaHistorico, { linhas: [], entidade: undefined, hrefBase })), hrefBase);
+    const opcoes = opcoesDe(popup, 'entidade');
+    expect(opcoes).not.toContain('FaturamentoLancamento');
+    expect(opcoes).not.toContain('Despesa');
+    expect(opcoes[0]).toBe('');
+    expect(popup).toMatch(/<option value="" selected="">Tudo<\/option>/);
+    expect(popup).not.toContain('>Limpar<');
+    expect(fora).toContain('Alterações de: Tudo');
+  });
+});
+
+function pessoa(id: string, nome: string, setores: Setor[]): LinhaDeAcesso {
+  return {
+    acessoId: id,
+    usuarioId: 'u-' + id,
+    nome,
+    email: `${id}@exemplo.test`,
+    status: 'ATIVO',
+    senhaDefinida: true,
+    ultimoLogin: null,
+    rostos: 0,
+    linkValeAte: null,
+    criadoEm: new Date('2026-12-01T12:00:00Z'),
+    perfilBase: null,
+    perfilId: null,
+    perfilRotulo: 'Operador',
+    setores,
+    redeInteira: true,
+    lojaIds: [],
+    permissoesExtras: [],
+    permissoesRemovidas: [],
+    alcance: ALCANCE_FLOWFOODS,
+  } as unknown as LinhaDeAcesso;
+}
+
+const nada = async () => ({}) as never;
+const acoes = { criar: nada, atualizar: nada, gerarLink: nada, desativar: nada, reativar: nada, salvarPerfil: nada, excluirPerfil: nada };
+const pessoas = [pessoa('a', 'Ana', ['COZINHA']), pessoa('b', 'Beto', ['SALAO']), pessoa('c', 'Caio', [])];
+
+function equipe(hrefBase: string, setor?: string) {
+  return renderToStaticMarkup(
+    createElement(TelaEquipe, { aba: 'pessoas', hrefBase, setor, pessoas, perfis: [], lojas: [], ator: { alcance: ALCANCE_FLOWFOODS, acessoId: null }, acoes, bloqueio: null }),
+  );
+}
+
+describe.each(['/erp/equipe', '/rodolfo/erp/teste/equipe'])('Equipe em %s', (hrefBase) => {
+  it('o setor vai para o pop-up só com os setores em uso; a lista segue filtrada', () => {
+    const { popup, fora } = separar(equipe(hrefBase, 'COZINHA'), hrefBase);
+    expect(opcoesDe(popup, 'setor')).toEqual(['', 'COZINHA', 'SALAO']);
+    expect(popup).toMatch(/<option value="COZINHA" selected="">Cozinha<\/option>/);
+    expect(popup).toContain(`href="${hrefBase}"`);
+    expect(fora).toContain('Setor: Cozinha');
+    expect(fora).toContain('Ana');
+    expect(fora).not.toContain('Beto');
+    expect(fora).not.toMatch(/href="[^"]*\?setor=/);
+  });
+
+  it('setor do link sem ninguém continua escolhido, com o vazio e o Limpar', () => {
+    const { popup, fora } = separar(equipe(hrefBase, 'ADMINISTRATIVO'), hrefBase);
+    expect(popup).toMatch(/<option value="ADMINISTRATIVO" selected="">Administrativo<\/option>/);
+    expect(popup).toContain(`href="${hrefBase}"`);
+    expect(fora).toContain('Ninguém de Administrativo ainda.');
+  });
+
+  it('sem setor: todos aparecem e não há Limpar', () => {
+    const { popup, fora } = separar(equipe(hrefBase), hrefBase);
+    expect(popup).toMatch(/<option value="" selected="">Todos os setores<\/option>/);
+    expect(popup).not.toContain('>Limpar<');
+    expect(fora).toContain('Setor: Todos os setores');
+    for (const nome of ['Ana', 'Beto', 'Caio']) expect(fora).toContain(nome);
+  });
+});

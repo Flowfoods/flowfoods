@@ -6,7 +6,9 @@
 
 import { HistoricoRecolhivel } from './historico-recolhivel';
 import type { LinhaDeHistorico } from '@/lib/erp/historico';
-import { FiltroEmLinks } from '../../ui/filtros';
+import { CAMPO, ROTULO } from '../../ui/campos';
+import { BotaoFiltro } from '../../ui/filtro-popup';
+import { RodapeDoFiltro } from '../../ui/filtros';
 import { Vazio } from '../../ui/superficies';
 import { ListaHistorico } from './lista-historico';
 
@@ -61,16 +63,32 @@ export function TelaHistorico({
   verDre?: boolean;
 }) {
   const LIMITE = LIMITE_DO_HISTORICO;
+  // As páginas só passam a entidade que a pessoa pode ver; as opções seguem a mesma régua.
+  const opcoes = FILTROS.filter((f) => (verFaturamento || f.valor !== 'FaturamentoLancamento') && (verDre || f.valor !== 'Despesa'));
+  const atual = opcoes.find((f) => f.valor === (entidade ?? '')) ?? opcoes[0];
   return (
     <div className="space-y-4">
-      <FiltroEmLinks
-        rotulo="Filtrar alterações"
-        opcoes={FILTROS.filter((f) => (verFaturamento || f.valor !== 'FaturamentoLancamento') && (verDre || f.valor !== 'Despesa')).map((f) => ({
-          href: f.valor ? `${hrefBase}?entidade=${f.valor}` : hrefBase,
-          rotulo: f.rotulo,
-          ativo: (entidade ?? '') === f.valor,
-        }))}
-      />
+      {/* FILTRO-POPUP (decisão 551): o tipo de registro fica atrás do botão Filtro; fora dele, só o que está valendo. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <BotaoFiltro id="historico-filtro">
+          <form action={hrefBase}>
+            <div className="p-4">
+              <label htmlFor="historico-entidade" className={ROTULO}>
+                Alterações de
+              </label>
+              <select id="historico-entidade" name="entidade" defaultValue={atual.valor} className={`${CAMPO} pr-8 sm:!min-h-11`}>
+                {opcoes.map((f) => (
+                  <option key={f.valor} value={f.valor}>
+                    {f.rotulo}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <RodapeDoFiltro limparHref={atual.valor ? hrefBase : undefined} />
+          </form>
+        </BotaoFiltro>
+        <p className="min-w-0 text-[13px] text-suave">Alterações de: {atual.rotulo}</p>
+      </div>
       <HistoricoRecolhivel chave={hrefBase} quantidade={linhas.length}
         titulo={linhas.length === LIMITE ? `Últimas ${LIMITE} alterações` : `${linhas.length} alterações`}
         semRespiro
