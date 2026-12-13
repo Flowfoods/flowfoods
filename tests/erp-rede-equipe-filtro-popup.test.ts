@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TelaHistorico } from '@/components/erp/telas/historico/tela-historico';
 import { TelaEquipe } from '@/components/erp/telas/equipe/tela-equipe';
 import type { LinhaDeAcesso } from '@/lib/erp/credenciais';
-import { ALCANCE_FLOWFOODS, type Setor } from '@/lib/erp/permissoes';
+import { ALCANCE_FLOWFOODS, type Alcance, type Setor } from '@/lib/erp/permissoes';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/erp/equipe', useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }) }));
 vi.mock('@/components/erp/ui/filtro-popup', () => ({
@@ -20,7 +20,11 @@ function separar(html: string, caminho: string) {
   expect(janelas).toHaveLength(1);
   const popup = janelas[0]!;
   const fora = html.replace(popup, '');
-  expect(popup).toContain('<form action="' + caminho + '"');
+  const form = /<form\b[^>]*>/.exec(popup)?.[0] ?? '';
+  expect(form).toContain(` action="${caminho}"`);
+  // Na janela de módulo do Barney, formulário GET marcado como filtro não conta como alteração não salva.
+  expect(form).toContain(' method="get"');
+  expect(form).toContain(' data-filtro=""');
   expect(popup).toContain('data-rodape-do-dialogo');
   expect(popup).toContain('Aplicar filtros');
   return { popup, fora };
@@ -82,9 +86,19 @@ const nada = async () => ({}) as never;
 const acoes = { criar: nada, atualizar: nada, gerarLink: nada, desativar: nada, reativar: nada, salvarPerfil: nada, excluirPerfil: nada };
 const pessoas = [pessoa('a', 'Ana', ['COZINHA']), pessoa('b', 'Beto', ['SALAO']), pessoa('c', 'Caio', [])];
 
-function equipe(hrefBase: string, setor?: string) {
+function equipe(hrefBase: string, setor?: string, outras?: { pessoas?: LinhaDeAcesso[]; alcance?: Alcance; lojas?: { id: string; nome: string; ativa: boolean }[] }) {
   return renderToStaticMarkup(
-    createElement(TelaEquipe, { aba: 'pessoas', hrefBase, setor, pessoas, perfis: [], lojas: [], ator: { alcance: ALCANCE_FLOWFOODS, acessoId: null }, acoes, bloqueio: null }),
+    createElement(TelaEquipe, {
+      aba: 'pessoas',
+      hrefBase,
+      setor,
+      pessoas: outras?.pessoas ?? pessoas,
+      perfis: [],
+      lojas: outras?.lojas ?? [],
+      ator: { alcance: outras?.alcance ?? ALCANCE_FLOWFOODS, acessoId: null },
+      acoes,
+      bloqueio: null,
+    }),
   );
 }
 
@@ -100,8 +114,10 @@ describe.each(['/erp/equipe', '/rodolfo/erp/teste/equipe'])('Equipe em %s', (hre
     expect(fora).not.toMatch(/href="[^"]*\?setor=/);
   });
 
-  it('setor do link sem ninguém continua escolhido, com o vazio e o Limpar', () => {
-    const { popup, fora } = separar(equipe(hrefBase, 'ADMINISTRATIVO'), hrefBase);
+  it('setor do link sem ninguém continua escolhido, na ordem dos setores, com o vazio e o Limpar', () => {
+    const comEstoque = [...pessoas, pessoa('d', 'Duda', ['ESTOQUE'])];
+    const { popup, fora } = separar(equipe(hrefBase, 'ADMINISTRATIVO', { pessoas: comEstoque }), hrefBase);
+    expect(opcoesDe(popup, 'setor')).toEqual(['', 'COZINHA', 'SALAO', 'ADMINISTRATIVO', 'ESTOQUE']);
     expect(popup).toMatch(/<option value="ADMINISTRATIVO" selected="">Administrativo<\/option>/);
     expect(popup).toContain(`href="${hrefBase}"`);
     expect(fora).toContain('Ninguém de Administrativo ainda.');
@@ -113,5 +129,15 @@ describe.each(['/erp/equipe', '/rodolfo/erp/teste/equipe'])('Equipe em %s', (hre
     expect(popup).not.toContain('>Limpar<');
     expect(fora).toContain('Setor: Todos os setores');
     for (const nome of ['Ana', 'Beto', 'Caio']) expect(fora).toContain(nome);
+  });
+
+  it('quem só vê algumas lojas: o setor de quem não aparece não vira opção', () => {
+    const daOutraLoja = { ...pessoa('b', 'Beto', ['SALAO']), redeInteira: false, lojaIds: ['loja-2'] } as LinhaDeAcesso;
+    const daMinha = { ...pessoa('a', 'Ana', ['COZINHA']), redeInteira: false, lojaIds: ['loja-1'] } as LinhaDeAcesso;
+    const alcance: Alcance = { ...ALCANCE_FLOWFOODS, nivel: 'LOJA', lojas: ['loja-1'] };
+    const { popup, fora } = separar(equipe(hrefBase, undefined, { pessoas: [daMinha, daOutraLoja], alcance, lojas: [{ id: 'loja-1', nome: 'Loja 1', ativa: true }] }), hrefBase);
+    expect(opcoesDe(popup, 'setor')).toEqual(['', 'COZINHA']);
+    expect(fora).toContain('Ana');
+    expect(fora).not.toContain('Beto');
   });
 });

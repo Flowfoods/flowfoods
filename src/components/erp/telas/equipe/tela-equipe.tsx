@@ -24,8 +24,8 @@ import {
 } from '@/lib/erp/permissoes';
 import { CAMPO, ROTULO } from '../../ui/campos';
 import { classeDeBotao, LINK_DE_TEXTO } from '../../ui/estilos';
-import { BotaoFiltro } from '../../ui/filtro-popup';
 import { RodapeDoFiltro } from '../../ui/filtros';
+import { FiltroDaRede } from '../historico/filtro-da-rede';
 import { Metrica, Painel, Ponto, Vazio } from '../../ui/superficies';
 import { ListaHistorico } from '../historico/lista-historico';
 import { AcoesDaPessoa } from './acoes-pessoa';
@@ -177,25 +177,23 @@ export function TelaEquipe({
                   do link sem ninguém ainda continua escolhido, para a pessoa ver o vazio e poder limpar. */}
               {(setoresEmUso.length > 0 || filtro) && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-linha px-5 py-3">
-                  <BotaoFiltro id="equipe-filtro">
-                    <form action={hrefBase}>
-                      <div className="p-4">
-                        <label htmlFor="equipe-setor" className={ROTULO}>
-                          Setor
-                        </label>
-                        <select id="equipe-setor" name="setor" defaultValue={filtro ?? ''} className={`${CAMPO} pr-8 sm:!min-h-11`}>
-                          <option value="">Todos os setores</option>
-                          {filtro && !setoresEmUso.includes(filtro) && <option value={filtro}>{SETORES[filtro]}</option>}
-                          {setoresEmUso.map((s) => (
-                            <option key={s} value={s}>
-                              {SETORES[s]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <RodapeDoFiltro limparHref={filtro ? hrefBase : undefined} />
-                    </form>
-                  </BotaoFiltro>
+                  {/* No Barney a Equipe abre na janela de módulo: `FiltroDaRede` mantém o pop-up e o Aplicar dentro dela. */}
+                  <FiltroDaRede id="equipe-filtro" acao={hrefBase}>
+                    <div className="p-4">
+                      <label htmlFor="equipe-setor" className={ROTULO}>
+                        Setor
+                      </label>
+                      <select id="equipe-setor" name="setor" defaultValue={filtro ?? ''} className={`${CAMPO} pr-8 sm:!min-h-11`}>
+                        <option value="">Todos os setores</option>
+                        {LISTA_DE_SETORES.filter((s) => s === filtro || setoresEmUso.includes(s)).map((s) => (
+                          <option key={s} value={s}>
+                            {SETORES[s]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <RodapeDoFiltro limparHref={filtro ? hrefBase : undefined} />
+                  </FiltroDaRede>
                   <p className="min-w-0 text-[13px] text-suave">Setor: {filtro ? SETORES[filtro] : 'Todos os setores'}</p>
                 </div>
               )}
