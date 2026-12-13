@@ -100,7 +100,7 @@ export function TelaHistoricoDaProducao({ h, base, contexto }: { h: HistoricoDaP
     <div className="space-y-5">
       <TrilhaDaPagina itens={[{ rotulo: h.loja.nome }]} />
       <PageHeader icone="producao" cor={COR.producao} titulo="Histórico da produção" subtitulo={[contexto, h.loja.nome, rotuloDoPeriodo(h.periodo, h.hoje)].filter(Boolean).join(' · ')}>
-        <FiltroDoPeriodo aqui={aqui} periodo={h.periodo} pessoa={h.filtro.pessoa} ficha={h.filtro.ficha} pessoas={h.pessoas} fichas={h.fichas} />
+        <FiltroDoPeriodo aqui={aqui} periodo={h.periodo} hoje={h.hoje} pessoa={h.filtro.pessoa} ficha={h.filtro.ficha} pessoas={h.pessoas} fichas={h.fichas} />
       </PageHeader>
       {h.cortado && <Aviso tom="alerta" titulo="Período com lotes demais para uma tela só: escolha um período menor." />}
 
