@@ -131,19 +131,19 @@ describe('E5.1 · a tela do cliente no painel', () => {
     const blocos = arvore.filter((e) => typeof props(e).titulo === 'string' && props(e).acessorio);
     expect(blocos.map((e) => props(e).titulo)).toEqual(q.blocos.map((b) => b.titulo));
     expect(texto(props(blocos[0]).acessorio as ReactNode)).toBe(`1 de ${q.blocos[0].itens.length} recebidos`);
-    const filtro = arvore.find((e) => props(e).rotulo === 'Filtrar itens por situação')!;
-    const opcoes = props(filtro).opcoes as { href: string; rotulo: string; ativo: boolean }[];
+    // FILTRO-POPUP (decisão 551): o filtro é um GET para a mesma lista (#itens), com o total de cada situação na opção.
+    const filtro = arvore.find((e) => props(e).rotulo === 'Situação do item')!;
+    const opcoes = props(filtro).opcoes as { valor: string; rotulo: string }[];
     expect(opcoes.map((o) => o.rotulo)).toEqual([`Todos (${q.itens.length})`, 'Recebidos (1)', 'Pulados com motivo (0)', `Pendentes (${q.itens.length - 1})`]);
-    expect(opcoes.map((o) => o.href)).toEqual(['/rodolfo/portal/c1#itens', '/rodolfo/portal/c1?estado=RECEBIDO#itens', '/rodolfo/portal/c1?estado=MARCADO#itens', '/rodolfo/portal/c1?estado=PENDENTE#itens']);
-    expect(opcoes.filter((o) => o.ativo).map((o) => o.rotulo)).toEqual([`Todos (${q.itens.length})`]);
+    expect(opcoes.map((o) => o.valor)).toEqual(['', 'RECEBIDO', 'MARCADO', 'PENDENTE']);
+    expect(props(filtro)).toMatchObject({ acao: '/rodolfo/portal/c1#itens', nome: 'estado', valor: '', limparHref: '/rodolfo/portal/c1#itens' });
   });
 
   it('com filtro na URL: a opção dele fica marcada, e cada bloco diz quantos itens aparecem', async () => {
     banco.respostas = [{ itemId: a1.id, texto: 'ok', marcacao: null }];
     const arvore = elementos(await pagina('PENDENTE'));
-    const filtro = arvore.find((e) => props(e).rotulo === 'Filtrar itens por situação')!;
-    const ativos = (props(filtro).opcoes as { rotulo: string; ativo: boolean }[]).filter((o) => o.ativo).map((o) => o.rotulo);
-    expect(ativos).toEqual([`Pendentes (${q.itens.length - 1})`]);
+    const filtro = arvore.find((e) => props(e).rotulo === 'Situação do item')!;
+    expect(props(filtro).valor).toBe('PENDENTE');
     const blocoA = arvore.find((e) => props(e).titulo === q.blocos[0].titulo && props(e).acessorio)!;
     expect(props(blocoA).subtitulo).toBe(`${q.blocos[0].itens.length - 1} pendentes neste bloco`);
     // Sem filtro, o bloco não tem a linha de apoio.

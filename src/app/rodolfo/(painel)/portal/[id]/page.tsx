@@ -21,7 +21,7 @@ import { COR } from '@/lib/erp/modulos';
 import { BotaoAcao } from '@/components/erp/ui/botoes';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
-import { FiltroEmLinks } from '@/components/erp/ui/filtros';
+import { FiltroDeUmaEscolha } from '@/components/erp/telas/barney/filtro-de-uma-escolha';
 import { Aviso, Contagem, Numero, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { acaoZerarPortal } from '../actions';
 import { CopiarLink } from '../copiar';
@@ -139,15 +139,16 @@ export default async function PortalClientePage(
           <h2 id="itens-titulo" className="text-[13px] font-semibold text-texto">
             Itens do formulário
           </h2>
-          {/* O link desce até aqui (#itens): o filtro troca a lista, não o topo da página. */}
-          <FiltroEmLinks
-            rotulo="Filtrar itens por situação"
-            quebra
-            opcoes={FILTROS_DE_ITEM.map((f) => ({
-              href: f.chave ? `${base}?estado=${f.chave}#itens` : `${base}#itens`,
-              rotulo: `${f.rotulo} (${quantos[f.chave]})`,
-              ativo: (filtro ?? '') === f.chave,
-            }))}
+          {/* FILTRO-POPUP (decisão 551): a situação do item fica atrás do botão Filtro, com o total de cada uma. Aplicar e
+              Limpar descem até aqui (#itens): o filtro troca a lista, não o topo da página. */}
+          <FiltroDeUmaEscolha
+            id="portal-itens-filtro"
+            acao={`${base}#itens`}
+            nome="estado"
+            rotulo="Situação do item"
+            opcoes={FILTROS_DE_ITEM.map((f) => ({ valor: f.chave, rotulo: `${f.rotulo} (${quantos[f.chave]})` }))}
+            valor={filtro ?? ''}
+            limparHref={`${base}#itens`}
           />
         </div>
 

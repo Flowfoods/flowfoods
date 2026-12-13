@@ -10,7 +10,8 @@ import { prisma } from '@/lib/db';
 import { Canal, LeadStatus, type Prisma } from '@prisma/client';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
-import { BuscaEmFormulario, FiltroEmLinks } from '@/components/erp/ui/filtros';
+import { BuscaEmFormulario } from '@/components/erp/ui/filtros';
+import { FiltroDeUmaEscolha } from '@/components/erp/telas/barney/filtro-de-uma-escolha';
 import { Contagem, Metrica, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { exigirNivel1 } from '@/lib/erp/contexto';
@@ -122,13 +123,20 @@ export default async function LeadsPage({
             rotulo="Buscar leads"
             ocultos={{ status }}
           />
-          <FiltroEmLinks
-            rotulo="Filtrar por situação"
-            opcoes={FILTROS.map((f) => ({
-              href: hrefDo(f.chave),
-              rotulo: f.rotulo,
-              ativo: (status ?? '') === f.chave,
-            }))}
+          {/* FILTRO-POPUP (decisão 551): a situação fica atrás do botão Filtro e leva a busca junto; Limpar mantém a busca.
+              Uma situação válida que não está na lista (vinda de outro card ou link) continua escolhida, com o nome dela. */}
+          <FiltroDeUmaEscolha
+            id="leads-filtro"
+            acao="/rodolfo/leads"
+            nome="status"
+            rotulo="Situação"
+            opcoes={[
+              ...FILTROS.map((f) => ({ valor: f.chave, rotulo: f.rotulo })),
+              ...(status && !FILTROS.some((f) => f.chave === status) ? [{ valor: status, rotulo: rotulo(ROTULO_DO_LEAD, status) }] : []),
+            ]}
+            valor={status ?? ''}
+            ocultos={{ q: params.q }}
+            limparHref={hrefDo('')}
           />
         </div>
       </PageHeader>

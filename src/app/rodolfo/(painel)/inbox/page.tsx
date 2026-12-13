@@ -12,7 +12,7 @@ import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import type { Prisma } from '@prisma/client';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
-import { FiltroEmLinks } from '@/components/erp/ui/filtros';
+import { FiltroDeUmaEscolha } from '@/components/erp/telas/barney/filtro-de-uma-escolha';
 import { Aviso, Citacao, Metrica, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { ROTULO_DA_INTENCAO, rotulo } from '@/lib/rodolfo/rotulos';
 import { Responder } from './responder';
@@ -86,13 +86,18 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         titulo="Inbox"
         subtitulo="Quem respondeu já teve a cadência pausada automaticamente."
       >
-        <FiltroEmLinks
-          rotulo="Filtrar por intenção"
+        {/* FILTRO-POPUP (decisão 551): a intenção fica atrás do botão Filtro; fora dele, a que está valendo. */}
+        <FiltroDeUmaEscolha
+          id="inbox-filtro"
+          acao="/rodolfo/inbox"
+          nome="intencao"
+          rotulo="Intenção"
           opcoes={FILTROS.map((f) => ({
-            href: f ? `/rodolfo/inbox?intencao=${f}` : '/rodolfo/inbox',
+            valor: f,
             rotulo: f === '' ? 'Todas' : f === 'SEM' ? 'Sem classificar' : rotulo(ROTULO_DA_INTENCAO, f),
-            ativo: (params.intencao ?? '') === f,
           }))}
+          valor={params.intencao ?? ''}
+          limparHref="/rodolfo/inbox"
         />
       </PageHeader>
 
