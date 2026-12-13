@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
+import { lerFonte } from './fonte-apoio';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
 
@@ -25,7 +26,7 @@ type Alvo = { onde: string; tag: string; tab: string; classes: string };
 function focaveisPorTabIndex(): Alvo[] {
   const achados: Alvo[] = [];
   for (const arquivo of [...arquivos(join(raiz, 'src'))]) {
-    const texto = readFileSync(arquivo, 'utf8');
+    const texto = lerFonte(arquivo);
     const fonte = ts.createSourceFile(arquivo, texto, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const visitar = (no: ts.Node) => {
       if (ts.isJsxOpeningElement(no) || ts.isJsxSelfClosingElement(no)) {
@@ -36,7 +37,7 @@ function focaveisPorTabIndex(): Alvo[] {
           const classe = atributos.find((a) => a.name.getText(fonte) === 'className');
           const { line } = fonte.getLineAndCharacterOfPosition(no.getStart(fonte));
           achados.push({
-            onde: `${relative(raiz, arquivo)}:${line + 1}`,
+            onde: `${relative(raiz, arquivo).replace(/\\/g, '/')}:${line + 1}`,
             tag: no.tagName.getText(fonte),
             tab: valor ?? '',
             classes: classe?.initializer?.getText(fonte) ?? '',

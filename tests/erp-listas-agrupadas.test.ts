@@ -11,7 +11,7 @@
  * - ajustes da confirmação da A4: hifenização do nome dos insumos só abaixo de 340 px com a caixa de marcar, o fornecedor das notas
  *   cortado e as mensagens dos lugares em "ligue" e "desligue".
  */
-import { readFileSync } from 'node:fs';
+import { lerFonte } from './fonte-apoio';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -23,7 +23,7 @@ import { ENTRADAS } from '@/lib/erp/ajuda-textos';
 import { MENSAGEM_CONSUMO_COM_VALIDADE } from '@/lib/erp/ficha-campos';
 import { lerValidades, ROTULO_DA_OPCAO } from '@/lib/erp/validade';
 
-const css = readFileSync('src/components/erp/tokens.css', 'utf8');
+const css = lerFonte('src/components/erp/tokens.css');
 function regra(seletor: string): string {
   const i = css.indexOf(`${seletor} {`);
   if (i < 0) throw new Error(`regra não encontrada: ${seletor}`);
@@ -35,7 +35,7 @@ describe('listas agrupadas no celular', () => {
 
   it('insumos, fichas e notas: a lista do celular é agrupada, com o nome em 17 px e a seta de abrir', () => {
     for (const a of LISTAS) {
-      const s = readFileSync(a, 'utf8');
+      const s = lerFonte(a);
       expect(s, a).toMatch(/<ul className="ff-lista-agrupada sm:hidden"(>| style=)/);
       expect(s, a).not.toContain('<ul className="divide-y divide-linha sm:hidden">');
       expect(s, a).toMatch(/text-\[17px\] font-medium leading-snug/);
@@ -50,7 +50,7 @@ describe('listas agrupadas no celular', () => {
   });
 
   it('fichas: Editar e Remover numa linha própria, embaixo (ao lado, apertavam o nome); o separador começa depois da miniatura', () => {
-    const s = readFileSync('src/components/erp/telas/fichas/lista.tsx', 'utf8');
+    const s = lerFonte('src/components/erp/telas/fichas/lista.tsx');
     const lista = s.slice(s.indexOf('<ul className="ff-lista-agrupada'), s.indexOf('</ul>', s.indexOf('<ul className="ff-lista-agrupada')));
     expect(lista).toContain("style={{ '--ff-recuo-da-lista': '72px' } as CSSProperties}");
     expect(lista).toMatch(/\{acoes && \(\s*<div className="-mt-1 flex justify-end px-3 pb-1\.5">\s*<AcoesDaFicha l=\{l\} base=\{base\} f=\{f\} \/>\s*<\/div>\s*\)\}\s*<\/li>/);
@@ -58,7 +58,7 @@ describe('listas agrupadas no celular', () => {
   });
 
   it('insumos: o nome quebra em vez de cortar; com a caixa de marcar, o separador começa depois dela', () => {
-    const s = readFileSync('src/components/erp/telas/insumos/lista.tsx', 'utf8');
+    const s = lerFonte('src/components/erp/telas/insumos/lista.tsx');
     const lista = s.slice(s.indexOf('<ul className="ff-lista-agrupada'), s.indexOf('</ul>', s.indexOf('<ul className="ff-lista-agrupada')));
     expect(lista).toContain("style={selecionar ? ({ '--ff-recuo-da-lista': '52px' } as CSSProperties) : undefined}");
     expect(lista).toMatch(/<span className=\{`block break-words text-\[17px\] font-medium leading-snug \[overflow-wrap:anywhere\] /);
@@ -70,7 +70,7 @@ describe('listas agrupadas no celular', () => {
   });
 
   it('notas: o fornecedor continua cortado com reticências (o número e a data vêm logo embaixo)', () => {
-    const s = readFileSync('src/components/erp/telas/compras/lista-notas.tsx', 'utf8');
+    const s = lerFonte('src/components/erp/telas/compras/lista-notas.tsx');
     const lista = s.slice(s.indexOf('<ul className="ff-lista-agrupada'), s.indexOf('</ul>', s.indexOf('<ul className="ff-lista-agrupada')));
     expect(lista).toMatch(/<span className=\{`block truncate text-\[17px\] font-medium leading-snug [^`]*`\}>\{n\.fornecedor\}<\/span>/);
   });
@@ -162,13 +162,13 @@ describe('interruptor dos Ajustes', () => {
     const refrigerado = linhas.find((l) => l.includes('name="aceita_REFRIGERADO"'))!;
     expect(refrigerado.replace(/<[^>]+>/g, '')).toBe(`${ROTULO_DA_OPCAO.REFRIGERADO} conservação principal`);
     // Ligar um lugar fica no estado do componente (o `checked` vem do estado, e a mudança passa por `mudar`).
-    const fonte = readFileSync('src/components/erp/telas/insumos/campos-conservacao.tsx', 'utf8');
+    const fonte = lerFonte('src/components/erp/telas/insumos/campos-conservacao.tsx');
     expect(fonte).toMatch(/role="switch"\s*name=\{`aceita_\$\{c\}`\}\s*checked=\{l\.marcada\}\s*onChange=\{\(e\) => mudar\(c, \{ marcada: e\.target\.checked \}\)\}\s*className=\{INTERRUPTOR\}/);
   });
 
   it('a ajuda e as mensagens falam em ligar e desligar (é um interruptor, não uma caixa de marcar)', () => {
-    expect(readFileSync('src/components/erp/telas/cadastro/campos-validade.tsx', 'utf8')).toContain("'Ligue onde pode ficar e quanto dura em cada lugar.");
-    const conservacao = readFileSync('src/components/erp/telas/insumos/campos-conservacao.tsx', 'utf8');
+    expect(lerFonte('src/components/erp/telas/cadastro/campos-validade.tsx')).toContain("'Ligue onde pode ficar e quanto dura em cada lugar.");
+    const conservacao = lerFonte('src/components/erp/telas/insumos/campos-conservacao.tsx');
     expect(conservacao).toContain('Ligue só onde o insumo pode ficar.');
     // Com o ponto de ajuda, o texto da tela some e quem explica é o cartão do "?": ele também diz "Ligue".
     const prazo = ENTRADAS.find((e) => e.chave === 'insumo-novo')!.pontos!.find((p) => p.id === 'prazo-abertura')!;

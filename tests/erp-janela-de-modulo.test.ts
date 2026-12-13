@@ -13,7 +13,8 @@
  * O comportamento (abrir, abas, Voltar, Fechar, Escape, minimizar, âncora, rascunho, busca, foco, celular) é provado no
  * roteiro de navegador local registrado no PR; aqui ficam as regras e a estrutura.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
+import { lerFonte } from './fonte-apoio';
 import { join, relative } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -55,7 +56,7 @@ import { JanelaDeModulo } from '@/components/erp/shell/JanelaDeModulo';
 const BASE = '/rodolfo/erp/alfa';
 const NIVEL1 = join('src', 'app', 'rodolfo', '(painel)', 'erp', '[slug]');
 const ESPACO = join(NIVEL1, '@janela');
-const ler = (f: string) => readFileSync(f, 'utf8');
+const ler = lerFonte;
 const semComentario = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').trim();
 const arquivos = (dir: string): string[] =>
   readdirSync(dir).flatMap((n) => {

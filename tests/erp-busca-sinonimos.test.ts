@@ -68,7 +68,9 @@ describe('busca ⌘K · os sinônimos só acrescentam', () => {
       }
     }
     expect(consultas).toBeGreaterThan(1000);
-  });
+    // Milhares de consultas: sozinho leva poucos segundos, mas com a suíte inteira em paralelo numa máquina local passou dos
+    // 5 s padrão. O limite maior não muda nenhuma conferência.
+  }, 30_000);
 
   it('o primeiro resultado (o do Enter) dos nomes que já existiam não muda: Indicadores, Resultado, Cadastro', () => {
     expect(filtrarLocais(doParceiro('DONO'), 'indicadores')[0].href).toBe('/erp/producao/indicadores');
