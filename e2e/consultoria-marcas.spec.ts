@@ -29,6 +29,7 @@ async function entrar(page: Page, caminho: '/entrar' | '/rodolfo/login', email: 
   });
 }
 
+const horaPaulista = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 const resumoDoHistorico = (page: Page) => page.locator('summary').filter({ hasText: 'Histórico de publicações' });
 
 /** Do pedido ao dinheiro sem Financeiro autorizado na massa: etapas separadas, nenhum valor em reais e a conferência da superfície. */
@@ -78,7 +79,6 @@ async function conferirHistorico(page: Page, esperadas: { geracao: string; concl
     const linha = linhas.nth(indice), instante = linha.locator('time');
     const iso = await instante.getAttribute('datetime');
     expect(iso).toBeTruthy();
-    const horaPaulista = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
     await expect(linha.getByRole('rowheader')).toHaveText(versao.geracao);
     await expect(linha.getByRole('cell')).toHaveText([horaPaulista.format(new Date(iso!)), versao.concluidos, versao.gmv, versao.cancelados]);
   }
@@ -137,7 +137,7 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(tabela.getByRole('row')).toHaveCount(4);
       await expect(linha('iFood', 'Concluídos').getByRole('cell')).toHaveText(['Concluídos', '2', 'R$ 20,00', 'R$ 18,00']);
       await expect(linha('EMBEDDED_UBER', 'Concluídos').getByRole('cell')).toHaveText(['Concluídos', '1', 'R$ 15,75', 'R$ 14,00']);
-      await expect(linha('iFood', 'Cancelados').getByRole('cell')).toHaveText(['Cancelados', '1', 'R$ 0,00', 'Sem dado']);
+      await expect(linha('iFood', 'Cancelados').getByRole('cell')).toHaveText(['Cancelados', '1', 'R$ 7,90', 'Sem dado']);
       await conferirHistorico(tela, [{ geracao: '2', concluidos: '3', gmv: 'R$ 35,75', cancelados: '1' }, { geracao: '1', concluidos: '2', gmv: 'R$ 22,22', cancelados: '0' }]);
     };
     await expect(pedidosDoDia).toHaveText('4');
@@ -185,16 +185,56 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(composicao.getByRole('listitem')).toHaveText(['Marca Norte3', 'Marca Sul40']);
       await acionar(mesa.getByRole('checkbox', { name: 'Marca Sul' }));
       await acionar(mesa.getByRole('button', { name: 'Atualizar fechamento' }));
-      await expect(page).toHaveURL(url => url.searchParams.getAll('vitrines').join() === principal.id && url.searchParams.get('dia') === DIA);
+      await expect(page).toHaveURL(url => url.searchParams.get('loja') === loja.id && url.searchParams.get('fonte') === principal.id
+        && url.searchParams.getAll('vitrines').join() === principal.id && url.searchParams.get('dia') === DIA);
       await expect(total.getByRole('cell')).toHaveText(['3', 'R$ 35,75', '1']);
       await expect(mesa.getByText('+40 concluídos · +R$ 400,00 de GMV · +0 cancelados')).toBeVisible();
       await conferirDinheiro(page, ['Marca Norte'], financeiro(principal.id));
       await expect(mesa.getByRole('checkbox', { name: 'Marca Sul' })).not.toBeChecked();
+      await test.step('Abrir e fechar a origem do GMV de uma só vitrine sem perder o recorte da gerente', async () => {
+        const antes = page.url();
+        const gmv = mesa.locator('summary').filter({ hasText: /^GMV dos concluídos/ });
+        const origem = gmv.locator('..');
+        const composicaoGmv = origem.getByRole('list', { name: 'Composição de GMV dos concluídos' });
+        const ultima = await resumoDoHistorico(page).locator('..').locator('time').first().getAttribute('datetime');
+        expect(ultima).toBeTruthy();
+        await expect(gmv.getByText('R$ 35,75', { exact: true })).toBeVisible();
+        await acionar(gmv);
+        await expect(composicaoGmv.getByRole('listitem')).toHaveText(['Marca NorteR$ 35,75']);
+        await expect(origem.locator('dd')).toHaveText([
+          'GMV com entrega dos pedidos concluídos, informado pelo iFood Analytics. Não é repasse nem crédito.',
+          `Dia fechado ${DIA.split('-').reverse().join('/')} · America/Sao_Paulo`,
+          /^2 liberadas · 1 incluídas? · 1 com leitura$/,
+          horaPaulista.format(new Date(ultima!)),
+        ]);
+        await acionar(gmv);
+        await expect(composicaoGmv).toBeHidden();
+        await expect(page).toHaveURL(antes);
+        await expect(mesa.getByLabel('Dia do fechamento')).toHaveValue(DIA);
+        await expect(seletor).toHaveValue(principal.id);
+        await expect(mesa.getByRole('checkbox', { name: 'Marca Norte' })).toBeChecked();
+        await expect(mesa.getByRole('checkbox', { name: 'Marca Sul' })).not.toBeChecked();
+        await expect(total.getByRole('cell')).toHaveText(['3', 'R$ 35,75', '1']);
+        const diario = page.locator('#consultoria-relatorio-diario');
+        await expect(diario.locator('dt', { hasText: /^Ticket dos concluídos$/ }).locator('..').locator('dd')).toHaveText('R$ 11,92');
+      });
       await seletor.selectOption(segunda.id);
       await acionar(page.getByRole('button', { name: 'Ver marca' }));
       await expect(page).toHaveURL(url => url.searchParams.get('fonte') === segunda.id && url.searchParams.getAll('vitrines').join() === principal.id);
       await expect(total.getByRole('cell')).toHaveText(['3', 'R$ 35,75', '1']);
       await expect(pedidosDoDia).toHaveText('40');
+      await test.step('Consultar a Sul não troca a origem do GMV do fechamento da Norte', async () => {
+        const antes = page.url();
+        const gmv = mesa.locator('summary').filter({ hasText: /^GMV dos concluídos/ });
+        await acionar(gmv);
+        const composicaoGmv = mesa.getByRole('list', { name: 'Composição de GMV dos concluídos' });
+        await expect(composicaoGmv.getByRole('listitem')).toHaveText(['Marca NorteR$ 35,75']);
+        await acionar(gmv);
+        await expect(composicaoGmv).toBeHidden();
+        await expect(page).toHaveURL(antes);
+        await expect(seletor).toHaveValue(segunda.id);
+        await expect(mesa.getByLabel('Dia do fechamento')).toHaveValue(DIA);
+      });
       await page.goto(`${rota}?${new URLSearchParams({ dia: DIA, loja: loja.id, fonte: principal.id, vitrines: restrita.id })}`);
       await expect(page.getByText(/não está incluída no recorte liberado/i)).toBeVisible();
       await expect(page.locator('#consultoria-mesa')).toHaveCount(0);
