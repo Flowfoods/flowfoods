@@ -14,6 +14,7 @@
  */
 
 import { useRef, useState, type ReactNode } from 'react';
+import { FecharFiltro } from './limpar-filtro';
 import { Dialogo } from './Dialogo';
 import { classeDeBotao } from './estilos';
 
@@ -29,12 +30,12 @@ export function BotaoFiltro({ id, titulo = 'Filtros', children }: { id: string; 
         aria-haspopup="dialog"
         aria-expanded={aberto}
         aria-controls={id}
-        className={classeDeBotao('primario', 'shrink-0')}
+        className={classeDeBotao('primario', 'shrink-0 sm:!min-h-11')}
       >
         Filtro
       </button>
       <Dialogo id={id} aberto={aberto} aoFechar={() => setAberto(false)} titulo={titulo} voltarPara={botao} className="w-[min(36rem,calc(100vw-2rem))]">
-        {children}
+        <FecharFiltro.Provider value={() => setAberto(false)}>{children}</FecharFiltro.Provider>
       </Dialogo>
     </>
   );

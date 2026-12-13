@@ -7,6 +7,7 @@
  */
 
 import Link from 'next/link';
+import { LimparFiltro } from './limpar-filtro';
 import { classeDeBotao } from './estilos';
 
 export function FiltroEmLinks({
@@ -76,12 +77,8 @@ export function FiltroEmLinks({
 export function RodapeDoFiltro({ limparHref }: { limparHref?: string }) {
   return (
     <div data-rodape-do-dialogo className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-linha bg-painel px-4 py-3">
-      {limparHref && (
-        <Link href={limparHref} className={classeDeBotao('secundario')}>
-          Limpar<span className="sr-only"> os filtros</span>
-        </Link>
-      )}
-      <button type="submit" className={classeDeBotao('primario')}>
+      {limparHref && <LimparFiltro href={limparHref} />}
+      <button type="submit" className={classeDeBotao('primario', 'sm:!min-h-11')}>
         Aplicar filtros
       </button>
     </div>

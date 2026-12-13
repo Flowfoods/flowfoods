@@ -18,7 +18,9 @@ import { COR } from '@/lib/erp/modulos';
 import { formatarDinheiro, formatarFracao, formatarQuantidade, UNIDADES } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
 import { classeDeBotao, LINK_DE_TEXTO } from '../../ui/estilos';
-import { FiltroEmLinks } from '../../ui/filtros';
+import { BotaoFiltro } from '../../ui/filtro-popup';
+import { RodapeDoFiltro } from '../../ui/filtros';
+import { CAMPO, ROTULO } from '../../ui/campos';
 import { Aviso, Barra, Painel, Selo, Vazio } from '../../ui/superficies';
 import { TrilhaDaPagina } from '../../shell/trilha';
 import { IconeDaConservacao } from '../cadastro/validade';
@@ -57,6 +59,47 @@ function hrefDoFiltro(aqui: string, f: FiltrosDaTela, muda: Partial<FiltrosDaTel
   if (!g.comSaldo) p.set('saldo', 'todos');
   const s = p.toString();
   return s ? `${aqui}?${s}` : aqui;
+}
+
+export function FiltrosDoSaldo({ aqui, filtros }: { aqui: string; filtros: FiltrosDaTela }) {
+  const { q, conservacao, comSaldo } = filtros;
+  const limpar = conservacao || !comSaldo ? hrefDoFiltro(aqui, filtros, { conservacao: '', comSaldo: true }) : undefined;
+  return (
+    <div className="space-y-2 border-b border-linha px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-start gap-2">
+        <form key={hrefDoFiltro(aqui, filtros, {})} role="search" action={aqui} className="flex min-w-[min(18rem,100%)] max-w-xl flex-1 gap-2">
+          {conservacao && <input type="hidden" name="conservacao" value={conservacao} />}
+          {!comSaldo && <input type="hidden" name="saldo" value="todos" />}
+          <label htmlFor="saldo-busca" className="sr-only">Buscar insumo no estoque</label>
+          <input id="saldo-busca" name="q" type="search" defaultValue={q} placeholder="Buscar insumo" maxLength={80} className={`${CAMPO} min-w-0 flex-1 sm:!min-h-11`} />
+          <button type="submit" className={classeDeBotao('secundario', 'shrink-0 sm:!min-h-11')}>Buscar</button>
+        </form>
+        <BotaoFiltro id="saldo-filtro">
+          <form action={aqui}>
+            {q && <input type="hidden" name="q" value={q} />}
+            <div className="grid gap-4 p-4 sm:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="saldo-conservacao" className={ROTULO}>Onde fica</label>
+                <select id="saldo-conservacao" name="conservacao" defaultValue={conservacao} className={`${CAMPO} pr-8 sm:!min-h-11`}>
+                  <option value="">Todos os lugares</option>
+                  {ORDEM_DAS_CONSERVACOES.map(c => <option key={c} value={c}>{CONSERVACOES[c]}</option>)}
+                </select>
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="saldo-quais" className={ROTULO}>Quais insumos</label>
+                <select id="saldo-quais" name="saldo" defaultValue={comSaldo ? '' : 'todos'} className={`${CAMPO} pr-8 sm:!min-h-11`}>
+                  <option value="">Com saldo</option>
+                  <option value="todos">Todos, com zero</option>
+                </select>
+              </div>
+            </div>
+            <RodapeDoFiltro limparHref={limpar} />
+          </form>
+        </BotaoFiltro>
+      </div>
+      <p className="text-[13px] text-suave">{conservacao ? CONSERVACOES[conservacao] : 'Todos os lugares'} · {comSaldo ? 'Com saldo' : 'Todos, com zero'}</p>
+    </div>
+  );
 }
 
 export function TelaEstoqueDaLoja({
@@ -246,42 +289,7 @@ export function TelaEstoqueDaLoja({
             subtitulo="Quantidade = abertura + compras ± contagens − requisições"
             semRespiro
           >
-            <div className="space-y-3 border-b border-linha px-4 py-3 sm:px-5">
-              <form role="search" className="flex w-full max-w-xl gap-2">
-                {filtros.conservacao && <input type="hidden" name="conservacao" value={filtros.conservacao} />}
-                {!filtros.comSaldo && <input type="hidden" name="saldo" value="todos" />}
-                <label htmlFor="saldo-busca" className="sr-only">
-                  Buscar insumo no estoque
-                </label>
-                <input
-                  id="saldo-busca"
-                  name="q"
-                  type="search"
-                  defaultValue={filtros.q}
-                  placeholder="Buscar insumo"
-                  className="ff-transicao block min-h-11 min-w-0 flex-1 rounded-[7px] border border-linha-forte bg-campo px-3 text-sm text-texto placeholder:text-suave hover:border-texto/30 sm:min-h-10"
-                />
-                <button type="submit" className={classeDeBotao('secundario')}>
-                  Buscar
-                </button>
-              </form>
-              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">
-                <FiltroEmLinks
-                  rotulo="Onde fica"
-                  opcoes={[
-                    { href: hrefDoFiltro(aqui, filtros, { conservacao: '' }), rotulo: 'Todos os lugares', ativo: !filtros.conservacao },
-                    ...ORDEM_DAS_CONSERVACOES.map((c) => ({ href: hrefDoFiltro(aqui, filtros, { conservacao: c }), rotulo: CONSERVACOES[c], ativo: filtros.conservacao === c })),
-                  ]}
-                />
-                <FiltroEmLinks
-                  rotulo="Quais insumos"
-                  opcoes={[
-                    { href: hrefDoFiltro(aqui, filtros, { comSaldo: true }), rotulo: 'Com saldo', ativo: filtros.comSaldo },
-                    { href: hrefDoFiltro(aqui, filtros, { comSaldo: false }), rotulo: 'Todos, com zero', ativo: !filtros.comSaldo },
-                  ]}
-                />
-              </div>
-            </div>
+            <FiltrosDoSaldo aqui={aqui} filtros={filtros} />
             {e.linhas.length === 0 ? (
               <Vazio titulo={filtros.q || filtros.conservacao ? 'Nada com esse filtro.' : 'Nenhum insumo com saldo.'}>
                 {filtros.comSaldo ? (

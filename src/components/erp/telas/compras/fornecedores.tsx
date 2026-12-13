@@ -14,6 +14,7 @@ import { COR } from '@/lib/erp/modulos';
 import { formatarCusto, formatarDinheiro } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
 import { CAMPO } from '../../ui/campos';
+import { FiltrosDaListaDeCompras, SeletorDaLista } from './filtros-listas';
 import { classeDeBotao, LINK_DE_TEXTO } from '../../ui/estilos';
 import { Aviso, Linha, Painel, Selo, Vazio } from '../../ui/superficies';
 import { TrilhaDaPagina } from '../../shell/trilha';
@@ -48,7 +49,9 @@ export function TelaListaFornecedores({
   novoHref?: string;
   bloqueio: string | null;
 }) {
-  const filtrado = !!q || situacao !== 'ativos' || cadastro !== 'todos';
+  const temFiltro = situacao !== 'ativos' || cadastro !== 'todos';
+  const filtrado = !!q || temFiltro;
+  const somenteBusca = q ? `${base}?${new URLSearchParams({ q })}` : base;
   return (
     <div className="space-y-6">
       <PageHeader
@@ -65,40 +68,25 @@ export function TelaListaFornecedores({
           ) : undefined
         }
       >
-        <form role="search" action={base} className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(14rem,26rem)_10rem_14rem_auto_auto]">
-          <label htmlFor="fornecedores-q" className="sr-only">
-            Buscar fornecedor pelo nome ou CNPJ
-          </label>
-          <input id="fornecedores-q" name="q" type="search" defaultValue={q} placeholder="Nome ou CNPJ" className={`${CAMPO} col-span-2 sm:col-span-1`} />
-          <label htmlFor="fornecedores-situacao" className="sr-only">
-            Situação
-          </label>
-          <select id="fornecedores-situacao" name="situacao" defaultValue={situacao} className={`${CAMPO} pr-8`}>
-            {(Object.keys(SITUACOES) as SituacaoDoFornecedor[]).map((k) => (
-              <option key={k} value={k}>
-                {SITUACOES[k]}
-              </option>
-            ))}
-          </select>
-          <label htmlFor="fornecedores-cadastro" className="sr-only">
-            Cadastro
-          </label>
-          <select id="fornecedores-cadastro" name="cadastro" defaultValue={cadastro} className={`${CAMPO} pr-8`}>
-            {(Object.keys(CADASTROS) as CadastroDoFornecedor[]).map((k) => (
-              <option key={k} value={k}>
-                {CADASTROS[k]}
-              </option>
-            ))}
-          </select>
-          <button type="submit" className={classeDeBotao('secundario')}>
-            Filtrar
-          </button>
-          {filtrado && (
-            <Link href={base} className={classeDeBotao('fantasma', 'px-3')}>
-              Limpar
-            </Link>
-          )}
-        </form>
+        <FiltrosDaListaDeCompras
+          id="fornecedores-filtro"
+          base={base}
+          resumo={temFiltro ? [SITUACOES[situacao], CADASTROS[cadastro]] : []}
+          limparHref={temFiltro ? somenteBusca : undefined}
+          busca={
+            <form key={new URLSearchParams({ q, situacao, cadastro }).toString()} role="search" action={base} className="flex min-w-[min(20rem,100%)] max-w-xl flex-1 gap-2">
+              <input type="hidden" name="situacao" value={situacao} />
+              <input type="hidden" name="cadastro" value={cadastro} />
+              <label htmlFor="fornecedores-q" className="sr-only">Buscar fornecedor pelo nome ou CNPJ</label>
+              <input id="fornecedores-q" name="q" type="search" defaultValue={q} maxLength={80} placeholder="Nome ou CNPJ" className={`${CAMPO} min-w-0 flex-1 sm:!min-h-11`} />
+              <button type="submit" className={classeDeBotao('secundario', 'shrink-0 sm:!min-h-11')}>Buscar</button>
+            </form>
+          }
+        >
+          {q && <input type="hidden" name="q" value={q} />}
+          <SeletorDaLista id="fornecedores-situacao" nome="situacao" rotulo="Situação" valor={situacao} opcoes={SITUACOES} />
+          <SeletorDaLista id="fornecedores-cadastro" nome="cadastro" rotulo="Cadastro" valor={cadastro} opcoes={CADASTROS} />
+        </FiltrosDaListaDeCompras>
       </PageHeader>
 
       <Painel semRespiro>

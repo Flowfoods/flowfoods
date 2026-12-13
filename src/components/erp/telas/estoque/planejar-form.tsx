@@ -18,12 +18,44 @@ import { FormularioComAcao } from '@/components/erp/ui/formulario-com-acao';
 import { useMemo, useState, useActionState } from 'react';
 
 import { CONSERVACOES, ORDEM_DAS_CONSERVACOES, type Conservacao } from '@/lib/erp/validade';
+import type { FiltroDoPlanejamento } from '@/lib/erp/contagem';
+import { ROTULO_DE_QUAIS, type Quais } from '@/lib/erp/contagem-campos';
 import { BotaoEnviar } from '../../ui/botoes';
 import { AJUDA, CAMPO, Erro, MARCAR, ROTULO } from '../../ui/campos';
 import { classeDeBotao } from '../../ui/estilos';
 import { Vazio } from '../../ui/superficies';
 import { IconeDaConservacao } from '../cadastro/validade';
 import type { AcaoDeEstoque, EstadoEstoque } from './estado';
+
+/** "Recontar" vem de um link de um único insumo. Ao escolher outro grupo ou lugar, a sugestão passa a ser a do novo recorte. */
+export function CamposDoPlanejamento({ filtro, verValores }: { filtro: FiltroDoPlanejamento; verValores: boolean }) {
+  const [lugar, setLugar] = useState(filtro.conservacao);
+  const [quais, setQuais] = useState<Quais | ''>(filtro.insumo ? '' : filtro.quais);
+  const recontar = filtro.insumo && lugar === filtro.conservacao;
+  const opcoes: Quais[] = verValores ? ['vencidos', 'todos', 'A'] : ['manual', 'todos'];
+  // Um endereço antigo pode trazer "manual" inclusive para quem vê os valores.
+  if (verValores && filtro.quais === 'manual') opcoes.unshift('manual');
+  return (
+    <div className="grid gap-4 p-4 sm:grid-cols-2">
+      <div className="min-w-0">
+        <label htmlFor="contagem-lugar" className={ROTULO}>Onde contar</label>
+        <select id="contagem-lugar" name="lugar" value={lugar} onChange={e => setLugar(e.target.value as Conservacao | '')} className={`${CAMPO} pr-8 sm:!min-h-11`}>
+          <option value="">Todos os lugares</option>
+          {ORDEM_DAS_CONSERVACOES.map(c => <option key={c} value={c}>{CONSERVACOES[c]}</option>)}
+        </select>
+      </div>
+      <div className="min-w-0">
+        <label htmlFor="contagem-quais" className={ROTULO}>Quais insumos vêm marcados</label>
+        <select id="contagem-quais" name="quais" value={quais || (recontar ? '' : filtro.quais)} onChange={e => setQuais(e.target.value as Quais | '')} className={`${CAMPO} pr-8 sm:!min-h-11`}>
+          {recontar && <option value="">Insumo da recontagem</option>}
+          {opcoes.map(q => <option key={q} value={q}>{ROTULO_DE_QUAIS[q]}</option>)}
+        </select>
+        {recontar && !quais && <input type="hidden" name="insumo" value={filtro.insumo} />}
+      </div>
+      <p className="text-sm text-suave sm:col-span-2">Ao aplicar, a lista será marcada de novo conforme a seleção acima.</p>
+    </div>
+  );
+}
 
 export interface LinhaParaPlanejar {
   insumoId: string;
