@@ -113,7 +113,7 @@ export function TelaIndicadores({ d, base, contexto }: { d: IndicadoresDaProduca
     <div className="space-y-5">
       <TrilhaDaPagina itens={[{ rotulo: d.loja.nome }]} />
       <PageHeader icone="producao" cor={COR.producao} titulo="Indicadores da produção" subtitulo={[contexto, d.loja.nome, rotuloDoPeriodo(d.periodo, d.hoje)].filter(Boolean).join(' · ')}>
-        <FiltroDoPeriodo aqui={aqui} periodo={d.periodo} />
+        <FiltroDoPeriodo aqui={aqui} periodo={d.periodo} hoje={d.hoje} />
       </PageHeader>
       {d.cortado && <Aviso tom="alerta" titulo="Período com lotes demais para uma tela só: escolha um período menor." />}
       <Aviso titulo="Um retrato do período, não uma nota.">
