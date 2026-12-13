@@ -171,9 +171,10 @@ export function BarraDoRelatorio({
           <button type="submit" className={classeDeBotao('secundario', 'shrink-0 sm:!min-h-11')}>Buscar</button>
         </form>
         <BotaoFiltro id={id === 'rel' ? 'relatorio-filtros' : id === 'cmp' ? 'comparacao-filtros' : 'comparacao-fornecedores-filtros'}>
-          <form action={caminho} className="min-w-0">
+          <form action={caminho} className="grid max-h-[calc(100dvh-8rem)] min-w-0 grid-rows-[minmax(0,1fr)_auto]">
             {ocultos(manter)}
-            <div className="min-w-0 space-y-4 p-4">
+            {/* Expandir as lojas só rola os campos. O rodapé tem a própria linha, sem cobrir a seleção. */}
+            <div className="min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain p-4">
               <div className="grid min-w-0 grid-cols-2 gap-3 [&>*]:min-w-0">{children}</div>
               {atalhos}
             </div>
