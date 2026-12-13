@@ -178,7 +178,7 @@ export function TelaEquipe({
               {(setoresEmUso.length > 0 || filtro) && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-linha px-5 py-3">
                   {/* No Barney a Equipe abre na janela de módulo: `FiltroDaRede` mantém o pop-up e o Aplicar dentro dela. */}
-                  <FiltroDaRede id="equipe-filtro" acao={hrefBase}>
+                  <FiltroDaRede id="equipe-filtro" acao={hrefBase} podeSumir={setoresEmUso.length === 0}>
                     <div className="p-4">
                       <label htmlFor="equipe-setor" className={ROTULO}>
                         Setor

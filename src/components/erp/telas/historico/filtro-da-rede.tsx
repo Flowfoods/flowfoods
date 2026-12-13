@@ -15,10 +15,31 @@ import { FecharFiltro } from '../../ui/limpar-filtro';
 const parar = (e: SyntheticEvent) => e.stopPropagation();
 const SO_O_POP_UP = { onCancel: parar, onClose: parar };
 
-export function FiltroDaRede({ id, acao, children }: { id: string; acao: string; children: ReactNode }) {
+// Ao limpar o último setor, o botão desaparece. Só devolver o foco se ele estava
+// no filtro e o painel ainda existir depois da atualização da página.
+function aoRetirarFiltro(el: HTMLSpanElement | null) {
+  if (!el) return;
+  return () => {
+    if (!el.contains(document.activeElement)) return;
+    const titulo = el.closest('section')?.querySelector('header h2');
+    queueMicrotask(() => {
+      if (el.isConnected || !(titulo instanceof HTMLElement) || !titulo.isConnected || document.activeElement !== document.body) return;
+      titulo.tabIndex = -1;
+      titulo.focus();
+    });
+  };
+}
+
+export function destinoDoFiltro(acao: string, dados: FormData) {
+  const q = new URLSearchParams();
+  for (const [k, v] of dados) if (typeof v === 'string' && v) q.set(k, v);
+  return q.size ? `${acao}?${q}` : acao;
+}
+
+export function FiltroDaRede({ id, acao, children, podeSumir = false }: { id: string; acao: string; children: ReactNode; podeSumir?: boolean }) {
   const busca = useSearchParams()?.toString() ?? '';
   return (
-    <span className="contents" {...SO_O_POP_UP}>
+    <span ref={podeSumir ? aoRetirarFiltro : undefined} className="contents" {...SO_O_POP_UP}>
       <BotaoFiltro id={id} fecharAoMudar={busca}>
         <FormularioDoFiltro acao={acao}>{children}</FormularioDoFiltro>
       </BotaoFiltro>
@@ -53,9 +74,7 @@ function FormularioDoFiltro({ acao, children }: { acao: string; children: ReactN
       onSubmit={(e) => {
         e.preventDefault();
         const form = e.currentTarget;
-        const q = new URLSearchParams();
-        for (const [k, v] of new FormData(form)) if (typeof v === 'string' && v) q.set(k, v);
-        const destino = q.size ? `${acao}?${q}` : acao;
+        const destino = destinoDoFiltro(acao, new FormData(form));
         fechar?.();
         if (destino === window.location.pathname + window.location.search) return;
         if (form.closest('dialog.ff-janela')) {

@@ -72,6 +72,40 @@ test.describe('Dono da rede', () => {
     await expect(page.getByText('Alterações de: Tudo', { exact: true })).toBeVisible();
   });
 
+  test('equipe: o título recebe o foco ao retirar o último setor sem pessoas associadas', async ({ page }) => {
+    const titulo = page.getByRole('heading', { name: 'Pessoas com acesso', exact: true });
+    for (const modo of ['limpar', 'aplicar']) {
+      await abrir(page, '/erp/equipe?setor=COZINHA');
+      const { p, botao } = await abrirFiltros(page);
+      if (modo === 'limpar') {
+        await limpar(p).press('Enter');
+      } else {
+        await p.getByLabel('Setor', { exact: true }).selectOption('');
+        await aplicar(p).press('Enter');
+      }
+      await expect(page).toHaveURL((u) => u.pathname === '/erp/equipe' && !u.search);
+      await expect(botao).toHaveCount(0);
+      await expect(titulo).toBeFocused({ timeout: 2500 });
+    }
+  });
+
+  test('histórico: voltar fecha a seleção em curso e avançar não reabre o filtro', async ({ page }) => {
+    await abrir(page, '/erp/historico');
+    const { p, botao } = await abrirFiltros(page);
+    await p.getByLabel('Alterações de').selectOption('Loja');
+    await aplicar(p).click();
+    await expect(page.getByText('Alterações de: Lojas', { exact: true })).toBeVisible();
+    await abrirFiltros(page);
+    await p.getByLabel('Alterações de').selectOption('Marca');
+    await page.goBack();
+    await expect(page.getByText('Alterações de: Tudo', { exact: true })).toBeVisible();
+    await expect(p).toBeHidden();
+    await expect(botao).toBeFocused();
+    await page.goForward();
+    await expect(page.getByText('Alterações de: Lojas', { exact: true })).toBeVisible();
+    await expect(p).toBeHidden();
+  });
+
   test('equipe: o setor do link abre escolhido, Escape descarta, Aplicar e Limpar voltam a todos os setores', async ({ page }) => {
     await abrir(page, '/erp/equipe?setor=COZINHA');
     await expect(page.getByText('Setor: Cozinha', { exact: true })).toBeVisible();

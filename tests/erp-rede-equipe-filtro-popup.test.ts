@@ -5,15 +5,49 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { destinoDoFiltro, FiltroDaRede } from '@/components/erp/telas/historico/filtro-da-rede';
 import { TelaHistorico } from '@/components/erp/telas/historico/tela-historico';
 import { TelaEquipe } from '@/components/erp/telas/equipe/tela-equipe';
 import type { LinhaDeAcesso } from '@/lib/erp/credenciais';
 import { ALCANCE_FLOWFOODS, type Alcance, type Setor } from '@/lib/erp/permissoes';
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/erp/equipe', useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }) }));
+const consulta = vi.hoisted(() => ({ busca: '' }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/erp/equipe', useSearchParams: () => new URLSearchParams(consulta.busca), useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }) }));
 vi.mock('@/components/erp/ui/filtro-popup', () => ({
   BotaoFiltro: ({ id, children }: { id: string; children: ReactNode }) => createElement('dialog', { id, open: true }, children),
 }));
+
+describe('Filtro da rede', () => {
+  it('monta o endereço só com valores preenchidos e sem interrogação ao limpar', () => {
+    const dados = new FormData();
+    dados.set('setor', '');
+    expect(destinoDoFiltro('/erp/equipe', dados)).toBe('/erp/equipe');
+    dados.set('entidade', 'Nota & entrada');
+    expect(destinoDoFiltro('/erp/historico', dados)).toBe('/erp/historico?entidade=Nota+%26+entrada');
+  });
+
+  // A navegação está simulada. Inspecionamos o limite do pop-up antes que o HTML perca os eventos do React.
+  const filtro = () => FiltroDaRede({ id: 'equipe-filtro', acao: '/erp/equipe', children: null });
+
+  it.each(['onCancel', 'onClose'] as const)('%s não chega à janela de módulo', (evento) => {
+    const parar = vi.fn();
+    filtro().props[evento]({ stopPropagation: parar });
+    expect(parar).toHaveBeenCalledTimes(1);
+  });
+
+  it('muda a chave que fecha o pop-up quando a consulta muda, sem remontar o botão', () => {
+    try {
+      const antes = filtro().props.children;
+      consulta.busca = 'setor=COZINHA';
+      const depois = filtro().props.children;
+      expect(antes.props.fecharAoMudar).toBe('');
+      expect(depois.props.fecharAoMudar).toBe('setor=COZINHA');
+      expect(depois.key).toBe(antes.key);
+    } finally {
+      consulta.busca = '';
+    }
+  });
+});
 
 function separar(html: string, caminho: string) {
   const janelas = html.match(/<dialog\b[\s\S]*?<\/dialog>/g) ?? [];
