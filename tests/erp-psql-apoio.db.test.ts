@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { argumentosDoPrefixo, executarPsqlDeTeste, falhaDoPsql } from './erp-psql-apoio';
 
@@ -74,6 +74,8 @@ PREPARE sobra_preparada AS SELECT 1;
     expect(r.ok).toBe(false);
     expect(r.saida).toBe('1');
     expect(r.aviso).toContain('aviso de uma migration anterior');
-    expect(falhaDoPsql(r.aviso)).toMatch(new RegExp(`^psql:${falha.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:2: ERROR: {2}column "coluna_que_nao_existe" does not exist`));
+    // O psql do Windows escreve o caminho do arquivo com '/' (canonicaliza a barra invertida); no Linux já é '/'.
+    const caminho = falha.split(sep).join('/');
+    expect(falhaDoPsql(r.aviso)).toMatch(new RegExp(`^psql:${caminho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:2: ERROR: {2}column "coluna_que_nao_existe" does not exist`));
   });
 });
