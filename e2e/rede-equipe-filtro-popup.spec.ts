@@ -198,6 +198,7 @@ test('Barney: reaplicar o setor fecha só o filtro e a confirmação protege Nov
       }
       await expect(p).toBeHidden();
       await expect(continuar).toBeVisible();
+      await expect(continuar).toBeFocused();
       await continuar.click();
       await expect(nome).toHaveValue('Rascunho da equipe');
       await expect(page).toHaveURL((u) => u.searchParams.get('setor') === 'COZINHA');

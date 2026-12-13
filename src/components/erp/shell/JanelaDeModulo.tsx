@@ -299,7 +299,15 @@ export function JanelaDeModulo({
 
   // A pergunta aparece com o foco em "Continuar editando" (a escolha que não perde nada).
   useEffect(() => {
-    if (pedido) continuar.current?.focus();
+    if (!pedido) return;
+    continuar.current?.focus();
+    // Se o filtro ainda é modal, a janela só recebe foco depois que ele fecha.
+    const janela = ref.current;
+    const aoFecharFilho = (e: Event) => {
+      if (janela?.open && e.target !== janela) continuar.current?.focus();
+    };
+    janela?.addEventListener('close', aoFecharFilho, true);
+    return () => janela?.removeEventListener('close', aoFecharFilho, true);
   }, [pedido]);
 
   function armarEspera() {
