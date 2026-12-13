@@ -10,25 +10,39 @@ type OpcoesDoRecorte = {
   adicionais: string[];
 };
 
-function CamposDoRecorte({ opcoes, atual, adicionais }: OpcoesDoRecorte) {
+function CamposDoRecorte({ opcoes, atual, adicionais, liberada }: OpcoesDoRecorte & { liberada: boolean }) {
+  const [confirmado, confirmar] = useState(false);
   const [principal, escolher] = useState(opcoes.find(opcao => opcao.id === atual)?.id ?? '');
-  const [marcadas, marcar] = useState(adicionais);
+  // O resumo precisa refletir exatamente as caixas que serão enviadas, inclusive se uma origem saiu das opções.
+  const [marcadas, marcar] = useState(() => adicionais.filter(id => opcoes.some(o => o.id === id && o.id !== atual)));
+  const anteriores = atual ? [atual, ...adicionais] : [];
+  const selecionadas = principal ? [principal, ...marcadas] : [];
+  const entram = selecionadas.filter(id => !liberada || !anteriores.includes(id));
+  const saem = anteriores.filter(id => !selecionadas.includes(id));
+  const mudou = !!principal && (principal !== atual || entram.length > 0 || saem.length > 0);
+  const rotulo = (id: string) => opcoes.find(o => o.id === id)?.rotulo ?? 'Origem indisponível';
+  function atualizar(ids: string[]) {
+    confirmar(false);
+    marcar(ids);
+  }
   const loja = opcoes.find(opcao => opcao.id === principal)?.lojaId;
   // Sem principal escolhida não há loja de referência: nenhuma marca adicional aparece.
   const adicionaisPossiveis = loja ? opcoes.filter(opcao => opcao.id !== principal) : [];
   const desta = adicionaisPossiveis.filter(opcao => opcao.lojaId === loja);
   const deOutras = adicionaisPossiveis.filter(opcao => opcao.lojaId !== loja);
-  const indisponiveis = adicionais.filter(id => !opcoes.some(opcao => opcao.id === id));
   const caixa = (o: OpcoesDoRecorte['opcoes'][number]) => <label key={o.id} className="flex min-h-11 items-center gap-2 text-sm">
     <input className={MARCAR} type="checkbox" name="adicional" value={o.id} checked={marcadas.includes(o.id)}
-      onChange={evento => marcar(evento.target.checked ? [...marcadas, o.id] : marcadas.filter(id => id !== o.id))} />
+      onChange={evento => atualizar(evento.target.checked ? [...marcadas, o.id] : marcadas.filter(id => id !== o.id))} />
     <span className="min-w-0 break-words">{o.rotulo}</span>
   </label>;
   return <>
       <div className="min-w-0 max-w-full">
+        <p id="aviso-acesso-consultoria" className="mb-2 text-sm text-suave">
+          Esta configuração define quais marcas o parceiro pode consultar. Para conferir os números, use os filtros do relatório.
+        </p>
         <label htmlFor="consultoria-origem" className={ROTULO}>Loja e origem Analytics</label>
-        <select id="consultoria-origem" name="conexao" className={`${CAMPO} max-w-full`} value={principal} required
-          onChange={evento => { escolher(evento.target.value); marcar([]); }}>
+        <select id="consultoria-origem" aria-describedby="aviso-acesso-consultoria" name="conexao" className={`${CAMPO} max-w-full`} value={principal} required
+          onChange={evento => { escolher(evento.target.value); atualizar([]); }}>
           <option value="">Escolha a origem do recorte</option>
           {opcoes.map(opcao => <option key={opcao.id} value={opcao.id}>{opcao.rotulo}</option>)}
         </select>
@@ -44,9 +58,23 @@ function CamposDoRecorte({ opcoes, atual, adicionais }: OpcoesDoRecorte) {
         </p>
         {deOutras.map(caixa)}
       </fieldset>}
-      {indisponiveis.length > 0 && <p className="text-sm text-suave">
-        Ao salvar, {indisponiveis.length} {indisponiveis.length === 1 ? 'origem indisponível sairá' : 'origens indisponíveis sairão'} do recorte.
-      </p>}
+      <div aria-live="polite" aria-atomic="true" data-resumo-acesso className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
+        {mudou && <>
+          <p><strong>Principal após salvar</strong> · {rotulo(principal)}</p>
+          {entram.length > 0 && <div><strong>Entram na prévia</strong>
+            <ul className="list-disc pl-5">{entram.map(id => <li key={id}>{rotulo(id)}</li>)}</ul>
+          </div>}
+          {saem.length > 0 && <div className="text-erro"><strong>Saem da prévia</strong>
+            <ul className="list-disc pl-5">{saem.map(id => <li key={id}>{rotulo(id)}</li>)}</ul>
+          </div>}
+        </>}
+      </div>
+      {mudou && <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input className={MARCAR} name="confirmarAcesso" type="checkbox" value="sim" required checked={confirmado}
+          onChange={e => confirmar(e.target.checked)} />
+        <span>Confirmo a alteração de acesso do parceiro</span>
+      </label>}
+      <BotaoEnviar disabled={!mudou || !confirmado}>{liberada ? 'Salvar acesso do parceiro' : 'Liberar prévia'}</BotaoEnviar>
   </>;
 }
 
@@ -58,8 +86,7 @@ export function FormularioDoRecorte({ acao, liberada, versao, ...campos }: Opcoe
   const [estado, enviar] = useActionState(acao, null);
   return <form action={enviar} className="space-y-3">
     <input type="hidden" name="versaoRecorte" value={versao} />
-    <CamposDoRecorte key={versao} {...campos} />
-    <BotaoEnviar>{liberada ? 'Atualizar recorte' : 'Liberar prévia'}</BotaoEnviar>
+    <CamposDoRecorte key={JSON.stringify([versao, liberada, campos.opcoes])} liberada={liberada} {...campos} />
     <Resultado estado={estado} />
   </form>;
 }

@@ -27,6 +27,10 @@ export async function acaoLiberarConsultoria(slug: string, anterior: EstadoForm,
       !adicionais.every((id): id is string => typeof id === 'string' && id.length > 0)) {
     return { ok: false, erros: { geral: 'Recarregue a página e confira as marcas selecionadas.' }, vez };
   }
+  const confirmacao = form.getAll('confirmarAcesso');
+  if (confirmacao.length !== 1 || confirmacao[0] !== 'sim') {
+    return { ok: false, erros: { geral: 'Confira as marcas e confirme a alteração de acesso do parceiro.' }, vez };
+  }
   const r = await mudarLiberacao(cliente, 'consultoria-de-delivery', true, sessao.autorNome, {
     conexaoId: selecao[0], ambiente: parceiro.homologacaoDeIntegracao ? 'TEST' : 'PRODUCAO',
     versaoEsperada: versao, conexoesAdicionais: adicionais,

@@ -1,4 +1,6 @@
+import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { FormularioDoRecorte } from '@/app/rodolfo/(painel)/erp/[slug]/consultoria-delivery/formulario';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const caso = vi.hoisted(() => ({
@@ -127,11 +129,26 @@ it('o Barney mantém o contexto TEST explícito e a administração na rota de n
   expect(erp).not.toContain('Liberar prévia');
 });
 
+it.each([true, false])('avisa a saída da origem indisponível sem incluí-la entre as que entram (liberada %s)', liberada => {
+  const html = renderToStaticMarkup(createElement(FormularioDoRecorte, {
+    acao: async () => null, versao: 'vista', liberada, atual: 'a', adicionais: ['indisponivel-b'],
+    opcoes: [{ id: 'a', lojaId: 'loja', rotulo: 'Marca A' }, { id: 'c', lojaId: 'loja', rotulo: 'Marca C' }],
+  }));
+  expect(html).toContain('Saem da prévia');
+  expect(html.split('Saem da prévia')[1]).toContain('Origem indisponível');
+  expect(html.split('Saem da prévia')[0]).not.toContain('Origem indisponível');
+  expect(html).not.toContain('indisponivel-b');
+  expect(html).toContain('name="confirmarAcesso"');
+  expect(html).not.toContain('checked=""');
+  expect(html).toMatch(/<button[^>]*disabled=""/);
+});
+
 it('a ação de nível 1 exige uma origem, conserva o ambiente autenticado e recusa escrita em parceiro bloqueado', async () => {
   const form = new FormData();
   expect(await acaoLiberarConsultoria('apelido-da-rota', null, form)).toMatchObject({ ok: false });
   expect(caso.mudar).not.toHaveBeenCalled();
   caso.sessaoBarney.mockClear();
+  form.set('confirmarAcesso', 'sim');
   form.set('conexao', 'conexao-autorizada');
   form.set('ambiente', 'TEST');
   expect(await acaoLiberarConsultoria('apelido-da-rota', null, form)).toMatchObject({ ok: false });
@@ -151,8 +168,21 @@ it('a ação de nível 1 exige uma origem, conserva o ambiente autenticado e rec
   expect(caso.mudar).not.toHaveBeenCalled();
 });
 
+it.each([[], ['nao'], ['sim', 'sim'], ['sim', 'nao']].map(valores => ({ valores })))(
+  'sem confirmação única o acesso não muda ($valores)', async ({ valores }) => {
+    const form = new FormData();
+    form.set('conexao', 'principal');
+    form.set('versaoRecorte', 'versao-exibida');
+    for (const valor of valores) form.append('confirmarAcesso', valor);
+    const resposta = await acaoLiberarConsultoria('casa', null, form);
+    expect(resposta).toMatchObject({ ok: false, erros: { geral: expect.stringContaining('confirme a alteração de acesso') } });
+    expect(caso.mudar).not.toHaveBeenCalled();
+  },
+);
+
 it('o formulário versionado salva as marcas marcadas e permite remover a última adicional', async () => {
   const form = new FormData();
+  form.set('confirmarAcesso', 'sim');
   form.set('conexao', 'principal');
   form.set('adicional', 'segunda');
   expect(await acaoLiberarConsultoria('casa', null, form)).toMatchObject({ ok: false });
