@@ -91,7 +91,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       >
         <div className="flex flex-wrap items-center gap-3">
           {params.intencao && <span className="text-sm text-suave">{params.intencao === 'SEM' ? 'Sem classificar' : rotulo(ROTULO_DA_INTENCAO, params.intencao)}</span>}
-          <BotaoFiltro id="inbox-filtro">
+          <BotaoFiltro id="inbox-filtro" fecharAoMudar={params.intencao}>
             <FiltroDaInbox atual={params.intencao ?? ''}>
               <div className="min-w-0 p-4">
                 <label htmlFor="inbox-intencao" className={ROTULO}>Intenção</label>
