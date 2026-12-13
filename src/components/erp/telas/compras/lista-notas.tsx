@@ -14,7 +14,8 @@ import { formatarData, NOTAS_POR_PAGINA, numeroDaNota, queryDosFiltrosDeNota, te
 import { COR } from '@/lib/erp/modulos';
 import { formatarDinheiro } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
-import { CAMPO } from '../../ui/campos';
+import { ROTULO } from '../../ui/campos';
+import { FiltrosDaListaDeCompras, LojaEFornecedor, resumoDaCompra, SeletorDaLista } from './filtros-listas';
 import { classeDeBotao } from '../../ui/estilos';
 import { Paginacao } from '../../ui/paginacao';
 import { CampoData } from '../../ui/campo-data';
@@ -79,73 +80,28 @@ export function FiltrosDasNotas({
   lojas: { id: string; nome: string }[];
   fornecedores: { id: string; nome: string }[];
 }) {
-  const SELECT = `${CAMPO} pr-8`;
+  const opcoes = { filtros: f, lojas, fornecedores };
+  const de = f.de ? formatarData(f.de) : '';
+  const ate = f.ate ? formatarData(f.ate) : '';
+  const resumo = [...resumoDaCompra(opcoes), de && `De ${de}`, ate && `Até ${ate}`, SITUACOES[f.situacao]].filter(Boolean);
   return (
-    <form role="search" action={base} className="grid grid-cols-2 gap-2 lg:grid-cols-[repeat(2,minmax(11rem,1fr))_repeat(2,minmax(9.5rem,auto))_minmax(9rem,auto)_auto]">
-      {lojas.length > 1 && (
-        <div className="col-span-2 lg:col-span-1">
-          <label htmlFor="notas-loja" className="sr-only">
-            Loja
-          </label>
-          <select id="notas-loja" name="loja" defaultValue={f.lojaId} className={SELECT}>
-            <option value="">Todas as lojas</option>
-            {lojas.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.nome}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      {/* No celular, loja e fornecedor em linha inteira: "Todos os fornecedores" não corta. */}
-      <div className="col-span-2 lg:col-span-1">
-        <label htmlFor="notas-fornecedor" className="sr-only">
-          Fornecedor
-        </label>
-        <select id="notas-fornecedor" name="fornecedor" defaultValue={f.fornecedorId} className={SELECT}>
-          <option value="">Todos os fornecedores</option>
-          {fornecedores.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.nome}
-            </option>
-          ))}
-        </select>
+    <FiltrosDaListaDeCompras
+      id="notas-filtro"
+      base={base}
+      resumo={filtrado ? resumo : []}
+      limparHref={filtrado ? base : undefined}
+    >
+      <LojaEFornecedor prefixo="notas" {...opcoes} />
+      <div className="min-w-0">
+        <label htmlFor="notas-de" className={ROTULO}>De</label>
+        <CampoData id="notas-de" name="de" defaultValue={de} aria-label="Data da nota a partir de (dd/mm/aaaa)" className="sm:!min-h-11" />
       </div>
-      <div>
-        <label htmlFor="notas-de" className="mb-1 block text-[12px] text-suave lg:sr-only">
-          De
-        </label>
-        <CampoData id="notas-de" name="de" defaultValue={f.de ? formatarData(f.de) : ''} aria-label="Data da nota a partir de (dd/mm/aaaa)" />
+      <div className="min-w-0">
+        <label htmlFor="notas-ate" className={ROTULO}>Até</label>
+        <CampoData id="notas-ate" name="ate" defaultValue={ate} aria-label="Data da nota até (dd/mm/aaaa)" className="sm:!min-h-11" />
       </div>
-      <div>
-        <label htmlFor="notas-ate" className="mb-1 block text-[12px] text-suave lg:sr-only">
-          Até
-        </label>
-        <CampoData id="notas-ate" name="ate" defaultValue={f.ate ? formatarData(f.ate) : ''} aria-label="Data da nota até (dd/mm/aaaa)" />
-      </div>
-      <div>
-        <label htmlFor="notas-situacao" className="sr-only">
-          Situação
-        </label>
-        <select id="notas-situacao" name="situacao" defaultValue={f.situacao} className={SELECT}>
-          {(Object.keys(SITUACOES) as (keyof typeof SITUACOES)[]).map((k) => (
-            <option key={k} value={k}>
-              {SITUACOES[k]}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="flex gap-2 self-end">
-        <button type="submit" className={classeDeBotao('secundario', 'flex-1 lg:flex-none')}>
-          Filtrar
-        </button>
-        {filtrado && (
-          <Link href={base} className={classeDeBotao('fantasma', 'shrink-0 px-3')}>
-            Limpar
-          </Link>
-        )}
-      </div>
-    </form>
+      <SeletorDaLista id="notas-situacao" nome="situacao" rotulo="Situação" valor={f.situacao} opcoes={SITUACOES} />
+    </FiltrosDaListaDeCompras>
   );
 }
 

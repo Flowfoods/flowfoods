@@ -90,7 +90,7 @@ function VazioDoRelatorio({ r, f, caminho, modo }: { r: RelatorioDaTela; f: Filt
             ? `Nenhum insumo com compra tem “${f.q}” no nome ou na marca. Tente outro pedaço do nome.`
             : n === 0
               ? 'Ainda não há compra lançada nas suas lojas. Quando houver, os insumos comprados aparecem aqui.'
-              : `Procure pelo nome (sem precisar de acento) ou escolha na lista: ${n >= 1000 ? 'há muitos' : n} ${n === 1 ? 'insumo comprado' : 'insumos comprados'} nas suas lojas.`}
+              : `Procure pelo nome ou abra Filtro e escolha na lista. Há ${n >= 1000 ? 'muitos' : n} ${n === 1 ? 'insumo comprado' : 'insumos comprados'} nas suas lojas.`}
         </Vazio>
       </Painel>
     );
@@ -178,7 +178,7 @@ export function TelaDoRelatorio({
                   </Link>
                 }
               >
-                Confira o período e a data usada ({BASES_DE_DATA[f.base].curto}). Os filtros continuam acima, como você deixou.
+                Confira o período e a data usada ({BASES_DE_DATA[f.base].curto}). Abra Filtro para ajustar a consulta.
               </Vazio>
             </Painel>
           ) : (
