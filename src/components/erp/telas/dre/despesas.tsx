@@ -7,15 +7,14 @@
  */
 
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ItemDaLista, listarDespesas } from '@/lib/erp/despesas';
 import { frasePagamento, rotuloDaCompetencia, ROTULO_DO_PAGAMENTO, type FiltroDeSituacao } from '@/lib/erp/despesa-campos';
-import { mesVizinho, rotuloDoMes } from '@/lib/erp/faturamento-campos';
+import { rotuloDoMes } from '@/lib/erp/faturamento-campos';
 import { COR } from '@/lib/erp/modulos';
 import { formatarDinheiro } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
 import { LINK_DE_TEXTO } from '../../ui/estilos';
-import { FiltroEmLinks } from '../../ui/filtros';
+import { FiltroDasDespesas } from './filtros';
 import { Paginacao } from '../../ui/paginacao';
 import { Aviso, Metrica, Painel, Selo, Vazio } from '../../ui/superficies';
 import { BotaoOuMotivo, Voltar } from '../cadastro/partes';
@@ -62,19 +61,16 @@ export function TelaDeDespesas({
   feito?: string;
   bloqueio: string | null;
 }) {
-  const query = (p: { mes?: string; situacao?: FiltroDeSituacao; loja?: string | null; pagina?: number }) => {
+  const query = (p: { situacao?: FiltroDeSituacao; pagina?: number }) => {
     const q = new URLSearchParams();
-    const m = p.mes ?? mes;
     const s = p.situacao ?? situacao;
-    const l = p.loja === undefined ? lojaId : p.loja;
-    if (s !== 'a-pagar') q.set('mes', m);
+    if (s !== 'a-pagar') q.set('mes', mes);
     if (s !== 'todas') q.set('situacao', s);
-    if (l) q.set('loja', l);
+    if (lojaId) q.set('loja', lojaId);
     if (p.pagina && p.pagina > 1) q.set('pagina', String(p.pagina));
     const t = q.toString();
     return t ? `${base}?${t}` : base;
   };
-  const noMesAtual = mes === hoje.slice(0, 7);
   const aPagar = situacao === 'a-pagar';
   const de = lista.total === 0 ? 0 : (lista.pagina - 1) * lista.porPagina + 1;
   const ate = Math.min(lista.pagina * lista.porPagina, lista.total);
@@ -87,7 +83,7 @@ export function TelaDeDespesas({
         icone="compras"
         cor={COR.dre}
         titulo="Despesas"
-        subtitulo={`${abrangencia} · ${aPagar ? 'contas a pagar' : rotuloDoMes(mes)}`}
+        subtitulo={`${abrangencia} · ${aPagar ? 'contas a pagar' : rotuloDoMes(mes)}${situacao === 'pagas' ? ' · Pagas' : ''}`}
         acao={
           podeLancar ? (
             <>
@@ -104,45 +100,13 @@ export function TelaDeDespesas({
         }
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {!aPagar && (
-            <nav aria-label="Trocar de mês" className="flex items-center gap-1 rounded-[10px] border border-linha bg-painel p-1">
-              <Link href={query({ mes: mesVizinho(mes, -1), pagina: 1 })} aria-label={`Mês anterior: ${rotuloDoMes(mesVizinho(mes, -1))}`} className="ff-transicao grid h-10 w-10 place-items-center rounded-[7px] text-suave hover:bg-texto/5 hover:text-texto [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
-                <ChevronLeft size={18} aria-hidden />
-              </Link>
-              <span className="min-w-36 px-2 text-center text-sm font-semibold tabular-nums" aria-current="date">
-                {rotuloDoMes(mes)}
-              </span>
-              <Link href={query({ mes: mesVizinho(mes, 1), pagina: 1 })} aria-label={`Mês seguinte: ${rotuloDoMes(mesVizinho(mes, 1))}`} className="ff-transicao grid h-10 w-10 place-items-center rounded-[7px] text-suave hover:bg-texto/5 hover:text-texto [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
-                <ChevronRight size={18} aria-hidden />
-              </Link>
-            </nav>
-          )}
-          <FiltroEmLinks
-            rotulo="Filtrar por situação"
-            opcoes={[
-              { href: query({ situacao: 'todas', pagina: 1 }), rotulo: 'Do mês', ativo: situacao === 'todas' },
-              { href: query({ situacao: 'a-pagar', pagina: 1 }), rotulo: 'A pagar', ativo: aPagar },
-              { href: query({ situacao: 'pagas', pagina: 1 }), rotulo: 'Pagas', ativo: situacao === 'pagas' },
-            ]}
-          />
-          {!aPagar && !noMesAtual && (
-            <Link href={query({ mes: hoje.slice(0, 7), pagina: 1 })} className={`${LINK_DE_TEXTO} inline-flex items-center [@media(pointer:coarse)]:min-h-11`}>
-              Voltar para este mês
-            </Link>
-          )}
+          <FiltroDasDespesas base={base} hoje={hoje} mes={mes} situacao={situacao} lojaId={lojaId} lojas={lojas} />
           {podeVerDre && (
-            <Link href={`${raiz}/dre`} className={`${LINK_DE_TEXTO} inline-flex items-center [@media(pointer:coarse)]:min-h-11`}>
+            <Link href={`${raiz}/dre`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
               Ver o DRE
             </Link>
           )}
         </div>
-        {lojas.length > 1 && (
-          <FiltroEmLinks
-            rotulo="Filtrar por loja"
-            quebra
-            opcoes={[{ href: query({ loja: null, pagina: 1 }), rotulo: 'Todas as lojas', ativo: !lojaId }, ...lojas.map((l) => ({ href: query({ loja: l.id, pagina: 1 }), rotulo: l.nome, ativo: l.id === lojaId }))]}
-          />
-        )}
       </PageHeader>
 
       {bloqueio && (
