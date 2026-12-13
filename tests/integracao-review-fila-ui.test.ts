@@ -1,6 +1,14 @@
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ReviewNoNivel1 from '@/app/rodolfo/(painel)/integracoes/[slug]/review/page';
+
+// A renderização estática não dispara o clique em Filtro. Montar só o diálogo desta tela aberto.
+vi.mock('@/components/erp/ui/Dialogo', async (original) => {
+  const { Dialogo } = await original<typeof import('@/components/erp/ui/Dialogo')>();
+  return { Dialogo: (props: ComponentProps<typeof Dialogo>) =>
+    createElement(Dialogo, { ...props, aberto: props.aberto || props.id === 'review-fila-filtro' }) };
+});
 
 const api = vi.hoisted(() => ({
   exigirParceiro: vi.fn(), exigirPermissao: vi.fn(), leituraDoParceiro: vi.fn(),

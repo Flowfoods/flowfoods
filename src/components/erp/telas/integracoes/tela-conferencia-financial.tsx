@@ -1,5 +1,7 @@
 import Link from 'next/link';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto';
+import { hojeNoRio } from '@/lib/erp/compra-campos';
+import { rotularOrigensDaConsultoria } from '@/lib/erp/consultoria-rotulos';
 import { COR } from '@/lib/erp/modulos';
 import { lerConferenciaFinancial, type ResultadoConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
 import { ROTULO_DO_ESTADO } from '@/lib/integracoes/core/estados';
@@ -7,12 +9,13 @@ import { montarExemploConferenciaFinancial } from '@/lib/integracoes/ifood/finan
 import { modeloManifestoFinancial } from '@/lib/integracoes/ifood/financial-v3-modelo-manifesto';
 import { Voltar } from '@/components/erp/telas/cadastro/partes';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
-import { Campo, CAMPO } from '@/components/erp/ui/campos';
+import { BotaoFiltro } from '@/components/erp/ui/filtro-popup';
 import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Aviso, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { ExemploDeConferencia } from './exemplo-conferencia-financial';
 import { EnvioFontesFinancial, type ConexaoParaEnvio } from './envio-fontes-financial';
 import { RecibosFontesFinancial } from './recibos-fontes-financial';
+import { FiltroConferenciaFinancial } from './filtro-conferencia-financial';
 import { LeiturasEventosFinancial } from './leituras-eventos-financial';
 import { formatarCompetenciaFinancial } from './medidas-conferencia-financial';
 
@@ -43,26 +46,29 @@ function conexoesParaEnvio(consulta: Consulta, parceiroId: string): ConexaoParaE
   });
 }
 
-function ConsultaDaLoja({ consulta, base, retornoLeituras }: { consulta: Consulta; base: string; retornoLeituras: string }) {
-  const { lojas, loja, competencia, ambiente, conexoes } = consulta;
+function ConsultaDaLoja({ consulta, base, retornoLeituras, conexao }: {
+  consulta: Consulta; base: string; retornoLeituras: string; conexao?: string;
+}) {
+  const { lojas, loja, competencia, ambiente, conexoes, filtroEventos } = consulta;
   if (!loja) return <Painel semRespiro><Vazio titulo="Nenhuma loja disponível">A consulta precisa de uma loja no seu acesso.</Vazio></Painel>;
   const rotuloAmbiente = ambiente === 'TEST' ? 'Teste' : 'Produção';
+  const opcoes = rotularOrigensDaConsultoria((filtroEventos?.origens ?? []).map(o => ({
+    id: o.conexaoId, rotulo: o.nomeMarca && o.nomeMarca !== o.nomeConexao ? `${o.nomeMarca} · ${o.nomeConexao}` : o.nomeConexao,
+  })));
+  const origem = filtroEventos?.conexaoId ? opcoes.find(o => o.id === filtroEventos.conexaoId)?.id ?? '' : '*';
+  // Limpar mantém a loja e o destino dos arquivos. O asterisco separa a leitura do antigo parâmetro de envio.
+  const limpar = new URLSearchParams({ loja: loja.id });
+  if (conexao) {
+    limpar.set('conexao', conexao);
+    if (filtroEventos) limpar.set('fonteLeitura', '*');
+  }
+  const filtrado = competencia !== hojeNoRio().slice(0, 7) || !!filtroEventos?.conexaoId;
   return <>
-    <Painel titulo="Selecionar loja e competência">
-      <form key={`${loja.id}/${competencia}`} action={base} method="get" aria-label="Consultar financeiro por loja e competência"
-        className="grid min-w-0 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]">
-        <Campo id="financial-loja" rotulo="Loja">
-          <select id="financial-loja" name="loja" defaultValue={loja.id} required className={CAMPO}>
-            {lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}
-          </select>
-        </Campo>
-        <Campo id="financial-competencia" rotulo="Competência">
-          <input id="financial-competencia" name="competencia" type="month" defaultValue={competencia} required className={CAMPO} />
-        </Campo>
-        <button type="submit" className={classeDeBotao('primario')}>Consultar</button>
-      </form>
-    </Painel>
-    {ambiente === 'PRODUCAO' && <LeiturasEventosFinancial loja={loja} competencia={competencia} evidenciasEventos={consulta.evidenciasEventos}
+    <BotaoFiltro id="financial-filtro">
+      <FiltroConferenciaFinancial base={base} lojas={lojas} loja={loja.id} competencia={competencia} conexao={conexao}
+        leituras={filtroEventos ? { opcoes, origem } : null} limparHref={filtrado ? `${base}?${limpar}` : undefined} />
+    </BotaoFiltro>
+    {ambiente === 'PRODUCAO' && <LeiturasEventosFinancial opcoes={opcoes} loja={loja} competencia={competencia} evidenciasEventos={consulta.evidenciasEventos}
       tentativasColeta={consulta.tentativasColeta} filtroEventos={consulta.filtroEventos} retorno={retornoLeituras} />}
     <Painel titulo="Pacotes mensais de arquivos" subtitulo={`${loja.nome} · ${formatarCompetenciaFinancial(competencia)} · ${rotuloAmbiente}`}
       acessorio={<Selo>{consulta.fonteMensal === 'SEM_DADOS' ? 'Sem dados' : 'Recebido para conferência'}</Selo>}>
@@ -148,7 +154,7 @@ export async function TelaConferenciaFinancial({ ctx, central, busca, permitirEn
       </> : <>
         {falha && <div id="aviso-envio"><Aviso tom="alerta" titulo="Confira o envio">{falha}</Aviso></div>}
         {reciboVisivel && <Aviso titulo="Recibo disponível na consulta">Pacote recebido para conferência. Recibo {reciboVisivel.id}.</Aviso>}
-        <ConsultaDaLoja consulta={consulta} base={base} retornoLeituras={retornoLeituras} />
+        <ConsultaDaLoja consulta={consulta} base={base} retornoLeituras={retornoLeituras} conexao={parametrosLeituras.get('conexao') ?? undefined} />
         {consulta.loja && <RecibosFontesFinancial consulta={consulta} retorno={retornoDaConexao} destaque={reciboVisivel?.id} />}
         {consulta.loja && envio.length > 0 && <Painel id="envio-fontes" titulo="Registrar fontes para conferência"
           subtitulo="Envio manual pela central FlowFoods · até 2 MiB por arquivo.">

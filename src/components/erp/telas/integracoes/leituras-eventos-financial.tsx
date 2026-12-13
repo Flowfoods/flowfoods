@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
+import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { Painel } from '@/components/erp/ui/superficies';
 import { rotularOrigensDaConsultoria } from '@/lib/erp/consultoria-rotulos';
 import type { ResultadoConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
@@ -96,13 +96,12 @@ function TentativasDaColeta({ tentativas, conexaoId, rotulosDasLeituras }: {
   </section>;
 }
 
-export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos, tentativasColeta = [], filtroEventos, retorno }:
-  Pick<Consulta, 'loja' | 'competencia' | 'evidenciasEventos' | 'filtroEventos'> & Partial<Pick<Consulta, 'tentativasColeta'>> & { retorno: string }) {
+export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos, tentativasColeta = [], filtroEventos, retorno, opcoes }:
+  Pick<Consulta, 'loja' | 'competencia' | 'evidenciasEventos' | 'filtroEventos'> & Partial<Pick<Consulta, 'tentativasColeta'>> & {
+    retorno: string; opcoes: { id: string; rotulo: string }[];
+  }) {
   if (!loja) return null;
   const conexaoId = filtroEventos?.conexaoId;
-  const opcoes = rotularOrigensDaConsultoria((filtroEventos?.origens ?? []).map(o => ({
-    id: o.conexaoId, rotulo: o.nomeMarca && o.nomeMarca !== o.nomeConexao ? `${o.nomeMarca} · ${o.nomeConexao}` : o.nomeConexao,
-  })));
   const rotulos = new Map(opcoes.map(o => [o.id, o.rotulo]));
   const nome = conexaoId ? rotulos.get(conexaoId) : undefined;
   const href = (id: string, antes?: string) => {
@@ -117,16 +116,8 @@ export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos,
     else vazio = `Nenhuma leitura da API disponível para ${nome} nesta competência.`;
   }
   return <Painel id="leituras-api" titulo="Leituras da API Financial Events"
-    subtitulo={`${loja.nome} · ${formatarCompetenciaFinancial(competencia)} · Produção`}>
-    {opcoes.length > 0 && <nav aria-label="Marca ou conexão das leituras da API" className="mb-3 flex flex-wrap gap-2">
-      <Link prefetch={false} href={href('*')} aria-current={!conexaoId ? 'page' : undefined}
-        className={classeDeBotao(!conexaoId ? 'primario' : 'secundario')}>Todas as origens</Link>
-      {opcoes.map(o => <Link key={o.id} prefetch={false} href={href(o.id)}
-        aria-current={conexaoId === o.id ? 'page' : undefined}
-        className={classeDeBotao(conexaoId === o.id ? 'primario' : 'secundario')}>
-        {o.rotulo}
-      </Link>)}
-    </nav>}
+    subtitulo={`${loja.nome} · ${formatarCompetenciaFinancial(competencia)} · Produção · ${conexaoId ? nome ?? 'Origem indisponível' : 'Todas as origens'}`}
+    className="break-words">
     {evidenciasEventos.length === 0
       ? <p className="text-sm text-suave">{vazio}</p>
       : <>
@@ -152,8 +143,8 @@ export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos,
         </ul>
       </>}
     {conexaoId && (filtroEventos?.antes || filtroEventos?.proxima) && <nav aria-label="Histórico das leituras da API" className="mt-3 flex flex-wrap gap-4 text-sm">
-      {filtroEventos.antes && <Link prefetch={false} className={LINK_DE_TEXTO} href={href(conexaoId)}>Voltar às leituras mais recentes</Link>}
-      {filtroEventos.proxima && <Link prefetch={false} className={LINK_DE_TEXTO} href={href(conexaoId, filtroEventos.proxima)}>Ver leituras anteriores</Link>}
+      {filtroEventos.antes && <Link prefetch={false} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`} href={href(conexaoId)}>Voltar às leituras mais recentes</Link>}
+      {filtroEventos.proxima && <Link prefetch={false} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`} href={href(conexaoId, filtroEventos.proxima)}>Ver leituras anteriores</Link>}
     </nav>}
     {!filtroEventos?.antes && <TentativasDaColeta tentativas={tentativasColeta} conexaoId={conexaoId} rotulosDasLeituras={rotulos} />}
   </Painel>;

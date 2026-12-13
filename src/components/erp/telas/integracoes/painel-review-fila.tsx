@@ -3,7 +3,9 @@ import { Voltar } from '@/components/erp/telas/cadastro/partes';
 import { TrilhaDaPagina } from '@/components/erp/shell/trilha';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { Campo, CAMPO } from '@/components/erp/ui/campos';
-import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
+import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
+import { BotaoFiltro } from '@/components/erp/ui/filtro-popup';
+import { RodapeDoFiltro } from '@/components/erp/ui/filtros';
 import { Aviso, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { COR } from '@/lib/erp/modulos';
 import { InstanteDaIntegracao } from './data-da-situacao';
@@ -29,6 +31,8 @@ interface PropsPainelReviewFila {
 
 const LINK_DA_FILA = `${LINK_DE_TEXTO} inline-flex min-h-11 items-center`;
 const ID_DA_REVISAO = 'review-fila-revisao';
+const CAMPO_FILA = `${CAMPO} min-w-0 pr-8 sm:!min-h-11`;
+const ESTADOS = { RASCUNHO: 'Rascunhos', APROVADA: 'Aprovadas na simulação' };
 
 function SugestoesReview({ base, lojas, consulta }: {
   base: string; lojas: PropsPainelReviewFila['lojas']; consulta: ConsultaReviewFila;
@@ -42,23 +46,34 @@ function SugestoesReview({ base, lojas, consulta }: {
     return `${base}?${filtro}${avaliacao ? `#${ID_DA_REVISAO}` : ''}`;
   }
 
+  const nomeDaLoja = lojas.find(loja => loja.id === lojaId)?.nome;
+  const limpar = estado ? `${base}?${new URLSearchParams({ loja: lojaId })}` : undefined;
   return <>
     <Painel titulo="Consultar fila editorial">
-      <form action={base} method="get" aria-label="Filtrar sugestões da demonstração" className="grid min-w-0 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,200px)_auto]">
-        <Campo id="review-fila-loja" rotulo="Loja">
-          <select id="review-fila-loja" name="loja" className={CAMPO} defaultValue={lojaId}>
-            {lojas.map(loja => <option key={loja.id} value={loja.id}>{loja.nome}</option>)}
-          </select>
-        </Campo>
-        <Campo id="review-fila-estado" rotulo="Estado editorial">
-          <select id="review-fila-estado" name="estado" className={CAMPO} defaultValue={estado ?? ''}>
-            <option value="">Todos os estados</option>
-            <option value="RASCUNHO">Rascunhos</option>
-            <option value="APROVADA">Aprovadas na simulação</option>
-          </select>
-        </Campo>
-        <button type="submit" className={classeDeBotao('secundario')}>Consultar</button>
-      </form>
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <BotaoFiltro id="review-fila-filtro">
+          {/* Ao aplicar outra consulta, a fila volta ao início sem o cursor nem a revisão da loja anterior. */}
+          <form key={href(depoisId, detalhe?.avaliacaoLocalId)} action={base} method="get" aria-label="Filtrar sugestões da demonstração" className="min-w-0">
+            <div className="grid min-w-0 grid-cols-1 gap-4 p-4 sm:grid-cols-2 [&>*]:min-w-0">
+              <Campo id="review-fila-loja" rotulo="Loja">
+                <select id="review-fila-loja" name="loja" className={CAMPO_FILA} defaultValue={lojaId} required>
+                  {lojas.map(loja => <option key={loja.id} value={loja.id}>{loja.nome}</option>)}
+                </select>
+              </Campo>
+              <Campo id="review-fila-estado" rotulo="Estado editorial">
+                <select id="review-fila-estado" name="estado" className={CAMPO_FILA} defaultValue={estado ?? ''}>
+                  <option value="">Todos os estados</option>
+                  {Object.entries(ESTADOS).map(([valor, nome]) => <option key={valor} value={valor}>{nome}</option>)}
+                </select>
+              </Campo>
+            </div>
+            <RodapeDoFiltro limparHref={limpar} />
+          </form>
+        </BotaoFiltro>
+        <p className="min-w-0 text-[13px] text-suave [overflow-wrap:anywhere]">
+          {nomeDaLoja} · {estado ? ESTADOS[estado] : 'Todos os estados'} · {itens.length} {itens.length === 1 ? 'sugestão' : 'sugestões'} nesta página
+        </p>
+      </div>
     </Painel>
     {consulta.selecionouSugestao && (
       <div id={ID_DA_REVISAO} tabIndex={-1} className="scroll-mt-24">
