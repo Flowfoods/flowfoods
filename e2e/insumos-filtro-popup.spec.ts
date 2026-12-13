@@ -138,7 +138,7 @@ test('aplicar leva os filtros ao endereço; eles valem com o pop-up fechado, na 
 
   // Limpar, no pop-up, tira os filtros dele; a busca e a ordem ficam.
   await botaoFiltro(page).click();
-  await popup(page).getByRole('link', { name: 'Limpar os filtros' }).click();
+  await popup(page).getByRole('link', { name: 'Limpar os filtros' }).press('Enter');
   await page.waitForURL((u) => !u.searchParams.has('tipo'));
   url = new URL(page.url());
   expect(url.searchParams.get('q')).toBe('guardanapo');
@@ -150,6 +150,17 @@ test('aplicar leva os filtros ao endereço; eles valem com o pop-up fechado, na 
   await expect(busca(page)).toHaveCount(1);
   await expect(busca(page).getByRole('searchbox')).toHaveValue('guardanapo');
   await expect(busca(page).locator('input[name="tipo"]')).toHaveCount(0);
+  // A busca já recebeu a nova URL. Dá para reabrir com o teclado sem procurar o botão outra vez.
+  await expect(botaoFiltro(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(popup(page).getByLabel('Tipo', { exact: true })).toHaveValue('');
+  await expect(popup(page).getByRole('checkbox', { name: 'Cadastro incompleto' })).not.toBeChecked();
+  await page.goBack();
+  await expect(busca(page).locator('input[name="tipo"]')).toHaveValue('EMBALAGEM');
+  await expect(popup(page)).toBeHidden();
+  await page.goForward();
+  await expect(busca(page).locator('input[name="tipo"]')).toHaveCount(0);
+  await expect(popup(page)).toBeHidden();
 });
 
 test('no celular, nada rola de lado, os controles têm 44 px e o Aplicar filtros fica à vista com o pop-up aberto', async ({ page, isMobile }) => {

@@ -18,15 +18,25 @@ import { FecharFiltro } from './limpar-filtro';
 import { Dialogo } from './Dialogo';
 import { classeDeBotao } from './estilos';
 
-export function BotaoFiltro({ id, titulo = 'Filtros', children }: { id: string; titulo?: string; children: ReactNode }) {
-  const [aberto, setAberto] = useState(false);
+export function BotaoFiltro({ id, titulo = 'Filtros', fecharAoMudar = '', children }: {
+  id: string;
+  titulo?: string;
+  /** Se a navegação mudar a seleção enquanto o diálogo está aberto, descarta os campos antigos sem recriar o botão. */
+  fecharAoMudar?: string;
+  children: ReactNode;
+}) {
+  const [abertoEm, setAbertoEm] = useState<string | null>(null);
   const botao = useRef<HTMLButtonElement>(null);
+  const aberto = abertoEm === fecharAoMudar;
+  // Voltar à seleção anterior pelo histórico não deve reabrir o diálogo.
+  if (abertoEm !== null && !aberto) setAbertoEm(null);
+  const fechar = () => setAbertoEm(null);
   return (
     <>
       <button
         ref={botao}
         type="button"
-        onClick={() => setAberto(true)}
+        onClick={() => setAbertoEm(fecharAoMudar)}
         aria-haspopup="dialog"
         aria-expanded={aberto}
         aria-controls={id}
@@ -34,8 +44,8 @@ export function BotaoFiltro({ id, titulo = 'Filtros', children }: { id: string; 
       >
         Filtro
       </button>
-      <Dialogo id={id} aberto={aberto} aoFechar={() => setAberto(false)} titulo={titulo} voltarPara={botao} className="w-[min(36rem,calc(100vw-2rem))]">
-        <FecharFiltro.Provider value={() => setAberto(false)}>{children}</FecharFiltro.Provider>
+      <Dialogo id={id} aberto={aberto} aoFechar={fechar} titulo={titulo} voltarPara={botao} className="w-[min(36rem,calc(100vw-2rem))]">
+        <FecharFiltro.Provider value={fechar}>{children}</FecharFiltro.Provider>
       </Dialogo>
     </>
   );

@@ -210,16 +210,15 @@ export function FiltrosDaLista({
   // A consulta ignora maiúsculas, mas o select exige o valor exato da opção.
   const marcaAtiva = f.marca && f.marca !== FILTRO_SEM_MARCA ? f.marca : null;
   const opcaoAtiva = marcaAtiva && marcas.find((m) => m.marca.toLowerCase() === marcaAtiva.toLowerCase());
-  // `key` = os filtros de agora: depois de um link que muda o filtro sem recarregar (o X de um filtro ativo, "Limpar" no pop-up,
-  // "Ver quais são" no aviso), os campos nascem de novo com o valor da URL (um <select defaultValue> não acompanha a mudança
-  // sozinho) e o pop-up que estava aberto fecha.
+  // A busca relê os valores da URL e o diálogo fecha ao trocar os filtros. O botão precisa ficar
+  // montado para receber o foco depois de Limpar, inclusive quando a lista já tiver mudado.
   const chave = queryDosFiltros(f);
   // A busca não encolhe abaixo de 20rem: onde a linha não comporta busca, "Buscar" e "Filtro" (no celular, abaixo de 430 px), o
   // Filtro desce para a linha de baixo, como o antigo "Filtros" do celular, e o texto de exemplo da busca aparece inteiro a
   // partir de 360 px. Sem isso, ele saía cortado no celular ("Buscar ı" em 320 px).
   return (
-    <div key={chave} className="flex flex-wrap items-start gap-2">
-      <form role="search" action={base} className="flex min-w-[min(20rem,100%)] flex-1 gap-2">
+    <div className="flex flex-wrap items-start gap-2">
+      <form key={chave} role="search" action={base} className="flex min-w-[min(20rem,100%)] flex-1 gap-2">
         <OcultosDaOrdem f={f} />
         <OcultosDoPopup f={f} />
         <label htmlFor="insumos-q" className="sr-only">
@@ -237,7 +236,7 @@ export function FiltrosDaLista({
           Buscar
         </button>
       </form>
-      <BotaoFiltro id="insumos-filtro">
+      <BotaoFiltro id="insumos-filtro" fecharAoMudar={chave}>
         <form action={base}>
           <OcultosDaOrdem f={f} />
           {f.q && <input type="hidden" name="q" value={f.q} />}
