@@ -12,11 +12,13 @@
  * em silêncio e a nota só sabia do erro depois de enviar.
  */
 
-import { useState, type InputHTMLAttributes } from 'react';
+import { useContext, useState, type InputHTMLAttributes } from 'react';
 import { erroDoFormatoDaData, mascararData } from '@/lib/erp/compra-campos';
 import { CAMPO } from './campos';
+import { FecharFiltro } from './limpar-filtro';
 
 export function CampoData({ className = '', id, onBlur, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const noFiltro = useContext(FecharFiltro) !== undefined;
   const [erro, setErro] = useState<string | null>(null);
   const idDoErro = `${id ?? 'data'}-formato`;
   const conferir = (el: HTMLInputElement) => {
@@ -40,9 +42,13 @@ export function CampoData({ className = '', id, onBlur, ...props }: Omit<InputHT
         onInput={(e) => {
           const el = e.currentTarget;
           el.value = mascararData(el.value);
-          // Enquanto digita, só limpa o erro (não acusa a data pela metade).
-          if (erro && !erroDoFormatoDaData(el.value)) conferir(el);
-          else if (erro) el.setCustomValidity(erroDoFormatoDaData(el.value) ?? '');
+          // No filtro, Enter pode enviar antes de sair do campo. Bloqueie a data inválida
+          // desde a digitação, mas só mostre o aviso ao sair ou tentar aplicar.
+          if (noFiltro || erro) {
+            const mensagem = erroDoFormatoDaData(el.value);
+            el.setCustomValidity(mensagem ?? '');
+            if (erro && !mensagem) setErro(null);
+          }
         }}
         onBlur={(e) => {
           conferir(e.currentTarget);
