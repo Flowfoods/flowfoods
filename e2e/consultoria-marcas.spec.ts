@@ -59,7 +59,7 @@ async function conferirPapel(page: Page, arquivo: string, esperados: string[], a
     const texto = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
     for (const campo of esperados) expect(texto).toContain(campo);
     for (const campo of ausentes) expect(texto).not.toContain(campo);
-    expect(texto).not.toMatch(/Acesso à prévia|Atualizar recorte|Comparar períodos|Produtos × CMV|Histórico de publicações|Imprimir ou salvar|Marca reservada|Marca da loja vizinha/);
+    expect(texto).not.toMatch(/Acesso à prévia|Salvar acesso do parceiro|Confirmo a alteração de acesso do parceiro|Comparar períodos|Produtos × CMV|Histórico de publicações|Imprimir ou salvar|Marca reservada|Marca da loja vizinha/);
     await expect(imprimir).toBeHidden();
     const pdf = await page.pdf({ path: test.info().outputPath(arquivo), preferCSSPageSize: true });
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
@@ -111,8 +111,23 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await entrar(admin, '/rodolfo/login', email, senhaDaAdministracao);
     await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery`);
     const recorte = admin.getByRole('combobox', { name: 'Loja e origem Analytics' });
+    const confirmar = admin.getByRole('checkbox', { name: 'Confirmo a alteração de acesso do parceiro', exact: true });
+    const salvar = admin.getByRole('button', { name: 'Salvar acesso do parceiro' });
+    const resumoAcesso = admin.locator('[data-resumo-acesso]');
+    async function confirmarMudanca(botao: Locator) {
+      await expect(botao).toBeDisabled();
+      await expect(confirmar).toHaveAttribute('name', 'confirmarAcesso');
+      await expect(confirmar).toHaveAttribute('value', 'sim');
+      await expect(confirmar).not.toBeChecked();
+      await acionar(confirmar);
+      await expect(confirmar).toBeChecked();
+      await expect(botao).toBeEnabled();
+    }
+    await expect(confirmar).toHaveCount(0);
     await recorte.selectOption(principal.id);
-    await acionar(admin.getByRole('button', { name: 'Liberar prévia' }));
+    const liberar = admin.getByRole('button', { name: 'Liberar prévia' });
+    await confirmarMudanca(liberar);
+    await acionar(liberar);
     await expect(admin.getByText('Liberada para a origem selecionada')).toBeVisible();
 
     await entrar(page, '/entrar', email, senha);
@@ -162,7 +177,8 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
     await expect(outraMarca).not.toBeChecked();
     await acionar(outraMarca);
     await expect(outraMarca).toBeChecked();
-    await acionar(admin.getByRole('button', { name: 'Atualizar recorte' }));
+    await confirmarMudanca(salvar);
+    await acionar(salvar);
     await expect(admin.getByText('Liberada para 2 origens da mesma loja')).toBeVisible();
     await page.reload();
     await expect(seletor).toHaveValue(principal.id);
@@ -395,21 +411,59 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
       await expect(resumoDoHistorico(page)).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Imprimir ou salvar em PDF' })).toHaveCount(0);
     }
-    await test.step('Liberar no Barney a marca de outra loja do parceiro', async () => {
-      await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
-      await expect(liberacoes.getByRole('checkbox', { name: new RegExp(segunda.nome) })).toBeChecked();
+    await test.step('Trocar a origem alerta sobre as marcas que saem e uma nova edição exige outra confirmação', async () => {
+      const consulta = new URLSearchParams({ dia: DIA, loja: loja.id, fonte: principal.id });
+      await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?${consulta}`);
+      await expect(recorte).toHaveValue(principal.id);
+      await expect(outraMarca).toBeChecked();
+      await expect(confirmar).toHaveCount(0);
+      await expect(salvar).toBeDisabled();
       await expect(deOutrasLojas.getByText('Cada loja do recorte abre separada na Consultoria, com as próprias marcas.')).toBeVisible();
-      // Trocar a principal limpa as marcadas e reagrupa pela loja da nova principal; sem salvar, nada muda.
+      const antes = admin.url();
+      await recorte.selectOption(segunda.id);
+      await expect(resumoAcesso).toBeVisible();
+      await expect(resumoAcesso).toContainText('Saem da prévia');
+      await expect(resumoAcesso).toContainText(principal.nome);
+      await confirmarMudanca(salvar);
+      // Mudar uma adicional não pode aproveitar a confirmação que valia para outra seleção.
+      await acionar(liberacoes.getByRole('checkbox', { name: new RegExp(restrita.nome) }));
+      await expect(confirmar).not.toBeChecked();
+      await expect(salvar).toBeDisabled();
+      await confirmarMudanca(salvar);
       await recorte.selectOption(externa.id);
+      await expect(confirmar).not.toBeChecked();
+      await expect(salvar).toBeDisabled();
       await expect(liberacoes).toHaveCount(0);
       await expect(deOutrasLojas.getByRole('checkbox')).toHaveCount(3);
       for (const caixa of await deOutrasLojas.getByRole('checkbox').all()) await expect(caixa).not.toBeChecked();
-      await admin.goto(`/rodolfo/erp/${slug}/consultoria-delivery?dia=${DIA}`);
+      await expect(resumoAcesso).toContainText('Saem da prévia');
+      for (const origem of [principal, segunda]) await expect(resumoAcesso).toContainText(origem.nome);
+      if (isMobile) {
+        const tamanho = admin.viewportSize()!;
+        await admin.setViewportSize({ width: 320, height: tamanho.height });
+        try {
+          await expect.poll(() => admin.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+          await expect.poll(() => resumoAcesso.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        } finally {
+          await admin.setViewportSize(tamanho);
+        }
+      }
+      // Sem salvar, a consulta continua disponível com a principal e a adicional originais.
+      await expect(admin).toHaveURL(antes);
+      await admin.reload();
+      await expect(admin).toHaveURL(antes);
       await expect(recorte).toHaveValue(principal.id);
+      await expect(outraMarca).toBeChecked();
+      await expect(confirmar).toHaveCount(0);
+      await expect(salvar).toBeDisabled();
+      await expect(admin.locator('#consultoria-mesa').getByText(/2 de 2 vitrines liberadas/)).toBeVisible();
+    });
+    await test.step('Liberar no Barney a marca de outra loja do parceiro', async () => {
       const daVizinha = deOutrasLojas.getByRole('checkbox', { name: new RegExp(externa.nome) });
       await expect(daVizinha).not.toBeChecked();
       await acionar(daVizinha);
-      await acionar(admin.getByRole('button', { name: 'Atualizar recorte' }));
+      await confirmarMudanca(salvar);
+      await acionar(salvar);
       await expect(admin.getByText('Liberada para 3 origens em 2 lojas')).toBeVisible();
       // No Barney (nível 1) a mesma tela já oferece as duas lojas, a da principal primeiro.
       await expect(admin.getByRole('combobox', { name: 'Loja para consultar' }).locator('option')).toHaveText(['Loja de teste', 'Loja vizinha']);
