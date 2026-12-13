@@ -129,7 +129,7 @@ export default async function LeadsPage({
               ocultos={{ status, canal }}
             />
           </div>
-          <BotaoFiltro id="leads-filtro">
+          <BotaoFiltro id="leads-filtro" fecharAoMudar={JSON.stringify([status, canal, params.q])}>
             <form action="/rodolfo/leads" method="get">
               {params.q && <input type="hidden" name="q" value={params.q} />}
               <div className="grid min-w-0 gap-4 p-4 sm:grid-cols-2">

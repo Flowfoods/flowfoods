@@ -64,6 +64,7 @@ export default async function PortalClientePage(
 
   const p = calcularProgresso(q.itens, cliente.respostas, cliente.arquivos);
   const filtro = lerFiltroDeItem(searchParams.estado);
+  const atual = FILTROS_DE_ITEM.find(f => f.chave === (filtro ?? '')) ?? FILTROS_DE_ITEM[0];
   const blocos = blocosNoPainel(q.blocos, p.situacoes, filtro);
   const quantos: Record<'' | EstadoItem, number> = { '': p.total, RECEBIDO: p.recebidos, MARCADO: p.marcados, PENDENTE: p.pendentes };
   const base = `/rodolfo/portal/${cliente.id}`;
@@ -138,10 +139,13 @@ export default async function PortalClientePage(
 
       <section id="itens" aria-labelledby="itens-titulo" className="scroll-mt-24 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="itens-titulo" className="text-[13px] font-semibold text-texto">
-            Itens do formulário
-          </h2>
-          <BotaoFiltro id="portal-itens-filtro">
+          <div className="min-w-0">
+            <h2 id="itens-titulo" className="text-[13px] font-semibold text-texto">
+              Itens do formulário
+            </h2>
+            <p className="text-[13px] text-suave">Situação dos itens: {atual.rotulo} ({quantos[atual.chave]})</p>
+          </div>
+          <BotaoFiltro id="portal-itens-filtro" fecharAoMudar={atual.chave}>
             <form action={base + '#itens'} method="get">
               <div className="min-w-0 p-4">
                 <label htmlFor="portal-estado" className={ROTULO}>Situação dos itens</label>

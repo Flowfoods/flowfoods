@@ -39,6 +39,7 @@ async function conferirFiltros(page: Page, criterios: Record<string, string>, co
 
   await conferirLista(false);
   await abrir();
+  await expect(limpar).toHaveCount(0);
   await selecionar();
   await page.keyboard.press('Escape');
   await expect(janela).toBeHidden();
@@ -151,6 +152,7 @@ test('Filtros do Barney em Leads, Inbox e itens do Portal preservam a consulta s
       await page.goto('/rodolfo/portal/' + cliente.id + '#itens');
       const itens = page.locator('#itens');
       await conferirFiltros(page, { estado: 'PENDENTE' }, async ativa => {
+        await expect(itens.getByText(ativa ? /^Situação dos itens: Pendentes \(\d+\)$/ : /^Situação dos itens: Todos \(\d+\)$/)).toBeVisible();
         await expect(itens.getByText('Pendente', { exact: true }).first()).toBeVisible();
         await expect(itens.getByText(resposta, { exact: true })).toHaveCount(ativa ? 0 : 1);
       });
