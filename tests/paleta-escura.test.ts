@@ -6,11 +6,11 @@
  * ficam fora daquela entrega e continuam com a paleta auditada na decisão 471. Por isso os dois escuros do ERP seguem iguais
  * entre si, o do site fica travado nos valores dele e o do ERP nos valores aprovados: nenhum dos dois muda sem este teste saber.
  */
-import { readFileSync } from 'node:fs';
+import { lerFonte } from './fonte-apoio';
 import { describe, expect, it } from 'vitest';
 
-const tokens = readFileSync('src/components/erp/tokens.css', 'utf8');
-const globais = readFileSync('src/app/globals.css', 'utf8');
+const tokens = lerFonte('src/components/erp/tokens.css');
+const globais = lerFonte('src/app/globals.css');
 
 /** As variáveis de um bloco, a partir do seletor (até a primeira chave que fecha). */
 function variaveis(css: string, seletor: string, prefixo: string): Record<string, string> {

@@ -6,13 +6,13 @@
  * - no celular, a folha entra de baixo para cima (28 px, 220 ms, como a gaveta de lado) e tem os cantos de 14 px;
  * - o contrato do diálogo nativo não muda (showModal, Escape, clique no fundo, foco que volta).
  */
-import { readFileSync } from 'node:fs';
+import { lerFonte } from './fonte-apoio';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Dialogo } from '@/components/erp/ui/Dialogo';
 
-const css = readFileSync('src/components/erp/tokens.css', 'utf8');
+const css = lerFonte('src/components/erp/tokens.css');
 const marcar = (props: Record<string, unknown>) => renderToStaticMarkup(createElement(Dialogo, { aberto: true, aoFechar: () => {}, titulo: 'Imprimir a ficha', children: createElement('p', null, 'corpo'), ...props }));
 
 describe('folhas da Apple · barra', () => {
@@ -50,11 +50,11 @@ describe('folhas da Apple · barra', () => {
     expect(h).not.toContain('<header');
     expect(h).not.toContain('aria-label="Fechar"');
     // A busca traz o próprio fechar (e o Escape fecha, como em todo diálogo).
-    expect(readFileSync('src/components/erp/shell/BuscaGlobal.tsx', 'utf8')).toMatch(/esconderTitulo[\s\S]*aria-label="Fechar a busca"/);
+    expect(lerFonte('src/components/erp/shell/BuscaGlobal.tsx')).toMatch(/esconderTitulo[\s\S]*aria-label="Fechar a busca"/);
   });
 
   it('o contrato do diálogo nativo não muda', () => {
-    const fonte = readFileSync('src/components/erp/ui/Dialogo.tsx', 'utf8');
+    const fonte = lerFonte('src/components/erp/ui/Dialogo.tsx');
     expect(fonte).toMatch(/el\.showModal\(\)/);
     expect(fonte).toMatch(/onCancel=/);
     expect(fonte).toMatch(/if \(e\.target === e\.currentTarget\) fechar\.current\(\);/);

@@ -8,7 +8,8 @@
  * - popover ancorado desliza para caber na tela; abrir e fechar não chamam o servidor;
  * - escopo: nada disto chega ao site nem ao Portal (`.ff-site`, `globals.css`).
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
+import { lerFonte } from './fonte-apoio';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -23,8 +24,8 @@ import { COR } from '@/lib/erp/modulos';
 
 vi.mock('next/navigation', () => ({ useSelectedLayoutSegments: () => [], usePathname: () => '/erp', useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
-const css = readFileSync('src/components/erp/tokens.css', 'utf8');
-const globais = readFileSync('src/app/globals.css', 'utf8');
+const css = lerFonte('src/components/erp/tokens.css');
+const globais = lerFonte('src/app/globals.css');
 
 /** As variáveis `--ff-*` de um bloco, a partir do seletor (até a primeira chave que fecha). */
 function variaveis(seletor: string): Record<string, string> {
@@ -218,7 +219,7 @@ describe('farol do CMV de Fichas (17/11/2026): cinco cores próprias, cheias e s
       readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? arquivos(`${dir}/${d.name}`) : /\.(tsx?|css)$/.test(d.name) ? [`${dir}/${d.name}`] : []));
     // O nome da cor por extenso, ou uma classe montada pelo prefixo (`bg-cmv-${cor}`), fora de Fichas e dos tokens: nada.
     const uso = /cmv-(?:azul|verde|amarelo|laranja|vermelho)|\b(?:bg|border|text|ring|fill|stroke|from|via|to|outline|shadow|decoration|divide|accent|caret)(?:-[trblxyse])?-(?:sobre-)?cmv-/;
-    const usos = arquivos('src').filter((p) => uso.test(readFileSync(p, 'utf8'))).sort();
+    const usos = arquivos('src').filter((p) => uso.test(lerFonte(p))).sort();
     expect(usos).toEqual(['src/components/erp/telas/fichas/farol.tsx', 'src/components/erp/tokens.css']);
   });
 });
@@ -236,11 +237,11 @@ describe('padrão visual · tema lido no servidor, sem flash', () => {
   });
 
   it('o wrapper do shell recebe o tema do servidor e nenhum script decide a cor', () => {
-    const shell = readFileSync('src/components/erp/shell/AppShell.tsx', 'utf8');
+    const shell = lerFonte('src/components/erp/shell/AppShell.tsx');
     expect(shell).toMatch(/className="ff-app font-sans" data-tema=\{props\.tema\}/);
     expect(shell).not.toMatch(/<script|localStorage|matchMedia/);
     for (const layout of ['src/app/erp/layout.tsx', 'src/app/rodolfo/(painel)/layout.tsx']) {
-      expect(readFileSync(layout, 'utf8'), layout).toMatch(/tema=\{lerTema\(c\.get\(COOKIE_TEMA\)\?\.value\)\}/);
+      expect(lerFonte(layout), layout).toMatch(/tema=\{lerTema\(c\.get\(COOKIE_TEMA\)\?\.value\)\}/);
     }
   });
 });
@@ -334,19 +335,19 @@ describe('padrão visual · movimento das camadas', () => {
     // Vem depois da entrada padrão do popover, com a mesma especificidade: no painel que a usa, vale a Expansão.
     expect(css.indexOf('.ff-app .ff-expansao {')).toBeGreaterThan(css.indexOf('.ff-app .ff-popover {'));
     // Usam a Expansão: a janela de Módulos e a grade do seletor de áreas (só o painel ancorado; o fixo segue com a padrão).
-    expect(readFileSync('src/components/erp/shell/JanelaDeModulos.tsx', 'utf8')).toContain("className={`ff-janela-modulos ff-expansao${central ? ' ff-janela-modulos-central' : ''}`}");
-    const popover = readFileSync('src/components/erp/shell/Popover.tsx', 'utf8');
+    expect(lerFonte('src/components/erp/shell/JanelaDeModulos.tsx')).toContain("className={`ff-janela-modulos ff-expansao${central ? ' ff-janela-modulos-central' : ''}`}");
+    const popover = lerFonte('src/components/erp/shell/Popover.tsx');
     expect(popover).toContain("className={`ff-popover${expansao ? ' ff-expansao' : ''} ");
     // Fixo também: a origem sai da posição calculada para o painel (decisão 537).
     expect(popover).toMatch(/if \(expansao\) setOrigem\(`\$\{Math\.round\(b\.left \+ b\.width \/ 2 - p\.left\)\}px \$\{Math\.round\(b\.top \+ b\.height \/ 2 - p\.top\)\}px`\);/);
     // Decisão 537: todos os painéis da barra do topo nascem do botão (visão, parceiro, notificações, conta e os níveis da trilha).
     const usos = ['SeletorVisao', 'Notificacoes', 'MenuUsuario', 'Shell', 'CabecalhoIdentidade', 'NavLateral'].flatMap((n) => {
-      const f = readFileSync(`src/components/erp/shell/${n}.tsx`, 'utf8');
+      const f = lerFonte(`src/components/erp/shell/${n}.tsx`);
       return [...f.matchAll(/<Popover\n([\s\S]*?)>/g)].map((m) => [n, /\n\s*expansao\n/.test(m[1])] as const);
     });
     expect(usos.length).toBeGreaterThanOrEqual(8);
     expect(usos.filter(([, tem]) => !tem)).toEqual([]);
-    expect(readFileSync('src/components/erp/shell/NavLateral.tsx', 'utf8')).toMatch(/largura="w-\[620px\] max-\[899px\]:w-full"\s*\/\/[^\n]*\n\s*expansao\n/);
+    expect(lerFonte('src/components/erp/shell/NavLateral.tsx')).toMatch(/largura="w-\[620px\] max-\[899px\]:w-full"\s*\/\/[^\n]*\n\s*expansao\n/);
   });
 
   it('fundo de bloqueio: só opacidade, 220 ms ease, e a página continua reconhecível atrás', () => {
@@ -385,9 +386,9 @@ describe('padrão visual · movimento das camadas', () => {
     expect(css).not.toMatch(/infinite|alternate|animation-delay|transition-delay|:not\(\[open\]\)|bounce|overshoot/);
     // Os componentes fecham na hora: sem esperar animação nem temporizador.
     for (const arquivo of ['src/components/erp/ui/Dialogo.tsx', 'src/components/erp/shell/Popover.tsx', 'src/components/erp/shell/JanelaDeModulos.tsx']) {
-      expect(readFileSync(arquivo, 'utf8'), arquivo).not.toMatch(/animationend|transitionend|setTimeout|requestAnimationFrame/);
+      expect(lerFonte(arquivo), arquivo).not.toMatch(/animationend|transitionend|setTimeout|requestAnimationFrame/);
     }
-    expect(readFileSync('src/components/erp/ui/Dialogo.tsx', 'utf8')).toMatch(/if \(el\.open\) el\.close\(\);/);
+    expect(lerFonte('src/components/erp/ui/Dialogo.tsx')).toMatch(/if \(el\.open\) el\.close\(\);/);
   });
 
   it('movimento reduzido: nada anima nem transiciona, inclusive o fundo do diálogo (que `*` não alcança)', () => {
@@ -413,7 +414,7 @@ describe('padrão visual · popover ancorado sempre dentro da tela', () => {
   });
 
   it('abre por botão real, fecha por Escape, por toque fora e pelo foco que sai, e não chama o servidor para abrir ou fechar', () => {
-    const fonte = readFileSync('src/components/erp/shell/Popover.tsx', 'utf8');
+    const fonte = lerFonte('src/components/erp/shell/Popover.tsx');
     expect(fonte).toMatch(/aria-expanded=\{aberto\}/);
     expect(fonte).toMatch(/aria-controls=\{id\}/);
     expect(fonte).toMatch(/addEventListener\('pointerdown', fora\)/);
@@ -429,7 +430,7 @@ describe('padrão visual · popover ancorado sempre dentro da tela', () => {
     expect(foraDaCaixa(caixa, dentro)).toBe(false);
     expect(foraDaCaixa(caixa, null)).toBe(false);
     expect(fonte).not.toMatch(/fetch\(|use server|from '\.\/acoes'|router\./);
-    const dialogo = readFileSync('src/components/erp/ui/Dialogo.tsx', 'utf8');
+    const dialogo = lerFonte('src/components/erp/ui/Dialogo.tsx');
     expect(dialogo).not.toMatch(/fetch\(|use server|from '[^']*acoes'|router\./);
     // Diálogo nativo: showModal deixa o fundo inerte e prende o Tab; Escape e clique no fundo fecham; o foco volta.
     expect(dialogo).toMatch(/el\.showModal\(\)/);
@@ -440,8 +441,8 @@ describe('padrão visual · popover ancorado sempre dentro da tela', () => {
 });
 
 describe('padrão visual · grade de módulos do seletor de áreas', () => {
-  const navLateral = readFileSync('src/components/erp/shell/NavLateral.tsx', 'utf8');
-  const shell = readFileSync('src/components/erp/shell/Shell.tsx', 'utf8');
+  const navLateral = lerFonte('src/components/erp/shell/NavLateral.tsx');
+  const shell = lerFonte('src/components/erp/shell/Shell.tsx');
 
   it('colunas pela largura do painel, sem cartão nem borda; o bloco cresce com o texto', () => {
     const grade = regra('.ff-app .ff-grade-modulos');
@@ -450,7 +451,7 @@ describe('padrão visual · grade de módulos do seletor de áreas', () => {
     // A conta das colunas sai dos números reais: o vão da grade e a borda (1 px de cada lado) e o respiro (`p-1.5`) do painel.
     const vao = Number(/gap:\s*(\d+)px/.exec(grade)![1]);
     expect(vao).toBe(4);
-    expect(readFileSync('src/components/erp/shell/Popover.tsx', 'utf8')).toMatch(/max-w-\[calc\(100vw-24px\)\] border border-linha bg-painel p-1\.5 /);
+    expect(lerFonte('src/components/erp/shell/Popover.tsx')).toMatch(/max-w-\[calc\(100vw-24px\)\] border border-linha bg-painel p-1\.5 /);
     const colunas = (painel: number, barra = 0) => Math.floor((painel - 2 - 12 - barra + vao) / (120 + vao));
     // Barra do desktop: painel de 620 px, com e sem barra de rolagem clássica (15 px). Gaveta do celular: 287 px a 390 de
     // tela e 262 px a 320. Só 320 px com barra clássica cai para uma coluna (registrado como limite).
@@ -473,21 +474,21 @@ describe('padrão visual · grade de módulos do seletor de áreas', () => {
     const camada = Number(/(?:^| )z-(\d+)(?: |$)/.exec(lateral)![1]);
     expect(camada).toBe(30);
     // Acima de toda barra fixa ou presa das telas; abaixo do véu da ajuda (35) e do painel do próprio seletor (40).
-    const barras = [...readFileSync('src/components/erp/telas/dre/form-despesa.tsx', 'utf8').matchAll(/data-barra-fixa className="[^"]*z-(\d+)/g)].map((m) => Number(m[1]));
+    const barras = [...lerFonte('src/components/erp/telas/dre/form-despesa.tsx').matchAll(/data-barra-fixa className="[^"]*z-(\d+)/g)].map((m) => Number(m[1]));
     expect(barras.length).toBeGreaterThan(0);
     for (const b of barras) expect(b).toBeLessThan(camada);
-    expect(Number(/data-veu-de-ajuda className="[^"]*z-\[(\d+)\]/.exec(readFileSync('src/components/erp/shell/pontos.tsx', 'utf8'))![1])).toBeGreaterThan(camada);
-    expect(readFileSync('src/components/erp/shell/Popover.tsx', 'utf8')).toMatch(/ z-40 \$\{largura\}/);
+    expect(Number(/data-veu-de-ajuda className="[^"]*z-\[(\d+)\]/.exec(lerFonte('src/components/erp/shell/pontos.tsx'))![1])).toBeGreaterThan(camada);
+    expect(lerFonte('src/components/erp/shell/Popover.tsx')).toMatch(/ z-40 \$\{largura\}/);
   });
 
   it('nenhuma tela passa da camada da lateral: tudo o que o conteúdo posiciona fica abaixo de z-30, com as exceções registradas', () => {
     // A lateral (z-30) só cobre o conteúdo com o painel da grade aberto. Uma camada ≥ 30 numa tela empataria com ela (e, por
     // vir depois no DOM, ganharia) ou passaria por cima, e o painel voltaria a ficar por baixo de algo. Varre telas, kit e páginas.
     const pastas = ['src/components/erp/telas', 'src/components/erp/ui', 'src/app/erp', 'src/app/rodolfo'];
-    const arquivos = pastas.flatMap((d) => (readdirSync(d, { recursive: true }) as string[]).filter((f) => f.endsWith('.tsx')).map((f) => `${d}/${f}`));
+    const arquivos = pastas.flatMap((d) => (readdirSync(d, { recursive: true }) as string[]).filter((f) => f.endsWith('.tsx')).map((f) => `${d}/${f.replace(/\\/g, '/')}`));
     expect(arquivos.length).toBeGreaterThan(50);
     const camadas = arquivos.flatMap((arquivo) =>
-      readFileSync(arquivo, 'utf8').split('\n').flatMap((linha) =>
+      lerFonte(arquivo).split('\n').flatMap((linha) =>
         [...linha.matchAll(/(?:^|[\s"'`:])z-(?:(\d+)|\[(\d+)\])(?=[\s"'`]|$)/g)].map((m) => ({ arquivo, z: Number(m[1] ?? m[2]), telaCheia: /fixed inset-0/.test(linha) })),
       ),
     );
@@ -541,9 +542,9 @@ describe('padrão visual · grade de módulos do seletor de áreas', () => {
     for (const t of ['Tab', 'Escape', 'Enter', ' ', 'Home', 'a']) expect(vizinhoNaGrade(1, 8, 4, t)).toBeNull();
     // Alt, Ctrl, Cmd e Shift com seta são do navegador (voltar, avançar, seleção): o tratador sai antes de qualquer conta.
     // A regra das setas mora em `grade-teclado.ts` (a janela de Módulos usa a mesma, decisão 537).
-    expect(readFileSync('src/components/erp/shell/grade-teclado.ts', 'utf8')).toMatch(/return \(e: KeyboardEvent<HTMLElement>\) => \{\s*if \(e\.altKey \|\| e\.ctrlKey \|\| e\.metaKey \|\| e\.shiftKey\) return;/);
+    expect(lerFonte('src/components/erp/shell/grade-teclado.ts')).toMatch(/return \(e: KeyboardEvent<HTMLElement>\) => \{\s*if \(e\.altKey \|\| e\.ctrlKey \|\| e\.metaKey \|\| e\.shiftKey\) return;/);
     expect(navLateral).toContain("const andarPelaGradeDoSeletor = andarPelaGrade('a.ff-bloco-modulo');");
-    expect(readFileSync('src/components/erp/shell/JanelaDeModulos.tsx', 'utf8')).toContain("const andarPelosBlocos = andarPelaGrade('a.ff-bloco-compacto');");
+    expect(lerFonte('src/components/erp/shell/JanelaDeModulos.tsx')).toContain("const andarPelosBlocos = andarPelaGrade('a.ff-bloco-compacto');");
   });
 
   it('ícone de cor cheia: o desenho claro fica ≥ 3:1 sobre toda a paleta das áreas; o futuro não usa cor de área', () => {
