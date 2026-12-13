@@ -22,7 +22,10 @@ import {
   TODAS_AS_PERMISSOES,
   type Alcance,
 } from '@/lib/erp/permissoes';
+import { CAMPO, ROTULO } from '../../ui/campos';
 import { classeDeBotao, LINK_DE_TEXTO } from '../../ui/estilos';
+import { RodapeDoFiltro } from '../../ui/filtros';
+import { FiltroDaRede } from '../historico/filtro-da-rede';
 import { Metrica, Painel, Ponto, Vazio } from '../../ui/superficies';
 import { ListaHistorico } from '../historico/lista-historico';
 import { AcoesDaPessoa } from './acoes-pessoa';
@@ -170,29 +173,29 @@ export function TelaEquipe({
               }
               semRespiro
             >
-              {setoresEmUso.length > 0 && (
-                <nav
-                  aria-label="Filtrar por setor"
-                  className="flex gap-1.5 overflow-x-auto border-b border-linha px-5 py-3"
-                >
-                  <Link
-                    href={hrefBase}
-                    aria-current={!filtro ? 'true' : undefined}
-                    className="whitespace-nowrap ff-transicao inline-flex min-h-9 items-center rounded-full border border-linha-forte px-3 text-[13px] text-suave hover:text-texto aria-[current=true]:border-texto aria-[current=true]:bg-texto aria-[current=true]:font-semibold aria-[current=true]:text-fundo"
-                  >
-                    Todos os setores
-                  </Link>
-                  {setoresEmUso.map((s) => (
-                    <Link
-                      key={s}
-                      href={`${hrefBase}?setor=${s}`}
-                      aria-current={filtro === s ? 'true' : undefined}
-                      className="whitespace-nowrap ff-transicao inline-flex min-h-9 items-center rounded-full border border-linha-forte px-3 text-[13px] text-suave hover:text-texto aria-[current=true]:border-texto aria-[current=true]:bg-texto aria-[current=true]:font-semibold aria-[current=true]:text-fundo"
-                    >
-                      {SETORES[s]}
-                    </Link>
-                  ))}
-                </nav>
+              {/* FILTRO-POPUP (decisão 551): o setor fica atrás do botão Filtro; a contagem continua no topo do painel. Um setor
+                  do link sem ninguém ainda continua escolhido, para a pessoa ver o vazio e poder limpar. */}
+              {(setoresEmUso.length > 0 || filtro) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-linha px-5 py-3">
+                  {/* No Barney a Equipe abre na janela de módulo: `FiltroDaRede` mantém o pop-up e o Aplicar dentro dela. */}
+                  <FiltroDaRede id="equipe-filtro" acao={hrefBase}>
+                    <div className="p-4">
+                      <label htmlFor="equipe-setor" className={ROTULO}>
+                        Setor
+                      </label>
+                      <select id="equipe-setor" name="setor" defaultValue={filtro ?? ''} className={`${CAMPO} pr-8 sm:!min-h-11`}>
+                        <option value="">Todos os setores</option>
+                        {LISTA_DE_SETORES.filter((s) => s === filtro || setoresEmUso.includes(s)).map((s) => (
+                          <option key={s} value={s}>
+                            {SETORES[s]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <RodapeDoFiltro limparHref={filtro ? hrefBase : undefined} />
+                  </FiltroDaRede>
+                  <p className="min-w-0 text-[13px] text-suave">Setor: {filtro ? SETORES[filtro] : 'Todos os setores'}</p>
+                </div>
               )}
               {pessoas.length === 0 ? (
                 <Vazio titulo={filtro ? `Ninguém de ${SETORES[filtro]} ainda.` : 'Ninguém do parceiro entra ainda.'}>
