@@ -148,6 +148,32 @@ describe.each(['/erp/etiquetas', '/rodolfo/erp/teste/etiquetas'])('Histórico de
     expect(fora).toContain('Origem: Tudo');
     expect(fora).toContain('As impressões aparecem aqui a partir do primeiro pedido.');
   });
+
+  it('a paginação leva o período digitado em dd/mm (já em aaaa-mm-dd) e a origem', () => {
+    const periodo = lerPeriodoDoHistorico({ de: '01/12/2026', ate: '05/12/2026' }, HOJE);
+    const linha = {
+      id: 'imp-1',
+      solicitadaEm: new Date('2026-12-02T13:00:00Z'),
+      solicitadaPorNome: 'Ana',
+      transporte: 'PAPEL',
+      situacao: 'PREPARADA',
+      copias: 1,
+      resolucao: 203,
+      confirmadaEm: null,
+      confirmadaPorNome: null,
+      erro: null,
+      etiqueta: { id: 'et-1', nome: 'Molho da casa', codigo: 'A1B2', formato: '60x40', origem: 'LOTE', lote: 'L-1', quemFez: 'Ana' },
+    };
+    const h = historicoDeImpressoes({ periodo, origem: 'lote', total: 60, paginas: 3, pagina: 1, linhas: [linha] } as unknown as Partial<HistoricoDeImpressoes>);
+    const { fora } = separar(renderToStaticMarkup(createElement(TelaHistoricoDeImpressoes, { h, base })), aqui);
+    const links = [...fora.matchAll(/href="([^"]*pagina=2[^"]*)"/g)].map((m) => m[1]!.replace(/&amp;/g, '&'));
+    expect(links.length).toBeGreaterThan(0);
+    const url = new URL(links[0]!, 'http://x');
+    expect(url.pathname).toBe(aqui);
+    expect(url.searchParams.get('de')).toBe('2026-12-01');
+    expect(url.searchParams.get('ate')).toBe('2026-12-05');
+    expect(url.searchParams.get('origem')).toBe('lote');
+  });
 });
 
 describe('resumo dos filtros da produção', () => {
