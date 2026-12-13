@@ -2,7 +2,7 @@ import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { CamposDeClassificacao, type ContextoClassificacao } from '@/components/erp/telas/fichas/campos-classificacao';
-import { FiltrosDasFichas, type ClassificacaoDosFiltros } from '@/components/erp/telas/fichas/filtros';
+import { FormularioDeFiltrosDaFicha, type ClassificacaoDosFiltros } from '@/components/erp/telas/fichas/filtros';
 import { classificacaoVazia, type RegistroDeClassificacao } from '@/lib/erp/ficha-secoes-campos';
 import { lerFiltrosDeFicha } from '@/lib/erp/ficha-campos';
 
@@ -16,7 +16,7 @@ const contexto: ContextoClassificacao = {
 const campos = (props: Partial<ComponentProps<typeof CamposDeClassificacao>> = {}) => renderToStaticMarkup(createElement(CamposDeClassificacao, {
   contexto, valor: classificacaoVazia(), aoMudar: vi.fn(), registros: [], excluidos: [], erros: {}, bloqueio: false, aoGerenciar: vi.fn(), ...props,
 }));
-const filtros = (props: Partial<ComponentProps<typeof FiltrosDasFichas>> = {}) => renderToStaticMarkup(createElement(FiltrosDasFichas, {
+const filtros = (props: Partial<ComponentProps<typeof FormularioDeFiltrosDaFicha>> = {}) => renderToStaticMarkup(createElement(FormularioDeFiltrosDaFicha, {
   base: '/erp/fichas', filtros: lerFiltrosDeFicha({}), verCustos: false,
   classificacao: { secoesIniciais: vazia, subsecoesIniciais: null, buscar: contexto.buscar, gerir: contexto.gerir }, ...props,
 }));
@@ -98,22 +98,25 @@ describe('classificação: criação visível junto ao campo', () => {
 });
 
 describe('classificação: filtros preservam criação separada da aplicação do recorte', () => {
-  it.each(['/erp/fichas', '/rodolfo/erp/casa/fichas'])('criação fica como ação discreta de gestão na barra, depois dos seletores e do Aplicar, no filtro %s e mantém o GET', base => {
+  it.each(['/erp/fichas', '/rodolfo/erp/casa/fichas'])('criação vem após os seletores, antes de Mais filtros e Aplicar, e mantém o GET em %s', base => {
     const html = filtros({ base, filtros: lerFiltrosDeFicha({ q: 'Prato', cmv: ['IFOOD-acima'], faixaCmv: ['LOJA-favoravel'] }), verCustos: true });
     const nova = botao(html, 'Nova seção');
     expect(nova).toContain('type="button"'); expect(nova).toContain('aria-haspopup="dialog"');
-    // Filtros compactos: a criação sai de baixo de cada seletor (faixa extra) e vai para a barra de ações.
     expect(html.indexOf(nova)).toBeGreaterThan(html.indexOf(input(html, 'filtros-subsecao')));
-    expect(html.indexOf(nova)).toBeGreaterThan(html.indexOf('type="submit"'));
-    expect(html.indexOf(botao(html, 'Nova subseção'))).toBeGreaterThan(html.indexOf(nova));
-    expect(botao(html, 'Nova subseção')).toContain('disabled=""');
+    expect(html).toContain('id="fichas-situacao"');
+    expect(html.indexOf(nova)).toBeGreaterThan(html.indexOf('id="fichas-situacao"'));
+    const novaSubsecao = botao(html, 'Nova subseção');
+    expect(html.indexOf(novaSubsecao)).toBeGreaterThan(html.indexOf(nova));
+    expect(html.indexOf(novaSubsecao)).toBeLessThan(html.indexOf('id="fichas-mais-filtros-alternar"'));
+    expect(html.indexOf(novaSubsecao)).toBeLessThan(html.indexOf('type="submit"'));
+    expect(novaSubsecao).toContain('disabled=""');
     // Sem seção, a orientação fica no próprio controle (texto de espera) e é lida pelo leitor de tela.
-    expect(botao(html, 'Nova subseção')).toContain('aria-describedby="filtros-subsecao-orientacao"');
+    expect(novaSubsecao).toContain('aria-describedby="filtros-subsecao-orientacao"');
     expect(input(html, 'filtros-subsecao')).toContain('aria-describedby="filtros-subsecao-orientacao"');
     expect(input(html, 'filtros-subsecao')).toContain('placeholder="Escolha uma seção"');
     expect(html).toContain('<p id="filtros-subsecao-orientacao" class="sr-only">Escolha uma seção para filtrar ou criar uma subseção.</p>');
     expect(html).toContain(`action="${base}"`);
-    expect(html).toContain('value="Prato"');
+    expect(html).toMatch(/<input\b(?=[^>]*type="hidden")(?=[^>]*name="q")[^>]*value="Prato"/);
     const checks = [...html.matchAll(/<input\b[^>]*>/g)].map(([s]) => s).filter(s => s.includes('checked=""'));
     expect(checks).toHaveLength(2);
     expect(checks.filter(s => s.includes('name="cmv"') && s.includes('value="IFOOD-acima"'))).toHaveLength(1);

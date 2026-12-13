@@ -9,7 +9,7 @@ import { percentualComDuasCasas } from '@/lib/erp/cmv-categorias-campos';
 import type { SituacaoDasMetasPorCategoria } from '@/lib/erp/metas-categorias';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '../../ui/cabecalho';
-import { FiltroEmLinks } from '../../ui/filtros';
+import { FiltroDasMetasPorCategoria } from './filtros';
 import { LINK_DE_TEXTO } from '../../ui/estilos';
 import { Aviso, Contagem, Painel, Selo, Vazio } from '../../ui/superficies';
 import { ListaHistorico } from '../historico/lista-historico';
@@ -40,11 +40,7 @@ export function TelaDasMetasPorCategoria({
   return (
     <div className="space-y-6">
       <PageHeader icone="cadastro" cor={COR.dre} titulo="Metas por categoria" subtitulo={`${loja ? loja.nome : contexto} · quanto cada categoria deve pesar na receita bruta`}>
-        <FiltroEmLinks
-          rotulo="Metas da rede ou de uma loja"
-          quebra
-          opcoes={[{ href: base, rotulo: 'Rede', ativo: !loja }, ...s.lojas.map((l) => ({ href: `${base}?loja=${l.id}`, rotulo: l.nome, ativo: loja?.lojaId === l.id }))]}
-        />
+        <FiltroDasMetasPorCategoria base={base} lojas={s.lojas} lojaId={loja?.lojaId ?? ''} />
       </PageHeader>
 
       {bloqueio && (
