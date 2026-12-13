@@ -1,17 +1,18 @@
 /**
  * Consumo e conciliação de estoque (L.4) — os filtros: período com atalhos, lojas do acesso, insumo (por nome ou um só), categoria e o
- * que mostrar. É um formulário GET (o estado todo mora na URL e funciona sem JavaScript); a planilha e a impressão leem a MESMA URL.
- * Rótulo sempre à vista: quem não programa precisa saber o que cada caixa pergunta.
+ * que mostrar. A busca e o diálogo fazem GET separados. A planilha e a impressão leem o mesmo recorte da URL.
  */
 
 import Link from 'next/link';
 import type { OpcoesDoConsumo } from '@/lib/erp/consumo-estoque';
-import { atalhosDePeriodo, queryDoConsumo, type FiltrosDoConsumo } from '@/lib/erp/consumo-estoque-campos';
+import { atalhosDePeriodo, lerFiltrosDoConsumo, POR_PAGINA_PADRAO, queryDoConsumo, type FiltrosDoConsumo } from '@/lib/erp/consumo-estoque-campos';
 import { formatarData } from '@/lib/erp/compra-campos';
 import { CAMPO, ROTULO } from '../../ui/campos';
+import { AtalhosDoFiltro } from '../../ui/atalhos-do-filtro';
 import { CampoData } from '../../ui/campo-data';
 import { classeDeBotao, LINK_DE_TEXTO } from '../../ui/estilos';
-import { FiltrosRecolhiveis } from '../insumos/filtros-recolhiveis';
+import { BotaoFiltro } from '../../ui/filtro-popup';
+import { RodapeDoFiltro } from '../../ui/filtros';
 import { SELECT, SeletorDeLojas } from '../compras/relatorio-filtros';
 
 export const hrefDoConsumo = (caminho: string, f: FiltrosDoConsumo, mudar: Partial<FiltrosDoConsumo> = {}, opcoes: { semPagina?: boolean } = {}) => {
@@ -20,110 +21,91 @@ export const hrefDoConsumo = (caminho: string, f: FiltrosDoConsumo, mudar: Parti
 };
 
 /** Fecha o que foi aberto e volta à primeira página: o que se faz ao mudar de recorte. */
-export const RECORTE_NOVO_DO_CONSUMO: Partial<FiltrosDoConsumo> = { col: '', pagina: 1 };
-
-const ATIVOS = (f: FiltrosDoConsumo) => [f.lojaIds.length > 0, !!f.insumoId || !!f.q, !!f.categoriaId, f.so !== ''].filter(Boolean).length;
-
-export function AtalhosDoConsumo({ caminho, f, hoje }: { caminho: string; f: FiltrosDoConsumo; hoje: string }) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1" role="group" aria-label="Atalhos de período">
-      <span className="text-[13px] text-suave">Período:</span>
-      <ul className="flex flex-wrap gap-2">
-        {atalhosDePeriodo(hoje).map((a) => {
-          const atual = f.de === a.de && f.ate === a.ate;
-          return (
-            <li key={a.chave}>
-              <Link
-                href={hrefDoConsumo(caminho, f, { de: a.de, ate: a.ate, ...RECORTE_NOVO_DO_CONSUMO })}
-                aria-current={atual ? 'true' : undefined}
-                className="ff-transicao inline-flex min-h-9 items-center rounded-full border border-linha-forte px-3 text-[13px] text-texto hover:border-texto/35 hover:bg-texto/5 aria-[current=true]:border-texto aria-[current=true]:bg-forte aria-[current=true]:font-semibold [@media(pointer:coarse)]:min-h-11"
-              >
-                {a.rotulo}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
+export const RECORTE_NOVO_DO_CONSUMO: Partial<FiltrosDoConsumo> = { col: '', bucket: '', pagina: 1 };
 
 export function FormularioDoConsumo({ caminho, f, opcoes, hoje }: { caminho: string; f: FiltrosDoConsumo; opcoes: OpcoesDoConsumo; hoje: string }) {
+  const padrao = lerFiltrosDoConsumo({}, hoje);
+  const temFiltro = f.lojaIds.length || f.insumoId || f.categoriaId || f.so || f.de !== padrao.de || f.ate !== padrao.ate;
+  const limpar = temFiltro ? hrefDoConsumo(caminho, padrao, { q: f.q, porPagina: f.porPagina, volta: f.volta }) : undefined;
+  // O insumo exato tem precedência sobre q no relatório. Uma nova busca por nome substitui só essa escolha.
+  const levarNaBusca = new URLSearchParams(queryDoConsumo(f, { ...RECORTE_NOVO_DO_CONSUMO, q: '', insumoId: '' }));
   return (
-    <form key={queryDoConsumo(f)} role="search" action={caminho} className="space-y-3">
-      {f.porPagina !== 50 && <input type="hidden" name="por" value={f.porPagina} />}
-      {f.volta && <input type="hidden" name="volta" value={f.volta} />}
-      <div className="grid grid-cols-2 gap-2 lg:max-w-xl">
-        <div>
-          <label htmlFor="cons-de" className={ROTULO}>
-            De
-          </label>
-          <CampoData id="cons-de" name="de" defaultValue={formatarData(f.de)} aria-label="Data inicial (dd/mm/aaaa)" className="" />
+    <div className="flex min-w-0 flex-wrap items-start gap-2">
+      <form key={queryDoConsumo(f)} role="search" action={caminho} className="flex min-w-[min(19rem,100%)] max-w-xl flex-1 items-start gap-2">
+        {Array.from(levarNaBusca, ([nome, valor]) => <input key={`${nome}:${valor}`} type="hidden" name={nome} value={valor} />)}
+        <div className="min-w-0 flex-1">
+          <label htmlFor="cons-q" className="sr-only">Nome do insumo</label>
+          <input id="cons-q" name="q" type="search" defaultValue={f.q} placeholder="Nome do insumo" maxLength={80} autoComplete="off" aria-describedby="cons-ajuda" className={`${CAMPO} sm:!min-h-11`} />
+          <p id="cons-ajuda" className="mt-1 text-[12px] text-suave">
+            {f.insumoId ? 'Buscar por nome substitui o insumo selecionado.' : 'A busca também funciona sem acentos.'}
+          </p>
         </div>
-        <div>
-          <label htmlFor="cons-ate" className={ROTULO}>
-            Até
-          </label>
-          <CampoData id="cons-ate" name="ate" defaultValue={formatarData(f.ate)} aria-label="Data final (dd/mm/aaaa)" className="" />
-        </div>
-      </div>
-      <FiltrosRecolhiveis ativos={ATIVOS(f)} id="consumo-filtros" grade="grid-cols-2 lg:grid-cols-4">
-        <SeletorDeLojas lojas={opcoes.lojas} marcadas={f.lojaIds} />
-        <div className="col-span-2 sm:col-span-1">
-          <label htmlFor="cons-q" className={ROTULO}>
-            Nome do insumo
-          </label>
-          <input id="cons-q" name="q" type="search" defaultValue={f.q} placeholder="Ex.: cebola, açaí" autoComplete="off" className={CAMPO} />
-          <p className="mt-1 text-[12px] text-suave">Acha mesmo sem acento (açaí, acai).</p>
-        </div>
-        <div className="col-span-2 sm:col-span-1">
-          <label htmlFor="cons-insumo" className={ROTULO}>
-            Um insumo só
-          </label>
-          <select id="cons-insumo" name="insumo" defaultValue={f.insumoId} className={SELECT}>
-            <option value="">Todos os insumos</option>
-            {opcoes.listaDeInsumos.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.nome}
-              </option>
-            ))}
-          </select>
-          {opcoes.insumosTruncados && <p className="mt-1 text-[12px] text-suave">São muitos insumos; procure pelo nome para encurtar a lista.</p>}
-        </div>
-        <div className="col-span-2 sm:col-span-1">
-          <label htmlFor="cons-categoria" className={ROTULO}>
-            Categoria do insumo
-          </label>
-          <select id="cons-categoria" name="categoria" defaultValue={f.categoriaId} className={SELECT}>
-            <option value="">Todas as categorias</option>
-            {opcoes.categorias.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nome}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="col-span-2 sm:col-span-1">
-          <label htmlFor="cons-so" className={ROTULO}>
-            Mostrar
-          </label>
-          <select id="cons-so" name="so" defaultValue={f.so} className={SELECT}>
-            <option value="">Todos com movimento ou saldo</option>
-            <option value="atencao">Só o que pede atenção</option>
-            <option value="semcontagem">Só o que ficou sem contagem no período</option>
-          </select>
-        </div>
-      </FiltrosRecolhiveis>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" className={classeDeBotao('primario', 'w-full sm:w-auto')}>
-          Ver o consumo
-        </button>
-        <Link href={caminho} className={classeDeBotao('fantasma', 'px-3')}>
-          Limpar
-        </Link>
-      </div>
-      <AtalhosDoConsumo caminho={caminho} f={f} hoje={hoje} />
-    </form>
+        <button type="submit" className={classeDeBotao('secundario', 'shrink-0 sm:!min-h-11')}>Buscar</button>
+      </form>
+      <BotaoFiltro id="consumo-filtros">
+        <form action={caminho}>
+          {f.porPagina !== POR_PAGINA_PADRAO && <input type="hidden" name="por" value={f.porPagina} />}
+          {f.volta && <input type="hidden" name="volta" value={f.volta} />}
+          {f.q && <input type="hidden" name="q" value={f.q} />}
+          <div className="space-y-4 p-4">
+            <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="cons-de" className={ROTULO}>De</label>
+                <CampoData id="cons-de" name="de" defaultValue={formatarData(f.de)} aria-label="Data inicial (dd/mm/aaaa)" className="sm:!min-h-11" />
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="cons-ate" className={ROTULO}>Até</label>
+                <CampoData id="cons-ate" name="ate" defaultValue={formatarData(f.ate)} aria-label="Data final (dd/mm/aaaa)" className="sm:!min-h-11" />
+              </div>
+            </div>
+            <AtalhosDoFiltro opcoes={atalhosDePeriodo(hoje)} inicial={{ de: f.de, ate: f.ate }} />
+            <div className="grid grid-cols-2 gap-3">
+              <SeletorDeLojas lojas={opcoes.lojas} marcadas={f.lojaIds} />
+              <div className="col-span-2 min-w-0 sm:col-span-1">
+                <label htmlFor="cons-insumo" className={ROTULO}>
+                  Um insumo só
+                </label>
+                <select id="cons-insumo" name="insumo" defaultValue={f.insumoId} className={SELECT}>
+                  <option value="">Todos os insumos</option>
+                  {f.insumoId && !opcoes.listaDeInsumos.some(i => i.id === f.insumoId) && <option value={f.insumoId}>Insumo selecionado</option>}
+                  {opcoes.listaDeInsumos.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.nome}
+                    </option>
+                  ))}
+                </select>
+                {opcoes.insumosTruncados && <p className="mt-1 text-[12px] text-suave">São muitos insumos; procure pelo nome para encurtar a lista.</p>}
+              </div>
+              <div className="col-span-2 min-w-0 sm:col-span-1">
+                <label htmlFor="cons-categoria" className={ROTULO}>
+                  Categoria do insumo
+                </label>
+                <select id="cons-categoria" name="categoria" defaultValue={f.categoriaId} className={SELECT}>
+                  <option value="">Todas as categorias</option>
+                  {f.categoriaId && !opcoes.categorias.some(c => c.id === f.categoriaId) && <option value={f.categoriaId}>Categoria selecionada</option>}
+                  {opcoes.categorias.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2 min-w-0 sm:col-span-1">
+                <label htmlFor="cons-so" className={ROTULO}>
+                  Mostrar
+                </label>
+                <select id="cons-so" name="so" defaultValue={f.so} className={SELECT}>
+                  <option value="">Todos com movimento ou saldo</option>
+                  <option value="atencao">Só o que pede atenção</option>
+                  <option value="semcontagem">Só o que ficou sem contagem no período</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <RodapeDoFiltro limparHref={limpar} />
+        </form>
+      </BotaoFiltro>
+    </div>
   );
 }
 
@@ -144,10 +126,10 @@ export function ChipsDoConsumo({ caminho, f, opcoes, insumoNome }: { caminho: st
       <span className="text-[13px] text-suave">Valendo:</span>
       <ul className="flex flex-wrap gap-2">
         {itens.map((x) => (
-          <li key={x.chave}>
+          <li key={x.chave} className="min-w-0 max-w-full">
             <Link
               href={hrefDoConsumo(caminho, f, { ...x.sem, ...RECORTE_NOVO_DO_CONSUMO })}
-              className="ff-transicao inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full border border-linha-forte px-3 text-[13px] text-texto hover:border-texto/35 hover:bg-texto/5 [@media(pointer:coarse)]:min-h-11"
+              className="ff-transicao inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-linha-forte px-3 text-[13px] text-texto hover:border-texto/35 hover:bg-texto/5"
             >
               <span className="min-w-0 truncate">{x.rotulo}</span>
               <span aria-hidden>×</span>
@@ -158,7 +140,7 @@ export function ChipsDoConsumo({ caminho, f, opcoes, insumoNome }: { caminho: st
       </ul>
       <Link
         href={hrefDoConsumo(caminho, f, { lojaIds: [], insumoId: '', q: '', categoriaId: '', so: '', ...RECORTE_NOVO_DO_CONSUMO })}
-        className={`${LINK_DE_TEXTO} inline-flex min-h-9 items-center [@media(pointer:coarse)]:min-h-11`}
+        className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}
       >
         Limpar filtros
       </Link>
