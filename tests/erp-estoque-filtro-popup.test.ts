@@ -16,6 +16,7 @@ function separar(html: string, caminho: string) {
   const janelas = html.match(/<dialog\b[\s\S]*?<\/dialog>/g) ?? [];
   expect(janelas).toHaveLength(1);
   const popup = janelas[0];
+  if (!popup) throw new Error('A tela deve montar o diálogo de filtros.');
   const fora = html.replace(popup, '');
   expect(popup).toContain('<form action="' + caminho + '"');
   expect(popup).toContain('data-rodape-do-dialogo');
