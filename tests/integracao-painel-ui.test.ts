@@ -1,4 +1,4 @@
-import { createElement, isValidElement, type ReactNode } from 'react';
+import { createElement, isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { PainelAnalytics as DadosPainel, ResultadoDoPainelAnalytics, ResumoDoPainelAnalytics } from '@/lib/integracoes/ifood/painel-campos';
@@ -8,6 +8,13 @@ import { PainelAnalytics } from '@/components/erp/telas/integracoes/painel-analy
 import { PagamentosDoPainel } from '@/components/erp/telas/integracoes/painel-pagamentos';
 import { ComplementaresDoPainel } from '@/components/erp/telas/integracoes/painel-complementares';
 import { hrefDoPainelAnalytics } from '@/components/erp/telas/integracoes/painel-filtros';
+
+// A renderização estática não dispara o clique em Filtro. Montar só o diálogo desta tela aberto.
+vi.mock('@/components/erp/ui/Dialogo', async (original) => {
+  const { Dialogo } = await original<typeof import('@/components/erp/ui/Dialogo')>();
+  return { Dialogo: (props: ComponentProps<typeof Dialogo>) =>
+    createElement(Dialogo, { ...props, aberto: props.aberto || props.id === 'analytics-filtro' }) };
+});
 
 vi.mock('@/lib/db', () => { throw new Error('UI do painel não consulta banco.'); });
 vi.mock('@/lib/integracoes/core/painel-analytics', () => { throw new Error('UI não importa leitor financeiro.'); });

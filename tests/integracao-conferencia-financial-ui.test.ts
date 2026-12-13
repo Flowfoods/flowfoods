@@ -1,3 +1,4 @@
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TelaConferenciaFinancial } from '@/components/erp/telas/integracoes/tela-conferencia-financial';
@@ -9,6 +10,13 @@ import { readFileSync } from 'node:fs';
 
 vi.mock('@/lib/integracoes/core/conferencia-financial', () => ({ lerConferenciaFinancial: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
+
+// A renderização estática não dispara o clique em Filtro. Montar só o diálogo desta tela aberto.
+vi.mock('@/components/erp/ui/Dialogo', async (original) => {
+  const { Dialogo } = await original<typeof import('@/components/erp/ui/Dialogo')>();
+  return { Dialogo: (props: ComponentProps<typeof Dialogo>) =>
+    createElement(Dialogo, { ...props, aberto: props.aberto || props.id === 'financial-filtro' }) };
+});
 
 const loja = { id: 'loja-consulta', nome: 'Unidade selecionada' };
 const consulta: Extract<ResultadoConferenciaFinancial, { ok: true }> = {
@@ -132,7 +140,9 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     expect(ler).toHaveBeenLastCalledWith(expect.anything(), ctx.alcance, contexto,
       { lojaId: loja.id, competencia: '2026-06', conexaoLeitura: 'c2' });
     expect(tela).toContain('Nenhuma leitura da API disponível para Marca dois · Origem dois nesta competência.');
-    expect(tela).toContain('fonteLeitura=*#leituras-api');
+    expect(tela).toContain('name="fonteLeitura"');
+    expect(tela).toContain('<option value="*">Todas as origens</option>');
+    expect(tela).toMatch(/<option [^>]*value="c2"[^>]*selected=""[^>]*>Marca dois · Origem dois<\/option>/);
     expect(tela).not.toContain('Ver leituras anteriores');
     const leitura = { ...origem, id: 'observacao-anterior', marcaId: null, observadoEm: new Date('2026-07-01T00:00:00Z'),
       paginas: 1, eventos: 2, impactoCentavos: '110', pendencias: [] };
@@ -158,8 +168,8 @@ describe('tela de conferência Financial · fontes e navegação', () => {
       paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
     const tela = await html({}, central);
     const rotulo = (id: string) => nome + ' · origem final ' + id.slice(-8);
-    expect(tela).toContain(rotulo(a.conexaoId) + '</a>');
-    expect(tela).toContain(rotulo(b.conexaoId) + '</a>');
+    expect(tela).toContain(rotulo(a.conexaoId) + '</option>');
+    expect(tela).toContain(rotulo(b.conexaoId) + '</option>');
     expect(tela).toContain('Histórico de ' + rotulo(b.conexaoId));
     expect(tela).toContain(rotulo(b.conexaoId) + '</h3>');
     ler.mockResolvedValue(base);
