@@ -153,6 +153,12 @@ test.describe('Dono da rede', () => {
       const loja = p.locator('input[type="checkbox"][name="loja"][value="' + lojaPenha.id + '"]');
       if (!await loja.isVisible()) await loja.locator('xpath=ancestor::details[1]').locator('summary').click();
       await loja.check();
+      const botao = aplicar(p);
+      await expect(botao).toBeInViewport({ ratio: 1 });
+      expect(await botao.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }), 'Aplicar recebe o toque após expandir a lista de lojas').toBe(true);
       await confirmar(page, 'loja', lojaPenha.id);
       await abrirFiltros(page);
       expect(await valores()).toEqual(antes);
