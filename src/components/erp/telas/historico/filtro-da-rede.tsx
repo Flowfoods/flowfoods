@@ -1,33 +1,25 @@
 'use client';
 
 /**
- * O botão Filtro (decisão 551) nas telas de Rede e Equipe que, no nível 1, abrem na janela de módulo (Equipe e Histórico,
- * `TELAS_DA_JANELA`). Ali o pop-up é um diálogo dentro de outro, e duas coisas mudam em relação às outras telas:
- *
- * - Escape: o `cancel` do pop-up sobe pela árvore do React até o `onCancel` da janela, que fecharia a janela inteira. O
- *   evento para aqui; o pop-up já tratou o dele.
- * - Aplicar: o GET nativo recarregaria a página e tiraria a pessoa da janela. Dentro dela, o envio vira o clique num link
- *   para o mesmo endereço, que a janela trata como trata os links (pergunta de rascunho, troca do endereço sem sair). Fora
- *   da janela, segue o GET de sempre.
- *
- * O formulário é marcado como filtro (`method="get"`, `data-filtro`): mudar a escolha no pop-up não é alteração não salva.
- * O pop-up fecha quando o endereço muda (Aplicar ou Limpar dentro da janela, onde a janela intercepta o clique antes dele).
- * Correção local até o padrão comum tratar diálogo dentro de diálogo; os componentes comuns não mudam.
+ * A janela do Barney intercepta links para verificar rascunhos antes de navegar. Dentro dela o filtro segue
+ * esse mesmo caminho. Na página, a navegação interna conserva o formulário Nova pessoa e o link recém-gerado.
  */
 
 import { useContext, useEffect, useRef, type ReactNode, type SyntheticEvent } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { destinoDoClique } from '../../shell/MolduraDaJanela';
 import { BotaoFiltro } from '../../ui/filtro-popup';
 import { FecharFiltro } from '../../ui/limpar-filtro';
 
+// O Escape do diálogo de filtros não deve cancelar também a janela que o contém.
 const parar = (e: SyntheticEvent) => e.stopPropagation();
-// `onCancel`/`onClose` são do <dialog> nos tipos, mas o React os entrega a qualquer ancestral na árvore: é aqui que paramos.
 const SO_O_POP_UP = { onCancel: parar, onClose: parar };
 
 export function FiltroDaRede({ id, acao, children }: { id: string; acao: string; children: ReactNode }) {
+  const busca = useSearchParams()?.toString() ?? '';
   return (
     <span className="contents" {...SO_O_POP_UP}>
-      <BotaoFiltro id={id}>
+      <BotaoFiltro id={id} fecharAoMudar={busca}>
         <FormularioDoFiltro acao={acao}>{children}</FormularioDoFiltro>
       </BotaoFiltro>
     </span>
@@ -36,28 +28,42 @@ export function FiltroDaRede({ id, acao, children }: { id: string; acao: string;
 
 function FormularioDoFiltro({ acao, children }: { acao: string; children: ReactNode }) {
   const fechar = useContext(FecharFiltro);
-  const busca = useSearchParams()?.toString() ?? '';
-  const aoAbrir = useRef(busca);
+  const router = useRouter();
+  const formulario = useRef<HTMLFormElement>(null);
   const link = useRef<HTMLAnchorElement>(null);
 
   useEffect(() => {
-    if (busca !== aoAbrir.current) fechar?.();
-  }, [busca, fechar]);
+    const form = formulario.current;
+    if (!form?.closest('dialog.ff-janela')) return;
+    // Quando a janela intercepta Limpar, o clique já está cancelado e o Link não o recebe. Mesmo quando a URL não
+    // muda, o aviso de alteração não salva tem de ficar acessível. Preserva abrir em outra aba.
+    function aoClicar(e: MouseEvent) {
+      if (e.defaultPrevented && e.target instanceof Element && form?.contains(e.target) && destinoDoClique(e)) fechar?.();
+    }
+    document.addEventListener('click', aoClicar, true);
+    return () => document.removeEventListener('click', aoClicar, true);
+  }, [fechar]);
 
   return (
     <form
+      ref={formulario}
       action={acao}
       method="get"
       data-filtro=""
       onSubmit={(e) => {
-        const form = e.currentTarget;
-        if (!form.closest('dialog.ff-janela') || !link.current) return;
         e.preventDefault();
+        const form = e.currentTarget;
         const q = new URLSearchParams();
         for (const [k, v] of new FormData(form)) if (typeof v === 'string' && v) q.set(k, v);
-        const t = q.toString();
-        link.current.setAttribute('href', t ? `${acao}?${t}` : acao);
-        link.current.click();
+        const destino = q.size ? `${acao}?${q}` : acao;
+        fechar?.();
+        if (destino === window.location.pathname + window.location.search) return;
+        if (form.closest('dialog.ff-janela')) {
+          link.current?.setAttribute('href', destino);
+          link.current?.click();
+        } else {
+          router.push(destino, { scroll: false });
+        }
       }}
     >
       {children}

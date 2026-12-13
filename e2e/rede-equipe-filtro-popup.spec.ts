@@ -1,4 +1,5 @@
 /** Decisão 551 · botão Filtro em Rede e Equipe (histórico de alterações e equipe), no ERP e na janela de módulo do Barney. Somente massa local. */
+import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { abrir, sessaoDe } from './apoio';
@@ -74,6 +75,8 @@ test.describe('Dono da rede', () => {
   test('equipe: o setor do link abre escolhido, Escape descarta, Aplicar e Limpar voltam a todos os setores', async ({ page }) => {
     await abrir(page, '/erp/equipe?setor=COZINHA');
     await expect(page.getByText('Setor: Cozinha', { exact: true })).toBeVisible();
+    const nome = page.locator('#nova-pessoa input[name="nome"]');
+    await nome.fill('Rascunho da equipe');
     let { p, botao } = await abrirFiltros(page);
     const setor = p.locator('select[name="setor"]');
     await expect(setor).toHaveValue('COZINHA');
@@ -84,10 +87,15 @@ test.describe('Dono da rede', () => {
     expect(new URL(page.url()).searchParams.get('setor')).toBe('COZINHA');
     ({ p } = await abrirFiltros(page));
     await expect(setor).toHaveValue('COZINHA');
+    await aplicar(p).click();
+    await expect(p).toBeHidden();
+    await expect(nome).toHaveValue('Rascunho da equipe');
+    ({ p } = await abrirFiltros(page));
     await setor.selectOption('');
     await aplicar(p).click();
     await expect(page).toHaveURL((u) => !u.searchParams.get('setor'));
     await expect(p).toBeHidden();
+    await expect(nome).toHaveValue('Rascunho da equipe');
 
     await abrir(page, '/erp/equipe?setor=COZINHA');
     ({ p } = await abrirFiltros(page));
@@ -105,10 +113,9 @@ test('Barney: na janela de módulo, o filtro do Histórico fica na janela e o Es
   const usuario = await prepararOperador(db);
   try {
     await entrarNoBarney(page, usuario);
-    await page.goto('/rodolfo/erp/teste-casa-alfa/equipe');
-    // Navegar por dentro do parceiro abre o Histórico na janela de módulo, por cima da Equipe.
-    await page.getByRole('link', { name: 'Ver o histórico completo', exact: true }).click();
-    const modulo = page.locator('dialog.ff-janela');
+    // Um link direto de Equipe mantém a navegação em tela inteira. A janela nasce no início do parceiro.
+    const modulo = await abrirEquipeNaJanela(page);
+    await modulo.getByRole('link', { name: 'Ver o histórico completo', exact: true }).click();
     await expect(modulo).toBeVisible();
     await expect(page).toHaveURL((u) => u.pathname === '/rodolfo/erp/teste-casa-alfa/historico' && u.searchParams.get('entidade') === 'AcessoParceiro');
     await expect(modulo.getByText('Alterações de: Acessos', { exact: true })).toBeVisible();
@@ -137,6 +144,70 @@ test('Barney: na janela de módulo, o filtro do Histórico fica na janela e o Es
     await expect(modulo).toBeVisible();
     await expect(modulo.getByText('Alterações de: Tudo', { exact: true })).toBeVisible();
   } finally {
+    await db.auditLog.deleteMany({ where: { userId: usuario.id } });
+    await db.user.delete({ where: { id: usuario.id } });
+    await db.$disconnect();
+  }
+});
+
+async function abrirEquipeNaJanela(page: Page) {
+  await page.goto('/rodolfo/erp/teste-casa-alfa');
+  await page.getByRole('link', { name: 'Rede e Equipe', exact: true }).last().click();
+  const modulo = page.locator('dialog.ff-janela');
+  await expect(modulo).toBeVisible();
+  await modulo.getByRole('link', { name: 'Equipe', exact: true }).click();
+  await expect(modulo.locator('#nova-pessoa input[name="nome"]')).toBeAttached();
+  return modulo;
+}
+
+test('Barney: reaplicar o setor fecha só o filtro e a confirmação protege Nova pessoa ao aplicar e limpar', async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  if (!baseURL || !process.env.DATABASE_URL || [baseURL, process.env.DATABASE_URL].some((d) => !['localhost', '127.0.0.1'].includes(new URL(d).hostname))) {
+    throw new Error('Use o servidor e o banco locais.');
+  }
+  const db = new PrismaClient();
+  const usuario = await prepararOperador(db);
+  const email = randomUUID() + '@example.invalid';
+  try {
+    const parceiro = await db.parceiroFlow.findUniqueOrThrow({ where: { slug: 'teste-casa-alfa' } });
+    const membro = await db.usuarioErp.create({ data: { nome: 'Cozinha de teste', email } });
+    await db.acessoParceiro.create({ data: { usuarioId: membro.id, parceiroId: parceiro.id, perfilBase: 'OPERADOR', setores: ['COZINHA'] } });
+    await entrarNoBarney(page, usuario);
+    const modulo = await abrirEquipeNaJanela(page);
+    const nome = modulo.locator('#nova-pessoa input[name="nome"]');
+    const continuar = modulo.getByRole('button', { name: 'Continuar editando' });
+    let { p } = await abrirFiltros(page, modulo);
+    await p.getByLabel('Setor', { exact: true }).selectOption('COZINHA');
+    await aplicar(p).click();
+    await expect(p).toBeHidden();
+    await expect(modulo.getByText('Setor: Cozinha', { exact: true })).toBeVisible();
+    await nome.fill('Rascunho da equipe');
+    ({ p } = await abrirFiltros(page, modulo));
+    await aplicar(p).click();
+    await expect(p).toBeHidden();
+    await expect(continuar).toHaveCount(0);
+    await expect(nome).toHaveValue('Rascunho da equipe');
+
+    for (const modo of ['aplicar', 'limpar']) {
+      ({ p } = await abrirFiltros(page, modulo));
+      if (modo === 'aplicar') {
+        await p.getByLabel('Setor', { exact: true }).selectOption('');
+        await aplicar(p).click();
+      } else {
+        await limpar(p).click();
+      }
+      await expect(p).toBeHidden();
+      await expect(continuar).toBeVisible();
+      await continuar.click();
+      await expect(nome).toHaveValue('Rascunho da equipe');
+      await expect(page).toHaveURL((u) => u.searchParams.get('setor') === 'COZINHA');
+    }
+  } finally {
+    const membro = await db.usuarioErp.findUnique({ where: { email } });
+    if (membro) {
+      await db.acessoParceiro.deleteMany({ where: { usuarioId: membro.id } });
+      await db.usuarioErp.delete({ where: { id: membro.id } });
+    }
     await db.auditLog.deleteMany({ where: { userId: usuario.id } });
     await db.user.delete({ where: { id: usuario.id } });
     await db.$disconnect();
