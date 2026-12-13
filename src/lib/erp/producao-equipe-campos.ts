@@ -13,7 +13,7 @@
  */
 
 import { diasEntre, somarDias } from './contagem-campos';
-import { formatarData, hojeNoRio } from './compra-campos';
+import { formatarData, hojeNoRio, lerData } from './compra-campos';
 import { formatarRendimento, rendimentoDoLote } from './producao-campos';
 import { formatarQuantidade, type Unidade } from './unidades';
 
@@ -90,8 +90,8 @@ export interface PeriodoDoHistorico {
   aviso: string | null;
 }
 
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const ehDia = (v: unknown): v is string => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`)) && new Date(`${v}T12:00:00Z`).toISOString().slice(0, 10) === v;
+/** Dia válido vindo da URL: `aaaa-mm-dd` (links antigos) ou `dd/mm/aaaa` (o campo de data do pop-up Filtro). */
+const diaDaUrl = (v: unknown): string | null => (typeof v === 'string' ? lerData(v) : null);
 
 function doAtalho(a: AtalhoDoPeriodo, hoje: string): PeriodoDoHistorico {
   const dias = a === 'hoje' ? 1 : Number(a);
@@ -99,13 +99,26 @@ function doAtalho(a: AtalhoDoPeriodo, hoje: string): PeriodoDoHistorico {
 }
 
 /**
- * O período pedido na URL: `?periodo=hoje|7|30` ou `?de=aaaa-mm-dd&ate=aaaa-mm-dd` (só `de` = aquele dia). Padrão: os
- * últimos 7 dias. O fim nunca passa de hoje; de/até trocados se invertem; mais de 92 dias encurta o começo (com o aviso).
+ * Os atalhos Hoje · 7 dias · 30 dias com as datas que cada um preenche no pop-up Filtro (FILTRO-POPUP, decisão 551): tocar
+ * num atalho só troca o rascunho de/até; quem envia é "Aplicar filtros". Mesmas datas que `?periodo=` daria.
+ */
+export function atalhosDoHistorico(hoje: string): { chave: AtalhoDoPeriodo; rotulo: string; de: string; ate: string }[] {
+  return ATALHOS_DO_PERIODO.map((a) => {
+    const p = doAtalho(a.chave, hoje);
+    return { chave: a.chave, rotulo: a.rotulo, de: p.de, ate: p.ate };
+  });
+}
+
+/**
+ * O período pedido na URL: `?periodo=hoje|7|30` ou `?de=…&ate=…` (só `de` = aquele dia), com as datas em `aaaa-mm-dd` ou
+ * `dd/mm/aaaa`. Padrão: os últimos 7 dias. O fim nunca passa de hoje; de/até trocados se invertem; mais de 92 dias encurta o
+ * começo (com o aviso). Data impossível conta como não informada.
  */
 export function lerPeriodoDoHistorico(q: { periodo?: unknown; de?: unknown; ate?: unknown }, hoje: string): PeriodoDoHistorico {
-  if (ehDia(q.de)) {
-    let de = q.de;
-    let ate = ehDia(q.ate) ? q.ate : q.de;
+  const deDaUrl = diaDaUrl(q.de);
+  if (deDaUrl) {
+    let de = deDaUrl;
+    let ate = diaDaUrl(q.ate) ?? deDaUrl;
     const avisos: string[] = [];
     if (de > ate) [de, ate] = [ate, de];
     if (ate > hoje) {
