@@ -12,9 +12,12 @@ import { LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import type { Prisma } from '@prisma/client';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
-import { FiltroEmLinks } from '@/components/erp/ui/filtros';
+import { RodapeDoFiltro } from '@/components/erp/ui/filtros';
+import { BotaoFiltro } from '@/components/erp/ui/filtro-popup';
+import { CAMPO, ROTULO } from '@/components/erp/ui/campos';
 import { Aviso, Citacao, Metrica, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { ROTULO_DA_INTENCAO, rotulo } from '@/lib/rodolfo/rotulos';
+import { FiltroDaInbox } from './filtro';
 import { Responder } from './responder';
 import { exigirNivel1 } from '@/lib/erp/contexto';
 import { INSTANCIA } from '@/lib/rodolfo/estado';
@@ -86,14 +89,22 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         titulo="Inbox"
         subtitulo="Quem respondeu já teve a cadência pausada automaticamente."
       >
-        <FiltroEmLinks
-          rotulo="Filtrar por intenção"
-          opcoes={FILTROS.map((f) => ({
-            href: f ? `/rodolfo/inbox?intencao=${f}` : '/rodolfo/inbox',
-            rotulo: f === '' ? 'Todas' : f === 'SEM' ? 'Sem classificar' : rotulo(ROTULO_DA_INTENCAO, f),
-            ativo: (params.intencao ?? '') === f,
-          }))}
-        />
+        <div className="flex flex-wrap items-center gap-3">
+          {params.intencao && <span className="text-sm text-suave">{params.intencao === 'SEM' ? 'Sem classificar' : rotulo(ROTULO_DA_INTENCAO, params.intencao)}</span>}
+          <BotaoFiltro id="inbox-filtro">
+            <FiltroDaInbox atual={params.intencao ?? ''}>
+              <div className="min-w-0 p-4">
+                <label htmlFor="inbox-intencao" className={ROTULO}>Intenção</label>
+                <select id="inbox-intencao" name="intencao" defaultValue={params.intencao ?? ''} className={CAMPO + ' sm:!min-h-11'}>
+                  {FILTROS.map(f => (
+                    <option key={f} value={f}>{f === '' ? 'Todas' : f === 'SEM' ? 'Sem classificar' : rotulo(ROTULO_DA_INTENCAO, f)}</option>
+                  ))}
+                </select>
+              </div>
+              <RodapeDoFiltro limparHref={params.intencao ? '/rodolfo/inbox' : undefined} />
+            </FiltroDaInbox>
+          </BotaoFiltro>
+        </div>
       </PageHeader>
 
       <div className="grid grid-cols-3 gap-3">
