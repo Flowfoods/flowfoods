@@ -139,6 +139,15 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     expect(c.registrar).toHaveBeenCalledTimes(codigo === 0 ? 1 : 0);
   });
 
+  it.each([true, false])('interrompe a continuação vazia sem publicar o subtotal, próxima página=%s', async mais => {
+    const c = cenario(n => resposta(n === 1 ? pagina(1, [evento], true) : pagina(n, [], mais)));
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: {
+      estado: 'INCONCLUSIVA', motivo: 'paginacao-inconclusiva', impactoCentavos: null,
+    } });
+    expect(c.registrar).not.toHaveBeenCalled();
+    expect(c.requisicoes).toHaveLength(4);
+  });
+
   it.each([204, 403, 429, 503])('interrompe no HTTP %i da segunda página sem devolver subtotal', async status => {
     const c = cenario(n => n === 1 ? resposta(pagina(1, [evento], true)) : resposta(null, status));
     expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { impactoCentavos: null, http: status } });
