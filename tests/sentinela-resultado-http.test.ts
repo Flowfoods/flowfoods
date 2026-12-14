@@ -21,13 +21,20 @@ function funcao(nome: string): string {
 /** Literal de bash entre aspas simples: os valores vão no texto do programa, sem depender de ambiente. */
 const aspas = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** Roda `resultado_http código corpo marcador` com o corpo gravado num temporário; devolve a saída. */
-function resultado(codigo: string, corpo: string, marcador = ''): string {
+const VPS = '192.0.2.10';
+type Onde = { marcador?: string; dominio?: string; ip?: string };
+
+/**
+ * Roda `resultado_http código corpo marcador domínio ip` com o corpo gravado num temporário e o IP da VPS
+ * definido como no script; devolve a saída. Por padrão, um domínio de API com DNS na VPS e sem marcador.
+ */
+function resultado(codigo: string, corpo: string, { marcador = '', dominio = 'api.exemplo.test', ip = VPS }: Onde = {}): string {
   const programa = [
+    `VPS_IP=${aspas(VPS)}`,
     funcao('resultado_http'),
     'corpo=$(mktemp)',
     `printf '%s' ${aspas(corpo)} > "$corpo"`,
-    `resultado_http ${aspas(codigo)} "$corpo" ${aspas(marcador)}`,
+    `resultado_http ${aspas(codigo)} "$corpo" ${aspas(marcador)} ${aspas(dominio)} ${aspas(ip)}`,
     'rm -f "$corpo"',
   ].join('\n');
   const r = spawnSync('bash', [], { input: programa, encoding: 'utf8' });
@@ -48,11 +55,12 @@ describe.skipIf(!temBash)('Sentinela · resultado_http (bash real, respostas sin
   });
 
   it('com marcador: OK só quando o texto está na página', () => {
-    expect(resultado('200', '<h1>Gastronomia que flui</h1>', 'Gastronomia que flui')).toBe('OK');
-    expect(resultado('200', '<h1>Outra coisa</h1>', 'Gastronomia que flui')).toBe('conteúdo inesperado');
+    const marcador = 'Gastronomia que flui';
+    expect(resultado('200', '<h1>Gastronomia que flui</h1>', { marcador, dominio: 'site.exemplo.test' })).toBe('OK');
+    expect(resultado('200', '<h1>Outra coisa</h1>', { marcador, dominio: 'site.exemplo.test' })).toBe('conteúdo inesperado');
   });
 
-  it('404 com página da própria aplicação, sem marcador: no ar, anotado', () => {
+  it('404 com página da própria aplicação em domínio api.* com DNS na VPS: no ar, anotado', () => {
     const r = resultado('404', PAGINA_DA_APLICACAO);
     expect(r).toBe('OK · 404 da aplicação na raiz');
     // A sentinela conta e decide pela marca "| OK" no começo da coluna de resultado.
@@ -69,7 +77,20 @@ describe.skipIf(!temBash)('Sentinela · resultado_http (bash real, respostas sin
   });
 
   it('404 em domínio com marcador: falha, mesmo com página da aplicação', () => {
-    expect(resultado('404', PAGINA_DA_APLICACAO, 'Gastronomia que flui')).toBe('HTTP 404');
+    expect(resultado('404', PAGINA_DA_APLICACAO, { marcador: 'Gastronomia que flui' })).toBe('HTTP 404');
+  });
+
+  it('404 com página de aplicação fora de api.*: falha (site com deploy quebrado, pasta vazia no nginx)', () => {
+    const nginx = '<html>\n<head><title>404 Not Found</title></head>\n<body>\n<center><h1>404 Not Found</h1></center>\n<hr><center>nginx</center>\n</body>\n</html>\n';
+    for (const dominio of ['exemplo.test', 'www.exemplo.test', 'admin.exemplo.test', 'apiario.exemplo.test', 'x.api.exemplo.test']) {
+      expect(resultado('404', nginx, { dominio }), dominio).toBe('HTTP 404');
+      expect(resultado('404', PAGINA_DA_APLICACAO, { dominio }), dominio).toBe('HTTP 404');
+    }
+  });
+
+  it('404 de api.* com DNS fora da VPS, ou sem DNS: falha', () => {
+    expect(resultado('404', PAGINA_DA_APLICACAO, { ip: '198.51.100.7' })).toBe('HTTP 404');
+    expect(resultado('404', PAGINA_DA_APLICACAO, { ip: '' })).toBe('HTTP 404');
   });
 
   it('demais códigos continuam falha', () => {
@@ -82,7 +103,7 @@ describe.skipIf(!temBash)('Sentinela · resultado_http (bash real, respostas sin
 describe('Sentinela · ligação no script', () => {
   it('provar_um usa resultado_http só quando o curl recebeu resposta', () => {
     const provarUm = fonte.match(/^provar_um\(\) \{\n[\s\S]*?\n\}\n/m)?.[0] ?? '';
-    expect(provarUm).toContain('[ "$e" = 0 ] && st=$(resultado_http "$http" "/tmp/p/$d.html" "$mk")');
+    expect(provarUm).toContain('[ "$e" = 0 ] && st=$(resultado_http "$http" "/tmp/p/$d.html" "$mk" "$d" "$ip")');
     // A classificação antiga, que tratava qualquer código fora de 2xx/3xx como falha, não ficou duplicada.
     expect(provarUm).not.toMatch(/case "\$http" in/);
   });

@@ -262,7 +262,7 @@ volume.
 | `reiniciar` | restart/start da VM pela API da Hostinger. **Recusa** se a VM estiver suspensa ou se SSH/painel ainda responderem | `HOSTINGER_API_TOKEN` |
 | `limpar-cache` | `docker builder prune -f` + `docker image prune -f`, só com disco ≥ 90% | `VPS_SSH_KEY` |
 | `subir` | Docker → Traefik → `alvos` na ordem, um por vez, esperando cada deploy terminar | Dokploy (+ SSH para o Traefik) |
-| `provar` | por domínio: DNS, HTTP, certificado (nome, emissor, validade) — tabela no resumo do job. Um 404 na raiz com página da própria aplicação, e não a "404 page not found" do Traefik, conta como no ar e sai anotado (caso de API). Domínio com marcador de conteúdo continua exigindo 2xx/3xx | nada |
+| `provar` | por domínio: DNS, HTTP, certificado (nome, emissor, validade) — tabela no resumo do job. Um 404 na raiz de domínio `api.*` com DNS na VPS e página da própria aplicação, e não a "404 page not found" do Traefik, conta como no ar e sai anotado (API sem página em "/"). Nos demais domínios, e nos que têm marcador de conteúdo, 404 continua falha | nada |
 | `leitura-ifood-test` | roda no worker a leitura TEST do iFood (INT-1.4) por um compose de uso único com o docker.sock; `alvos` (opcionais) = Client ID (padrão: Teste (C)), loja=uuid, dia=AAAA-MM-DD, token-novo. Limite de 15 min no worker; mostra só sim/não das variáveis; nunca token nem segredo | Dokploy |
 
 `alvos` aceita: `traefik` (settings.reloadTraefik), `container:<nome>`,
