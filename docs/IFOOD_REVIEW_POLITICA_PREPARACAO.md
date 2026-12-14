@@ -1,6 +1,12 @@
 # Review — política editorial persistente, preparação interna
 
-Esta fatia prepara a política de resposta de INT-3.2–3.3. Sua capacidade permanece **INATIVA**: gravar uma política não aprova texto, não habilita módulo, não autoriza loja e não envia resposta. Não há UI, rota HTTP, worker, IA nem acesso ao provedor. Não encerra INT-3.3 nem comprova homologação/uso real.
+Esta etapa prepara a política de resposta de INT-3.2–3.3. A capacidade permanece **INATIVA**. Gravar uma política não aprova texto, habilita módulo, autoriza loja ou envia resposta. O aceite operacional e a homologação permanecem separados.
+
+## Primeiro cadastro na tela TEST
+
+Na consulta de avaliações do Barney, selecione a loja de homologação. Quando existe uma única origem TEST elegível e falta uma política aplicável, o nível 1 com escrita pode abrir **Cadastrar política da loja**. A equipe define o conteúdo e o motivo. Após salvar, confira a origem, a versão 1 e o limite interno. O formulário não edita versões existentes, não substitui a política herdada e mantém demonstrações em separado.
+
+A ação de servidor exige sessão de nível 1, permissão de consulta, parceiro ativo de homologação e contexto de escrita. Revalida a origem na transação, recusa campos de identidade e fixa a versão esperada em zero. Usa o mesmo repositório versionado e auditado. A operação é local e não inicia consulta, pedido, publicação ou chamada ao provedor.
 
 ## Contrato e versão
 

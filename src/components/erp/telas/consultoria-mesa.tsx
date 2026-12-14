@@ -52,7 +52,7 @@ const pedidos = (valor: string | null) => valor === null ? 'sem total' : `${quan
 /** Números da publicação anterior que a releitura substituiu, para comparar com o que já foi conferido. */
 function antesDaReleitura(r: NonNullable<VitrineDaMesa['releitura']>): string {
   const partes = [pedidos(r.concluidosAnterior)];
-  if (r.gmvConcluidoAnterior !== null) partes.push(`${dinheiroAnalytics(r.gmvConcluidoAnterior)} de GMV`);
+  partes.push(r.gmvConcluidoAnterior === null ? 'GMV sem dado' : `${dinheiroAnalytics(r.gmvConcluidoAnterior)} de GMV`);
   if (r.canceladosAnterior !== null) partes.push(`${quantidadeAnalytics(r.canceladosAnterior)} cancelados`);
   return partes.join(', ');
 }

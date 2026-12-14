@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import { solicitarConsultaPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
+import { cadastrarPrimeiraPoliticaReviewTest } from '@/lib/integracoes/core/cadastro-politica-review-test';
 
 export async function pedirPeriodoReviewTest(slug: string, lojaId: string, anterior: string | null, _aviso: string, dados: FormData) {
   const ctx = await exigirParceiro(slug);
@@ -13,4 +14,13 @@ export async function pedirPeriodoReviewTest(slug: string, lojaId: string, anter
   if (!pedido.ok) return pedido.mensagem;
   revalidatePath(`/rodolfo/integracoes/${encodeURIComponent(ctx.parceiro.slug)}/review`);
   return 'Consulta solicitada.';
+}
+
+export async function cadastrarPoliticaReviewTest(slug: string, lojaId: string, _aviso: string, dados: FormData) {
+  const ctx = await exigirParceiro(slug);
+  exigirPermissao(ctx, 'integracao.ver', { lojaId });
+  const resultado = await cadastrarPrimeiraPoliticaReviewTest(ctx, lojaId, dados);
+  if (!resultado.ok) return resultado.mensagem;
+  revalidatePath(`/rodolfo/integracoes/${encodeURIComponent(ctx.parceiro.slug)}/review`);
+  return 'Política cadastrada para os rascunhos desta loja TEST.';
 }
