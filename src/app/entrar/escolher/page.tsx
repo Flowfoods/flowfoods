@@ -28,8 +28,9 @@ export default async function EscolherPage(props: { searchParams: Promise<{ reto
   const retorno = lerRetorno(typeof pedido === 'string' ? pedido : null, await origemDoSite());
   const retornoDoErp = retorno?.area === 'erp' ? retorno.caminho : '';
 
+  // Num cartão, como a entrada: sobre o vídeo do fundo (decisão 552), o texto só fica legível na superfície do tema.
   return (
-    <div className="w-full">
+    <section className="ff-entrada-cartao">
       <div className="mb-2 text-center text-[12px] font-semibold uppercase tracking-[0.18em] text-suave">
         Olá, {sessao.usuario.nome.split(' ')[0]}
       </div>
@@ -89,6 +90,6 @@ export default async function EscolherPage(props: { searchParams: Promise<{ reto
           Sair
         </EnvioComEstado>
       </form>
-    </div>
+    </section>
   );
 }

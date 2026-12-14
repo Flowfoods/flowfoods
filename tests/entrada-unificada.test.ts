@@ -240,12 +240,53 @@ describe('login unificado · tela (referência v3)', () => {
     const { default: EntrarLayout } = await import('@/app/entrar/layout');
     const h = html(await EntrarLayout({ children: createElement('p', null, 'conteúdo') }));
     expect(h).toContain('role="img" aria-label="FlowFoods · Barney OS"');
-    expect(h).toContain('src="/identidade/flowfoods-claro-transparente.png"');
+    // Decisão 552: a capa fica sempre sobre o vídeo, então só a imagem escura ("Flow" creme), nos dois temas.
     expect(h).toContain('src="/identidade/flowfoods-escuro-transparente.png"');
+    expect(h).not.toContain('flowfoods-claro-transparente.png');
     expect(h).toMatch(/<span class="ff-entrada-os" aria-hidden="true">BARNEY <span>OS<\/span><\/span>/);
     expect(h).toContain('Parceiros · Administração');
+    expect(h).toMatch(/<header class="ff-entrada-cabecalho ff-entrada-cena">/);
     expect(h).toContain('data-tema="sistema"');
     expect(h).not.toMatch(/Gastronomia que flui|consultoriaflowfoods\.com\.br|gradient/i);
+  });
+
+  it('fundo do vídeo de abertura (decisão 552): cenário fora da leitura de tela, quadro parado no servidor, arquivos leves', async () => {
+    m.cookies.mockResolvedValue({ get: () => undefined });
+    const { default: EntrarLayout } = await import('@/app/entrar/layout');
+    const h = html(await EntrarLayout({ children: createElement('p', null, 'conteúdo') }));
+    // No servidor só a caixa (o quadro parado vem do CSS): a página não espera o vídeo e funciona sem JS.
+    expect(h).toContain('<div aria-hidden="true" class="ff-entrada-fundo"></div>');
+    expect(h).not.toContain('<video');
+    // Antes da coluna: fica atrás da marca e do cartão.
+    expect(h.indexOf('ff-entrada-fundo')).toBeLessThan(h.indexOf('ff-entrada-coluna'));
+
+    const { FUNDO_DA_ENTRADA } = await import('@/components/erp/ui/FundoDaEntrada');
+    const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
+    expect(css).toContain(`url('${FUNDO_DA_ENTRADA.quadroPaisagem}')`);
+    expect(css).toContain(`url('${FUNDO_DA_ENTRADA.quadroRetrato}')`);
+    // Fora de /entrar (que passa pelo middleware) e leves para o celular: vídeo até 2,5 MB, quadro até 200 KB.
+    for (const [nome, caminho] of Object.entries(FUNDO_DA_ENTRADA)) {
+      expect(caminho, nome).toMatch(/^\/entrada\//);
+      const bytes = readFileSync(join('public', caminho)).byteLength;
+      expect(bytes, nome).toBeLessThanOrEqual(caminho.endsWith('.mp4') ? 2.5 * 1024 * 1024 : 200 * 1024);
+    }
+
+    // O vídeo: mudo, em laço, sem controles e fora do Tab; some com movimento reduzido.
+    const fonte = readFileSync('src/components/erp/ui/FundoDaEntrada.tsx', 'utf8');
+    for (const atributo of ['autoPlay', 'muted', 'loop', 'playsInline', 'disablePictureInPicture', 'tabIndex={-1}']) {
+      expect(fonte, atributo).toContain(atributo);
+    }
+    expect(fonte).not.toContain('controls');
+    expect(fonte).toContain("matchMedia('(prefers-reduced-motion: reduce)')");
+  });
+
+  it('o texto direto sobre o vídeo usa a cena (claro nos dois temas); a escolha do ambiente fica num cartão', async () => {
+    const h = await pagina();
+    expect(h).toMatch(/<p class="ff-entrada-cena [^"]*">Precisa de ajuda\?/);
+    const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
+    expect(css).toMatch(/\.ff-app \.ff-entrada-cena \{[^}]*--ff-texto: 245 240 235;[^}]*--ff-acento: 238 140 126;/);
+    const escolher = readFileSync('src/app/entrar/escolher/page.tsx', 'utf8');
+    expect(escolher).toContain('<section className="ff-entrada-cartao">');
   });
 
   it('a marca é o MESMO recorte da imagem oficial do cabeçalho do shell (mesmos números), sem carregar o shell', () => {

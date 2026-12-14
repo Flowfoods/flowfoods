@@ -5126,3 +5126,23 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 - Verificação dos ajustes pelo mesmo revisor (`2b724d18`): aprovados. De 46 mutações, 42 derrubam algum teste; as quatro restantes são inofensivas ou controles. Ficou só uma imprecisão de texto, corrigida em seguida: a documentação prometia dizer a ponta da master em dois casos raros em que o resumo, com razão, não fala dela.
 
 **Reversão:** reverter os commits. Não há migração. Revertido, o workflow volta a só disparar o deploy, e `/api/versao` deixa de existir.
+
+### 552. 2026-12-14 · Porta única · fundo com o vídeo de abertura da cozinha
+
+**Pedido de Rodolfo (14/12):** "atualize o login do flowfoods de acordo com essas imagens e com esse vídeo anexado de abertura; esse login é real e precisa ser adaptado a esse vídeo criado". Referências: uma imagem da tela sobre uma cozinha de neon vermelho e um vídeo de 10 s (1920 × 1080, com som), ambos fora do repositório.
+
+**Achado:** o vídeo não é só fundo. Ele traz a tela de login gravada no meio: marca, cartão, campos e um e-mail digitado. Usado inteiro, o cartão gravado apareceria atrás do real, desalinhado em toda proporção de tela que não fosse 16:9, e o e-mail ficaria público no arquivo servido.
+
+**Escolhas de implementação (da sessão, não de Rodolfo):**
+- Dois recortes sem a tela gravada, em `public/entrada/`, fora do matcher do middleware (que cobre `/entrar`). `cozinha-paisagem.mp4` (1760 × 1080) junta as laterais 0–600 e 1320–1920 do original, que esmaecem para o corredor escuro `#0b0b0c` no centro, onde ficam a marca e o cartão. `cozinha-retrato.mp4` (600 × 1080) é a lateral direita (braço robótico e fogão), para o aparelho em pé. Sem som, H.264 com `faststart`, laço de 9 s com o último segundo esmaecido sobre o primeiro, para a volta não pular. 2,0 MB e 1,2 MB; um quadro parado de cada em `.webp` (100 KB e 62 KB).
+- O servidor desenha só a caixa do fundo, com o quadro parado no CSS: a página não espera o vídeo e funciona sem JS. No navegador, `FundoDaEntrada` põe o vídeo por cima, com o mesmo primeiro quadro: mudo, em laço, sem controles, fora do Tab, da leitura de tela e do picture-in-picture. Com movimento reduzido ou economia de dados no aparelho, fica o quadro. A orientação escolhe o recorte, e girar o aparelho troca o vídeo.
+- A capa (marca e "Parceiros · Administração") e o "Precisa de ajuda?" ficam sobre o vídeo nos dois temas. Por isso a marca usa só a imagem escura ("Flow" creme), e a classe `ff-entrada-cena` troca os tokens de texto ali dentro: creme da marca, secundário claro e o acento do tema escuro, que passa de 4,5:1 sobre o escuro (o vermelho cheio não passa). O cartão continua no tema da pessoa, com uma sombra mais funda. A escolha do ambiente (`/entrar/escolher`), que tinha texto solto sobre o fundo, foi para um cartão igual.
+- Sai o filete vermelho de 3 px do topo, que a referência não tem. A marca vai a 72 px na tela grande e alta (≥ 1024 × 900), como na referência. Os números do recorte da marca, iguais aos do shell, não mudam.
+
+**Provado (local, 14/12):**
+- `tests/entrada-unificada.test.ts`: 25 de 25, com dois testes novos (fundo fora da leitura de tela e sem `<video>` no servidor, quadros no CSS, arquivos fora de `/entrar` e dentro do limite de tamanho, vídeo mudo e em laço; texto da cena e escolha num cartão). `npm run typecheck`, `npm run gate` e o ESLint dos arquivos tocados sem erro. Suíte inteira (`npx vitest run`): 5.942 passaram e 1.821 foram pulados, os de banco (sem PostgreSQL nesta máquina): pulados não aprovam o portão.
+- Prévia local (`next dev`, sem banco): no computador (1440 × 900) o vídeo largo tocou mudo e em laço; no celular (375 × 812), o vertical; no tablet deitado (1024 × 768) com o tema escuro, cartão escuro e capa legível.
+
+**Limite:** o portão completo (banco efêmero, e2e no navegador, build) não rodou nesta máquina. O vídeo não foi visto em iPhone real: no modo de economia de energia do iOS o vídeo não toca sozinho e fica o quadro parado, de propósito.
+
+**Reversão:** reverter o commit; os quatro arquivos de `public/entrada/` saem junto. Não há migração.
