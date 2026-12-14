@@ -13,8 +13,13 @@ html:has(.ff-app.ff-entrada) { background-color: #0b0b0c; }
 /*
  * Fundo: fixo, em tela cheia, atrás da coluna. O quadro parado é a imagem de fundo (vem com o CSS, sem JS); o vídeo
  * (`FundoDaEntrada`) entra por cima, com o mesmo primeiro quadro. Deitado, o recorte largo (cozinha dos dois lados e o
- * corredor escuro no meio, onde ficam a marca e o cartão); em pé, o recorte vertical. O véu escurece o alto (a marca e
- * "Parceiros · Administração" ficam legíveis sobre as luzes de neon), o pé (o "Precisa de ajuda?") e as bordas.
+ * corredor escuro no meio, onde ficam a marca e o cartão); em pé, o recorte vertical.
+ *
+ * O véu é funcional, não enfeite (exceção registrada em `.interface-design/system.md`, decisão 552): é ele que garante
+ * 4,5:1 ao texto da cena sobre a cozinha. Deitado, o texto cai no corredor escuro e o véu só pesa no alto, no pé e nas
+ * bordas. Em pé, não há corredor: o texto pousa sobre a coifa iluminada e o vapor, e a coluna centralizada põe a capa e o
+ * suporte em alturas que mudam com a tela; por isso o véu é forte em toda a altura (medido nos quadros reais, com o
+ * texto nas posições reais, em celular e tablet).
  */
 .ff-entrada-fundo {
   position: fixed;
@@ -36,19 +41,48 @@ html:has(.ff-app.ff-entrada) { background-color: #0b0b0c; }
     linear-gradient(180deg, rgb(11 11 12 / 0.8) 0%, rgb(11 11 12 / 0.28) 30%, rgb(11 11 12 / 0.18) 62%, rgb(11 11 12 / 0.74) 100%),
     radial-gradient(120% 95% at 50% 45%, transparent 50%, rgb(0 0 0 / 0.5) 100%);
 }
+@media (orientation: portrait) {
+  .ff-entrada-fundo::after {
+    background:
+      linear-gradient(180deg, rgb(11 11 12 / 0.86) 0%, rgb(11 11 12 / 0.72) 30%, rgb(11 11 12 / 0.66) 50%, rgb(11 11 12 / 0.72) 70%, rgb(11 11 12 / 0.86) 100%),
+      radial-gradient(120% 95% at 50% 45%, transparent 50%, rgb(0 0 0 / 0.5) 100%);
+  }
+}
 
 /*
- * Cena: o texto que fica direto sobre o vídeo (capa, "Parceiros · Administração", "Precisa de ajuda?"). Os tokens de texto
- * mudam só aqui dentro, nos dois temas: creme da marca, o secundário claro e o acento do tema escuro (o vermelho claro, que
- * passa de 4,5:1 sobre o escuro; o vermelho cheio não passa). A sombra segura a letra sobre o brilho da cozinha.
+ * Cena: o texto que fica direto sobre o vídeo (capa, "Parceiros · Administração", "Precisa de ajuda?", pausar a animação).
+ * Os tokens de texto mudam só aqui dentro, nos dois temas: creme da marca no texto e quase creme no secundário. O link vai
+ * no creme, sublinhado e em 600: o vermelho, mesmo o claro do tema escuro, cairia abaixo de 4,5:1 nos trechos claros da
+ * cozinha. O acento claro fica só no anel de foco (3:1 basta a ele). Sem sombra de texto: quem segura o contraste é o véu.
  */
 .ff-app .ff-entrada-cena {
   --ff-texto: 245 240 235;
-  --ff-suave: 214 209 200;
+  --ff-suave: 232 227 219;
   --ff-acento: 238 140 126;
   color: rgb(var(--ff-texto));
-  text-shadow: 0 1px 14px rgb(0 0 0 / 0.65);
 }
+.ff-app .ff-entrada-cena a {
+  color: rgb(var(--ff-texto));
+  text-decoration-line: underline;
+  text-decoration-color: rgb(var(--ff-texto) / 0.6);
+  text-underline-offset: 4px;
+}
+.ff-app .ff-entrada-cena a:hover { text-decoration-color: rgb(var(--ff-texto)); }
+
+/* Pausar a animação do fundo (WCAG 2.2.2): o último item da coluna, centralizado, alvo de 44 px. */
+.ff-app .ff-entrada-pausa {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 0 14px;
+  border-radius: var(--ff-raio-botao);
+  font-size: 14px;
+  font-weight: 500;
+  color: rgb(var(--ff-suave));
+}
+.ff-app .ff-entrada-pausa:hover { color: rgb(var(--ff-texto)); background: rgb(245 240 235 / 0.08); }
 
 .ff-entrada-coluna {
   position: relative;
@@ -78,7 +112,7 @@ html:has(.ff-app.ff-entrada) { background-color: #0b0b0c; }
  * ("Flow" creme): a capa fica sobre o vídeo nos dois temas.
  */
 .ff-entrada-assinatura { display: flex; flex-direction: column; align-items: center; gap: 14px; }
-.ff-entrada-logo { --ff-logo-escala: calc(56 / 227); display: flex; align-items: flex-end; gap: calc(14px * var(--ff-logo-escala)); filter: drop-shadow(0 2px 14px rgb(0 0 0 / 0.55)); }
+.ff-entrada-logo { --ff-logo-escala: calc(56 / 227); display: flex; align-items: flex-end; gap: calc(14px * var(--ff-logo-escala)); }
 .ff-entrada-palavra { position: relative; display: block; flex: none; height: calc(227px * var(--ff-logo-escala)); overflow: hidden; }
 .ff-entrada-palavra img { position: absolute; width: calc(1080px * var(--ff-logo-escala)); max-width: none; height: auto; }
 .ff-entrada-flow { width: calc(628px * var(--ff-logo-escala)); }
@@ -87,7 +121,7 @@ html:has(.ff-app.ff-entrada) { background-color: #0b0b0c; }
 .ff-entrada-foods img { left: calc(-158px * var(--ff-logo-escala)); top: calc(-549px * var(--ff-logo-escala)); }
 /* BARNEY OS como no shell (`.ff-barney-os`), em tamanho de capa: "OS" na cápsula do vermelho da ação. */
 .ff-entrada-os { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 19px; font-weight: 700; letter-spacing: .3em; line-height: 1; }
-.ff-entrada-os span { font-size: 17px; line-height: 1; letter-spacing: .06em; padding: 6px 7px; background: rgb(var(--ff-acao)); color: rgb(var(--ff-sobre-acao)); border-radius: 6px; text-shadow: none; }
+.ff-entrada-os span { font-size: 17px; line-height: 1; letter-spacing: .06em; padding: 6px 7px; background: rgb(var(--ff-acao)); color: rgb(var(--ff-sobre-acao)); border-radius: 6px; }
 @media (max-width: 479px) {
   .ff-entrada-logo { --ff-logo-escala: calc(42 / 227); }
   .ff-entrada-os { font-size: 15px; }
@@ -120,9 +154,15 @@ html:has(.ff-app.ff-entrada) { background-color: #0b0b0c; }
 .ff-entrada-esqueci { display: none; }
 .ff-entrada-esqueci:target { display: block; }
 
-/* Papel: sem o vídeo e sem o escuro da cena (o tema de impressão do ERP, em `tokens.css`, decide o resto). */
+/*
+ * Papel: sem o vídeo, sem o escuro da cena e sem o botão de pausa (o tema de impressão do ERP, em `tokens.css`, decide o
+ * resto). A marca só tem a imagem escura ("Flow" creme): no papel, o "Flow" escurece até o quase preto da imagem clara;
+ * o "Foods" vermelho não muda.
+ */
 @media print {
-  .ff-entrada-fundo { display: none; }
+  .ff-entrada-fundo,
+  .ff-entrada-pausa { display: none !important; }
   .ff-app.ff-entrada { background: #fff; }
-  .ff-app .ff-entrada-cena { --ff-texto: 0 0 0; --ff-suave: 60 60 60; --ff-acento: 188 56 46; text-shadow: none; }
+  .ff-app .ff-entrada-cena { --ff-texto: 0 0 0; --ff-suave: 60 60 60; --ff-acento: 188 56 46; }
+  .ff-entrada-flow img { filter: brightness(0.17); }
 }

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Pause, Play } from 'lucide-react';
 
 /**
  * Arquivos do fundo, em `public/entrada/` (fora de /entrar, que passa pelo middleware). Saíram do vídeo de abertura aprovado
@@ -17,26 +18,71 @@ export const FUNDO_DA_ENTRADA = {
   quadroRetrato: '/entrada/cozinha-retrato.webp',
 } as const;
 
-type ConexaoComEconomia = { connection?: { saveData?: boolean } };
+/**
+ * Qual vídeo toca, ou nenhum (fica o quadro parado do CSS). Movimento reduzido no aparelho e economia de dados (só os
+ * navegadores que informam, hoje os do Chromium) desligam o vídeo; em pé vai o recorte vertical, deitado o largo.
+ */
+export function videoDoFundo(aparelho: { reduzido: boolean; economia: boolean; emPe: boolean }): string | null {
+  if (aparelho.reduzido || aparelho.economia) return null;
+  return aparelho.emPe ? FUNDO_DA_ENTRADA.retrato : FUNDO_DA_ENTRADA.paisagem;
+}
+
+/** O quadro parado do mesmo recorte: é o primeiro quadro do vídeo, então a troca não pisca. */
+export function quadroDoVideo(video: string): string {
+  return video === FUNDO_DA_ENTRADA.retrato ? FUNDO_DA_ENTRADA.quadroRetrato : FUNDO_DA_ENTRADA.quadroPaisagem;
+}
+
+/** Recusas que não se resolvem sozinhas: o aparelho não deixa tocar (economia de energia do iOS) ou não lê o vídeo. */
+export function recusaDefinitiva(erro: unknown): boolean {
+  const nome = typeof erro === 'object' && erro !== null ? (erro as { name?: unknown }).name : null;
+  return nome === 'NotAllowedError' || nome === 'NotSupportedError';
+}
 
 /**
- * Fundo da porta única (`/entrar`): a cozinha animada atrás da marca e do cartão, em tela cheia.
- *
- * O servidor desenha só a caixa: o quadro parado vem do CSS (`entrada.css`), então a página nunca espera o vídeo e,
- * sem JS, fica o quadro. No navegador, o vídeo entra por cima dele (o primeiro quadro é o mesmo: não pisca), a menos que
- * o aparelho peça movimento reduzido ou economia de dados. A orientação escolhe o recorte e girar o aparelho troca o
- * vídeo. Mudo, sem controles, fora da leitura de tela, do Tab e do picture-in-picture: é cenário, não conteúdo.
+ * O vídeo em si: mudo, em laço, sem controles, fora do Tab e do picture-in-picture. Mora dentro da caixa `aria-hidden` do
+ * fundo (é cenário, não conteúdo). Pausado, não começa sozinho ao trocar de recorte.
  */
-export function FundoDaEntrada() {
+export function VideoDoFundo({ src, pausado, ref }: { src: string; pausado: boolean; ref?: Ref<HTMLVideoElement> }) {
+  return (
+    <video
+      ref={ref}
+      className="ff-entrada-video"
+      src={src}
+      poster={quadroDoVideo(src)}
+      autoPlay={!pausado}
+      muted
+      loop
+      playsInline
+      preload="auto"
+      disablePictureInPicture
+      disableRemotePlayback
+      tabIndex={-1}
+    />
+  );
+}
+
+type EstadoDoFundo = { tocando: boolean; pausado: boolean; alternar: () => void };
+const Fundo = createContext<EstadoDoFundo>({ tocando: false, pausado: false, alternar: () => {} });
+
+/**
+ * Fundo da porta única (`/entrar`): a cozinha animada atrás da marca e do cartão, em tela cheia. Envolve a coluna da
+ * página para que o botão de pausa (`PausaDoFundo`), que mora no fim da coluna, alcance o vídeo.
+ *
+ * O servidor desenha só a caixa: o quadro parado vem do CSS (`entrada.css`), então a página nunca espera o vídeo e, sem
+ * JS, fica o quadro. No navegador, o vídeo entra por cima dele (o primeiro quadro é o mesmo: não pisca), a menos que o
+ * aparelho peça movimento reduzido ou economia de dados. A orientação escolhe o recorte e girar o aparelho troca o vídeo.
+ * Se o aparelho recusar tocar, volta ao quadro parado (sem botão de play do navegador por cima).
+ */
+export function FundoDaEntrada({ children }: { children?: ReactNode }) {
   const [video, setVideo] = useState<string | null>(null);
+  const [pausado, setPausado] = useState(false);
   const ref = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     const reduzido = window.matchMedia('(prefers-reduced-motion: reduce)');
     const emPe = window.matchMedia('(orientation: portrait)');
-    const economia = (navigator as Navigator & ConexaoComEconomia).connection?.saveData === true;
-    const escolher = () =>
-      setVideo(reduzido.matches || economia ? null : emPe.matches ? FUNDO_DA_ENTRADA.retrato : FUNDO_DA_ENTRADA.paisagem);
+    const economia = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
+    const escolher = () => setVideo(videoDoFundo({ reduzido: reduzido.matches, economia, emPe: emPe.matches }));
     escolher();
     reduzido.addEventListener('change', escolher);
     emPe.addEventListener('change', escolher);
@@ -47,33 +93,46 @@ export function FundoDaEntrada() {
   }, []);
 
   // O `muted` do React vira propriedade, não atributo: garante o mudo antes de tocar (o iOS só toca sozinho vídeo mudo).
-  // Se o aparelho recusar (modo de economia de energia), fica o quadro parado.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.muted = true;
-    el.play().catch(() => {});
-  }, [video]);
+    if (pausado) {
+      el.pause();
+      return;
+    }
+    el.play().catch((erro: unknown) => {
+      if (recusaDefinitiva(erro)) setVideo(null);
+    });
+  }, [video, pausado]);
 
   return (
-    <div aria-hidden className="ff-entrada-fundo">
-      {video && (
-        <video
-          key={video}
-          ref={ref}
-          className="ff-entrada-video"
-          src={video}
-          poster={video === FUNDO_DA_ENTRADA.retrato ? FUNDO_DA_ENTRADA.quadroRetrato : FUNDO_DA_ENTRADA.quadroPaisagem}
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="auto"
-          disablePictureInPicture
-          disableRemotePlayback
-          tabIndex={-1}
-        />
-      )}
-    </div>
+    <Fundo.Provider value={{ tocando: video !== null, pausado, alternar: () => setPausado((p) => !p) }}>
+      <div aria-hidden className="ff-entrada-fundo">
+        {video && <VideoDoFundo key={video} ref={ref} src={video} pausado={pausado} />}
+      </div>
+      {children}
+    </Fundo.Provider>
+  );
+}
+
+/**
+ * Pausar e retomar o fundo animado (WCAG 2.2.2: movimento automático de mais de 5 s precisa poder parar). Só existe
+ * enquanto o vídeo toca ou está pausado; sem vídeo (servidor, movimento reduzido, economia de dados, recusa) não aparece.
+ * Fica no fim da coluna, depois do suporte: é o último no Tab e nunca cobre o cartão. O nome diz o que o toque faz.
+ */
+export function PausaDoFundo() {
+  const { tocando, pausado, alternar } = useContext(Fundo);
+  if (!tocando) return null;
+  return <BotaoDaPausa pausado={pausado} alternar={alternar} />;
+}
+
+export function BotaoDaPausa({ pausado, alternar }: { pausado: boolean; alternar: () => void }) {
+  const Icone = pausado ? Play : Pause;
+  return (
+    <button type="button" onClick={alternar} className="ff-entrada-cena ff-entrada-pausa">
+      <Icone size={16} aria-hidden />
+      {pausado ? 'Retomar a animação do fundo' : 'Pausar a animação do fundo'}
+    </button>
   );
 }

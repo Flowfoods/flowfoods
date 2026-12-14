@@ -250,43 +250,114 @@ describe('login unificado · tela (referência v3)', () => {
     expect(h).not.toMatch(/Gastronomia que flui|consultoriaflowfoods\.com\.br|gradient/i);
   });
 
-  it('fundo do vídeo de abertura (decisão 552): cenário fora da leitura de tela, quadro parado no servidor, arquivos leves', async () => {
+  it('fundo do vídeo de abertura (decisão 552): no servidor só a caixa fora da leitura de tela, atrás da coluna', async () => {
     m.cookies.mockResolvedValue({ get: () => undefined });
     const { default: EntrarLayout } = await import('@/app/entrar/layout');
     const h = html(await EntrarLayout({ children: createElement('p', null, 'conteúdo') }));
-    // No servidor só a caixa (o quadro parado vem do CSS): a página não espera o vídeo e funciona sem JS.
+    // O quadro parado vem do CSS: a página não espera o vídeo e funciona sem JS. Sem vídeo, nem o botão de pausa.
     expect(h).toContain('<div aria-hidden="true" class="ff-entrada-fundo"></div>');
     expect(h).not.toContain('<video');
-    // Antes da coluna: fica atrás da marca e do cartão.
+    expect(h).not.toContain('ff-entrada-pausa');
     expect(h.indexOf('ff-entrada-fundo')).toBeLessThan(h.indexOf('ff-entrada-coluna'));
-
-    const { FUNDO_DA_ENTRADA } = await import('@/components/erp/ui/FundoDaEntrada');
+    // Atrás de verdade: o fundo é fixo no plano 0 e a coluna sobe ao plano 1 (sem isso a página inteira some atrás do vídeo).
     const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
-    expect(css).toContain(`url('${FUNDO_DA_ENTRADA.quadroPaisagem}')`);
-    expect(css).toContain(`url('${FUNDO_DA_ENTRADA.quadroRetrato}')`);
-    // Fora de /entrar (que passa pelo middleware) e leves para o celular: vídeo até 2,5 MB, quadro até 200 KB.
-    for (const [nome, caminho] of Object.entries(FUNDO_DA_ENTRADA)) {
-      expect(caminho, nome).toMatch(/^\/entrada\//);
-      const bytes = readFileSync(join('public', caminho)).byteLength;
-      expect(bytes, nome).toBeLessThanOrEqual(caminho.endsWith('.mp4') ? 2.5 * 1024 * 1024 : 200 * 1024);
-    }
-
-    // O vídeo: mudo, em laço, sem controles e fora do Tab; some com movimento reduzido.
-    const fonte = readFileSync('src/components/erp/ui/FundoDaEntrada.tsx', 'utf8');
-    for (const atributo of ['autoPlay', 'muted', 'loop', 'playsInline', 'disablePictureInPicture', 'tabIndex={-1}']) {
-      expect(fonte, atributo).toContain(atributo);
-    }
-    expect(fonte).not.toContain('controls');
-    expect(fonte).toContain("matchMedia('(prefers-reduced-motion: reduce)')");
+    const regra = (seletor: string) => css.slice(css.indexOf(`${seletor} {`), css.indexOf('}', css.indexOf(`${seletor} {`)));
+    expect(regra('.ff-entrada-fundo')).toMatch(/position: fixed;[\s\S]*z-index: 0;/);
+    expect(regra('.ff-entrada-coluna')).toMatch(/position: relative;[\s\S]*z-index: 1;/);
   });
 
-  it('o texto direto sobre o vídeo usa a cena (claro nos dois temas); a escolha do ambiente fica num cartão', async () => {
+  it('qual vídeo toca: nenhum com movimento reduzido ou economia de dados; em pé o vertical, deitado o largo', async () => {
+    const { FUNDO_DA_ENTRADA: F, videoDoFundo, quadroDoVideo, recusaDefinitiva } = await import('@/components/erp/ui/FundoDaEntrada');
+    expect(videoDoFundo({ reduzido: false, economia: false, emPe: false })).toBe(F.paisagem);
+    expect(videoDoFundo({ reduzido: false, economia: false, emPe: true })).toBe(F.retrato);
+    for (const emPe of [false, true]) {
+      expect(videoDoFundo({ reduzido: true, economia: false, emPe })).toBeNull();
+      expect(videoDoFundo({ reduzido: false, economia: true, emPe })).toBeNull();
+    }
+    // O quadro de cada vídeo é o do mesmo recorte, o mesmo que o CSS mostra antes dele (não pisca na troca).
+    expect(quadroDoVideo(F.paisagem)).toBe(F.quadroPaisagem);
+    expect(quadroDoVideo(F.retrato)).toBe(F.quadroRetrato);
+    const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
+    expect(css).toMatch(new RegExp(`\\.ff-entrada-fundo \\{[^}]*url\\('${F.quadroPaisagem}'\\)`));
+    expect(css).toMatch(new RegExp(`@media \\(orientation: portrait\\) \\{\\s*\\.ff-entrada-fundo \\{ background-image: url\\('${F.quadroRetrato}'\\); \\}`));
+    // Recusa que não passa (economia de energia do iOS, vídeo ilegível): volta ao quadro. Interrupção comum (troca de vídeo): não.
+    expect(recusaDefinitiva(new DOMException('x', 'NotAllowedError'))).toBe(true);
+    expect(recusaDefinitiva(new DOMException('x', 'NotSupportedError'))).toBe(true);
+    expect(recusaDefinitiva(new DOMException('x', 'AbortError'))).toBe(false);
+    expect(recusaDefinitiva(undefined)).toBe(false);
+  });
+
+  it('o vídeo é cenário: mudo, em laço, sem controles, fora do Tab; pausado, não começa sozinho', async () => {
+    const { FUNDO_DA_ENTRADA: F, VideoDoFundo } = await import('@/components/erp/ui/FundoDaEntrada');
+    const tocando = html(createElement(VideoDoFundo, { src: F.retrato, pausado: false }));
+    for (const atributo of ['autoPlay=""', 'muted=""', 'loop=""', 'playsInline=""', 'disablePictureInPicture=""', 'tabindex="-1"']) {
+      expect(tocando.toLowerCase(), atributo).toContain(atributo.toLowerCase());
+    }
+    expect(tocando).toContain(`poster="${F.quadroRetrato}"`);
+    expect(tocando).not.toMatch(/controls/i);
+    expect(html(createElement(VideoDoFundo, { src: F.paisagem, pausado: true })).toLowerCase()).not.toContain('autoplay');
+  });
+
+  it('pausar a animação (WCAG 2.2.2): botão de verdade, com o nome do que o toque faz, na cena e fora do papel', async () => {
+    const { BotaoDaPausa } = await import('@/components/erp/ui/FundoDaEntrada');
+    const tocando = html(createElement(BotaoDaPausa, { pausado: false, alternar: () => {} }));
+    expect(tocando).toMatch(/^<button type="button" class="ff-entrada-cena ff-entrada-pausa">/);
+    expect(tocando).toContain('Pausar a animação do fundo');
+    expect(html(createElement(BotaoDaPausa, { pausado: true, alternar: () => {} }))).toContain('Retomar a animação do fundo');
+    // Fica fora do `aria-hidden` do fundo: o layout o põe no fim da coluna, depois da página.
+    const layout = readFileSync('src/app/entrar/layout.tsx', 'utf8');
+    expect(layout).toMatch(/<main className="w-full">\{children\}<\/main>\s*<PausaDoFundo \/>\s*<\/div>\s*<\/FundoDaEntrada>/);
+    const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
+    expect(css).toMatch(/\.ff-app \.ff-entrada-pausa \{[^}]*min-height: 44px;/);
+    expect(css).toMatch(/@media print \{[^@]*\.ff-entrada-pausa \{ display: none !important; \}/);
+  });
+
+  it('texto da cena com 4,5:1 sobre QUALQUER quadro em pé (o véu sobre o branco puro); sem sombra de enfeite', () => {
+    const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
+    const lin = (c: number) => ((c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const lum = ([r, g, b]: number[]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    const contraste = (a: number[], b: number[]) => {
+      const [claro, escuro] = [lum(a), lum(b)].sort((x, y) => y - x);
+      return (claro + 0.05) / (escuro + 0.05);
+    };
+    const cena = css.slice(css.indexOf('.ff-app .ff-entrada-cena {'), css.indexOf('}', css.indexOf('.ff-app .ff-entrada-cena {')));
+    const cor = (nome: string) => {
+      const achado = new RegExp(`--ff-${nome}: (\\d+) (\\d+) (\\d+);`).exec(cena);
+      expect(achado, nome).not.toBeNull();
+      return achado!.slice(1).map(Number);
+    };
+    // Em pé o texto não tem corredor escuro: o véu tem de bastar sozinho, até sobre um pixel branco.
+    const retrato = /@media \(orientation: portrait\) \{\s*\.ff-entrada-fundo::after \{([\s\S]*?)\}\s*\}/.exec(css)?.[1] ?? '';
+    const alfas = [...retrato.matchAll(/linear-gradient\([^;]*/g)].flatMap((l) => [...l[0].matchAll(/rgb\(11 11 12 \/ (0?\.\d+)\)/g)].map((a) => Number(a[1])));
+    expect(alfas.length).toBeGreaterThanOrEqual(3);
+    const menor = Math.min(...alfas);
+    const piorFundo = [11, 11, 12].map((c) => (1 - menor) * 255 + menor * c);
+    expect(contraste(cor('texto'), piorFundo)).toBeGreaterThanOrEqual(4.5);
+    expect(contraste(cor('suave'), piorFundo)).toBeGreaterThanOrEqual(4.5);
+    // O link da cena vai no creme do texto, sublinhado (o vermelho não passaria): a classe do acento não vale ali.
+    expect(css).toMatch(/\.ff-app \.ff-entrada-cena a \{[^}]*color: rgb\(var\(--ff-texto\)\);[^}]*text-decoration-line: underline;/);
+    // A regra de design (16/10) proíbe vidro, gradiente e glow: só o véu funcional fica, registrado como exceção.
+    expect(css).not.toMatch(/text-shadow|drop-shadow|backdrop-filter/);
+    expect(readFileSync('.interface-design/system.md', 'utf8')).toMatch(/\| [^|\n]*`\/entrar`[^|\n]*véu[^|\n]*\| [^|\n]*funcional, não decorativo[^|\n]*\| 2026-12-14 \|/);
+  });
+
+  it('arquivos do fundo: fora de /entrar, leves, só imagem (nenhuma trilha de som), e a escolha do ambiente num cartão', async () => {
+    const { FUNDO_DA_ENTRADA } = await import('@/components/erp/ui/FundoDaEntrada');
+    for (const [nome, caminho] of Object.entries(FUNDO_DA_ENTRADA)) {
+      expect(caminho, nome).toMatch(/^\/entrada\//);
+      const bytes = readFileSync(join('public', caminho));
+      expect(bytes.byteLength, nome).toBeLessThanOrEqual(caminho.endsWith('.mp4') ? 1.5 * 1024 * 1024 : 120 * 1024);
+      if (!caminho.endsWith('.mp4')) continue;
+      // Caixa `hdlr` do MP4: depois do nome vêm versão (4 bytes) e um campo reservado (4), e então o tipo da trilha. Só
+      // `vide`: a mesma leitura no vídeo original acha `soun` (ele tinha som).
+      const tipos = new Set<string>();
+      for (let i = bytes.indexOf('hdlr'); i >= 0; i = bytes.indexOf('hdlr', i + 4)) tipos.add(bytes.subarray(i + 12, i + 16).toString('latin1'));
+      expect(tipos.has('vide'), nome).toBe(true);
+      expect(tipos.has('soun'), nome).toBe(false);
+    }
     const h = await pagina();
     expect(h).toMatch(/<p class="ff-entrada-cena [^"]*">Precisa de ajuda\?/);
-    const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
-    expect(css).toMatch(/\.ff-app \.ff-entrada-cena \{[^}]*--ff-texto: 245 240 235;[^}]*--ff-acento: 238 140 126;/);
-    const escolher = readFileSync('src/app/entrar/escolher/page.tsx', 'utf8');
-    expect(escolher).toContain('<section className="ff-entrada-cartao">');
+    expect(readFileSync('src/app/entrar/escolher/page.tsx', 'utf8')).toContain('<section className="ff-entrada-cartao">');
   });
 
   it('a marca é o MESMO recorte da imagem oficial do cabeçalho do shell (mesmos números), sem carregar o shell', () => {
