@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { API_IFOOD_PADRAO, integracaoIfoodAtiva } from '../core/cofre';
 import { concluirImportacaoDaJanela, importacaoDaJanelaAutorizada, reservarImportacaoDaJanela,
@@ -9,6 +9,23 @@ import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { gravarPedidoVendaIfood } from './pedido-venda';
 import { resolverRecebimentoPedidoTest } from './recebimento-pedido-test';
 import { lerRetryAfter } from './respostas';
+
+function conflitoTransacional(erro: unknown): boolean {
+  if (!(erro instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  return erro.code === 'P2034' ||
+    (erro.code === 'P2010' && (erro.meta?.code === '40001' || erro.meta?.code === '40P01'));
+}
+
+/** Repete só a transação desfeita. A mesma reserva usa o detalhe em memória e reconfere a origem em cada gravação. */
+async function gravarComRetomada<T>(posse: PosseAnalytics, gravar: () => Promise<T>): Promise<T> {
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await gravar();
+    } catch (erro) {
+      if (tentativa >= 3 || !conflitoTransacional(erro) || !await posse.confirmar()) throw erro;
+    }
+  }
+}
 
 async function executar(cliente: ClienteDoParceiro, tarefa: ReservaImportacaoTest, posse: PosseAnalytics, d: DependenciasMerchantTest, banco?: PrismaClient):
 Promise<DesfechoImportacao | null> {
@@ -44,7 +61,7 @@ Promise<DesfechoImportacao | null> {
         if (prazo.tipo === 'fora-da-faixa') esperaSegundos = Infinity;
         return resposta;
       },
-      gravar: (_parceiro, alvo, detalhe) => gravarPedidoVendaIfood(cliente, alvo, detalhe, {
+      gravar: (_parceiro, alvo, detalhe) => gravarComRetomada(posse, () => gravarPedidoVendaIfood(cliente, alvo, detalhe, {
         conferir: async tx => {
           if (!await conferirOrigem(tx)) throw new Error('Origem indisponível para importar o pedido.');
         },
@@ -54,7 +71,7 @@ Promise<DesfechoImportacao | null> {
             throw new Error('A reserva expirou antes de registrar a revisão do pedido.');
           }
         },
-      }),
+      })),
     });
     if (!origemVigente) return { estado: 'INDISPONIVEL', httpOrders };
     if (resultado.codigo === 0 && 'revisao' in resultado && typeof resultado.revisao === 'number') {
