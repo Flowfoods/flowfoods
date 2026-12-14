@@ -75,7 +75,8 @@ export default async function EntrarPage(props: { searchParams: Promise<Parametr
           </a>
         </div>
       </section>
-      <p className="mt-8 text-center text-[16px] leading-relaxed text-suave">
+      {/* Fora do cartão, direto sobre o vídeo: texto claro da cena, nos dois temas. */}
+      <p className="ff-entrada-cena mt-8 text-center text-[16px] leading-relaxed text-suave">
         Precisa de ajuda?{' '}
         <a
           href={AJUDA_DE_ACESSO_ERP.url}

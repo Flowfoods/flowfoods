@@ -1,17 +1,107 @@
 /*
- * Porta única (/entrar, login unificado): referência visual v3 aprovada para implementação. Fundo creme, cartão claro,
- * bordas discretas, marca centralizada. Cores, raios e letras vêm dos tokens do ERP (`.ff-app`), nos dois temas; aqui só
- * a composição. A assinatura repete o recorte da imagem oficial do cabeçalho do shell, em tamanho de capa.
+ * Porta única (/entrar, login unificado): referência visual v3 aprovada para implementação, agora sobre o vídeo de abertura
+ * (decisão 552, 14/12/2026): a cozinha animada em tela cheia, a marca centralizada em creme e vermelho e o cartão claro.
+ * Cores, raios e letras vêm dos tokens do ERP (`.ff-app`); o cartão segue o tema da pessoa e só a cena (capa e texto fora
+ * dos cartões) fica sempre clara sobre o escuro. A assinatura repete o recorte da imagem oficial do cabeçalho do shell, em
+ * tamanho de capa.
  */
 
+/* O escuro da cena: o mesmo do corredor do vídeo, atrás de tudo e na rolagem elástica do navegador. */
+.ff-app.ff-entrada { background-color: #0b0b0c; }
+html:has(.ff-app.ff-entrada) { background-color: #0b0b0c; }
+
+/*
+ * Fundo: fixo, em tela cheia, atrás da coluna. O quadro parado é a imagem de fundo (vem com o CSS, sem JS); o vídeo
+ * (`FundoDaEntrada`) entra por cima, com o mesmo primeiro quadro. Deitado, o recorte largo (cozinha dos dois lados e o
+ * corredor escuro no meio, onde ficam a marca e o cartão); em pé, o recorte vertical.
+ *
+ * O véu é funcional, não enfeite (exceção registrada em `.interface-design/system.md`, decisão 552): é ele que garante
+ * 4,5:1 ao texto da cena sobre a cozinha. Deitado, o texto cai no corredor escuro e o véu só pesa no alto, no pé e nas
+ * bordas. Em pé, não há corredor: o texto pousa sobre a coifa iluminada e o vapor, e a coluna centralizada põe a capa e o
+ * suporte em alturas que mudam com a tela; por isso o véu é forte em toda a altura (medido nos quadros reais, com o
+ * texto nas posições reais, em celular e tablet).
+ */
+.ff-entrada-fundo {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #0b0b0c url('/entrada/cozinha-paisagem.webp') center / cover no-repeat;
+}
+@media (orientation: portrait) {
+  .ff-entrada-fundo { background-image: url('/entrada/cozinha-retrato.webp'); }
+}
+.ff-entrada-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ff-entrada-fundo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgb(11 11 12 / 0.8) 0%, rgb(11 11 12 / 0.28) 30%, rgb(11 11 12 / 0.18) 62%, rgb(11 11 12 / 0.74) 100%),
+    radial-gradient(120% 95% at 50% 45%, transparent 50%, rgb(0 0 0 / 0.5) 100%);
+}
+@media (orientation: portrait) {
+  .ff-entrada-fundo::after {
+    background:
+      linear-gradient(180deg, rgb(11 11 12 / 0.86) 0%, rgb(11 11 12 / 0.72) 30%, rgb(11 11 12 / 0.66) 50%, rgb(11 11 12 / 0.72) 70%, rgb(11 11 12 / 0.86) 100%),
+      radial-gradient(120% 95% at 50% 45%, transparent 50%, rgb(0 0 0 / 0.5) 100%);
+  }
+}
+
+/*
+ * Cena: o texto que fica direto sobre o vídeo (capa, "Parceiros · Administração", "Precisa de ajuda?", pausar a animação).
+ * Os tokens de texto mudam só aqui dentro, nos dois temas: creme da marca no texto e quase creme no secundário. O link vai
+ * no creme, sublinhado e em 600: o vermelho, mesmo o claro do tema escuro, cairia abaixo de 4,5:1 nos trechos claros da
+ * cozinha. O acento claro fica só no anel de foco (3:1 basta a ele). Sem sombra de texto: quem segura o contraste é o véu.
+ */
+.ff-app .ff-entrada-cena {
+  --ff-texto: 245 240 235;
+  --ff-suave: 232 227 219;
+  --ff-acento: 238 140 126;
+  color: rgb(var(--ff-texto));
+}
+.ff-app .ff-entrada-cena a {
+  color: rgb(var(--ff-texto));
+  text-decoration-line: underline;
+  text-decoration-color: rgb(var(--ff-texto) / 0.6);
+  text-underline-offset: 4px;
+}
+.ff-app .ff-entrada-cena a:hover { text-decoration-color: rgb(var(--ff-texto)); }
+
+/*
+ * Pausar a animação do fundo (WCAG 2.2.2): o último item da coluna, centralizado, alvo de 44 px. O lugar dele vem do
+ * servidor, vazio, e o botão entra depois (só há o que pausar quando o vídeo toca): sem o lugar, a marca e o cartão
+ * subiriam 28 px logo depois de a página carregar, debaixo do dedo de quem já ia tocar no campo. Com movimento reduzido
+ * nunca há vídeo, e o lugar sai.
+ */
+.ff-entrada-pausa-lugar { display: flex; justify-content: center; min-height: 44px; margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .ff-entrada-pausa-lugar { display: none; }
+}
+.ff-app .ff-entrada-pausa {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--ff-raio-botao);
+  font-size: 14px;
+  font-weight: 500;
+  color: rgb(var(--ff-suave));
+}
+.ff-app .ff-entrada-pausa:hover { color: rgb(var(--ff-texto)); background: rgb(245 240 235 / 0.08); }
+
 .ff-entrada-coluna {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   width: 100%;
   max-width: 552px;
-  min-height: calc(100dvh - 3px);
+  min-height: 100dvh;
   margin: 0 auto;
   padding: 40px 16px 48px;
 }
@@ -22,11 +112,12 @@
 .ff-entrada-cabecalho { display: flex; flex-direction: column; align-items: center; gap: 22px; margin-bottom: 28px; text-align: center; }
 
 /*
- * FlowFoods a 56 px de altura no computador e no tablet (42 no celular), BARNEY OS centralizado logo abaixo.
- * O recorte é o do cabeçalho do shell (`shell/cabecalho-identidade.css`, decisão 535), com os MESMOS números: "Flow" nas
- * colunas 228–851 e linhas 290–513 da imagem oficial de 1080 × 1080; "Foods" nas colunas 160–919 e linhas 551–773. Cada
- * palavra é uma janela do tamanho dela sobre a imagem inteira, na escala `--ff-logo-escala` (altura em px ÷ 227).
- * `tests/entrada-unificada.test.ts` compara os números com os do shell.
+ * FlowFoods a 56 px de altura no computador e no tablet (42 no celular; 72 na tela grande, como na referência do vídeo),
+ * BARNEY OS centralizado logo abaixo. O recorte é o do cabeçalho do shell (`shell/cabecalho-identidade.css`, decisão 535),
+ * com os MESMOS números: "Flow" nas colunas 228–851 e linhas 290–513 da imagem oficial de 1080 × 1080; "Foods" nas colunas
+ * 160–919 e linhas 551–773. Cada palavra é uma janela do tamanho dela sobre a imagem inteira, na escala `--ff-logo-escala`
+ * (altura em px ÷ 227). `tests/entrada-unificada.test.ts` compara os números com os do shell. A imagem é sempre a escura
+ * ("Flow" creme): a capa fica sobre o vídeo nos dois temas.
  */
 .ff-entrada-assinatura { display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .ff-entrada-logo { --ff-logo-escala: calc(56 / 227); display: flex; align-items: flex-end; gap: calc(14px * var(--ff-logo-escala)); }
@@ -36,13 +127,6 @@
 .ff-entrada-flow img { left: calc(-226px * var(--ff-logo-escala)); top: calc(-289px * var(--ff-logo-escala)); }
 .ff-entrada-foods { width: calc(764px * var(--ff-logo-escala)); }
 .ff-entrada-foods img { left: calc(-158px * var(--ff-logo-escala)); top: calc(-549px * var(--ff-logo-escala)); }
-.ff-entrada-palavra .ff-entrada-escuro { display: none; }
-.ff-app[data-tema='escuro'] .ff-entrada-claro { display: none; }
-.ff-app[data-tema='escuro'] .ff-entrada-escuro { display: block; }
-@media (prefers-color-scheme: dark) {
-  .ff-app[data-tema='sistema'] .ff-entrada-claro { display: none; }
-  .ff-app[data-tema='sistema'] .ff-entrada-escuro { display: block; }
-}
 /* BARNEY OS como no shell (`.ff-barney-os`), em tamanho de capa: "OS" na cápsula do vermelho da ação. */
 .ff-entrada-os { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 19px; font-weight: 700; letter-spacing: .3em; line-height: 1; }
 .ff-entrada-os span { font-size: 17px; line-height: 1; letter-spacing: .06em; padding: 6px 7px; background: rgb(var(--ff-acao)); color: rgb(var(--ff-sobre-acao)); border-radius: 6px; }
@@ -51,21 +135,24 @@
   .ff-entrada-os { font-size: 15px; }
   .ff-entrada-os span { font-size: 14px; padding: 5px 6px; border-radius: 5px; }
 }
+/* Tela grande e alta (computador): a marca no tamanho da referência, sem empurrar o cartão para fora da tela. */
+@media (min-width: 1024px) and (min-height: 900px) {
+  .ff-entrada-logo { --ff-logo-escala: calc(72 / 227); }
+  .ff-entrada-os { font-size: 21px; }
+  .ff-entrada-os span { font-size: 18px; }
+}
 
+/* Sobre o vídeo, o cartão ganha uma sombra mais funda para se descolar da cozinha (nos dois temas). */
 .ff-entrada-cartao {
   width: 100%;
   border: 1px solid var(--ff-linha);
   border-radius: var(--ff-raio-cartao);
   background: rgb(var(--ff-painel));
-  box-shadow: 0 1px 2px rgb(40 48 38 / 0.04), 0 10px 30px rgb(40 48 38 / 0.06);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.22), 0 28px 70px rgb(0 0 0 / 0.5);
   padding: 28px 22px 30px;
 }
 @media (min-width: 480px) {
   .ff-entrada-cartao { padding: 36px 42px 38px; }
-}
-.ff-app[data-tema='escuro'] .ff-entrada-cartao { box-shadow: 0 10px 30px rgb(0 0 0 / 0.28); }
-@media (prefers-color-scheme: dark) {
-  .ff-app[data-tema='sistema'] .ff-entrada-cartao { box-shadow: 0 10px 30px rgb(0 0 0 / 0.28); }
 }
 
 /*
@@ -74,3 +161,16 @@
  */
 .ff-entrada-esqueci { display: none; }
 .ff-entrada-esqueci:target { display: block; }
+
+/*
+ * Papel: sem o vídeo, sem o escuro da cena e sem o botão de pausa (o tema de impressão do ERP, em `tokens.css`, decide o
+ * resto). A marca só tem a imagem escura ("Flow" creme): no papel, o "Flow" escurece até o quase preto da imagem clara;
+ * o "Foods" vermelho não muda.
+ */
+@media print {
+  .ff-entrada-fundo,
+  .ff-entrada-pausa-lugar { display: none !important; }
+  .ff-app.ff-entrada { background: #fff; }
+  .ff-app .ff-entrada-cena { --ff-texto: 0 0 0; --ff-suave: 60 60 60; --ff-acento: 188 56 46; }
+  .ff-entrada-flow img { filter: brightness(0.17); }
+}
