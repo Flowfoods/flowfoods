@@ -256,6 +256,20 @@ html:has(.ff-app[data-tema='escuro']) {
 .ff-app input.ff-sem-anel:focus-visible {
   outline: none;
 }
+/* Há 6 px entre o botão e a borda da busca. O anel de 3 px precisa caber inteiro. */
+.ff-app .ff-fechar-busca:focus-visible {
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  /* A borda da janela encosta no campo. O foco fica por dentro, sem cobrir o texto. */
+  .ff-app input.ff-sem-anel {
+    padding-inline: 6px;
+  }
+  .ff-app input.ff-sem-anel:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+}
 
 /* Botões e navegação: cor, fundo e borda em 220 ms (padrão aprovado). Sem deslocar o alvo. */
 .ff-app .ff-transicao {
