@@ -69,13 +69,21 @@ html:has(.ff-app.ff-entrada) { background-color: #0b0b0c; }
 }
 .ff-app .ff-entrada-cena a:hover { text-decoration-color: rgb(var(--ff-texto)); }
 
-/* Pausar a animação do fundo (WCAG 2.2.2): o último item da coluna, centralizado, alvo de 44 px. */
+/*
+ * Pausar a animação do fundo (WCAG 2.2.2): o último item da coluna, centralizado, alvo de 44 px. O lugar dele vem do
+ * servidor, vazio, e o botão entra depois (só há o que pausar quando o vídeo toca): sem o lugar, a marca e o cartão
+ * subiriam 28 px logo depois de a página carregar, debaixo do dedo de quem já ia tocar no campo. Com movimento reduzido
+ * nunca há vídeo, e o lugar sai.
+ */
+.ff-entrada-pausa-lugar { display: flex; justify-content: center; min-height: 44px; margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .ff-entrada-pausa-lugar { display: none; }
+}
 .ff-app .ff-entrada-pausa {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  margin-top: 12px;
   padding: 0 14px;
   border-radius: var(--ff-raio-botao);
   font-size: 14px;
@@ -161,7 +169,7 @@ html:has(.ff-app.ff-entrada) { background-color: #0b0b0c; }
  */
 @media print {
   .ff-entrada-fundo,
-  .ff-entrada-pausa { display: none !important; }
+  .ff-entrada-pausa-lugar { display: none !important; }
   .ff-app.ff-entrada { background: #fff; }
   .ff-app .ff-entrada-cena { --ff-texto: 0 0 0; --ff-suave: 60 60 60; --ff-acento: 188 56 46; }
   .ff-entrada-flow img { filter: brightness(0.17); }

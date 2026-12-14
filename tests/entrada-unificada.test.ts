@@ -254,16 +254,20 @@ describe('login unificado · tela (referência v3)', () => {
     m.cookies.mockResolvedValue({ get: () => undefined });
     const { default: EntrarLayout } = await import('@/app/entrar/layout');
     const h = html(await EntrarLayout({ children: createElement('p', null, 'conteúdo') }));
-    // O quadro parado vem do CSS: a página não espera o vídeo e funciona sem JS. Sem vídeo, nem o botão de pausa.
+    // O quadro parado vem do CSS: a página não espera o vídeo e funciona sem JS. Sem vídeo, nem o botão de pausa; só o
+    // lugar dele, vazio, no fim da coluna (o botão entra depois sem empurrar a marca e o cartão).
     expect(h).toContain('<div aria-hidden="true" class="ff-entrada-fundo"></div>');
     expect(h).not.toContain('<video');
-    expect(h).not.toContain('ff-entrada-pausa');
+    expect(h).not.toContain('<button');
+    expect(h).toMatch(/<\/main><div class="ff-entrada-pausa-lugar"><\/div><\/div>/);
     expect(h.indexOf('ff-entrada-fundo')).toBeLessThan(h.indexOf('ff-entrada-coluna'));
     // Atrás de verdade: o fundo é fixo no plano 0 e a coluna sobe ao plano 1 (sem isso a página inteira some atrás do vídeo).
     const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
     const regra = (seletor: string) => css.slice(css.indexOf(`${seletor} {`), css.indexOf('}', css.indexOf(`${seletor} {`)));
     expect(regra('.ff-entrada-fundo')).toMatch(/position: fixed;[\s\S]*z-index: 0;/);
     expect(regra('.ff-entrada-coluna')).toMatch(/position: relative;[\s\S]*z-index: 1;/);
+    // O véu existe de fato (um pseudo-elemento sem `content` não aparece) e cobre o fundo inteiro.
+    expect(regra('.ff-entrada-fundo::after')).toMatch(/content: '';[\s\S]*inset: 0;/);
   });
 
   it('qual vídeo toca: nenhum com movimento reduzido ou economia de dados; em pé o vertical, deitado o largo', async () => {
@@ -308,8 +312,40 @@ describe('login unificado · tela (referência v3)', () => {
     const layout = readFileSync('src/app/entrar/layout.tsx', 'utf8');
     expect(layout).toMatch(/<main className="w-full">\{children\}<\/main>\s*<PausaDoFundo \/>\s*<\/div>\s*<\/FundoDaEntrada>/);
     const css = readFileSync('src/app/entrar/entrada.css', 'utf8');
-    expect(css).toMatch(/\.ff-app \.ff-entrada-pausa \{[^}]*min-height: 44px;/);
-    expect(css).toMatch(/@media print \{[^@]*\.ff-entrada-pausa \{ display: none !important; \}/);
+    // Alvo de 44 px, no secundário da cena (o mesmo que o teste de contraste mede), e o lugar com a mesma altura.
+    expect(css).toMatch(/\.ff-app \.ff-entrada-pausa \{[^}]*min-height: 44px;[^}]*color: rgb\(var\(--ff-suave\)\);/);
+    expect(css).toMatch(/\.ff-entrada-pausa-lugar \{[^}]*min-height: 44px;/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.ff-entrada-pausa-lugar \{ display: none; \}/);
+    // No papel: nem vídeo, nem botão, e o "Flow" creme escurece (senão some no branco).
+    const papel = /@media print \{([^@]*)\}\s*$/.exec(css)?.[1] ?? '';
+    expect(papel).toMatch(/\.ff-entrada-fundo,\s*\.ff-entrada-pausa-lugar \{ display: none !important; \}/);
+    expect(papel).toMatch(/\.ff-entrada-flow img \{ filter: brightness\(0\.17\); \}/);
+  });
+
+  it('o toque pausa de fato: o botão chama a troca, e a pausa para o vídeo; tocar de novo, ou recusar, vai ao quadro', async () => {
+    const { BotaoDaPausa, alternarPausa, tocarOuPausar } = await import('@/components/erp/ui/FundoDaEntrada');
+    const alternar = () => {};
+    const botao = BotaoDaPausa({ pausado: false, alternar }) as { props: { onClick: unknown } };
+    expect(botao.props.onClick).toBe(alternar);
+    expect(alternarPausa(false)).toBe(true);
+    expect(alternarPausa(true)).toBe(false);
+
+    const midia = (play: () => Promise<void>) => ({ muted: false, pausas: 0, toques: 0, pause() { this.pausas++; }, play() { this.toques++; return play(); } });
+    const pausar = midia(() => Promise.resolve());
+    tocarOuPausar(pausar, true, () => {});
+    expect(pausar).toMatchObject({ muted: true, pausas: 1, toques: 0 });
+
+    const tocar = midia(() => Promise.resolve());
+    tocarOuPausar(tocar, false, () => {});
+    expect(tocar).toMatchObject({ muted: true, pausas: 0, toques: 1 });
+
+    // Recusa definitiva: volta ao quadro. Interrupção comum (o vídeo trocou no meio): fica como está.
+    const recusas: string[] = [];
+    for (const nome of ['NotAllowedError', 'NotSupportedError', 'AbortError']) {
+      tocarOuPausar(midia(() => Promise.reject(new DOMException('x', nome))), false, () => recusas.push(nome));
+    }
+    await new Promise((r) => setTimeout(r, 0));
+    expect(recusas).toEqual(['NotAllowedError', 'NotSupportedError']);
   });
 
   it('texto da cena com 4,5:1 sobre QUALQUER quadro em pé (o véu sobre o branco puro); sem sombra de enfeite', () => {

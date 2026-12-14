@@ -38,6 +38,24 @@ export function recusaDefinitiva(erro: unknown): boolean {
   return nome === 'NotAllowedError' || nome === 'NotSupportedError';
 }
 
+/** O que o fundo precisa do `<video>`: o mudo, pausar e tocar. */
+type Midia = { muted: boolean; pause: () => void; play: () => Promise<void> };
+
+/**
+ * Aplica a pausa da pessoa ao vídeo. Garante o mudo antes de tocar: o `muted` do React vira propriedade, não atributo, e o
+ * iOS só toca sozinho vídeo mudo. Uma recusa definitiva chama `aoRecusar` (volta ao quadro); interrupção comum, não.
+ */
+export function tocarOuPausar(midia: Midia, pausado: boolean, aoRecusar: () => void): void {
+  midia.muted = true;
+  if (pausado) {
+    midia.pause();
+    return;
+  }
+  midia.play().catch((erro: unknown) => {
+    if (recusaDefinitiva(erro)) aoRecusar();
+  });
+}
+
 /**
  * O vídeo em si: mudo, em laço, sem controles, fora do Tab e do picture-in-picture. Mora dentro da caixa `aria-hidden` do
  * fundo (é cenário, não conteúdo). Pausado, não começa sozinho ao trocar de recorte.
@@ -61,6 +79,9 @@ export function VideoDoFundo({ src, pausado, ref }: { src: string; pausado: bool
   );
 }
 
+/** Um toque no botão inverte a pausa. */
+export const alternarPausa = (pausado: boolean): boolean => !pausado;
+
 type EstadoDoFundo = { tocando: boolean; pausado: boolean; alternar: () => void };
 const Fundo = createContext<EstadoDoFundo>({ tocando: false, pausado: false, alternar: () => {} });
 
@@ -71,18 +92,21 @@ const Fundo = createContext<EstadoDoFundo>({ tocando: false, pausado: false, alt
  * O servidor desenha só a caixa: o quadro parado vem do CSS (`entrada.css`), então a página nunca espera o vídeo e, sem
  * JS, fica o quadro. No navegador, o vídeo entra por cima dele (o primeiro quadro é o mesmo: não pisca), a menos que o
  * aparelho peça movimento reduzido ou economia de dados. A orientação escolhe o recorte e girar o aparelho troca o vídeo.
- * Se o aparelho recusar tocar, volta ao quadro parado (sem botão de play do navegador por cima).
+ * Se o aparelho recusar tocar, volta ao quadro parado (sem botão de play do navegador por cima) e não tenta de novo ao
+ * girar a tela: a recusa fica lembrada até a página recarregar.
  */
 export function FundoDaEntrada({ children }: { children?: ReactNode }) {
   const [video, setVideo] = useState<string | null>(null);
   const [pausado, setPausado] = useState(false);
   const ref = useRef<HTMLVideoElement>(null);
+  const recusou = useRef(false);
 
   useEffect(() => {
     const reduzido = window.matchMedia('(prefers-reduced-motion: reduce)');
     const emPe = window.matchMedia('(orientation: portrait)');
     const economia = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
-    const escolher = () => setVideo(videoDoFundo({ reduzido: reduzido.matches, economia, emPe: emPe.matches }));
+    const escolher = () =>
+      setVideo(recusou.current ? null : videoDoFundo({ reduzido: reduzido.matches, economia, emPe: emPe.matches }));
     escolher();
     reduzido.addEventListener('change', escolher);
     emPe.addEventListener('change', escolher);
@@ -92,22 +116,17 @@ export function FundoDaEntrada({ children }: { children?: ReactNode }) {
     };
   }, []);
 
-  // O `muted` do React vira propriedade, não atributo: garante o mudo antes de tocar (o iOS só toca sozinho vídeo mudo).
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.muted = true;
-    if (pausado) {
-      el.pause();
-      return;
-    }
-    el.play().catch((erro: unknown) => {
-      if (recusaDefinitiva(erro)) setVideo(null);
+    tocarOuPausar(el, pausado, () => {
+      recusou.current = true;
+      setVideo(null);
     });
   }, [video, pausado]);
 
   return (
-    <Fundo.Provider value={{ tocando: video !== null, pausado, alternar: () => setPausado((p) => !p) }}>
+    <Fundo.Provider value={{ tocando: video !== null, pausado, alternar: () => setPausado(alternarPausa) }}>
       <div aria-hidden className="ff-entrada-fundo">
         {video && <VideoDoFundo key={video} ref={ref} src={video} pausado={pausado} />}
       </div>
@@ -117,14 +136,14 @@ export function FundoDaEntrada({ children }: { children?: ReactNode }) {
 }
 
 /**
- * Pausar e retomar o fundo animado (WCAG 2.2.2: movimento automático de mais de 5 s precisa poder parar). Só existe
+ * Pausar e retomar o fundo animado (WCAG 2.2.2: movimento automático de mais de 5 s precisa poder parar). O botão só existe
  * enquanto o vídeo toca ou está pausado; sem vídeo (servidor, movimento reduzido, economia de dados, recusa) não aparece.
+ * O lugar dele, sim, vem do servidor: o botão entra sem empurrar a marca e o cartão (ver `entrada.css`).
  * Fica no fim da coluna, depois do suporte: é o último no Tab e nunca cobre o cartão. O nome diz o que o toque faz.
  */
 export function PausaDoFundo() {
   const { tocando, pausado, alternar } = useContext(Fundo);
-  if (!tocando) return null;
-  return <BotaoDaPausa pausado={pausado} alternar={alternar} />;
+  return <div className="ff-entrada-pausa-lugar">{tocando && <BotaoDaPausa pausado={pausado} alternar={alternar} />}</div>;
 }
 
 export function BotaoDaPausa({ pausado, alternar }: { pausado: boolean; alternar: () => void }) {
