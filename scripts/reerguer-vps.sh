@@ -396,6 +396,27 @@ marcador() {
   esac
 }
 
+# Resultado de uma resposta HTTP recebida (curl saiu 0). $1 código · $2 corpo · $3 marcador.
+# 2xx/3xx: OK, e o marcador, quando houver, precisa estar na página.
+# 404 com página da própria aplicação (corpo não vazio e diferente do
+# "404 page not found" do Traefik, que é o que sai quando nenhuma rota casa)
+# é o serviço respondendo sem página em "/" — caso de API —, então conta como
+# no ar, anotado. Domínio com marcador não tem essa folga. O resto é falha.
+resultado_http() {
+  case "$1" in
+    2*|3*) ;;
+    404) if [ -z "$3" ] && [ -s "$2" ] && ! grep -qxF '404 page not found' "$2"; then
+           echo "OK · 404 da aplicação na raiz"
+         else
+           echo "HTTP $1"
+         fi
+         return ;;
+    *) echo "HTTP $1"; return ;;
+  esac
+  if [ -n "$3" ] && ! grep -qF "$3" "$2"; then echo "conteúdo inesperado"; return; fi
+  echo OK
+}
+
 # Um domínio: DNS (resolvedor público), conexão, TLS VALIDADO (curl sem -k),
 # HTTP, título e marcador. O motivo da falha vem do código de saída do curl —
 # "000" sozinho não diz nada.
@@ -422,11 +443,7 @@ provar_um() {
   vence=$(sed -n 's/^notAfter=//p' <<<"$cert")
   tit=$(grep -o -i '<title>[^<]*' "/tmp/p/$d.html" 2>/dev/null | head -1 | sed 's/<title>//I' | cut -c1-40)
   mk=$(marcador "$d")
-  if [ "$e" = 0 ]; then
-    case "$http" in 2*|3*) ;; *) st="HTTP $http" ;; esac
-    if [ -z "$st" ] && [ -n "$mk" ] && ! grep -qF "$mk" "/tmp/p/$d.html"; then st="conteúdo inesperado"; fi
-    [ -z "$st" ] && st=OK
-  fi
+  [ "$e" = 0 ] && st=$(resultado_http "$http" "/tmp/p/$d.html" "$mk")
   [ "$ip" != "$VPS_IP" ] && st="$st; DNS → ${ip:-nada}"
   printf '| %s | %s | %s | %s | %s | %s | %s |\n' "$d" "${ip:-?}" "${http:--}" \
     "$( [ "$e" = 0 ] && echo válido || { [ -n "$cert" ] && echo inválido || echo 'não lido'; } )" \
