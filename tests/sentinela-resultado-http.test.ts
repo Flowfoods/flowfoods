@@ -47,7 +47,9 @@ const PAGINA_DA_APLICACAO = '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta ch
 // O que o Traefik devolve quando nenhuma rota casa com o domínio.
 const PAGINA_DO_TRAEFIK = '404 page not found\n';
 
-describe.skipIf(!temBash)('Sentinela · resultado_http (bash real, respostas sintéticas)', () => {
+// Cada caso abre um processo bash. No Windows (Git Bash ou WSL), com a máquina ocupada, alguns casos passam dos 5 s
+// padrão do Vitest. O limite maior só evita esse falso alarme; no Linux cada caso leva milissegundos.
+describe.skipIf(!temBash)('Sentinela · resultado_http (bash real, respostas sintéticas)', { timeout: 30_000 }, () => {
   it('2xx e 3xx sem marcador: OK', () => {
     expect(resultado('200', '<title>Loja</title>')).toBe('OK');
     expect(resultado('301', '')).toBe('OK');
