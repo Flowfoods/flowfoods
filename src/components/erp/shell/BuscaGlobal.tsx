@@ -161,13 +161,13 @@ export function BuscaGlobal({
                 abrir(resultados[ativo]);
               }
             }}
-            className="min-h-14 min-w-0 flex-1 bg-transparent text-[15px] text-texto ff-sem-anel outline-none placeholder:text-suave"
+            className="min-h-14 min-w-0 flex-1 bg-transparent text-[15px] text-texto ff-sem-anel placeholder:text-suave"
           />
           <button
             type="button"
             onClick={() => setAberta(false)}
             aria-label="Fechar a busca"
-            className="ff-transicao inline-flex min-h-11 shrink-0 items-center rounded-botao px-2 text-[12px] text-suave hover:bg-texto/5 hover:text-texto"
+            className="ff-fechar-busca ff-transicao inline-flex min-h-11 shrink-0 items-center rounded-botao px-2 text-[12px] text-suave hover:bg-texto/5 hover:text-texto"
           >
             {/* Tecla só onde há teclado; no celular, a palavra. */}
             <span className="hidden sm:inline [@media(pointer:coarse)]:!hidden">Esc</span>
