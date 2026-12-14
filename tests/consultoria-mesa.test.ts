@@ -138,6 +138,23 @@ describe('tela', () => {
     expect(html).not.toContain('Vazio oficial publicado');
   });
 
+  it.each([
+    { anterior: null, atual: '12700', antes: 'GMV sem dado', agora: 'R$ 127,00' },
+    { anterior: '12700', atual: null, antes: 'R$ 127,00 de GMV', agora: 'Sem dado' },
+    { anterior: '0', atual: '12700', antes: 'R$ 0,00 de GMV', agora: 'R$ 127,00' },
+    { anterior: null, atual: '0', antes: 'GMV sem dado', agora: 'R$ 0,00' },
+  ])('releitura em que só o GMV mudou de $anterior para $atual', ({ anterior, atual, antes, agora }) => {
+    const html = tela([vitrine('a', {
+      vendas: { concluidos: '9', gmvConcluido: atual, cancelados: '0' },
+      releitura: { ...RELEITURA, gmvConcluidoAnterior: anterior },
+    })]);
+    expect(html).toContain('Diferença a explicar');
+    const resumo = `9 concluídos, ${antes}, 0 cancelados.`;
+    expect(html).toContain(`antes, na geração 1: ${resumo}`);
+    expect(html).toContain(`Releitura publicada (geração 2). Antes, na geração 1: ${resumo}`);
+    expect(html).toContain(`>${agora}<`);
+  });
+
   it('identificação a conferir é encaminhada; com cobertura incompleta, a diferença mostra a contagem', () => {
     const html = tela([vitrine('a'), vitrine('b', { leitura: 'vinculo-ambiguo', vendas: null, publicadaEm: null })]);
     expect(html).toContain('Diferença a explicar · 1/2 vitrines');
