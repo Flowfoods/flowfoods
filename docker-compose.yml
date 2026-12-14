@@ -182,8 +182,8 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AI_DAILY_BUDGET_BRL: ${AI_DAILY_BUDGET_BRL:-5}
       USD_BRL: ${USD_BRL:-5.40}
-      # Central de Integrações (INT-1.2). Desligada por padrão: só "true" liga. O segredo do app vem do painel (nunca do
-      # Git); a chave de cifragem do token sai do volume de segredos (o painel vence). Só o worker recebe estas variáveis no
+      # Central de Integrações (INT-1.2). Só "true" liga. O painel tem prioridade sobre os volumes. O app de Finanças
+      # admite uma chave em volume exclusivo. A chave de cifragem vem de segredos. Só o worker recebe estas variáveis no
       # ambiente: SERVICO_DA_INTEGRACAO=1 faz o exportar-segredos.sh carregar a chave aqui e só aqui (decisão 487).
       SERVICO_DA_INTEGRACAO: "1"
       INTEGRACAO_IFOOD_ATIVA: ${INTEGRACAO_IFOOD_ATIVA:-false}
@@ -194,6 +194,7 @@ services:
       IFOOD_FIN_CLIENT_SECRET: ${IFOOD_FIN_CLIENT_SECRET:-}
     volumes:
       - segredos:/segredos:ro
+      - financial-worker:/run/flowfoods/financial:ro
     # Sem porta e sem domínio: o worker não atende requisição nenhuma.
 
 volumes:
@@ -201,3 +202,4 @@ volumes:
   segredos:
   portal-uploads:
   erp-arquivos:
+  financial-worker:
