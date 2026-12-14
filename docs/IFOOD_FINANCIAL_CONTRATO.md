@@ -1,5 +1,14 @@
 # Financial — leitura de produção e contrato de simulação
 
+## Credencial privada do coletor
+
+O `worker` usa primeiro `IFOOD_FIN_CLIENT_SECRET` quando o painel fornece um valor não vazio. Se faltar, o serviço lê `/run/flowfoods/financial/client_secret` no volume `financial-worker` do próprio projeto Compose. Só o worker monta esse volume, em modo de leitura. Os administradores do host e processos do worker podem acessar o segredo. Não use o volume compartilhado `segredos`.
+
+O responsável autorizado deve confirmar o app de Finanças de produção e o projeto antes de provisionar a chave por canal privado. Grave um único token ASCII imprimível sem espaços, com quebra de linha final opcional e no máximo 8 KiB no arquivo. Use arquivo regular de leitura exclusiva para o usuário do worker (UID 1001, modo 0400). Na troca, valide o arquivo temporário antes da substituição atômica. Mantenha o valor fora da árvore do projeto, da imagem, dos argumentos de comandos, do histórico e dos logs.
+
+O worker lê a configuração ao iniciar. Um arquivo ausente, ilegível ou inválido mantém o Financial sem credencial e permite que as outras rotinas continuem. Para voltar ao painel, configure a variável por canal protegido e reaplique o serviço. Confira a rotina automática antes de retirar a cópia anterior. Preserve o volume nas publicações e nos backups protegidos. Não rode o comando manual durante a coleta automática.
+
+
 ## Conferir os eventos de uma marca no worker
 
 Em um shell do serviço `worker`, defina `PARCEIRO_ID` e `CONEXAO_ID` com o ID interno do parceiro e o da **conexão iFood da marca**. Marcas que compartilham uma unidade do ERP podem ter conexões diferentes. A competência define o primeiro e o último dia da consulta ao iFood.

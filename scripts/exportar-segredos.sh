@@ -23,6 +23,25 @@ export EVOLUTION_WEBHOOK_SECRET="${EVOLUTION_WEBHOOK_SECRET:-$(seg webhook_secre
 # o serviço `segredos` gera no próximo deploy; o painel vence.
 if [ "${SERVICO_DA_INTEGRACAO:-}" = "1" ]; then
   export INTEGRACAO_CHAVE_CIFRAGEM="${INTEGRACAO_CHAVE_CIFRAGEM:-$(seg integracao_chave_cifragem)}"
+  # A credencial do painel tem prioridade. O volume financeiro é montado só no
+  # worker. Aceite um único token ASCII imprimível, sem interpretar o arquivo.
+  if [ -z "${IFOOD_FIN_CLIENT_SECRET:-}" ]; then
+    arquivo_fin=/run/flowfoods/financial/client_secret
+    if [ -f "$arquivo_fin" ] && [ ! -L "$arquivo_fin" ] && [ -r "$arquivo_fin" ] &&
+      [ "$(wc -c 2>/dev/null < "$arquivo_fin")" -le 8192 ] 2>/dev/null; then
+      # Rejeite também NUL e CR em versões do awk que ignoram esses caracteres.
+      if valor_fin=$(
+        LC_ALL=C tr '\000\015' ' ' 2>/dev/null < "$arquivo_fin" | LC_ALL=C awk '
+          NR == 1 && /^[!-~]+$/ { chave = $0 }
+          END { if (NR != 1 || !length(chave)) exit 1; printf "%s", chave }
+        ' 2>/dev/null
+      ); then
+        export IFOOD_FIN_CLIENT_SECRET="$valor_fin"
+      fi
+      unset valor_fin
+    fi
+    unset arquivo_fin
+  fi
 fi
 
 # Usuário e banco são fixos ("flowfoods") de propósito: a URL é montada aqui e
