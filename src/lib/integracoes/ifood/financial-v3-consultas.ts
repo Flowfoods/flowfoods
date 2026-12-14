@@ -1,6 +1,6 @@
 import { lerIdDaLojaIfood } from '../core/campos';
 import { diaDoPainelValido } from './painel-campos';
-import { lerPaginaEventosV3 } from './financial-v3-eventos';
+import { lerPaginaEventosV3, paginaVaziaInconsistente } from './financial-v3-eventos';
 import { lerLiquidacoesV3 } from './financial-v3-liquidacoes';
 import { lerAntecipacoesV3 } from './financial-v3-antecipacoes';
 import { lerPaginaVendasV3, type PaginaVendasV3, type VendaV3 } from './financial-v3-vendas';
@@ -65,7 +65,7 @@ export async function consultarEventosFinancialV3(entrada: Intervalo, transporta
     url.searchParams.set('page', String(page));
     const pagina = lerPaginaEventosV3(corpo200(await chamar(transportar, url)),
       { page, size: tamanho, merchantId: consulta.merchantId }, conferirFonte, 'RESPOSTA_IFOOD');
-    if (pagina.hasNextPage && !pagina.eventos.length) {
+    if (paginaVaziaInconsistente(pagina)) {
       throw new ErroConsultaFinancialV3('PAGINACAO');
     }
     eventos.push(...pagina.eventos);

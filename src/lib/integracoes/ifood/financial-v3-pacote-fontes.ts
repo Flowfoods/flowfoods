@@ -5,7 +5,7 @@ import { conferirConteudoArquivoV3 } from './financial-v3-arquivo';
 import { requestIdConciliacaoValido } from './financial-v3-conciliacao-resposta';
 import { copiarGzipConciliacaoV3 } from './financial-v3-csv';
 import { centavosNumeroFinancialV3, objetoPeriodoFinancialV3 } from './financial-v3-envelope-periodo';
-import { lerPaginaEventosV3 } from './financial-v3-eventos';
+import { lerPaginaEventosV3, paginaVaziaInconsistente } from './financial-v3-eventos';
 import { janelaDaCompetencia, somarEventosMensaisV3, type MotivoEventosMensaisV3 } from './financial-v3-eventos-mensais';
 import { lerJsonFinancialV3, NumeroJsonFinancial } from './financial-v3-json';
 import { diaDoPainelValido, UUID_DO_MERCHANT } from './painel-campos';
@@ -173,7 +173,7 @@ function conferirEventos(valor: unknown, escopo: EscopoFontesFinancial, produto:
       }
       if (!corpo.isWellFormed()) throw new ErroPacoteFontesFinancial('EVENTOS');
       const pagina = lerPaginaEventosV3(corpo, consulta, p => conferirEcosDaPagina(p, consulta, escopo.competencia));
-      if (pagina.hasNextPage !== (indice < valor.length - 1) || (pagina.hasNextPage && !pagina.eventos.length)) {
+      if (pagina.hasNextPage !== (indice < valor.length - 1) || paginaVaziaInconsistente(pagina)) {
         throw new ErroPacoteFontesFinancial('EVENTOS');
       }
       const motivos = new Set<MotivoEventosMensaisV3>();

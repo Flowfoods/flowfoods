@@ -10,7 +10,7 @@ import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { executarConferenciaCatalogItemTest } from '@/lib/integracoes/ifood/conferencia-catalog-item-test';
 import { executarConferenciaProdutoPedidoTest } from '@/lib/integracoes/ifood/conferencia-produto-pedido-test';
-import { gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
+import { enviarAckPendenteIfood, gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
 import { gravarPedidoVendaIfood } from '@/lib/integracoes/ifood/pedido-venda';
 import { concluirImportacaoDaJanela, enfileirarRecebimentosDaJanela, importacaoDaJanelaAutorizada,
   reservarImportacaoDaJanela } from '@/lib/integracoes/core/importacao-recebimento-janela-test';
@@ -226,6 +226,56 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     }, db);
     return { cliente, alvo, rodada, evento, receber, processar, rotas, pedidoId, liberacao, ctx, oferta };
   }
+
+  it.each([
+    { etapa: 'item', codigo: '40001', falhas: 1, gravacoes: 2, recupera: true },
+    { etapa: 'desfecho', codigo: '40001', falhas: 2, gravacoes: 3, recupera: true },
+    { etapa: 'desfecho', codigo: '40P01', falhas: 1, gravacoes: 2, recupera: true },
+    { etapa: 'item', codigo: '40001', falhas: 3, gravacoes: 3, recupera: false },
+    { etapa: 'desfecho', codigo: '23514', falhas: 1, gravacoes: 1, recupera: false },
+  ])('limita a repetição local de $etapa após $falhas falha(s) $codigo, sem repetir Orders nem ACK',
+    async ({ etapa, codigo, falhas, gravacoes, recupera }) => {
+      const { cliente, alvo, receber, evento, processar, rotas } = await prepararImportacaoDaJanela();
+      const fonte = { lojaId: alvo.lojaId, conexaoId: alvo.conexaoId, appId, ambiente: 'TEST', merchantId: alvo.merchant };
+      await receber([evento()]);
+      expect(await enviarAckPendenteIfood(cliente, fonte, async () => ({ status: 202 }))).toEqual({ situacao: 'aceito', quantidade: 1 });
+      const aceito = await cliente.integracaoEventoIfoodAck.findFirstOrThrow();
+
+      // A sequência sobrevive ao rollback e conta somente as gravações desta massa sintética.
+      const nome = 'qa_pedido_' + randomUUID().replaceAll('-', '');
+      const tabela = etapa === 'item' ? '"PedidoVendaItem"' : '"ImportacaoRecebimentoJanelaTest"';
+      const operacao = etapa === 'item' ? 'INSERT' : 'UPDATE OF estado';
+      const condicao = etapa === 'item' ? '' : "AND NEW.estado = 'IMPORTADO'";
+      expect(cliente.parceiroId).toMatch(/^[a-z0-9]+$/);
+      await db.$executeRawUnsafe(`CREATE SEQUENCE public.${nome}`);
+      try {
+        if (perfil.rls) await db.$executeRawUnsafe(`GRANT USAGE ON SEQUENCE public.${nome} TO erp_tenant`);
+        await db.$executeRawUnsafe(`CREATE FUNCTION public.${nome}() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF nextval('public.${nome}') <= ${falhas} THEN
+              RAISE EXCEPTION 'Conflito sintético' USING ERRCODE='${codigo}';
+            END IF;
+            RETURN NEW;
+          END $$`);
+        await db.$executeRawUnsafe(`CREATE TRIGGER ${nome} BEFORE ${operacao} ON ${tabela}
+          FOR EACH ROW WHEN (NEW."parceiroId"='${cliente.parceiroId}' ${condicao}) EXECUTE FUNCTION public.${nome}()`);
+        await processar();
+        await processar();
+        const [contador] = await db.$queryRawUnsafe<{ vezes: number }[]>(`SELECT last_value::int AS vezes FROM public.${nome}`);
+        expect(contador.vezes).toBe(gravacoes);
+      } finally {
+        await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${nome} ON ${tabela}`);
+        await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public.${nome}()`);
+        await db.$executeRawUnsafe(`DROP SEQUENCE public.${nome}`);
+      }
+      expect(rotas.filter(rota => rota.startsWith('/order/'))).toHaveLength(1);
+      expect(await cliente.integracaoEventoIfoodAck.findMany()).toEqual([aceito]);
+      expect(await cliente.importacaoRecebimentoJanelaTest.findMany()).toMatchObject([{
+        estado: recupera ? 'IMPORTADO' : 'FALHA', tentativas: 1, httpOrders: 200, revisao: recupera ? 1 : null,
+      }]);
+      expect(await cliente.pedidoVenda.count()).toBe(recupera ? 1 : 0);
+      expect(await cliente.pedidoVendaItem.count()).toBe(recupera ? 1 : 0);
+    });
 
   it('importa só recibos operacionais da rodada, uma vez por pedido, incluindo lote com ACK ainda pendente', async () => {
     const { cliente, rodada, receber, processar, evento, rotas, ctx, oferta } = await prepararImportacaoDaJanela();

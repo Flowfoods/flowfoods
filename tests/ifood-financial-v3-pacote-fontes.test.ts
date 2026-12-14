@@ -177,6 +177,13 @@ describe('recebimento manual das fontes Financial por loja e competência', () =
     expect(await preparar(f)).toMatchObject({ quantidadeEventos: 1, produto: 'DELIVERY' });
   });
 
+  it('recusa uma página final vazia após a indicação de mais eventos', async () => {
+    const f = comDuasPaginas();
+    const ultima = f.manifesto.eventos[1];
+    ultima.corpo = JSON.stringify({ ...JSON.parse(ultima.corpo), financialEvents: [] });
+    await expect(preparar(f)).rejects.toThrow(codigo('EVENTOS'));
+  });
+
   it.each<[(f: Fontes) => void]>([
     [f => { f.manifesto.eventos.pop(); }],
     [f => { f.manifesto.eventos.shift(); }],
