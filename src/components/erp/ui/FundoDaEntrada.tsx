@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Pause, Play } from 'lucide-react';
 
 /**
@@ -60,10 +60,16 @@ export function tocarOuPausar(midia: Midia, pausado: boolean, aoRecusar: () => v
  * O vídeo em si: mudo, em laço, sem controles, fora do Tab e do picture-in-picture. Mora dentro da caixa `aria-hidden` do
  * fundo (é cenário, não conteúdo). Pausado, não começa sozinho ao trocar de recorte.
  */
-export function VideoDoFundo({ src, pausado, ref }: { src: string; pausado: boolean; ref?: Ref<HTMLVideoElement> }) {
+export function VideoDoFundo({ src, pausado, ref, aoFalhar }: {
+  src: string;
+  pausado: boolean;
+  ref?: Ref<HTMLVideoElement>;
+  aoFalhar?: () => void;
+}) {
   return (
     <video
       ref={ref}
+      onError={aoFalhar}
       className="ff-entrada-video"
       src={src}
       poster={quadroDoVideo(src)}
@@ -116,19 +122,26 @@ export function FundoDaEntrada({ children }: { children?: ReactNode }) {
     };
   }, []);
 
+  // A rede ou a decodificação pode falhar depois que play() já resolveu.
+  // Nesse caso também fica só o quadro, sem botão até recarregar a página.
+  const voltarAoQuadro = useCallback(() => {
+    recusou.current = true;
+    setVideo(null);
+  }, []);
+
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     tocarOuPausar(el, pausado, () => {
-      recusou.current = true;
-      setVideo(null);
+      // Uma recusa atrasada do vídeo anterior não deve derrubar o novo recorte.
+      if (ref.current === el) voltarAoQuadro();
     });
-  }, [video, pausado]);
+  }, [video, pausado, voltarAoQuadro]);
 
   return (
     <Fundo.Provider value={{ tocando: video !== null, pausado, alternar: () => setPausado(alternarPausa) }}>
       <div aria-hidden className="ff-entrada-fundo">
-        {video && <VideoDoFundo key={video} ref={ref} src={video} pausado={pausado} />}
+        {video && <VideoDoFundo key={video} ref={ref} src={video} pausado={pausado} aoFalhar={voltarAoQuadro} />}
       </div>
       {children}
     </Fundo.Provider>

@@ -33,6 +33,11 @@ export interface PaginaEventosV3 {
   readonly eventos: readonly EventoV3[];
 }
 
+/** Uma resposta vazia só é coerente quando a consulta termina na primeira página. */
+export function paginaVaziaInconsistente(pagina: PaginaEventosV3): boolean {
+  return pagina.eventos.length === 0 && (pagina.page > 1 || pagina.hasNextPage);
+}
+
 type CodigoErro = 'PEDIDO_INVALIDO' | 'JSON_INVALIDO' | 'PAGINA_INVALIDA' | 'PAGINACAO_DIVERGENTE'
   | 'EVENTO_INVALIDO' | 'VALOR_INVALIDO' | 'SUBCENTAVO' | 'LIMITE_LOCAL';
 
