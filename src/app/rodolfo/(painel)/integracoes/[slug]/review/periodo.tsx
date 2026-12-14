@@ -4,6 +4,7 @@ import { Painel, Selo } from '@/components/erp/ui/superficies';
 import { diaDaIntegracao, InstanteDaIntegracao } from '@/components/erp/telas/integracoes/data-da-situacao';
 import type { CaixaDoPeriodoReviewTest, lerConsultaPeriodoReviewTest, ReciboPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
 import { FormPeriodoReviewTest } from './form-periodo';
+import { FormPoliticaReviewTest } from './form-politica';
 import { ListaDoPeriodo } from './lista-periodo';
 
 type Loja = { id: string; nome: string };
@@ -108,6 +109,7 @@ export function PeriodoReviewTest({ base, slug, lojas, loja, leitura, podeSolici
           {politica.estado === 'AUSENTE' ? <>
             <Selo>Aguardando cadastro</Selo>
             <p className="text-suave">A preparação do rascunho requer uma política editorial da loja ou do parceiro.</p>
+            {podeSolicitar && <FormPoliticaReviewTest key={slug + '/' + loja.id} slug={slug} loja={loja} />}
           </> : <>
             <p>{politica.origem === 'LOJA' ? 'Política desta loja' : 'Política do parceiro'} · Versão {politica.numero}</p>
             <p className="text-suave">Limite para aprovação interna · {politica.limiteEditorial} caracteres</p>

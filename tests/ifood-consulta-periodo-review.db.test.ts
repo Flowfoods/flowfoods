@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { doParceiro } from '@/lib/erp/tenant';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
+import { cadastrarPrimeiraPoliticaReviewTest } from '@/lib/integracoes/core/cadastro-politica-review-test';
 import { lerConsultaPeriodoReviewTest, solicitarConsultaPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { abrirCasoReviewTest, aprovarRascunhoCasoReviewTest, lerCasoReviewTest, salvarRascunhoCasoReviewTest } from '@/lib/integracoes/core/caso-review-test';
@@ -115,6 +116,61 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     };
     return { ctx, entrada, solicitar, ler, gerar, cliente, modulo, chamadas, lojaId };
   }
+
+  function dadosDaPolitica() {
+    const dados = new FormData();
+    for (const [campo, valor] of Object.entries({
+      motivo: 'Primeiro cadastro', tom: 'Objetivo', assinatura: '', exemplos: '', restricoes: 'Sem nomes', limiteEditorial: '250',
+    })) dados.set(campo, valor);
+    return dados;
+  }
+
+  it('concorrência cria uma versão auditada, sem iniciar consulta ou enviar resposta', async () => {
+    const q = await preparar();
+    const cadastrar = () => cadastrarPrimeiraPoliticaReviewTest(q.ctx, q.lojaId, dadosDaPolitica());
+    const resultados = await Promise.all([cadastrar(), cadastrar()]);
+    expect(resultados.filter(r => r.ok)).toHaveLength(1);
+    expect(await cadastrar()).toMatchObject({ ok: false });
+    const politica = await resolverReviewPolitica(q.cliente, q.lojaId);
+    expect(politica).toMatchObject({ origem: 'LOJA', capacidade: 'INATIVA', numero: 1, conteudo: { tom: 'Objetivo', limiteEditorial: 250 } });
+    expect(await q.cliente.reviewPoliticaVersao.findMany({ where: { politicaId: politica!.politicaId } })).toMatchObject([
+      { numero: 1, autorUserId: q.ctx.sessao.userId, autorNome: nome, motivo: 'Primeiro cadastro' },
+    ]);
+    expect(await q.cliente.historicoAlteracao.findMany({ where: { entidade: 'ReviewPolitica', entidadeId: politica!.politicaId } }))
+      .toMatchObject([{ acao: 'VERSIONOU', depois: { capacidade: 'INATIVA', numero: 1, autorUserId: q.ctx.sessao.userId } }]);
+    expect(await q.cliente.consultaPeriodoReviewTest.findMany({ where: { lojaId: q.lojaId } })).toHaveLength(0);
+    expect(q.chamadas).toEqual([]);
+  });
+
+  it('não substitui a política herdada e mantém a demonstração em separado', async () => {
+    const q = await preparar();
+    const conteudo = { tom: 'Outra política', assinatura: '', exemplos: [], restricoes: [], limiteEditorial: 100 };
+    const criar = { lojaId: q.lojaId, versaoEsperada: 0, motivo: nome, conteudo };
+    const demo = await versionarReviewPolitica(q.cliente, q.ctx.sessao, criar, true);
+    expect(await cadastrarPrimeiraPoliticaReviewTest(q.ctx, q.lojaId, dadosDaPolitica())).toEqual({ ok: true });
+    expect((await resolverReviewPolitica(q.cliente, q.lojaId))?.conteudo.tom).toBe('Objetivo');
+    expect(await q.cliente.reviewPoliticaVersao.findFirst({ where: { id: demo.versaoId } })).toMatchObject({ tom: 'Outra política' });
+    const herda = await preparar();
+    await versionarReviewPolitica(herda.cliente, herda.ctx.sessao, { ...criar, lojaId: null });
+    expect(await cadastrarPrimeiraPoliticaReviewTest(herda.ctx, herda.lojaId, dadosDaPolitica())).toMatchObject({ ok: false });
+    expect(await resolverReviewPolitica(herda.cliente, herda.lojaId)).toMatchObject({ origem: 'PARCEIRO', numero: 1, conteudo });
+  });
+
+  it('revalida parceiro, autoria, escrita e origem da loja no envio do formulário', async () => {
+    const q = await preparar(), outra = await preparar();
+    for (const ctx of [
+      { ...q.ctx, podeEscrever: false }, { ...q.ctx, bloqueio: 'Bloqueado' },
+      { ...q.ctx, parceiro: { ...q.ctx.parceiro, homologacaoDeIntegracao: false } },
+      { ...q.ctx, sessao: { ...q.ctx.sessao, userId: '' } }, { ...q.ctx, parceiro: outra.ctx.parceiro },
+    ]) expect(await cadastrarPrimeiraPoliticaReviewTest(ctx, q.lojaId, dadosDaPolitica())).toMatchObject({ ok: false });
+    expect(await cadastrarPrimeiraPoliticaReviewTest(q.ctx, outra.lojaId, dadosDaPolitica())).toMatchObject({ ok: false });
+    expect(await mudarModulo(q.cliente, q.modulo.id, 'ativar', nome)).toMatchObject({ ok: true });
+    expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
+    expect(await cadastrarPrimeiraPoliticaReviewTest(q.ctx, q.lojaId, dadosDaPolitica())).toMatchObject({ ok: false });
+    expect(await resolverReviewPolitica(q.cliente, q.lojaId)).toBeNull();
+    expect(await resolverReviewPolitica(outra.cliente, outra.lojaId)).toBeNull();
+  });
+
 
   it.each(['America/Sao_Paulo', 'Asia/Tokyo'])('o fuso da sessão %s não muda a hora do pedido nem a reserva de cinco minutos', async fuso => {
     const local = new URL(url!);
