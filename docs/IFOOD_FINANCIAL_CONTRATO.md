@@ -28,14 +28,14 @@ Em **Integrações → Conferência financeira do iFood**, selecione a unidade e
 
 ## Conferir repasses por apuração
 
-Para uma marca e uma competência já coletadas, execute no worker somente com autorização para a nova consulta. A rotina mensal não chama este comando.
+Para uma conexão e uma competência já coletadas, execute no worker somente com autorização para a nova consulta. A rotina mensal não chama este comando.
 
 ```sh
 . ./scripts/exportar-segredos.sh
 node --import tsx scripts/integracao-apuracoes-financial.ts --grupo "$GRUPO" --loja "$LOJA_ID" --conexao "$CONEXAO_ID" --competencia "$COMPETENCIA"
 ```
 
-Informe o slug do grupo, os IDs internos de loja e conexão da marca e o mês. O comando usa a trava mensal e a autorização vigente. Exige recibo da mesma origem, aplicativo e revisões. Verifica as contagens de páginas e eventos, o que não comprova que cada linha histórica permaneceu idêntica. Mudança nas contagens, na credencial ou na origem e falhas de API interrompem a conferência sem publicar totais parciais. O cache técnico de autenticação pode ser renovado. Não são gravados corpos das respostas, recibos, tentativas, receitas ou baixas.
+Informe o slug do grupo, os IDs internos da loja e da conexão iFood e o mês. A conexão pode estar vinculada diretamente à loja ou a uma marca ativa. Se não houver marca interna, o recibo precisa ter marca nula e pertencer à mesma conexão da loja. O comando usa a trava mensal e a autorização vigente. Exige recibo da mesma origem, aplicativo e revisões. Verifica as contagens de páginas e eventos, o que não comprova que cada linha histórica permaneceu idêntica. Mudança nas contagens, na credencial ou na origem e falhas de API interrompem a conferência sem publicar totais parciais. O cache técnico de autenticação pode ser renovado. Não são gravados corpos das respostas, recibos, tentativas, receitas ou baixas.
 
 - A conferência agrupa por `period`. Eventos sem período impedem atribuir o saldo integral. Períodos sobrepostos ou fora da competência não geram consulta a Settlements.
 - Para cada intervalo elegível, confronta a soma com sinal dos eventos com impacto no repasse com o saldo `balance` pela data de cálculo. Não adiciona os títulos ao saldo. Exige recebedor identificado, mesmo produto, consolidação exclusiva da origem, grupo da apuração e comprovação de BRL em cada fonte.
