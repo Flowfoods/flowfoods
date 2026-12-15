@@ -15,12 +15,14 @@ export type ConsultaLiquidacoesV3 = Intervalo & { readonly filtro: 'APURACAO' | 
 export type ConsultaAntecipacoesV3 = Intervalo & { readonly filtro: 'APURACAO' | 'PAGAMENTO_ANTECIPADO' };
 const base = 'https://merchant-api.ifood.com.br/financial/v3.0/merchants/';
 const tamanho = 100; // Tamanho padrão da referência v3 para Events.
-const limiteDePaginas = 100; // Limite local por execução.
+const limiteDePaginas = 100; // Consultas que retêm a lista inteira.
+export const MAX_PAGINAS_EVENTOS_PRODUCAO = 1_000;
+export const MAX_EVENTOS_PRODUCAO = MAX_PAGINAS_EVENTOS_PRODUCAO * tamanho;
 export { tamanho as TAMANHO_PAGINA_EVENTOS_FINANCIAL, limiteDePaginas as MAX_PAGINAS_FINANCIAL };
 const limiteDeItensDeVendas = 10_000; // Vendas, lançamentos e meios de pagamento retidos por consulta.
 
 export class ErroConsultaFinancialV3 extends Error {
-  constructor(readonly codigo: 'CONSULTA_INVALIDA' | 'TRANSPORTE' | 'HTTP' | 'PAGINACAO', readonly status?: number) {
+  constructor(readonly codigo: 'CONSULTA_INVALIDA' | 'TRANSPORTE' | 'HTTP' | 'PAGINACAO' | 'LIMITE_EVENTOS', readonly status?: number) {
     super('A consulta Financial v3 não foi concluída.');
     this.name = 'ErroConsultaFinancialV3';
   }
@@ -50,9 +52,13 @@ function corpo200(resposta: RespostaHttp): string {
   return resposta.corpo;
 }
 
-/** Uma sequência de páginas de uma consulta. Fechamento da competência depende de evidência própria. */
-export async function consultarEventosFinancialV3(entrada: Intervalo, transportar: Transporte,
-  conferirFonte?: Parameters<typeof lerPaginaEventosV3>[2]) {
+type EventosDaPagina = ReturnType<typeof lerPaginaEventosV3>['eventos'][number][];
+type ConferirFonte = Parameters<typeof lerPaginaEventosV3>[2];
+type ConsumirPagina = (pagina: { consulta: Intervalo; paginasLidas: number; eventos: EventosDaPagina }) => void;
+
+/** O lote é transitório. Só o retorno desta função atesta que a sequência terminou. */
+async function percorrerEventos(entrada: Intervalo, transportar: Transporte, modo: 'LISTA' | 'MENSAL',
+  consumir: ConsumirPagina, conferirFonte?: ConferirFonte) {
   const consulta = conferirIntervalo(entrada);
   const diasInclusivos = (Date.parse(consulta.fim) - Date.parse(consulta.inicio)) / 86_400_000 + 1;
   if (diasInclusivos > 33) throw new ErroConsultaFinancialV3('CONSULTA_INVALIDA');
@@ -60,18 +66,32 @@ export async function consultarEventosFinancialV3(entrada: Intervalo, transporta
   url.searchParams.set('beginDate', consulta.inicio);
   url.searchParams.set('endDate', consulta.fim);
   url.searchParams.set('size', String(tamanho));
-  const eventos: ReturnType<typeof lerPaginaEventosV3>['eventos'][number][] = [];
-  for (let page = 1; page <= limiteDePaginas; page++) {
+  const teto = modo === 'MENSAL' ? MAX_PAGINAS_EVENTOS_PRODUCAO : limiteDePaginas;
+  for (let page = 1; page <= teto; page++) {
     url.searchParams.set('page', String(page));
     const pagina = lerPaginaEventosV3(corpo200(await chamar(transportar, url)),
       { page, size: tamanho, merchantId: consulta.merchantId }, conferirFonte, 'RESPOSTA_IFOOD');
     if (paginaVaziaInconsistente(pagina)) {
       throw new ErroConsultaFinancialV3('PAGINACAO');
     }
-    eventos.push(...pagina.eventos);
-    if (!pagina.hasNextPage) return { consulta, paginasLidas: page, eventos };
+    consumir({ consulta, paginasLidas: page, eventos: [...pagina.eventos] });
+    if (!pagina.hasNextPage) return { consulta, paginasLidas: page };
   }
-  throw new ErroConsultaFinancialV3('PAGINACAO');
+  throw new ErroConsultaFinancialV3(modo === 'MENSAL' ? 'LIMITE_EVENTOS' : 'PAGINACAO');
+}
+
+/** O leitor que mantém todos os eventos em memória conserva o limite original. */
+export async function consultarEventosFinancialV3(entrada: Intervalo, transportar: Transporte, conferirFonte?: ConferirFonte) {
+  const eventos: EventosDaPagina = [];
+  const resumo = await percorrerEventos(entrada, transportar, 'LISTA',
+    pagina => { eventos.push(...pagina.eventos); }, conferirFonte);
+  return { ...resumo, eventos };
+}
+
+/** Uso no coletor mensal. Acumular apenas contagem, soma e pendências até a confirmação final. */
+export function percorrerEventosMensaisV3(entrada: Intervalo, transportar: Transporte,
+  consumir: ConsumirPagina, conferirFonte: NonNullable<ConferirFonte>) {
+  return percorrerEventos(entrada, transportar, 'MENSAL', consumir, conferirFonte);
 }
 
 export async function consultarLiquidacoesFinancialV3(entrada: ConsultaLiquidacoesV3, transportar: Transporte) {

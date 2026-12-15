@@ -7,6 +7,7 @@ import { doParceiro } from '@/lib/erp/tenant';
 import { mudarModulo } from '@/lib/integracoes/core/conexoes';
 import { lerConferenciaFinancial } from '@/lib/integracoes/core/conferencia-financial';
 import { listarEvidenciasEventosFinancial, registrarEvidenciaEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
+import { registrarTentativaFinancial, resumirTentativaFinancial } from '@/lib/integracoes/core/tentativas-financial';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { conferirFinancialProducao } from '@/lib/integracoes/ifood/leitura-financial-producao';
 import { buscarOrigemFinancialProducao } from '@/lib/integracoes/ifood/origem-financial-producao';
@@ -197,13 +198,42 @@ describe.skipIf(!url)('origem da leitura Financial no PostgreSQL descartável', 
     }
   }, 30_000);
 
+  it('grava até mil páginas de cem eventos na evidência e na tentativa e protege as duas tabelas em escrita direta', async () => {
+    const a = await criarOrigem(appFinanceiro, 'AUTORIZADO');
+    const { entrada, origem, recibo } = await lerNoWorker(a);
+    const limite = { ...recibo, paginas: 1_000, eventos: 100_000 };
+    expect(await registrarEvidenciaEventosFinancial(entrada, origem, limite, db)).toBe('gravada');
+    expect(await registrarEvidenciaEventosFinancial(entrada, origem, limite, db)).toBe('repetida');
+    const resumir = (eventos: number) => resumirTentativaFinancial({
+      codigo: 0, recibo: { ...limite, eventos, registroERP: 'CONFIRMADO' },
+    });
+    const resumo = resumir(limite.eventos);
+    expect(resumo).toMatchObject({ estado: 'COLETADA', eventos: 100_000 });
+    expect(await registrarTentativaFinancial(entrada, resumo, db)).toBe(true);
+    expect(resumir(100_001)).toMatchObject({ estado: 'INCONCLUSIVA', eventos: null });
+
+    const linha = await a.cliente.integracaoEvidenciaEventosFinancial.findFirstOrThrow({ where: { ...entrada, paginas: 1_000 } });
+    expect(linha.eventos).toBe(100_000);
+    const tentativa = await a.cliente.integracaoTentativaFinancial.findFirstOrThrow({ where: entrada });
+    expect(tentativa.eventos).toBe(100_000);
+    // Ignora os validadores de entrada para exercitar os CHECKs da migração com o vínculo válido.
+    for (const [paginas, eventos] of [[1_001, 100_000], [1_000, 100_001], [101, 10_101], [1, 0]]) {
+      await expect(a.cliente.integracaoEvidenciaEventosFinancial.createMany({
+        data: { ...linha, id: randomUUID(), reciboSha256: 'f'.repeat(64), paginas, eventos },
+      })).rejects.toThrow(/IFE_amostra/);
+    }
+    await expect(a.cliente.integracaoTentativaFinancial.create({
+      data: { ...tentativa, id: randomUUID(), eventos: 100_001 },
+    })).rejects.toThrow(/IFT_eventos/);
+  }, 30_000);
+
   it('recusa recibo inconclusivo, vínculo trocado e reenvio com acesso revogado, até em inserção direta pelo tenant', async () => {
     const a = await criarOrigem(appFinanceiro, 'AUTORIZADO');
     const { entrada, origem, recibo } = await lerNoWorker(a);
     const gravar = (r: unknown) => registrarEvidenciaEventosFinancial(entrada, origem, r, db);
     expect(await gravar({ ...recibo, estado: 'INCONCLUSIVA' })).toBe('recusada');
     expect(await gravar({ ...recibo, inicio: '2024-02-02' })).toBe('recusada');
-    expect(await gravar({ ...recibo, paginas: 101 })).toBe('recusada');
+    expect(await gravar({ ...recibo, paginas: 1_001 })).toBe('recusada');
     expect(await gravar({ ...recibo, paginas: 2, eventos: 201 })).toBe('recusada');
     expect(await gravar({ ...recibo, privado: 'conteudo-sintetico' })).toBe('recusada');
     expect(await gravar({ ...recibo, impactoCentavos: '0', pendencias: ['MOEDA_NAO_COMPROVADA'] })).toBe('recusada');

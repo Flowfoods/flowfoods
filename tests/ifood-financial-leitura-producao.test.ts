@@ -55,6 +55,59 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     }
   });
 
+  it('confere 10.001 eventos em 101 páginas e registra só o total da mesma origem após a última', async () => {
+    const cheia = Array.from({ length: 100 }, () => evento);
+    const ajuste = { ...evento, amount: { value: '0.08', currency: 'BRL' } };
+    const c = cenario(n => resposta(pagina(n, n === 101 ? [ajuste] : cheia, n < 101)));
+    const paginasAoRegistrar: number[] = [];
+    c.registrar.mockImplementation(async () => {
+      paginasAoRegistrar.push(c.requisicoes.filter(p => new URL(p.url).pathname.endsWith('/financial-events')).length);
+      return 'gravada';
+    });
+
+    const r = await c.executar();
+    const total = {
+      estado: 'EVENTOS_OBSERVADOS', competencia: '2024-02', inicio: '2024-02-01', fim: '2024-02-29',
+      paginacao: 'CONCLUIDA', paginas: 101, eventos: 10_001, impactoCentavos: '-3049992', pendencias: [],
+      coberturaMensal: 'NAO_COMPROVADA',
+    };
+    expect(r).toMatchObject({ codigo: 0, recibo: { ...total, registroERP: 'CONFIRMADO' } });
+    expect(paginasAoRegistrar).toEqual([101]);
+    expect(c.registrar).toHaveBeenCalledWith(entrada, origem, expect.objectContaining(total));
+    const pedidos = c.requisicoes.slice(2);
+    expect(pedidos.map(p => new URL(p.url).searchParams.get('page'))).toEqual(Array.from({ length: 101 }, (_, i) => String(i + 1)));
+    expect(pedidos.every(p => p.cabecalhos.Authorization === 'Bearer token-da-fixture')).toBe(true);
+    expect(JSON.stringify(r)).not.toContain(evento.reference.id);
+  });
+
+  it('preserva a pendência da primeira página e a da última sem divulgar uma soma parcial', async () => {
+    const semMoeda = { ...evento, amount: { value: '0.01' } };
+    const semImpacto = { ...evento, hasTransferImpact: null };
+    const c = cenario(n => resposta(pagina(n, [n === 1 ? semMoeda : n === 101 ? semImpacto : evento], n < 101)));
+    const recibo = { paginas: 101, eventos: 101, impactoCentavos: null,
+      pendencias: expect.arrayContaining(['MOEDA_NAO_COMPROVADA', 'IMPACTO_EVENTO_DESCONHECIDO']) };
+    expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { ...recibo, registroERP: 'CONFIRMADO' } });
+    expect(c.registrar).toHaveBeenCalledTimes(1);
+    expect(c.registrar).toHaveBeenCalledWith(entrada, origem, expect.objectContaining(recibo));
+  });
+
+  it.each([
+    { falha: 'página vazia', motivo: 'paginacao-inconclusiva' },
+    { falha: 'recebedor divergente', motivo: 'recebedor-fora-da-loja' },
+    { falha: 'autorização alterada', motivo: 'origem-alterada' },
+  ])('descarta todas as páginas se houver $falha na página 101', async ({ falha, motivo }) => {
+    const c = cenario(n => {
+      if (n < 101) return resposta(pagina(n, [evento], true));
+      if (falha === 'página vazia') return resposta(pagina(n, []));
+      if (falha === 'recebedor divergente') return resposta(pagina(n, [{ ...evento, receiver: { merchantId: outro } }]));
+      c.buscar.mockResolvedValue({ ...origem, revisaoModulo: origem.revisaoModulo + 1 });
+      return resposta(pagina(n));
+    });
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo, impactoCentavos: null } });
+    expect(c.requisicoes).toHaveLength(103);
+    expect(c.registrar).not.toHaveBeenCalled();
+  });
+
   it('exige confirmação do ERP, inclusive em reenvio e mudança de autorização durante o registro', async () => {
     const c = cenario();
     c.registrar.mockResolvedValueOnce('repetida').mockResolvedValueOnce('recusada').mockRejectedValueOnce(new Error('fixture'));

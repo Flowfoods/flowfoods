@@ -246,6 +246,19 @@ describe('coleta Financial mensal · resumo da tentativa', () => {
     expect(vazia).toMatchObject({ estado: 'INCONCLUSIVA', motivo: 'leitura-inconclusiva', pendencias: [] });
   });
 
+  it.each([10_001, 100_000])('mantém %i eventos na tentativa confirmada de uma leitura extensa', eventos => {
+    const leitura = { ...coletada, recibo: { ...coletada.recibo, paginas: Math.ceil(eventos / 100), eventos } };
+    expect(resumirTentativaFinancial(leitura)).toEqual({ estado: 'COLETADA', motivo: null, http: null, eventos, pendencias: [] });
+  });
+
+  it('recusa contagem acima do teto de 1.000 páginas e distingue o limite da continuação vazia', () => {
+    const excedente = { ...coletada, recibo: { ...coletada.recibo, paginas: 1000, eventos: 100_001 } };
+    expect(resumirTentativaFinancial(excedente)).toEqual({ ...FALHA_INTERNA, motivo: 'recibo-sem-contagem' });
+    expect(recusa('limite-paginas-eventos', null, 'INCONCLUSIVA')).toEqual({
+      estado: 'INCONCLUSIVA', motivo: 'limite-paginas-eventos', http: null, eventos: null, pendencias: [],
+    });
+  });
+
   it('recibo confirmado sem contagem válida não vira coleta', () => {
     const semContagem = { ...coletada, recibo: { ...coletada.recibo, eventos: 0 } } as Awaited<ReturnType<Conferir>>;
     expect(resumirTentativaFinancial(semContagem)).toEqual({ ...FALHA_INTERNA, motivo: 'recibo-sem-contagem' });
