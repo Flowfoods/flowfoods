@@ -10,7 +10,7 @@ import { listarEvidenciasEventosFinancial, registrarEvidenciaEventosFinancial } 
 import { registrarTentativaFinancial, resumirTentativaFinancial } from '@/lib/integracoes/core/tentativas-financial';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { conferirFinancialProducao } from '@/lib/integracoes/ifood/leitura-financial-producao';
-import { buscarOrigemFinancialProducao } from '@/lib/integracoes/ifood/origem-financial-producao';
+import { acessoApuracoesFinancial, buscarOrigemFinancialProducao } from '@/lib/integracoes/ifood/origem-financial-producao';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
 const url = process.env.ERP_DB_TESTE;
@@ -126,6 +126,54 @@ describe.skipIf(!url)('origem da leitura Financial no PostgreSQL descartável', 
     expect(registroERP).toBe('CONFIRMADO');
     return { entrada, origem, recibo };
   }
+
+  it('permite a apuração com ou sem marca interna e devolve só as contagens da leitura mais recente', async () => {
+    const local = await criarLoja();
+    const semMarca = await criarOrigem(appFinanceiro, 'AUTORIZADO', local);
+    const comMarca = await criarOrigem(appFinanceiro, 'AUTORIZADO', local, 'Marca da apuração');
+    const acesso = acessoApuracoesFinancial(local.lojaId, { confirmar: async () => true }, db);
+    // A falta de moeda no recibo é justamente um motivo para conferir a apuração.
+    const a = await lerNoWorker(semMarca, null);
+    const b = await lerNoWorker(comMarca);
+    expect(a.origem.marcaId).toBeNull();
+    expect(b.origem.marcaId).toBe(comMarca.marcaId);
+    expect(b.origem.marcaId).not.toBeNull();
+    const anterior = { ...a.recibo, observadoEm: '2024-03-01T07:00:00.000Z', paginas: 2, eventos: 101 };
+    expect(await registrarEvidenciaEventosFinancial(a.entrada, a.origem, anterior, db)).toBe('gravada');
+    for (const { entrada, origem } of [a, b]) {
+      await expect(acesso.origem(entrada)).resolves.toEqual(origem);
+      await expect(acesso.recibo(entrada, origem)).resolves.toEqual({ paginas: 1, eventos: 1 });
+      await expect(acesso.recibo({ ...entrada, competencia: '2024-03' }, origem)).resolves.toBeNull();
+    }
+    // Nulo é a marca exata desta origem, nunca um curinga para outra vitrine da mesma loja.
+    await expect(acesso.recibo(a.entrada, { ...a.origem, marcaId: b.origem.marcaId })).resolves.toBeNull();
+    await expect(acesso.recibo(b.entrada, { ...b.origem, marcaId: null })).resolves.toBeNull();
+    await expect(acesso.recibo(a.entrada, b.origem)).resolves.toBeNull();
+    await expect(acesso.recibo(b.entrada, a.origem)).resolves.toBeNull();
+  }, 30_000);
+
+  it('recusa a loja errada, alterações da origem e perda de posse mesmo após encontrar o vínculo', async () => {
+    const local = await criarLoja();
+    const segunda = await local.cliente.loja.create({ data: { parceiroId: local.parceiroId, nome: 'Outra loja', slug: randomUUID() } });
+    const a = await criarOrigem(appFinanceiro, 'AUTORIZADO', local, 'Marca restrita');
+    const { entrada, origem } = await lerNoWorker(a);
+    let emPosse = true;
+    const posse = { confirmar: async () => emPosse };
+    const fora = acessoApuracoesFinancial(segunda.id, posse, db);
+    await expect(fora.origem(entrada)).resolves.toBeNull();
+    await expect(fora.recibo(entrada, origem)).resolves.toBeNull();
+    const acesso = acessoApuracoesFinancial(a.lojaId, posse, db);
+    await expect(acesso.origem(entrada)).resolves.toEqual(origem);
+    for (const alteracao of [
+      { merchantId: randomUUID() }, { moduloId: randomUUID() }, { app: { ...origem.app, id: randomUUID() } },
+      { revisaoApp: origem.revisaoApp - 1 }, { revisaoModulo: origem.revisaoModulo - 1 },
+    ]) {
+      await expect(acesso.recibo(entrada, { ...origem, ...alteracao })).resolves.toBeNull();
+    }
+    emPosse = false;
+    await expect(acesso.recibo(entrada, origem)).resolves.toBeNull();
+    await expect(acesso.origem(entrada)).resolves.toBeNull();
+  }, 30_000);
 
   it('pagina as observações de uma origem sem misturar marcas, meses ou novas coletas', async () => {
     const local = await criarLoja();

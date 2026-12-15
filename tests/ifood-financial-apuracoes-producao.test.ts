@@ -25,7 +25,7 @@ function verificar() {
   let ativa = true;
   const destinos: string[] = [];
   const recibo = vi.fn<() => Promise<{ paginas: number; eventos: number } | null>>(async () => ({ paginas: 1, eventos: 1 }));
-  const lerOrigem = vi.fn(async () => ativa ? origem : null);
+  const lerOrigem = vi.fn(async () => ativa ? { ...origem, marcaId: origem.marcaId as string | null } : null);
   const transporte = vi.fn(async (pedido: PedidoHttp) => {
     const url = new URL(pedido.url);
     destinos.push(url.pathname.split('/').at(-1)!);
@@ -70,6 +70,21 @@ describe('conferência avulsa da apuração sobre um recibo do coletor', () => {
       expect(c.destinos).toHaveLength(0);
       expect(c.d.registrar).not.toHaveBeenCalled();
     }
+  });
+
+  it('confere a conexão da loja sem marca interna e exige o mesmo vínculo em toda a leitura', async () => {
+    const loja = { ...origem, marcaId: null };
+    const c = verificar();
+    c.d.origem.mockResolvedValue(loja);
+    expect(await c.executar()).toMatchObject({ codigo: 0, resumo: { apuracoes: [{ comparacao: 'IGUAL' }] } });
+    expect(c.d.recibo).toHaveBeenCalledWith(entrada, loja);
+    expect(c.destinos).toEqual(['token', merchant, 'financial-events', 'settlements']);
+    expect(c.d.registrar).not.toHaveBeenCalled();
+
+    const alterada = verificar();
+    alterada.d.origem.mockResolvedValueOnce(loja).mockResolvedValue(origem);
+    expect(await alterada.executar()).toMatchObject({ codigo: 2, recibo: { motivo: 'origem-nao-autorizada' } });
+    expect(alterada.destinos).toHaveLength(0);
   });
 
   it.each([403, 503])('identifica falha de Settlements HTTP %i sem publicar o corpo', async status => {

@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { prisma, travarTenant } from '@/lib/db';
 import { moduloLiberado } from '@/lib/erp/liberacao';
 import { doParceiro } from '@/lib/erp/tenant';
 import { lerIdDaLojaIfood } from '../core/campos';
 import { appAceitaParecer } from '../core/homologacao-campos';
+import type { PosseAnalytics } from '../core/posse-analytics';
 
 export async function buscarOrigemFinancialProducao(
   { parceiroId, conexaoId }: { parceiroId: string; conexaoId: string }, banco?: PrismaClient,
@@ -40,5 +42,28 @@ export async function buscarOrigemFinancialProducao(
     tokenDesde: Math.max((vinculo.autorizadoEm ?? vinculo.atualizadoEm).getTime(), app.atualizadoEm.getTime()),
     app: { id: app.id, clientId: app.clientId, nomeDoSegredo: app.nomeDoSegredo,
       ambiente: 'PRODUCAO' as const, homologacao: 'HOMOLOGADO' as const },
+  };
+}
+
+type OrigemFinancial = NonNullable<Awaited<ReturnType<typeof buscarOrigemFinancialProducao>>>;
+type EntradaApuracao = { parceiroId: string; conexaoId: string; competencia: string };
+
+/** A conexão pode ser da própria loja. Nesse caso o recibo também deve ter marca nula. */
+export function acessoApuracoesFinancial(lojaId: string, posse: Pick<PosseAnalytics, 'confirmar'>, banco?: PrismaClient) {
+  return {
+    async origem(entrada: EntradaApuracao) {
+      if (!await posse.confirmar()) return null;
+      const origem = await buscarOrigemFinancialProducao(entrada, banco);
+      return origem?.lojaId === lojaId ? origem : null;
+    },
+    async recibo({ parceiroId, conexaoId, competencia }: EntradaApuracao, origem: OrigemFinancial) {
+      if (origem.lojaId !== lojaId || !await posse.confirmar()) return null;
+      const hash = createHash('sha256').update(JSON.stringify([parceiroId, conexaoId, origem.app.id, origem.merchantId])).digest('hex');
+      return doParceiro(parceiroId, banco, { somenteLeitura: true }).integracaoEvidenciaEventosFinancial.findFirst({
+        where: { parceiroId, lojaId, conexaoId, competencia, marcaId: origem.marcaId, moduloId: origem.moduloId,
+          appId: origem.app.id, origemSha256: hash, revisaoApp: new Date(origem.revisaoApp), revisaoModulo: new Date(origem.revisaoModulo) },
+        orderBy: [{ observadoEm: 'desc' }, { id: 'desc' }], select: { paginas: true, eventos: true },
+      });
+    },
   };
 }

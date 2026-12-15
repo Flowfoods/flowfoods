@@ -1,11 +1,9 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { doParceiro } from '@/lib/erp/tenant';
 import { armazemDoBanco } from '@/lib/integracoes/core/armazem-token';
 import { comPosseFinancialMensal } from '@/lib/integracoes/core/posse-analytics';
 import { conferirApuracoesFinancialProducao } from '@/lib/integracoes/ifood/leitura-financial-producao';
-import { buscarOrigemFinancialProducao } from '@/lib/integracoes/ifood/origem-financial-producao';
+import { acessoApuracoesFinancial } from '@/lib/integracoes/ifood/origem-financial-producao';
 import { transporteFetch } from '@/lib/integracoes/ifood/transporte';
 
 const id = z.string().regex(/^(?!--)[A-Za-z0-9_-]{1,128}$/);
@@ -38,19 +36,7 @@ async function executar() {
   const r = await comPosseFinancialMensal(url, posse =>
     conferirApuracoesFinancialProducao({ parceiroId, conexaoId, competencia }, {
       env: process.env, armazem: armazemDoBanco, transporte: transporteFetch,
-      origem: async entrada => {
-        if (!await posse.confirmar()) return null;
-        const origem = await buscarOrigemFinancialProducao(entrada);
-        return origem && origem.lojaId === lojaId && origem.marcaId ? origem : null;
-      },
-      recibo: async (_, origem) => {
-        const hash = createHash('sha256').update(JSON.stringify([parceiroId, conexaoId, origem.app.id, origem.merchantId])).digest('hex');
-        return doParceiro(parceiroId, undefined, { somenteLeitura: true }).integracaoEvidenciaEventosFinancial.findFirst({
-          where: { parceiroId, lojaId, conexaoId, competencia, marcaId: origem.marcaId, moduloId: origem.moduloId,
-            appId: origem.app.id, origemSha256: hash, revisaoApp: new Date(origem.revisaoApp), revisaoModulo: new Date(origem.revisaoModulo) },
-          orderBy: [{ observadoEm: 'desc' }, { id: 'desc' }], select: { paginas: true, eventos: true },
-        });
-      },
+      ...acessoApuracoesFinancial(lojaId, posse),
     }));
   if (!r) {
     console.error('Há outra leitura Financial em andamento.');
