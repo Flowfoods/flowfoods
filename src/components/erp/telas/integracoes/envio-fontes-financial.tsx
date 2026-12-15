@@ -64,6 +64,7 @@ export function EnvioFontesFinancial({ conexao, base, loja, competencia, retorno
         <div className="space-y-2 px-3 pb-3 text-[13px] text-suave">
           <p>O modelo traz a loja, a conexão e o mês selecionados. Preencha o protocolo, o SHA-256 e as contagens do CSV.gz recebido. Em <code>produto</code>, informe o código do produto financeiro dos eventos desta conferência.</p>
           <p>Em cada página de eventos, informe a consulta e copie a resposta original no campo de texto <code>corpo</code>. Declare todas as vigências de comissão e pagamento do mês em pontos-base. Por exemplo, 800 representa 8%.</p>
+          <p>Para cada evento com impacto no repasse, a resposta original precisa indicar BRL no campo <code>currency</code> da página ou em <code>amount.currency</code>. A moeda do CSV não comprova a dos eventos. Preserve os arquivos originais.</p>
           <p>O recibo guarda as impressões dos arquivos, as contagens e as vigências declaradas. A conciliação financeira é uma etapa posterior.</p>
         </div>
       </details>

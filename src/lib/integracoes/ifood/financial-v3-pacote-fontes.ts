@@ -22,6 +22,7 @@ const mensagens = {
   MANIFESTO: 'O manifesto precisa seguir o modelo JSON da versão 1.',
   ARQUIVO: 'O arquivo mensal diverge do protocolo, da identificação, do SHA-256 ou das contagens declaradas.',
   EVENTOS: 'Confira a sequência das páginas, o período consultado e a identificação dos eventos.',
+  MOEDA_EVENTOS: 'Confira a moeda na resposta original do iFood. Cada evento com impacto no repasse exige BRL na página ou em amount.currency. Moedas divergentes impedem o envio.',
   VIGENCIAS: 'Informe taxas explícitas em vigências ordenadas que cubram cada dia da competência uma única vez.',
 };
 type Codigo = keyof typeof mensagens;
@@ -139,22 +140,29 @@ function conferirVigencias(valor: unknown, escopo: EscopoFontesFinancial, primei
   return { vigencias, vigenciasSha256 };
 }
 
+function informaBrl(fonte: Readonly<Record<string, unknown>>): boolean {
+  if (!Object.hasOwn(fonte, 'currency')) return false;
+  if (fonte.currency !== 'BRL') throw new ErroPacoteFontesFinancial('MOEDA_EVENTOS');
+  return true;
+}
+
 /** Identidade da página e moeda explícita de cada valor com impacto no repasse. */
 export function conferirEcosDaPagina(pagina: Readonly<Record<string, unknown>>,
   consulta: { merchantId: string; inicio: string; fim: string }, mes: string): boolean {
   if ((Object.hasOwn(pagina, 'merchantId') && (typeof pagina.merchantId !== 'string' || pagina.merchantId.toLowerCase() !== consulta.merchantId))
       || (Object.hasOwn(pagina, 'beginDate') && pagina.beginDate !== consulta.inicio)
       || (Object.hasOwn(pagina, 'endDate') && pagina.endDate !== consulta.fim)
-      || (Object.hasOwn(pagina, 'competence') && pagina.competence !== mes)
-      || (Object.hasOwn(pagina, 'currency') && pagina.currency !== 'BRL')) throw new ErroPacoteFontesFinancial('EVENTOS');
+      || (Object.hasOwn(pagina, 'competence') && pagina.competence !== mes)) throw new ErroPacoteFontesFinancial('EVENTOS');
+  const brlNaPagina = informaBrl(pagina);
   // O leitor de eventos verifica o recebedor quando informado. A loja da página vem da consulta declarada.
   let moedaComprovada = true;
   for (const item of pagina.financialEvents as unknown[]) {
     const evento = objetoPeriodoFinancialV3(item, Error);
+    // A moeda do evento pode contradizer a fonte, mas sozinha não comprova a moeda do valor.
+    informaBrl(evento);
     if (evento.amount != null) {
-      const valor = objetoPeriodoFinancialV3(evento.amount, Error);
-      if (Object.hasOwn(valor, 'currency') && valor.currency !== 'BRL') throw new ErroPacoteFontesFinancial('EVENTOS');
-      if (evento.hasTransferImpact === true && pagina.currency !== 'BRL' && valor.currency !== 'BRL') moedaComprovada = false;
+      const brlNoValor = informaBrl(objetoPeriodoFinancialV3(evento.amount, Error));
+      if (evento.hasTransferImpact === true && !brlNaPagina && !brlNoValor) moedaComprovada = false;
     }
   }
   return moedaComprovada;
@@ -172,17 +180,24 @@ function conferirEventos(valor: unknown, escopo: EscopoFontesFinancial, produto:
         throw new ErroPacoteFontesFinancial('EVENTOS');
       }
       if (!corpo.isWellFormed()) throw new ErroPacoteFontesFinancial('EVENTOS');
-      const pagina = lerPaginaEventosV3(corpo, consulta, p => conferirEcosDaPagina(p, consulta, escopo.competencia));
+      let moedaComprovada = false;
+      const pagina = lerPaginaEventosV3(corpo, consulta, p => {
+        moedaComprovada = conferirEcosDaPagina(p, consulta, escopo.competencia);
+      });
       if (pagina.hasNextPage !== (indice < valor.length - 1) || paginaVaziaInconsistente(pagina)) {
         throw new ErroPacoteFontesFinancial('EVENTOS');
       }
       const motivos = new Set<MotivoEventosMensaisV3>();
       somaEventos += somarEventosMensaisV3({ consulta, paginasLidas: 1, eventos: [...pagina.eventos] }, escopo, produto, motivos);
       if (motivos.size) throw new ErroPacoteFontesFinancial('EVENTOS');
+      if (!moedaComprovada) throw new ErroPacoteFontesFinancial('MOEDA_EVENTOS');
       quantidadeEventos += pagina.eventos.length;
       paginas.push({ consulta, sha256: sha256(corpo) });
     }
-  } catch { throw new ErroPacoteFontesFinancial('EVENTOS'); }
+  } catch (erro) {
+    if (erro instanceof ErroPacoteFontesFinancial) throw erro;
+    throw new ErroPacoteFontesFinancial('EVENTOS');
+  }
   return { janela: paginas[0].consulta, paginasEventos: paginas.length, quantidadeEventos, somaEventos, eventosSha256: sha256(JSON.stringify(paginas)) };
 }
 

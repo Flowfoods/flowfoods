@@ -233,6 +233,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     expect(foco).toMatch(/<details[^>]*\bopen/);
     expect(await html({ recibo: 'inexistente' })).not.toContain('Recibo disponível na consulta');
     expect(await html({ erroEnvio: '413' })).toContain('Cada arquivo pode ter até 2 MiB.');
+    expect(await html({ erroEnvio: '422' })).toContain('BRL na página ou em amount.currency da resposta original');
     expect(await html({ exemplo: 'conforme' })).not.toContain(recibo.pacoteSha256);
   });
 
@@ -241,6 +242,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     const base = '/rodolfo/integracoes/qa';
     const tela = renderToStaticMarkup(await TelaConferenciaFinancial({ ctx, central: base, busca: {}, permitirEnvio: true }));
     expect(tela).toContain('Registrar recebimento');
+    expect(tela).toContain('A moeda do CSV não comprova a dos eventos');
     const dados = /data:application\/json;charset=utf-8;base64,([\w+=/]+)/.exec(tela);
     const modelo = JSON.parse(Buffer.from(dados![1], 'base64').toString());
     expect(modelo).toMatchObject({ escopo: { lojaId: loja.id, merchantId: 'merchant-sintetico', competencia: '2024-02', ambiente: 'TEST' },

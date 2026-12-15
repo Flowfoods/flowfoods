@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { moduloLiberado } from '@/lib/erp/liberacao';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { registrarFontesFinancial } from '@/lib/integracoes/core/fontes-financial';
 import { receberPacoteFinancial } from '@/lib/integracoes/core/fontes-financial-http';
+import { criarFontesFinancial } from './fixtures/ifood-financial-pacote';
 
 vi.mock('@/lib/erp/liberacao', () => ({ moduloLiberado: vi.fn() }));
 vi.mock('@/lib/integracoes/core/fontes-financial', () => ({ registrarFontesFinancial: vi.fn() }));
@@ -63,6 +65,50 @@ describe('recebimento HTTP das fontes mensais', () => {
     }
     expect((await receberPacoteFinancial(requisicao(partes(), url, { 'content-length': '9000000' }), ctx, origem)).status).toBe(413);
     expect(registrar).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('só registra as somas se a fonte dos eventos comprova BRL (moeda na página = %s)', async brl => {
+    const real = await vi.importActual<typeof import('@/lib/integracoes/core/fontes-financial')>('@/lib/integracoes/core/fontes-financial');
+    registrar.mockImplementationOnce(real.registrarFontesFinancial);
+    const { arquivoGzip, manifesto, escopo } = criarFontesFinancial('2024-02', { lojaId: 'loj', conexaoId: 'con' });
+    const pagina = manifesto.eventos[0];
+    const corpo = JSON.parse(pagina.corpo);
+    delete corpo.financialEvents[0].amount.currency;
+    if (brl) corpo.currency = 'BRL';
+    corpo.financialEvents[0].description = 'marcador-privado';
+    pagina.corpo = JSON.stringify(corpo);
+    const form = new FormData();
+    form.append('arquivo', new Blob([Uint8Array.from(arquivoGzip)]), 'arquivo.gz');
+    const json = JSON.stringify(manifesto);
+    form.append('manifesto', new Blob([json]), 'manifesto.json');
+    const vinculo = vi.fn().mockResolvedValue({ id: 'modulo', conexao: { idExterno: escopo.merchantId } });
+    const inserir = vi.fn().mockResolvedValue({ count: 1 });
+    const somas = vi.fn().mockResolvedValue({ count: 1 });
+    const manifestoSha256 = createHash('sha256').update(json).digest('hex');
+    const tx = { integracaoConexaoModulo: { findFirst: vinculo },
+      integracaoReciboFinancial: { createMany: inserir, findUniqueOrThrow: async () => ({ id: 'recibo', manifestoSha256 }) },
+      integracaoSomasFinancial: { createMany: somas } };
+    const transacao = vi.fn((fn: (t: typeof tx) => Promise<unknown>) => fn(tx));
+    const contexto = { ...ctx, sessao: { userId: 'responsavel' },
+      parceiro: { ...ctx.parceiro, id: escopo.parceiroId, homologacaoDeIntegracao: true },
+      cliente: { parceiroId: escopo.parceiroId, transacao } } as unknown as ContextoDoParceiro;
+    const r = await receberPacoteFinancial(requisicao(form), contexto, origem);
+    expect(vinculo).toHaveBeenCalledOnce();
+    if (brl) {
+      expect(r.status).toBe(201);
+      expect(await r.json()).toEqual({ reciboId: 'recibo', reenvio: false });
+      expect(inserir).toHaveBeenCalledOnce();
+      expect(somas).toHaveBeenCalledWith({ data: { parceiroId: escopo.parceiroId, reciboId: 'recibo',
+        arquivoCentavos: '8800', eventosCentavos: '-1200' }, skipDuplicates: true });
+      return;
+    }
+    expect(r.status).toBe(422);
+    expect(transacao).toHaveBeenCalledTimes(1);
+    expect(inserir).not.toHaveBeenCalled();
+    expect(somas).not.toHaveBeenCalled();
+    const resposta = await r.text();
+    expect(resposta).toContain('BRL na página ou em amount.currency');
+    expect(resposta).not.toMatch(/marcador-privado|reciboId|ORDER_COMMISSION/);
   });
 
   it('devolve a recusa da conferência sem expor o conteúdo transmitido', async () => {

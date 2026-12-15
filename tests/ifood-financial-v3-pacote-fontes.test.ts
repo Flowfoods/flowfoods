@@ -20,8 +20,8 @@ function substituirArquivo(f: Fontes, transformar: (csv: string) => string) {
   f.manifesto.arquivo.sha256 = hash(f.arquivoGzip);
 }
 
-function alterarCorpo(f: Fontes, mudanca: (corpo: Corpo) => void) {
-  const pagina = f.manifesto.eventos[0];
+function alterarCorpo(f: Fontes, mudanca: (corpo: Corpo) => void, indice = 0) {
+  const pagina = f.manifesto.eventos[indice];
   const corpo: Corpo = JSON.parse(pagina.corpo);
   mudanca(corpo);
   pagina.corpo = JSON.stringify(corpo);
@@ -208,7 +208,7 @@ describe('recebimento manual das fontes Financial por loja e competência', () =
   it.each([
     { product: 'OUTRO' }, { competence: '2024-03' }, { competence: null }, { receiver: { merchantId: outroMerchant } },
     { receiver: { merchantId: '' } }, { receiver: 'inválido' }, { hasTransferImpact: null }, { amount: { value: '1.001', currency: 'BRL' } },
-    { amount: { value: '1', currency: 'USD' } }, { amount: { value: null } }, { amount: { value: '9'.repeat(81) } },
+    { amount: { value: null } }, { amount: { value: '9'.repeat(81) } },
     { amount: { value: 0 } },
   ])('confere escopo, centavos e impacto nos eventos originais (%#)', async mudanca => {
     const f = criarFontesFinancial();
@@ -216,14 +216,49 @@ describe('recebimento manual das fontes Financial por loja e competência', () =
     await expect(preparar(f)).rejects.toThrow(codigo('EVENTOS'));
   });
 
+  it.each([0, 1])('a moeda do arquivo, da outra página ou do evento não basta para somar a página %i', async indice => {
+    const f = comDuasPaginas();
+    alterarCorpo(f, c => {
+      c.financialEvents.push({ ...c.financialEvents[0], currency: 'BRL', amount: { value: '0.00' } });
+    }, indice);
+    await expect(preparar(f)).rejects.toThrow(codigo('MOEDA_EVENTOS'));
+  });
+
+  it.each([
+    { pagina: { currency: 'USD' }, evento: {} },
+    { pagina: { currency: 'BRL' }, evento: { amount: { value: '1', currency: 'USD' } } },
+    { pagina: { currency: 'BRL' }, evento: { currency: 'EUR' } },
+    { pagina: {}, evento: { currency: null } },
+    { pagina: {}, evento: { currency: 'USD', hasTransferImpact: false } },
+  ])('recusa divergência explícita de moeda na última página (%#)', async ({ pagina, evento }) => {
+    const f = comDuasPaginas();
+    alterarCorpo(f, c => {
+      Object.assign(c, pagina);
+      Object.assign(c.financialEvents[0], evento);
+    }, 1);
+    await expect(preparar(f)).rejects.toThrow(codigo('MOEDA_EVENTOS'));
+  });
+
+  it('aceita a moeda da página e dispensa prova para valor sem impacto', async () => {
+    const f = comDuasPaginas();
+    alterarCorpo(f, c => {
+      Object.assign(c, { currency: 'BRL' });
+      c.financialEvents[0].amount = { value: '-3.21' };
+    });
+    alterarCorpo(f, c => {
+      c.financialEvents.push({ ...c.financialEvents[0], hasTransferImpact: false, amount: { value: '99.00' } });
+    }, 1);
+    expect(await preparar(f)).toMatchObject({ quantidadeEventos: 3, somas: { eventosCentavos: '-1521' } });
+  });
+
   it('aceita o array unitário da API e valores decimais preservados além da precisão de Number', async () => {
     const f = criarFontesFinancial();
-    alterarCorpo(f, c => { c.financialEvents[0].amount = { value: '-9007199254740993.01' }; });
+    alterarCorpo(f, c => { c.financialEvents[0].amount = { value: '-9007199254740993.01', currency: 'BRL' }; });
     f.manifesto.eventos[0].corpo = '[' + f.manifesto.eventos[0].corpo + ']';
     expect((await preparar(f)).quantidadeEventos).toBe(1);
   });
 
-  it.each([{ merchantId: outroMerchant }, { beginDate: '2024-02-02' }, { endDate: null }, { currency: 'USD' }, { competence: '2024-03' }])(
+  it.each([{ merchantId: outroMerchant }, { beginDate: '2024-02-02' }, { endDate: null }, { competence: '2024-03' }])(
     'confere os campos de escopo quando a resposta da página os devolve (%#)', async mudanca => {
       const f = criarFontesFinancial();
       alterarCorpo(f, c => { Object.assign(c, mudanca); });
