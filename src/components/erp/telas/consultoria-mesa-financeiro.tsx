@@ -21,6 +21,7 @@ const contagem = (n: number, singular: string, plural: string) => `${n.toLocaleS
 
 /** Coleta nunca fica verde: prova recebimento de eventos, não a cobertura do mês nem o repasse. */
 function seloDaColeta(coleta: ColetaFinancial): Omit<Apresentacao, 'explicacao'> {
+  if (coleta.estado === 'indisponivel') return { texto: 'Leitura indisponível', tom: 'alerta' };
   if (coleta.estado === 'sem-acesso') return { texto: 'Sem acesso ao Financeiro', tom: 'neutro' };
   if (coleta.estado === 'homologacao') return { texto: 'Não se aplica em homologação', tom: 'neutro' };
   if (coleta.vitrines.every(v => v.estado === 'sem-origem')) return { texto: 'Financeiro não ativo', tom: 'neutro' };
@@ -85,6 +86,7 @@ export function DoPedidoAoDinheiroDaMesa({ dinheiro, rotulos, baseFinanceiro }: 
     <ol className="grid gap-3 lg:grid-cols-3">
       <Etapa numero={1} titulo="Coleta do Financeiro iFood" selo={seloDaColeta(coleta)}>
         <p>Eventos financeiros da competência: a coleta prova que foram recebidos, não o repasse.</p>
+        {coleta.estado === 'indisponivel' && <p>Não foi possível consultar o Financeiro agora. Tente novamente mais tarde.</p>}
         {coleta.estado === 'sem-acesso' && <p>Sem acesso à conferência financeira desta loja: faltam as permissões de Integração e Faturamento ou a liberação do módulo Integração.</p>}
         {coleta.estado === 'homologacao' && <p>Eventos financeiros são coletados só em produção.</p>}
         {coleta.estado === 'leitura' && coleta.vitrines.some(v => v.estado === 'observada') && <p>A cobertura do mês continua pendente de conferência. Pendências de valor somado são conferidas na conferência financeira.</p>}

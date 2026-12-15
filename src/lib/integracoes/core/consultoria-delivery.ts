@@ -1,5 +1,5 @@
 import { recorteDaConsultoria, type LojaDoRecorte } from '@/lib/erp/liberacao';
-import type { EstadoDoModuloDeIntegracao } from '@prisma/client';
+import { Prisma, type EstadoDoModuloDeIntegracao } from '@prisma/client';
 import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { ErroDeRelatorio, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { diasDoPainel, type ConferenciaCanalSituacaoAnalytics, type IndicadoresAnalytics } from '../ifood/painel-campos';
@@ -8,7 +8,7 @@ import { MAX_DIAS_COMPARACAO, periodosDaConsultoria, resumirPeriodoDaConsultoria
 import { resumirPeriodoDaLoja, type ComparacaoDaLoja, type VitrineDoPeriodo } from './consultoria-periodos-loja';
 import { filtrarMarcaDaRede, recusaDaRede, resumirPeriodoDaRede, type ComparacaoDaRede, type LojaDaRede, type MarcasDaRede } from './consultoria-rede';
 import { montarMesaDeFechamento, selecaoDaMesa, type ResultadoDaMesa, type VitrineDaMesa } from './consultoria-mesa';
-import { lerDoPedidoAoDinheiro } from './consultoria-financeiro';
+import { financeiroIndisponivel, lerDoPedidoAoDinheiro } from './consultoria-financeiro';
 import { lerSituacaoAnalyticsDaLoja } from './situacao-analytics';
 import { mensagemDaTentativaAnalytics, type ContextoServidorAnalytics, type FonteDaSituacaoAnalytics } from './situacao-analytics-campos';
 
@@ -281,9 +281,7 @@ async function lerMesaDeFechamento(
     }
     vitrines.push(vitrine);
   }
-  // Do pedido ao dinheiro: mesma fotografia, só as vitrines incluídas e a competência do dia.
-  const dinheiro = await lerDoPedidoAoDinheiro(tx, alcance, { lojaId, dia, ambiente, incluidas: vitrines.filter(v => v.incluida).map(v => v.chave) });
-  return { ok: true, mesa: montarMesaDeFechamento(vitrines), dinheiro };
+  return { ok: true, mesa: montarMesaDeFechamento(vitrines) };
 }
 
 export interface VisaoGeralConsultoria {
@@ -358,8 +356,9 @@ export async function lerConsultoriaDelivery(
 ): Promise<ResultadoConsultoriaDelivery> {
   if (cliente.parceiroId !== contexto.parceiroId || typeof contexto.homologacaoDeIntegracao !== 'boolean' ||
       !pode(alcance, 'consultoria.ver')) return consultaRecusada('Esta consulta não está incluída no seu acesso.');
+  let vendasSemFinanceiro: ResultadoConsultoriaDelivery | undefined;
   try {
-    return await cliente.transacao(async (tx): Promise<ResultadoConsultoriaDelivery> => {
+    const lerVendas = async (tx: ClienteDoParceiro): Promise<ResultadoConsultoriaDelivery> => {
       const recorte = await recorteDaConsultoria(tx);
       if (!recorte?.liberado || !recorte.consultoriaLojaId || !recorte.consultoriaConexaoId) {
         return { ok: false, motivo: 'bloqueada', mensagem: 'A prévia da Consultoria está bloqueada neste parceiro.' };
@@ -532,8 +531,27 @@ export async function lerConsultoriaDelivery(
         visaoGeral = { ...baseDaLeitura, estado: 'sem-dados', mensagem: 'Nenhuma leitura foi publicada para a marca nesse dia.' };
       }
       return { ...base, visaoGeral, mesa };
+    };
+
+    return await cliente.transacao(async tx => {
+      const vendas = await lerVendas(tx);
+      if (!vendas.ok || !vendas.mesa?.ok) return vendas;
+      // A consulta financeira vem por último, na mesma fotografia. Só as vendas já autorizadas e
+      // completas desta requisição podem sobreviver à falha. Não reutilizar a transação abortada.
+      const { loja, dia, ambiente, mesa } = vendas;
+      const incluidas = mesa.mesa.vitrines.filter(v => v.incluida).map(v => v.chave);
+      try {
+        const dinheiro = await lerDoPedidoAoDinheiro(tx, alcance, { lojaId: loja.id, dia, ambiente, incluidas });
+        return { ...vendas, mesa: { ...mesa, dinheiro } };
+      } catch (erro) {
+        vendasSemFinanceiro = { ...vendas, mesa: { ...mesa, dinheiro: financeiroIndisponivel(dia) } };
+        throw erro;
+      }
     }, { repetivel: true, relatorio: {} });
   } catch (erro) {
+    if (vendasSemFinanceiro && (erro instanceof ErroDeRelatorio || erro instanceof Prisma.PrismaClientKnownRequestError)) {
+      return vendasSemFinanceiro;
+    }
     if (erro instanceof ErroDeRelatorio) return consultaRecusada('A consulta está indisponível no momento. Tente novamente mais tarde.');
     throw erro;
   }

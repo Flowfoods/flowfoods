@@ -9,6 +9,10 @@ vi.mock('@/lib/db', async () => {
   return { ...real, prisma: real.travarTenant(new P({ datasources: { db: { url: process.env.ERP_DB_TESTE ?? 'postgresql://sem-banco/x' } } })) };
 });
 import { prisma } from '@/lib/db';
+import { ErroDeRelatorio, ErroDeTenant } from '@/lib/erp/tenant';
+import * as evidencias from '@/lib/integracoes/core/evidencias-eventos-financial';
+import * as painel from '@/lib/integracoes/core/painel-analytics';
+import { pausarAnalytics } from '@/lib/integracoes/core/controle-analytics';
 import { mudarLiberacao, recorteDaConsultoria } from '@/lib/erp/liberacao';
 import { resolverAlcance, type Alcance, type Permissao } from '@/lib/erp/permissoes';
 import { lerConsultoriaDelivery } from '@/lib/integracoes/core/consultoria-delivery';
@@ -16,7 +20,7 @@ import { lerDoPedidoAoDinheiro } from '@/lib/integracoes/core/consultoria-financ
 import { registrarEvidenciaEventosFinancial } from '@/lib/integracoes/core/evidencias-eventos-financial';
 import { buscarOrigemFinancialProducao } from '@/lib/integracoes/ifood/origem-financial-producao';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
-import { DIA_FINANCEIRO, massaFinanceira, type MassaFinanceira } from './integracao-faturamento-apoio';
+import { assumirPosseFinanceira, DIA_FINANCEIRO, massaFinanceira, publicarFinanceiro, type MassaFinanceira } from './integracao-faturamento-apoio';
 
 const inventario = { parceiros: [] as string[], apps: [] as string[], autor: `QA Dinheiro da mesa ${randomUUID()}` };
 const DIA = DIA_FINANCEIRO, COMPETENCIA = DIA.slice(0, 7);
@@ -73,6 +77,68 @@ describe.skipIf(!URL_TESTE)('Consultoria · do pedido ao dinheiro com coletas Fi
       observadoEm: '2026-11-03T12:00:00.000Z', paginas: 2, eventos: 150, impactoCentavos: IMPACTO, pendencias: [], ...recibo,
     }, db)).toBe('gravada');
   }
+
+  it('preserva só as vendas do recorte se o Financeiro abortar a transação, sem repetir a consulta', async () => {
+    const m = await massaFinanceira(db, inventario);
+    const outra = await massaFinanceira(db, inventario, { cliente: m.cliente, lojaId: m.lojaId });
+    expect(await mudarLiberacao(m.cliente, 'consultoria-de-delivery', true, inventario.autor, {
+      ambiente: m.ambiente, conexaoId: m.conexaoId, conexoesAdicionais: [outra.conexaoId],
+      versaoEsperada: (await recorteDaConsultoria(m.cliente)).versaoRecorte,
+    })).toMatchObject({ ok: true });
+    await coletar(m);
+    await prisma.integracaoControle.update({ where: { id: 'IFOOD_ANALYTICS' }, data: { bloqueadaAte: null, proximaChamadaEm: null } });
+    await pausarAnalytics(false, inventario.autor);
+    const lider = await assumirPosseFinanceira(URL_TESTE!);
+    try {
+      await publicarFinanceiro(m, lider.posse);
+    } finally {
+      lider.liberar();
+      await lider.encerrada;
+      await prisma.integracaoControle.update({ where: { id: 'IFOOD_ANALYTICS' }, data: { donoAtual: null } });
+      await prisma.auditLog.deleteMany({ where: { evento: 'integracao.analytics-pausa', dados: { path: ['autor'], equals: inventario.autor } } });
+    }
+
+    const ler = (vitrines = [m.conexaoId]) => lerConsultoriaDelivery(m.cliente, todas, contexto(m), { dia: DIA, vitrines });
+    const normal = await ler();
+    if (!normal.ok || !normal.mesa?.ok) throw new Error('Esperava a mesa com vendas.');
+    expect(normal.vitrinesDaMesa).toEqual([m.conexaoId]);
+    expect(normal.mesa.mesa.totais?.concluidos).toBe('3');
+    expect(normal.mesa.dinheiro?.coleta).toMatchObject({ estado: 'leitura', vitrines: [{ estado: 'observada' }] });
+    const esperado = { ...normal, mesa: { ...normal.mesa, dinheiro: {
+      competencia: COMPETENCIA, coleta: { estado: 'indisponivel' }, repasse: 'nao-verificado', credito: 'sem-extrato', conferencia: null,
+    } } };
+
+    const financeiro = vi.spyOn(evidencias, 'listarEvidenciasEventosFinancial');
+    const vendas = vi.spyOn(painel, 'lerPainelAnalytics');
+    try {
+      let falhaSql: unknown;
+      financeiro.mockImplementationOnce(async tx => {
+        try { return await tx.sql<never>`SELECT 1/0`; }
+        catch (erro) { falhaSql = erro; throw erro; }
+      });
+      expect(await ler()).toEqual(esperado);
+      expect(falhaSql).toMatchObject({ code: 'P2010', meta: { code: '22012' } });
+      expect(financeiro).toHaveBeenCalledTimes(1);
+      expect(vendas).toHaveBeenCalledTimes(2); // composição das vitrines e visão da marca
+      expect(await ler()).toEqual(normal);
+
+      financeiro.mockRejectedValueOnce(new ErroDeRelatorio('tempo'));
+      expect(await ler()).toEqual(esperado);
+      financeiro.mockRejectedValueOnce(new ErroDeTenant('recusa de teste'));
+      await expect(ler()).rejects.toBeInstanceOf(ErroDeTenant);
+      financeiro.mockRejectedValueOnce(new TypeError('erro inesperado'));
+      await expect(ler()).rejects.toThrow('erro inesperado');
+
+      financeiro.mockClear();
+      vendas.mockRejectedValueOnce(new ErroDeRelatorio('tempo'));
+      expect(await ler()).toMatchObject({ ok: false, motivo: 'consulta' });
+      expect(await ler([outra.conexaoId, 'fora-do-recorte'])).toMatchObject({ ok: false });
+      expect(financeiro).not.toHaveBeenCalled();
+    } finally {
+      vendas.mockRestore();
+      financeiro.mockRestore();
+    }
+  });
 
   it('sem coleta, com coleta da vitrine incluída, isolamento de loja e parceiro e sem acesso ao Financeiro', async () => {
     const principal = await massaFinanceira(db, inventario);

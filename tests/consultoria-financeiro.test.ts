@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MesaDeFechamentoDoDia } from '@/components/erp/telas/consultoria-mesa';
 import { DoPedidoAoDinheiroDaMesa } from '@/components/erp/telas/consultoria-mesa-financeiro';
-import { competenciaDoDia, montarDoPedidoAoDinheiro, type EvidenciaDaColeta } from '@/lib/integracoes/core/consultoria-financeiro';
+import { competenciaDoDia, financeiroIndisponivel, montarDoPedidoAoDinheiro, type EvidenciaDaColeta } from '@/lib/integracoes/core/consultoria-financeiro';
 import { montarMesaDeFechamento, type VitrineDaMesa } from '@/lib/integracoes/core/consultoria-mesa';
 
 const evidencia = (conexaoId: string, o: Partial<EvidenciaDaColeta> = {}): EvidenciaDaColeta => ({
@@ -145,6 +145,19 @@ describe('tela do pedido ao dinheiro', () => {
     loja: { id: 'loja-1', nome: 'Loja Delivery' }, fonte: 'a', dia: '2026-12-01', ambiente: 'PRODUCAO',
     resultado: { ok: true, mesa: montarMesaDeFechamento([vitrine('a'), vitrine('b', false)]), ...(dinheiro && { dinheiro }) },
   }));
+
+  it('preserva Vendas e distingue a falha financeira de ausência de coleta, acesso ou crédito', () => {
+    const html = mesa(financeiroIndisponivel('2026-12-01'));
+    const inicio = html.indexOf('id="mesa-dinheiro"');
+    expect(inicio).toBeGreaterThan(0);
+    expect(html.slice(0, inicio)).toContain('Total das vitrines incluídas');
+    const financeiro = html.slice(inicio);
+    expect(financeiro).toContain('Leitura indisponível');
+    expect(financeiro).toContain('Não foi possível consultar o Financeiro agora.');
+    expect(financeiro).toContain('Não verificado');
+    expect(financeiro).toContain('Sem extrato conferido');
+    expect(financeiro).not.toMatch(/Sem leitura da competência|Sem acesso|Coleta observada|Abrir conferência|R\$/);
+  });
 
   it('na mesa: parceiro na faixa de contexto e o bloco no lugar da frase antiga, sem reais no bloco', () => {
     const html = mesa(montar({ evidencias: [evidencia('a'), evidencia('b')] }));
