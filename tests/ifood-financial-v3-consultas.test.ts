@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { consultarAntecipacoesFinancialV3, consultarEventosFinancialV3, consultarLiquidacoesFinancialV3, consultarVendasFinancialV3 } from '../src/lib/integracoes/ifood/financial-v3-consultas';
+import { consultarAntecipacoesFinancialV3, consultarEventosFinancialV3, consultarLiquidacoesFinancialV3, consultarVendasFinancialV3, percorrerEventosMensaisV3 } from '../src/lib/integracoes/ifood/financial-v3-consultas';
 import { lerJsonFinancialV3, NumeroJsonFinancial } from '../src/lib/integracoes/ifood/financial-v3-json';
 import type { PedidoHttp, Transporte } from '../src/lib/integracoes/ifood/transporte';
 
@@ -44,6 +44,23 @@ describe('clientes Financial v3 com transporte simulado', () => {
     const get = vi.fn(async () => ++n === parada ? resposta({ detalhe: 'conteudo-privado-ficticio' }, status) : resposta(pagina(1, true)));
     await expect(consultarEventosFinancialV3(pedido, get)).rejects.toMatchObject({ codigo: 'HTTP', status });
     expect(get).toHaveBeenCalledTimes(parada);
+  });
+
+  it.each([false, true])('leitura mensal termina no limite somente sem continuação (continua = %s)', async continua => {
+    let chamadas = 0;
+    let lidas = 0;
+    let observadas = 0;
+    const leitura = percorrerEventosMensaisV3(pedido, async req => {
+      const page = Number(new URL(req.url).searchParams.get('page'));
+      chamadas++;
+      if (page !== chamadas || page > 1000) throw new Error('sequência incorreta');
+      return resposta(pagina(page, continua || page < 1000));
+    }, lote => {
+      if (lote.paginasLidas !== ++lidas || lote.eventos.length !== 1) throw new Error('lote incorreto');
+    }, () => { observadas++; });
+    if (continua) await expect(leitura).rejects.toMatchObject({ codigo: 'LIMITE_EVENTOS' });
+    else await expect(leitura).resolves.toEqual({ consulta: pedido, paginasLidas: 1000 });
+    expect([chamadas, lidas, observadas]).toEqual([1000, 1000, 1000]);
   });
 
   it('recusa próxima página vazia, repetição do número e sequência sem fim', async () => {

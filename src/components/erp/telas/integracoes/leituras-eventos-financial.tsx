@@ -36,6 +36,7 @@ export const motivosDaTentativa = new Map<string, string>([
   ['registro-erp-recusado', 'O ERP recusou o registro da leitura porque a origem mudou.'],
   ['registro-erp-nao-confirmado', 'Não foi possível confirmar o registro da leitura no ERP.'],
   ['escopo-ou-moeda-divergente', 'O iFood devolveu loja, período ou moeda diferentes do pedido.'],
+  ['limite-paginas-eventos', 'O iFood indicou mais eventos após 1.000 páginas. A leitura ficou incompleta.'],
   ['paginacao-inconclusiva', 'A lista de eventos do iFood não terminou de forma conferível.'],
   ['consulta-eventos-inconclusiva', 'A consulta de eventos ao iFood falhou.'],
   ['leitura-inconclusiva', 'A leitura terminou sem resultado conferível.'],

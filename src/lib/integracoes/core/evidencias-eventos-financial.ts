@@ -3,7 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { doParceiro, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
-import { MAX_PAGINAS_FINANCIAL, TAMANHO_PAGINA_EVENTOS_FINANCIAL } from '../ifood/financial-v3-consultas';
+import { MAX_PAGINAS_EVENTOS_PRODUCAO, TAMANHO_PAGINA_EVENTOS_FINANCIAL } from '../ifood/financial-v3-consultas';
 import { janelaDaCompetencia } from '../ifood/financial-v3-eventos-mensais';
 import type { buscarOrigemFinancialProducao } from '../ifood/origem-financial-producao';
 import { diaDoPainelValido } from '../ifood/painel-campos';
@@ -14,7 +14,7 @@ const reciboDeEventos = z.strictObject({
   fonte: z.literal('FINANCIAL_EVENTS_V3'), coberturaMensal: z.literal('NAO_COMPROVADA'),
   estado: z.literal('EVENTOS_OBSERVADOS'), paginacao: z.literal('CONCLUIDA'),
   origemSha256: z.string().regex(/^[0-9a-f]{64}$/), competencia: z.string(), inicio: z.string(), fim: z.string(),
-  observadoEm: z.iso.datetime({ precision: 3 }), paginas: z.int().positive().max(MAX_PAGINAS_FINANCIAL), eventos: z.int().positive(),
+  observadoEm: z.iso.datetime({ precision: 3 }), paginas: z.int().positive().max(MAX_PAGINAS_EVENTOS_PRODUCAO), eventos: z.int().positive(),
   impactoCentavos: z.string().regex(/^(0|-?[1-9][0-9]{0,99})$/).nullable(), pendencias: z.array(pendencia).max(4),
 });
 

@@ -6,7 +6,7 @@ import { ErroDeCofre, exigirConfiguracao } from '../core/cofre';
 import { ehDiagnosticoDoColetor } from '../core/diagnostico-coletor';
 import { lerIdDaLojaIfood } from '../core/campos';
 import { ServicoDeToken, type ArmazemDeToken } from './auth';
-import { consultarEventosFinancialV3, ErroConsultaFinancialV3 } from './financial-v3-consultas';
+import { percorrerEventosMensaisV3, ErroConsultaFinancialV3 } from './financial-v3-consultas';
 import { somarEventosMensaisV3, type MotivoEventosMensaisV3 } from './financial-v3-eventos-mensais';
 import { conferirEcosDaPagina, ErroPacoteFontesFinancial } from './financial-v3-pacote-fontes';
 import { criarClienteIfood } from './http';
@@ -22,7 +22,9 @@ const parametros = z.strictObject({ parceiroId: id, conexaoId: id,
 type Entrada = z.infer<typeof parametros>;
 type Origem = NonNullable<Awaited<ReturnType<typeof buscarOrigemFinancialProducao>>>;
 type Dependencias = { origem: (entrada: Entrada) => Promise<Origem | null>; armazem: ArmazemDeToken;
-  registrar: typeof registrarEvidenciaEventosFinancial; transporte: Transporte; env: Readonly<Record<string, string | undefined>> };
+  registrar: typeof registrarEvidenciaEventosFinancial; transporte: Transporte; limitador?: Limitador; env: Readonly<Record<string, string | undefined>> };
+// Compartilha a janela de chamadas entre as marcas atendidas pelo mesmo worker.
+const limitadorMensal = new Limitador();
 const detalheDaLoja = z.object({ id: z.guid() });
 
 function mesmaOrigem(a: Origem, b: Origem | null) {
@@ -34,7 +36,7 @@ function mesmaOrigem(a: Origem, b: Origem | null) {
 /** Consulta uma marca e registra a evidência agregada que o ERP pode exibir. */
 export async function conferirFinancialProducao(entrada: Entrada, d: Dependencias = {
   origem: buscarOrigemFinancialProducao, registrar: registrarEvidenciaEventosFinancial,
-  armazem: armazemDoBanco, transporte: transporteFetch, env: process.env,
+  armazem: armazemDoBanco, transporte: transporteFetch, limitador: limitadorMensal, env: process.env,
 }) {
   const fonte = 'FINANCIAL_EVENTS_V3' as const;
   const coberturaMensal = 'NAO_COMPROVADA' as const;
@@ -62,7 +64,7 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
       if (fase === 'merchant' && pedido.metodo === 'GET' && resposta.status === 200) credencial = pedido.cabecalhos.Authorization;
       return resposta;
     };
-    const limitador = new Limitador();
+    const limitador = d.limitador ?? new Limitador();
     const tokens = new ServicoDeToken({ armazem: d.armazem, transporte, limitador, env: d.env, emitidoDesde: origem.tokenDesde });
     const cliente = criarClienteIfood({ app: origem.app, transporte, tokens, limitador, env: d.env, maxTentativas: 1 });
     fase = 'merchant';
@@ -79,7 +81,10 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
     ultimo.setUTCMonth(ultimo.getUTCMonth() + 1, 0);
     const consulta = { merchantId: origem.merchantId, inicio, fim: ultimo.toISOString().slice(0, 10) };
     let moedaComprovada = true;
-    const eventos = await consultarEventosFinancialV3(consulta, async pedido => {
+    let contagem = 0;
+    let soma = 0n;
+    const motivos = new Set<MotivoEventosMensaisV3>();
+    const { paginasLidas } = await percorrerEventosMensaisV3(consulta, async pedido => {
       const url = new URL(pedido.url);
       const pagina = await cliente.chamar({ metodo: 'GET', familia: 'financial', caminho: url.pathname,
         consulta: Object.fromEntries(url.searchParams), preservarCorpo: true });
@@ -88,25 +93,26 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
         throw new Error('consulta-eventos');
       }
       return { status: pagina.status, cabecalhos: {}, corpo: pagina.corpoOriginal };
+    }, lote => {
+      soma += somarEventosMensaisV3(lote, { merchantId: origem.merchantId, competencia: entrada.competencia }, 'IFOOD', motivos);
+      contagem += lote.eventos.length;
     }, pagina => {
       if (!conferirEcosDaPagina(pagina, consulta, entrada.competencia)) moedaComprovada = false;
     });
     if (!mesmaOrigem(origem, await d.origem(entrada))) return recusar(1, 'origem-alterada');
-    const motivos = new Set<MotivoEventosMensaisV3>();
-    const soma = somarEventosMensaisV3(eventos, { merchantId: origem.merchantId, competencia: entrada.competencia }, 'IFOOD', motivos);
     if (motivos.has('RECEBEDOR_FORA_DA_LOJA')) return recusar(1, 'recebedor-fora-da-loja');
     const pendencias: string[] = [...motivos];
-    if (!eventos.eventos.length) pendencias.push('SEM_EVENTOS');
+    if (!contagem) pendencias.push('SEM_EVENTOS');
     if (!moedaComprovada) pendencias.push('MOEDA_NAO_COMPROVADA');
     const somaDisponivel = pendencias.length === 0;
-    const leituraConfirmada = eventos.eventos.length > 0 && !motivos.has('COMPETENCIA_EVENTO_INCOMPATIVEL');
+    const leituraConfirmada = contagem > 0 && !motivos.has('COMPETENCIA_EVENTO_INCOMPATIVEL');
     const origemSha256 = createHash('sha256').update(JSON.stringify([entrada.parceiroId, entrada.conexaoId,
       origem.app.id, origem.merchantId])).digest('hex');
     const recibo = {
       fonte, coberturaMensal, estado: leituraConfirmada ? 'EVENTOS_OBSERVADOS' : 'INCONCLUSIVA', origemSha256,
       competencia: entrada.competencia, inicio, fim: consulta.fim,
-      observadoEm: new Date().toISOString(), paginacao: 'CONCLUIDA', paginas: eventos.paginasLidas,
-      eventos: eventos.eventos.length, impactoCentavos: somaDisponivel ? soma.toString() : null, pendencias,
+      observadoEm: new Date().toISOString(), paginacao: 'CONCLUIDA', paginas: paginasLidas,
+      eventos: contagem, impactoCentavos: somaDisponivel ? soma.toString() : null, pendencias,
     };
     if (!leituraConfirmada) return { codigo: 1 as const, recibo };
     try {
@@ -125,6 +131,7 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
       return recusar(2, motivo);
     }
     if (erro instanceof ErroPacoteFontesFinancial) return recusar(1, 'escopo-ou-moeda-divergente');
+    if (erro instanceof ErroConsultaFinancialV3 && erro.codigo === 'LIMITE_EVENTOS') return recusar(1, 'limite-paginas-eventos');
     if (erro instanceof ErroConsultaFinancialV3 && erro.codigo === 'PAGINACAO') return recusar(1, 'paginacao-inconclusiva');
     return recusar(1, fase === 'merchant' ? 'consulta-merchant' : 'consulta-eventos-inconclusiva',
       http ?? (erro instanceof ErroConsultaFinancialV3 ? erro.status ?? null : null));

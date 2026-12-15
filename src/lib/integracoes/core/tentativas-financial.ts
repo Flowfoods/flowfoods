@@ -11,6 +11,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { pode, type Alcance } from '@/lib/erp/permissoes';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
+import { MAX_EVENTOS_PRODUCAO } from '../ifood/financial-v3-consultas';
 import type { conferirFinancialProducao } from '../ifood/leitura-financial-producao';
 import { diaDoPainelValido } from '../ifood/painel-campos';
 import { ehDiagnosticoDoColetor } from './diagnostico-coletor';
@@ -35,7 +36,7 @@ export const FALHA_INTERNA: ResumoTentativaFinancial = {
 const MOTIVO = /^[a-z][a-z0-9-]{0,59}$/;
 const PENDENCIA = /^[A-Z][A-Z_]{0,59}$/;
 const http = (valor: unknown) => (Number.isInteger(valor) && (valor as number) >= 100 && (valor as number) <= 599 ? valor as number : null);
-const eventos = (valor: unknown) => (Number.isInteger(valor) && (valor as number) >= 0 && (valor as number) <= 10_000 ? valor as number : null);
+const eventos = (valor: unknown) => (Number.isInteger(valor) && (valor as number) >= 0 && (valor as number) <= MAX_EVENTOS_PRODUCAO ? valor as number : null);
 
 /** O que se guarda do resultado da leitura: estado, motivo em código, código HTTP e contagem. Nunca valores. */
 export function resumirTentativaFinancial({ codigo, recibo }: Resultado): ResumoTentativaFinancial {
