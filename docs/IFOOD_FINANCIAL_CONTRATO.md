@@ -26,6 +26,22 @@ O recibo de uma consulta paginada identifica a origem por hash, a competência, 
 
 Em **Integrações → Conferência financeira do iFood**, selecione a unidade e a competência. Em **Leituras da API Financial Events**, localize a conexão da marca e confira a data da observação, as páginas, os eventos e a disponibilidade do valor. Registre a conferência na linha da marca e do aplicativo no plano operacional. Os recibos de arquivos mensais têm histórico próprio. O fechamento mensal no ERP continua dependendo das demais fontes de conciliação e da conferência de cobertura do período. [Guia oficial de Financial Events](https://developer.ifood.com.br/es-CO/docs/guides/modules/financial/api-financial-events)
 
+## Conferir repasses por apuração
+
+Para uma marca e uma competência já coletadas, execute no worker somente com autorização para a nova consulta. A rotina mensal não chama este comando.
+
+```sh
+. ./scripts/exportar-segredos.sh
+node --import tsx scripts/integracao-apuracoes-financial.ts --grupo "$GRUPO" --loja "$LOJA_ID" --conexao "$CONEXAO_ID" --competencia "$COMPETENCIA"
+```
+
+Informe o slug do grupo, os IDs internos de loja e conexão da marca e o mês. O comando usa a trava mensal e a autorização vigente. Exige recibo da mesma origem, aplicativo e revisões. Verifica as contagens de páginas e eventos, o que não comprova que cada linha histórica permaneceu idêntica. Mudança nas contagens, na credencial ou na origem e falhas de API interrompem a conferência sem publicar totais parciais. O cache técnico de autenticação pode ser renovado. Não são gravados corpos das respostas, recibos, tentativas, receitas ou baixas.
+
+- A conferência agrupa por `period`. Eventos sem período impedem atribuir o saldo integral. Períodos sobrepostos ou fora da competência não geram consulta a Settlements.
+- Para cada intervalo elegível, confronta a soma com sinal dos eventos com impacto no repasse com o saldo `balance` pela data de cálculo. Não adiciona os títulos ao saldo. Exige recebedor identificado, mesmo produto, consolidação exclusiva da origem, grupo da apuração e comprovação de BRL em cada fonte.
+- A saída mostra apenas datas, contagens e estados. `IGUAL`, `EVENTOS_MAIOR` e `SALDO_MAIOR` descrevem a relação aritmética observada. `BLOQUEADA` informa as pendências. O êxito técnico não comprova fechamento, cobertura integral do mês ou crédito bancário.
+- A página de Events ou `amount.currency` deve confirmar BRL para cada valor com impacto. Moeda explícita divergente na página, evento ou valor interrompe a leitura. A moeda apenas no evento ou no CSV não libera a soma dos eventos. O pacote manual v1 também exige essa confirmação antes de gravar as somas. Os recibos históricos permanecem inalterados.
+
 ## Contrato local de simulação, versão 1
 
 Recorte das INT-2.2/2.3: domínio, normalização monetária e comparação pura de eventos com impacto no repasse versus liquidação. Não encerra as INT-2.2–2.4, nem a integração Financial.

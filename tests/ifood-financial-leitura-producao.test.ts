@@ -181,6 +181,7 @@ describe('Financial Events em produção com transporte inteiramente sintético'
   it.each([
     { eventos: [], codigo: 1, pendencia: 'SEM_EVENTOS' },
     { eventos: [{ ...evento, amount: { value: '91' } }], codigo: 0, pendencia: 'MOEDA_NAO_COMPROVADA' },
+    { eventos: [{ ...evento, currency: 'BRL', amount: { value: '0' } }], codigo: 0, pendencia: 'MOEDA_NAO_COMPROVADA' },
     { eventos: [{ ...evento, competence: '2024-03' }], codigo: 1, pendencia: 'COMPETENCIA_EVENTO_INCOMPATIVEL' },
     { eventos: [{ ...evento, hasTransferImpact: null }], codigo: 0, pendencia: 'IMPACTO_EVENTO_DESCONHECIDO' },
     { eventos: [{ ...evento, amount: null }], codigo: 0, pendencia: 'VALOR_EVENTO_DESCONHECIDO' },
@@ -190,6 +191,20 @@ describe('Financial Events em produção com transporte inteiramente sintético'
       estado: codigo === 0 ? 'EVENTOS_OBSERVADOS' : 'INCONCLUSIVA', impactoCentavos: null, pendencias: [pendencia],
     } });
     expect(c.registrar).toHaveBeenCalledTimes(codigo === 0 ? 1 : 0);
+  });
+
+  it('recusa moeda divergente no evento tardio mesmo com BRL na página e no valor', async () => {
+    const c = cenario(n => resposta(n === 1 ? pagina(1, [evento], true)
+      : { ...pagina(2, [{ ...evento, currency: 'EUR' }]), currency: 'BRL' }));
+    expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { motivo: 'escopo-ou-moeda-divergente', impactoCentavos: null } });
+    expect(c.registrar).not.toHaveBeenCalled();
+  });
+
+  it('soma com moeda da página e dispensa a prova para eventos sem impacto das páginas seguintes', async () => {
+    const semMoeda = { ...evento, amount: { value: '1.29' } };
+    const c = cenario(n => resposta(n === 1 ? { ...pagina(1, [semMoeda], true), currency: 'BRL' }
+      : pagina(2, [{ ...semMoeda, hasTransferImpact: false }])));
+    expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { paginas: 2, eventos: 2, impactoCentavos: '129', pendencias: [] } });
   });
 
   it.each([true, false])('interrompe a continuação vazia sem publicar o subtotal, próxima página=%s', async mais => {

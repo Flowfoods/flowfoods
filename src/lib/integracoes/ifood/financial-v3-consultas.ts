@@ -94,7 +94,8 @@ export function percorrerEventosMensaisV3(entrada: Intervalo, transportar: Trans
   return percorrerEventos(entrada, transportar, 'MENSAL', consumir, conferirFonte);
 }
 
-export async function consultarLiquidacoesFinancialV3(entrada: ConsultaLiquidacoesV3, transportar: Transporte) {
+export async function consultarLiquidacoesFinancialV3(entrada: ConsultaLiquidacoesV3, transportar: Transporte,
+  conferirFonte?: Parameters<typeof lerLiquidacoesV3>[2]) {
   const consulta = conferirIntervalo(entrada);
   const filtro = entrada.filtro;
   if (filtro !== 'APURACAO' && filtro !== 'PAGAMENTO') throw new ErroConsultaFinancialV3('CONSULTA_INVALIDA');
@@ -102,7 +103,7 @@ export async function consultarLiquidacoesFinancialV3(entrada: ConsultaLiquidaco
   const sufixo = filtro === 'APURACAO' ? 'CalculationDate' : 'PaymentDate';
   url.searchParams.set('begin' + sufixo, consulta.inicio);
   url.searchParams.set('end' + sufixo, consulta.fim);
-  const liquidacoes = lerLiquidacoesV3(corpo200(await chamar(transportar, url)), consulta);
+  const liquidacoes = lerLiquidacoesV3(corpo200(await chamar(transportar, url)), consulta, conferirFonte);
   return { filtro, liquidacoes };
 }
 

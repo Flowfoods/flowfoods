@@ -28,7 +28,7 @@ const falhasDoEnvio: Record<string, string> = {
   '409': 'Confira se a conexão e o módulo Financial continuam disponíveis para esta loja.',
   '413': 'Cada arquivo pode ter até 2 MiB.',
   '415': 'Escolha o CSV.gz e o manifesto JSON no formulário da central.',
-  '422': 'Confira a identificação, as contagens, as páginas de eventos e as vigências do manifesto com o arquivo mensal.',
+  '422': 'Confira a identificação, as contagens, as páginas de eventos e as vigências do manifesto com o arquivo mensal. Cada evento com impacto no repasse exige BRL na página ou em amount.currency da resposta original.',
 };
 
 function conexoesParaEnvio(consulta: Consulta, parceiroId: string): ConexaoParaEnvio[] {
