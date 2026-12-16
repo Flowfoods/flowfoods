@@ -216,6 +216,21 @@ describe('recebimento manual das fontes Financial por loja e competência', () =
     await expect(preparar(f)).rejects.toThrow(codigo('EVENTOS'));
   });
 
+  it.each([outroMerchant, null, '', 123])('recusa loja divergente ou inválida no lançamento da última página (%#)', async merchantId => {
+    const f = comDuasPaginas();
+    alterarCorpo(f, c => {
+      Object.assign(c, { merchantId: f.escopo.merchantId });
+      c.financialEvents[0].merchantId = merchantId;
+    }, 1);
+    await expect(preparar(f)).rejects.toThrow(codigo('EVENTOS'));
+  });
+
+  it('aceita a loja omitida ou em maiúsculas no lançamento com recebedor correto', async () => {
+    const f = comDuasPaginas();
+    alterarCorpo(f, c => { c.financialEvents[0].merchantId = f.escopo.merchantId.toUpperCase(); }, 1);
+    expect(await preparar(f)).toMatchObject({ quantidadeEventos: 2, somas: { eventosCentavos: '-2400' } });
+  });
+
   it.each([0, 1])('a moeda do arquivo, da outra página ou do evento não basta para somar a página %i', async indice => {
     const f = comDuasPaginas();
     alterarCorpo(f, c => {

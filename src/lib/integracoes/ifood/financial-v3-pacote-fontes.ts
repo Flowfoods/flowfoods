@@ -146,18 +146,23 @@ function informaBrl(fonte: Readonly<Record<string, unknown>>): boolean {
   return true;
 }
 
-/** Identidade da página e moeda explícita de cada valor com impacto no repasse. */
+function lojaDivergente(fonte: Readonly<Record<string, unknown>>, esperada: string): boolean {
+  return Object.hasOwn(fonte, 'merchantId') && (typeof fonte.merchantId !== 'string' || fonte.merchantId.toLowerCase() !== esperada);
+}
+
+/** Identidade da página e dos lançamentos, e moeda explícita de cada valor com impacto no repasse. */
 export function conferirEcosDaPagina(pagina: Readonly<Record<string, unknown>>,
   consulta: { merchantId: string; inicio: string; fim: string }, mes: string): boolean {
-  if ((Object.hasOwn(pagina, 'merchantId') && (typeof pagina.merchantId !== 'string' || pagina.merchantId.toLowerCase() !== consulta.merchantId))
+  if (lojaDivergente(pagina, consulta.merchantId)
       || (Object.hasOwn(pagina, 'beginDate') && pagina.beginDate !== consulta.inicio)
       || (Object.hasOwn(pagina, 'endDate') && pagina.endDate !== consulta.fim)
       || (Object.hasOwn(pagina, 'competence') && pagina.competence !== mes)) throw new ErroPacoteFontesFinancial('EVENTOS');
   const brlNaPagina = informaBrl(pagina);
-  // O leitor de eventos verifica o recebedor quando informado. A loja da página vem da consulta declarada.
+  // O recebedor é verificado pelo leitor e não substitui a loja declarada no próprio evento.
   let moedaComprovada = true;
   for (const item of pagina.financialEvents as unknown[]) {
     const evento = objetoPeriodoFinancialV3(item, Error);
+    if (lojaDivergente(evento, consulta.merchantId)) throw new ErroPacoteFontesFinancial('EVENTOS');
     // A moeda do evento pode contradizer a fonte, mas sozinha não comprova a moeda do valor.
     informaBrl(evento);
     if (evento.amount != null) {

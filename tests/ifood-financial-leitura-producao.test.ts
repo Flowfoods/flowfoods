@@ -108,6 +108,24 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     expect(c.registrar).not.toHaveBeenCalled();
   });
 
+  it.each([outro, null, 'inválido'])('descarta a leitura se a loja do lançamento for incompatível na última página (%#)', async merchantId => {
+    const c = cenario(n => resposta(pagina(n, n === 1 ? [evento] : [evento, { ...evento, merchantId, hasTransferImpact: false }], n === 1)));
+    const r = await c.executar();
+    expect(r).toMatchObject({ codigo: 1, recibo: {
+      estado: 'INCONCLUSIVA', motivo: 'escopo-ou-moeda-divergente', impactoCentavos: null,
+    } });
+    expect(c.registrar).not.toHaveBeenCalled();
+    expect(JSON.stringify(r)).not.toContain(outro);
+  });
+
+  it('preserva os dois lançamentos do mesmo pedido com ou sem loja explícita equivalente', async () => {
+    const c = cenario(n => resposta(pagina(n, [{
+      ...evento, id: 'lancamento-' + n, merchantId: n === 1 ? undefined : merchant.toUpperCase(),
+    }], n === 1)));
+    expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { eventos: 2, impactoCentavos: '-610', registroERP: 'CONFIRMADO' } });
+    expect(c.registrar).toHaveBeenCalledTimes(1);
+  });
+
   it('exige confirmação do ERP, inclusive em reenvio e mudança de autorização durante o registro', async () => {
     const c = cenario();
     c.registrar.mockResolvedValueOnce('repetida').mockResolvedValueOnce('recusada').mockRejectedValueOnce(new Error('fixture'));
