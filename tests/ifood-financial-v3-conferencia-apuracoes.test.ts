@@ -164,6 +164,7 @@ describe('Financial v3 · confronto de eventos com liquidações por apuração'
   it.each([
     { lotes: [[]] }, { lotes: [[evento()], []] },
     { lotes: [[evento()], [{ ...evento(), receiver: { merchantId: outraLoja } }]] },
+    { lotes: [[evento()], [{ ...evento(), merchantId: outraLoja }]] },
     { lotes: [[{ ...evento(), amount: { value: '15.30', currency: 'USD' } }]] },
     { lotes: [[{ ...evento(), currency: 'USD' }]] },
     { lotes: [[{ ...evento(), competence: '2024-03' }]] },

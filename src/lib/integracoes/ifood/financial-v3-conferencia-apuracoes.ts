@@ -107,7 +107,6 @@ export async function conferirApuracoesV3(base: Base, transportar: Transporte) {
     conferirEcosDaPagina(pagina, consulta, competencia);
     provas = (pagina.financialEvents as unknown[]).map(valor => {
       const e = objeto(valor);
-      if (Object.hasOwn(e, 'merchantId') && lerIdDaLojaIfood(e.merchantId) !== merchantId) throw new Error('loja-divergente');
       const moeda = pagina.currency === 'BRL' || (e.amount != null && objeto(e.amount).currency === 'BRL');
       if (!moeda && e.hasTransferImpact === true && e.currency === 'BRL') moedaSoNoEvento++;
       return { moeda, recebedor: e.receiver != null && lerIdDaLojaIfood(objeto(e.receiver).merchantId) === merchantId };
