@@ -409,6 +409,83 @@ describe('conferência da avaliação de um pedido específico', () => {
     }
   });
 
+  it.each([
+    { campo: 'nota', mudanca: { score: 4 } },
+    { campo: 'um nanossegundo', mudanca: { createdAt: '2026-11-12T21:10:05.123450001Z' } },
+    { campo: 'situação', mudanca: { status: 'PUBLISHED' } },
+    { campo: 'visibilidade', mudanca: { visibility: 'PUBLIC' } },
+    { campo: 'versão', mudanca: { version: 'V1' } },
+    { campo: 'resposta da loja', mudanca: { replies: [{ from: 'MERCHANT' }] } },
+    { campo: 'campo ausente', mudanca: { visibility: undefined } },
+  ])('recusa a divergência de $campo nos dois sentidos sem perder a localização do pedido', async ({ mudanca }) => {
+    for (const mudarLista of [true, false]) {
+      const m = montar({ respostas: {
+        [LISTA]: pagina([mudarLista ? { ...alvo, ...mudanca } : alvo]),
+        [DETALHE]: json(mudarLista ? detalhe : { ...detalhe, ...mudanca }),
+      } });
+      const r = await m.executar(argumentos);
+      expect(r).toMatchObject({ codigo: 1, auditoria: 'registrada', evidencia: {
+        resultado: 'inconclusiva',
+        pedido: { cobertura: 'completa', localizacao: 'localizada' },
+        passos: {
+          resumo: { estado: 'conferido' },
+          detalhe: { http: 200, estado: 'erro-contrato', codigoContrato: 'DIVERGENCIA' },
+        },
+      } });
+      expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, RESUMO, LISTA, DETALHE]);
+      expect(m.registrar).toHaveBeenCalledExactlyOnceWith(evidencia(r));
+      const registro = JSON.stringify([r, m.registrar.mock.calls]);
+      for (const privado of [PEDIDO, AVALIACAO, COMENTARIO, 'pessoa@example.invalid', 'NOT_REPLIED', 'PRIVATE']) {
+        expect(registro.toLowerCase()).not.toContain(privado.toLowerCase());
+      }
+    }
+  });
+
+  it.each([
+    { campo: 'nota', falta: { score: null } },
+    { campo: 'nota fracionária', falta: { score: 2.5 } },
+    { campo: 'situação inválida', falta: { status: 'NOT_KNOWN' } },
+    { campo: 'versão inválida', falta: { version: '?' } },
+    { campo: 'visibilidade inválida', falta: { visibility: 'OTHER' } },
+    { campo: 'situação', falta: { status: null } },
+    { campo: 'versão', falta: { version: null } },
+    { campo: 'visibilidade', falta: { visibility: null } },
+    { campo: 'autor da resposta', falta: { replies: [{ from: null }] } },
+  ])('exige dados válidos nas duas leituras ($campo)', async ({ falta }) => {
+    const m = montar({ respostas: {
+      [LISTA]: pagina([{ ...alvo, ...falta }]), [DETALHE]: json({ ...detalhe, ...falta }),
+    } });
+    const r = await m.executar(argumentos);
+    expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva', passos: {
+      detalhe: { estado: 'erro-contrato', codigoContrato: 'ESQUEMA' },
+    } } });
+  });
+
+  it('preserva o alvo da primeira página, aceita fusos equivalentes e não confunde conferência com permissão de responder', async () => {
+    const respondida = { status: 'REPLIED', replies: [{ from: 'MERCHANT' }] };
+    const m = montar({
+      listarPagina: consulta => consulta.get('page') === '1'
+        ? pagina([{ ...alvo, ...respondida }, ...avaliacoesDeOutrosPedidos(1).slice(1)], 51, 0)
+        : pagina([{ ...outro, status: null }], 51, tamanho),
+      respostas: { [DETALHE]: json({ ...detalhe, ...respondida, createdAt: '2026-11-12T18:10:05.123450000-03:00' }) },
+    });
+    const r = await m.executar(argumentos);
+    expect(r).toMatchObject({ codigo: 0, evidencia: {
+      resultado: 'pedido-conferido', pedido: { paginasConferidas: 2, cobertura: 'completa' },
+    } });
+  });
+
+  it('registra divergência no detalhe mesmo com o resumo da loja indisponível', async () => {
+    const m = montar({ respostas: {
+      [LISTA]: pagina([alvo]), [DETALHE]: json({ ...detalhe, replies: [{ from: 'MERCHANT' }] }),
+      [RESUMO]: json({}, 'resumo-ausente', 404),
+    } });
+    const r = await m.executar(argumentos);
+    expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva', passos: {
+      resumo: { estado: 'indisponivel', http: 404 }, detalhe: { estado: 'erro-contrato', codigoContrato: 'DIVERGENCIA' },
+    } } });
+  });
+
   it('confirma a ausência no pedido com a resposta vazia numerada a partir de um', async () => {
     const m = montar({ respostas: { [LISTA]: json({ page: 1, size: 10, total: 0, pageCount: 0, reviews: [] }) } });
     const r = await m.executar(argumentos);

@@ -258,7 +258,7 @@ export async function executarConferenciaReviewTest(
       falhaHttp = null;
     }
 
-    let reviewId: string | null = null;
+    const encontradas: ReturnType<typeof conferirPaginaReviewPorPedido>['avaliacoes'] = [];
     let haPedidoOmitido = false;
     let totalAnterior: number | null = null;
     const vistas = new Set<string>();
@@ -279,8 +279,8 @@ export async function executarConferenciaReviewTest(
           vistas.add(avaliacao.id);
           if (avaliacao.pedidoId === null) haPedidoOmitido = true;
           if (avaliacao.pedidoId !== alvo) continue;
-          if (reviewId !== null) throw new ErroContratoReview('IDENTIDADE', 'A busca identificou mais de uma avaliação do pedido.');
-          reviewId = avaliacao.id;
+          if (encontradas.length > 0) throw new ErroContratoReview('IDENTIDADE', 'A busca identificou mais de uma avaliação do pedido.');
+          encontradas.push(avaliacao);
         }
         return { ...registrarPagina(recebida), valor: recebida };
       });
@@ -311,15 +311,16 @@ export async function executarConferenciaReviewTest(
       busca.motivoIndeterminacao = 'vinculo-com-pedido-omitido';
       return;
     }
-    if (reviewId === null) {
+    const [listada] = encontradas;
+    if (!listada) {
       busca.localizacao = 'ausente';
       return;
     }
     busca.localizacao = 'localizada';
-    busca.reviewSha256 = hash(reviewId);
-    const detalhe = { merchantId, reviewId };
-    const conferiu = await consultar('detalhe', chamadaDoDetalheReview(detalhe), dados => {
-      const recebido = conferirDetalheReviewPorPedido({ ...detalhe, pedidoId: alvo, de, ate }, dados);
+    busca.reviewSha256 = hash(listada.id);
+    const chamadaDetalhe = chamadaDoDetalheReview({ merchantId, reviewId: listada.id });
+    const conferiu = await consultar('detalhe', chamadaDetalhe, dados => {
+      const recebido = conferirDetalheReviewPorPedido({ merchantId, listada, pedidoId: alvo, de, ate }, dados);
       return { ...recebido, valor: recebido.estado === 'conferido' };
     });
     if (conferiu && resumiu) evidencia.resultado = 'pedido-conferido';
