@@ -6,6 +6,11 @@ export class NumeroJsonFinancial {
 const maxBytes = 2 * 1024 * 1024;
 const invalido = () => new Error('Resposta JSON Financial incompatível ou acima do limite local.');
 
+/** Mesma regra de respostas.ts, aplicada ao envelope já extraído, inclusive na importação sem HTTP. */
+export function temErroNoEnvelopeFinancialV3(envelope: object): boolean {
+  return 'error' in envelope && envelope.error !== null && envelope.error !== undefined && envelope.error !== false;
+}
+
 /** Valida chaves antes de JSON.parse sobrescrever duplicatas. Só a API nativa interpreta os valores. */
 export function lerJsonFinancialV3(texto: string): unknown {
   if (typeof texto !== 'string' || texto.length > maxBytes || Buffer.byteLength(texto, 'utf8') > maxBytes) throw invalido();

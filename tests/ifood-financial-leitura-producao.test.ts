@@ -36,6 +36,17 @@ function cenario(lerPagina: (n: number) => RespostaHttp = n => resposta(pagina(n
 }
 
 describe('Financial Events em produção com transporte inteiramente sintético', () => {
+  it('descarta a soma e o recibo se a última página unitária informa erro junto com dados válidos', async () => {
+    const c = cenario(n => resposta(n === 1 ? pagina(1, [evento], true)
+      : [{ ...pagina(n), error: { code: 'erro-privado' } }]));
+    const r = await c.executar();
+    expect(r).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA',
+      motivo: 'consulta-eventos-inconclusiva', impactoCentavos: null } });
+    expect(c.requisicoes).toHaveLength(4);
+    expect(c.registrar).not.toHaveBeenCalled();
+    expect(JSON.stringify(r)).not.toContain('erro-privado');
+  });
+
   it('confirma a credencial no Merchant, lê todas as páginas e retorna apenas a soma observada', async () => {
     const c = cenario(n => resposta(pagina(n, [n === 1 ? evento : { ...evento, amount: { value: '0.08', currency: 'BRL' } }], n === 1)));
     const r = await c.executar();

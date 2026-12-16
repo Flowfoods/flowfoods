@@ -37,6 +37,12 @@ function comDuasPaginas() {
 }
 
 describe('recebimento manual das fontes Financial por loja e competência', () => {
+  it('recusa erro declarado no objeto da última página mesmo sem passar pelo cliente HTTP', async () => {
+    const f = comDuasPaginas();
+    alterarCorpo(f, corpo => { Object.assign(corpo, { error: 'falha' }); }, 1);
+    await expect(preparar(f)).rejects.toThrow(codigo('EVENTOS'));
+  });
+
   it('calcula SHA-256, contagens e faixas, mesmo com ocorrências de mesmo valor em páginas distintas', async () => {
     const f = comDuasPaginas();
     f.manifesto.arquivo.requestId = 'PROTOCOLO-FICTICIO-PRIVADO';

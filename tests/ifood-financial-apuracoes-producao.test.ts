@@ -46,6 +46,21 @@ function verificar() {
 }
 
 describe('conferência avulsa da apuração sobre um recibo do coletor', () => {
+  it('não confirma o saldo quando a liquidação em lista unitária também traz erro', async () => {
+    const c = verificar();
+    const ler = c.d.transporte.getMockImplementation()!;
+    c.d.transporte.mockImplementation(async req => {
+      const r = await ler(req);
+      if (!new URL(req.url).pathname.endsWith('/settlements')) return r;
+      return resposta([{ ...JSON.parse(r.corpo), error: { message: 'erro-privado' } }]);
+    });
+    const r = await c.executar();
+    expect(r).toMatchObject({ codigo: 1, recibo: { motivo: 'CONSULTA_LIQUIDACOES_INCONCLUSIVA' } });
+    expect(r).not.toHaveProperty('resumo');
+    expect(JSON.stringify(r)).not.toContain('erro-privado');
+    expect(c.d.registrar).not.toHaveBeenCalled();
+  });
+
   it('reutiliza a mesma credencial e termina sem emitir outro recibo ou expor dados da loja', async () => {
     const c = verificar();
     const r = await c.executar();
