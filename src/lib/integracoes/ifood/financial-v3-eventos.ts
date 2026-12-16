@@ -2,7 +2,7 @@ import { lerIdDaLojaIfood } from '../core/campos';
 import { diaDoPainelValido } from './painel-campos';
 import { instanteIsoComFusoValido } from './datas';
 import { decimalFinancialEmCentavos, ErroFinancialSimulado, MAX_CARACTERES_DECIMAL_FINANCIAL } from './financial-dominio';
-import { lerJsonFinancialV3, NumeroJsonFinancial } from './financial-v3-json';
+import { lerJsonFinancialV3, NumeroJsonFinancial, temErroNoEnvelopeFinancialV3 } from './financial-v3-json';
 import { centavosNumeroFinancialV3 } from './financial-v3-envelope-periodo';
 
 /** Limite local de leitura em memória. A API define seus próprios tamanhos de página. */
@@ -184,7 +184,8 @@ function normalizarPagina(
     formato = 'ARRAY_UNITARIO';
     pagina = corpo[0];
   }
-  if (!objeto(pagina) || typeof pagina.hasNextPage !== 'boolean' || !Array.isArray(pagina.financialEvents)) {
+  if (!objeto(pagina) || temErroNoEnvelopeFinancialV3(pagina)
+    || typeof pagina.hasNextPage !== 'boolean' || !Array.isArray(pagina.financialEvents)) {
     throw new ErroEventosV3('PAGINA_INVALIDA');
   }
   const page = inteiroPositivo(pagina.page);

@@ -21,7 +21,8 @@ describe('solicitação de conciliação por loja e competência', () => {
     });
   });
 
-  it.each([{}, { code: '409', message: 'Já solicitado.' }, { lastRequestId: protocolo.requestId }])(
+  it.each([{}, { code: '409', message: 'Já solicitado.' }, { lastRequestId: protocolo.requestId },
+    { error: { code: 'CONFLICT' }, lastRequestId: protocolo.requestId }])(
     'retoma um conflito somente quando o protocolo já era conhecido', async corpo => {
       const enviar = vi.fn<Transporte>().mockResolvedValue(resposta(409, corpo));
       expect(await solicitarConciliacaoFinancialV3(escopo, enviar)).toEqual({ estado: 'CONFLITO_SEM_PROTOCOLO', consulta: escopo });

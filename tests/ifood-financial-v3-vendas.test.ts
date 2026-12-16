@@ -17,6 +17,16 @@ function numeroCurtoDoToken(token: string) {
 }
 
 describe('Página de vendas Financial v3', () => {
+  it('verifica o erro de negócio antes de aceitar uma página de vendas vazia', () => {
+    for (const error of [true, {}, '', 0]) {
+      const corpo = envelope({ error });
+      for (const resposta of [corpo, [corpo]]) {
+        expect(() => lerPaginaVendasV3(JSON.stringify(resposta), pedido)).toThrow(erro('ESTRUTURA'));
+      }
+    }
+    for (const error of [null, false]) expect(ler({ error })).toEqual(ler());
+  });
+
   it('lê uma página vazia em objeto e no exemplo em lista unitária', () => {
     expect(ler()).toEqual({
       formato: 'OBJETO', page: 1, size: 100, total: 0, pageCount: 0, inicio: pedido.inicio, fim: pedido.fim, vendas: [],

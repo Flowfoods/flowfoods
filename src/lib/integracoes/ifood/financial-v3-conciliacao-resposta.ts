@@ -1,5 +1,5 @@
 import { lerIdDaLojaIfood } from '../core/campos';
-import { lerJsonFinancialV3, NumeroJsonFinancial } from './financial-v3-json';
+import { lerJsonFinancialV3, NumeroJsonFinancial, temErroNoEnvelopeFinancialV3 } from './financial-v3-json';
 import { diaDoPainelValido } from './painel-campos';
 
 type EscopoConciliacaoV3 = Readonly<{ merchantId: string; competencia: string }>;
@@ -38,6 +38,13 @@ function objetoDaResposta(corpo: string): Record<string, unknown> {
   return valor as Record<string, unknown>;
 }
 
+/** Somente HTTP 200/202. Um conflito HTTP 409 pode informar erro junto com o protocolo anterior. */
+function objetoDeSucesso(corpo: string): Record<string, unknown> {
+  const objeto = objetoDaResposta(corpo);
+  if (temErroNoEnvelopeFinancialV3(objeto)) throw new ErroRespostaConciliacaoV3('ESTRUTURA');
+  return objeto;
+}
+
 function conferirEcosDeEscopo(objeto: Record<string, unknown>, escopo: EscopoConciliacaoV3): void {
   if (Object.hasOwn(objeto, 'merchantId') &&
       (typeof objeto.merchantId !== 'string' || objeto.merchantId.toLowerCase() !== escopo.merchantId)) {
@@ -61,7 +68,7 @@ function conferirEcosDeId(objeto: Record<string, unknown>, requestId: string): v
 /** Vincula o identificador retornado pelo POST ao merchant e à competência solicitados. */
 export function lerProtocoloConciliacaoV3(corpo: string, escopo: EscopoConciliacaoV3): ProtocoloConciliacaoV3 {
   const pedido = conferirEscopoConciliacaoV3(escopo);
-  const objeto = objetoDaResposta(corpo);
+  const objeto = objetoDeSucesso(corpo);
   conferirEcosDeEscopo(objeto, pedido);
   if (!requestIdConciliacaoValido(objeto.requestId)) throw new ErroRespostaConciliacaoV3('ESTRUTURA');
   conferirEcosDeId(objeto, objeto.requestId);
@@ -123,7 +130,7 @@ export function lerConsultaConciliacaoV3(
     throw new ErroRespostaConciliacaoV3('PEDIDO');
   }
   if (status === 202 && corpo === '') return { estado: 'PROCESSANDO' };
-  const objeto = objetoDaResposta(corpo);
+  const objeto = objetoDeSucesso(corpo);
   conferirEcosDeEscopo(objeto, escopo);
   conferirEcosDeId(objeto, protocolo.requestId);
   const temArquivo = arquivoInformado(objeto);

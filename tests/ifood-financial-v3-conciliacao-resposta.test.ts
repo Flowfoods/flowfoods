@@ -19,6 +19,17 @@ const consultar = (campos: Record<string, unknown>, status: 200 | 202 = 200) =>
   lerConsultaConciliacaoV3(status, JSON.stringify(campos), protocolo);
 
 describe('Escopo e identificadores da conciliação sob demanda', () => {
+  it('recusa erro mesmo junto de um arquivo pronto ou processamento aceito', () => {
+    const falha = expect.objectContaining({ codigo: 'ESTRUTURA' });
+    expect(() => consultar({ ...ecos, status: 'processed', downloadPath: arquivo, error: true })).toThrow(falha);
+    expect(() => consultar({ ...ecos, error: 'falha' }, 202)).toThrow(falha);
+  });
+
+  it('recusa um protocolo aparentemente válido acompanhado de erro de negócio', () => {
+    expect(() => lerProtocoloConciliacaoV3(JSON.stringify({ requestId, error: true }), escopo))
+      .toThrow(expect.objectContaining({ codigo: 'ESTRUTURA' }));
+  });
+
   it('aceita competência mensal e merchant canônico e recusa pedidos inválidos', () => {
     expect(conferirEscopoConciliacaoV3({ merchantId: merchantId.toUpperCase(), competencia })).toEqual(escopo);
     for (const mes of ['', '0000-01', '2026-0', '2026-00', '2026-13', '2026-07-01', '2026-07 ']) {

@@ -1,6 +1,6 @@
 import { decimalFinancialEmCentavos, ErroFinancialSimulado, MAX_CARACTERES_DECIMAL_FINANCIAL } from './financial-dominio';
 import { centavosNumeroFinancialV3, objetoPeriodoFinancialV3, type CodigoEnvelopePeriodoV3, type PedidoPeriodoFinancialV3 } from './financial-v3-envelope-periodo';
-import { lerJsonFinancialV3, NumeroJsonFinancial } from './financial-v3-json';
+import { lerJsonFinancialV3, NumeroJsonFinancial, temErroNoEnvelopeFinancialV3 } from './financial-v3-json';
 import { diaDoPainelValido, UUID_DO_MERCHANT } from './painel-campos';
 import { instanteIsoComFusoValido } from './datas';
 
@@ -165,6 +165,7 @@ export function lerPaginaVendasV3(textoJson: string, pedido: PedidoPaginaVendas)
   try { resposta = lerJsonFinancialV3(textoJson); } catch { throw new ErroVendasV3('JSON_INVALIDO'); }
   if (Array.isArray(resposta) && resposta.length !== 1) throw new ErroVendasV3('ENVELOPE_AMBIGUO');
   const corpo = objetoPeriodoFinancialV3(Array.isArray(resposta) ? resposta[0] : resposta, ErroVendasV3);
+  if (temErroNoEnvelopeFinancialV3(corpo)) throw new ErroVendasV3('ESTRUTURA');
   if (!diaDoPainelValido(corpo.beginSalesDate) || !diaDoPainelValido(corpo.endSalesDate) || !Array.isArray(corpo.sales)) {
     throw new ErroVendasV3('ESTRUTURA');
   }

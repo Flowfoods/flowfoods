@@ -6,6 +6,10 @@ const pagina = (...eventos: unknown[]) => ({ ...pedido, hasNextPage: false, fina
 const ler = (corpo: unknown) => lerPaginaEventosV3(JSON.stringify(corpo), pedido);
 
 describe('leitura de uma página Financial Events v3', () => {
+  it.each([null, false])('aceita error=%s sem transformar uma página válida em falha', error => {
+    expect(ler([{ ...pagina(), error }])).toEqual(ler([pagina()]));
+  });
+
   it('normaliza o UUID da loja da consulta e recusa um escopo inválido', () => {
     const merchantId = 'abcdefab-1234-4234-8234-abcd01020304';
     const corpo = JSON.stringify(pagina({ receiver: { merchantId } }));

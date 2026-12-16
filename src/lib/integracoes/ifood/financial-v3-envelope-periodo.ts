@@ -1,5 +1,5 @@
 import { decimalFinancialEmCentavos, ErroFinancialSimulado, MAX_CARACTERES_DECIMAL_FINANCIAL } from './financial-dominio';
-import { lerJsonFinancialV3, NumeroJsonFinancial } from './financial-v3-json';
+import { lerJsonFinancialV3, NumeroJsonFinancial, temErroNoEnvelopeFinancialV3 } from './financial-v3-json';
 import { diaDoPainelValido, UUID_DO_MERCHANT } from './painel-campos';
 
 export interface PedidoPeriodoFinancialV3 { readonly merchantId: string; readonly inicio: string; readonly fim: string }
@@ -62,6 +62,7 @@ export function lerEnvelopePeriodoFinancialV3(textoJson: string, pedido: PedidoP
   const resposta = lerJsonFinancialV3(textoJson);
   if (Array.isArray(resposta) && resposta.length !== 1) throw new Erro('ENVELOPE_AMBIGUO');
   const corpo = objetoPeriodoFinancialV3(Array.isArray(resposta) ? resposta[0] : resposta, Erro);
+  if (temErroNoEnvelopeFinancialV3(corpo)) throw new Erro('ESTRUTURA');
   const merchantId = pedido.merchantId.toLowerCase();
   if (typeof corpo.merchantId !== 'string' || !UUID_DO_MERCHANT.test(corpo.merchantId.toLowerCase())
     || !diaDoPainelValido(corpo.beginDate) || !diaDoPainelValido(corpo.endDate)) throw new Erro('ESTRUTURA');

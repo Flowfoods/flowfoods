@@ -14,6 +14,11 @@ const semValores = {
 };
 
 describe('Antecipações Financial v3', () => {
+  it('impede que uma antecipação com erro seja lida como um período sem títulos', () => {
+    expect(() => lerAntecipacoesV3(JSON.stringify([envelope({ error: { code: 'falha' } })]), pedido))
+      .toThrow(expect.objectContaining({ codigo: 'ESTRUTURA' }));
+  });
+
   it('mantém cada valor e percentual declarados e preserva grupos, ordem e títulos repetidos', () => {
     const titulo = {
       id: 'referencia-repetida', type: 'TIPO_FUTURO', status: 'SUCCEED',
