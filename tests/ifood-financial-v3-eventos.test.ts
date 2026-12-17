@@ -10,6 +10,21 @@ describe('leitura de uma página Financial Events v3', () => {
     expect(ler([{ ...pagina(), error }])).toEqual(ler([pagina()]));
   });
 
+  it.each([null, 7, true, {}, [], '', 'invalido', ' a0000000-0000-3000-8000-000000000001'])(
+    'recusa id de lançamento presente fora do formato UUID (%j)', id => {
+      expect(() => ler(pagina({ id }))).toThrow(expect.objectContaining({ codigo: 'EVENTO_INVALIDO' }));
+    },
+  );
+
+  it('recusa o mesmo UUID na página e preserva outros lançamentos do mesmo pedido', () => {
+    const id = 'abcdefab-1234-3234-8234-abcd01020304';
+    const item = { reference: { id: 'mesmo-pedido' }, amount: { value: '1.00' } };
+    expect(() => ler([pagina({ ...item, id }, { ...item, id: id.toUpperCase() })]))
+      .toThrow(expect.objectContaining({ codigo: 'EVENTO_REPETIDO' }));
+    const segunda = 'abcdefab-1234-3234-8234-abcd01020305';
+    expect(ler(pagina({ ...item, id }, { ...item, id: segunda }, item))).toEqual(ler(pagina(item, item, item)));
+  });
+
   it('normaliza o UUID da loja da consulta e recusa um escopo inválido', () => {
     const merchantId = 'abcdefab-1234-4234-8234-abcd01020304';
     const corpo = JSON.stringify(pagina({ receiver: { merchantId } }));

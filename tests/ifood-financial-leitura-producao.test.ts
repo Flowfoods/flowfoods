@@ -129,9 +129,25 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     expect(JSON.stringify(r)).not.toContain(outro);
   });
 
+  it('descarta a coleta se o UUID da primeira página reaparece com outro valor no último lote', async () => {
+    const id = 'fb000000-0000-4000-8000-000000000001';
+    const c = cenario(n => {
+      if (n === 1) return resposta(pagina(n, [{ ...evento, id }], true));
+      if (n < 101) return resposta(pagina(n, [evento], true));
+      return resposta(pagina(n, [evento, { ...evento, id: id.toUpperCase(), amount: { value: '0.08', currency: 'BRL' } }]));
+    });
+    const r = await c.executar();
+    expect(c.requisicoes).toHaveLength(103);
+    expect(r).toMatchObject({ codigo: 1, recibo: {
+      estado: 'INCONCLUSIVA', motivo: 'consulta-eventos-inconclusiva', impactoCentavos: null,
+    } });
+    expect(c.registrar).not.toHaveBeenCalled();
+    expect(JSON.stringify(r).toLowerCase()).not.toContain(id);
+  });
+
   it('preserva os dois lançamentos do mesmo pedido com ou sem loja explícita equivalente', async () => {
     const c = cenario(n => resposta(pagina(n, [{
-      ...evento, id: 'lancamento-' + n, merchantId: n === 1 ? undefined : merchant.toUpperCase(),
+      ...evento, id: 'fb000000-0000-4000-8000-00000000000' + n, merchantId: n === 1 ? undefined : merchant.toUpperCase(),
     }], n === 1)));
     expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { eventos: 2, impactoCentavos: '-610', registroERP: 'CONFIRMADO' } });
     expect(c.registrar).toHaveBeenCalledTimes(1);

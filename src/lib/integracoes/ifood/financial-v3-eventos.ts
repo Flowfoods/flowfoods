@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { lerIdDaLojaIfood } from '../core/campos';
 import { diaDoPainelValido } from './painel-campos';
 import { instanteIsoComFusoValido } from './datas';
@@ -39,7 +40,7 @@ export function paginaVaziaInconsistente(pagina: PaginaEventosV3): boolean {
 }
 
 type CodigoErro = 'PEDIDO_INVALIDO' | 'JSON_INVALIDO' | 'PAGINA_INVALIDA' | 'PAGINACAO_DIVERGENTE'
-  | 'EVENTO_INVALIDO' | 'VALOR_INVALIDO' | 'SUBCENTAVO' | 'LIMITE_LOCAL';
+  | 'EVENTO_INVALIDO' | 'EVENTO_REPETIDO' | 'VALOR_INVALIDO' | 'SUBCENTAVO' | 'LIMITE_LOCAL';
 
 export class ErroEventosV3 extends Error {
   constructor(readonly codigo: CodigoErro) {
@@ -149,18 +150,38 @@ function inteiroPositivo(valor: unknown): number {
   return numero;
 }
 
-/** Lê uma resposta 200. A conclusão da apuração depende de evidência fora desta página. */
+const uuidLancamento = z.uuid();
+
+/** Uma sequência por loja e consulta. O UUID fica apenas na memória desta leitura. */
+function conferirLancamentos(pagina: Readonly<Record<string, unknown>>, vistos: Set<string>) {
+  for (const evento of pagina.financialEvents as unknown[]) {
+    if (!objeto(evento)) throw new ErroEventosV3('EVENTO_INVALIDO');
+    // A referência pode ser a mesma para várias cobranças. Respostas antigas omitem o id próprio.
+    if (!Object.hasOwn(evento, 'id')) continue;
+    const id = uuidLancamento.safeParse(evento.id);
+    if (!id.success) throw new ErroEventosV3('EVENTO_INVALIDO');
+    const chave = id.data.toLowerCase();
+    if (vistos.has(chave)) throw new ErroEventosV3('EVENTO_REPETIDO');
+    vistos.add(chave);
+  }
+}
+
+/** Compartilhar os IDs apenas entre as páginas da mesma leitura. Uma falha invalida toda a sequência. */
 export function lerPaginaEventosV3(
   textoJson: string, pedido: { page: number; size: number; merchantId?: string },
   conferirFonte?: (pagina: Readonly<Record<string, unknown>>) => void,
   origem: 'CONTRATO_TEXTUAL' | 'RESPOSTA_IFOOD' = 'CONTRATO_TEXTUAL',
+  idsDaLeitura = new Set<string>(),
 ): PaginaEventosV3 {
   if (!pedido || !Number.isSafeInteger(pedido.page) || pedido.page < 1 || !Number.isSafeInteger(pedido.size) || pedido.size < 1) {
     throw new ErroEventosV3('PEDIDO_INVALIDO');
   }
   const loja = lerIdDaLojaIfood(pedido.merchantId);
   if (pedido.merchantId !== undefined && !loja) throw new ErroEventosV3('PEDIDO_INVALIDO');
-  return normalizarPagina(textoJson, conferirFonte, origem, { ...pedido, merchantId: loja ?? undefined });
+  return normalizarPagina(textoJson, pagina => {
+    conferirLancamentos(pagina, idsDaLeitura);
+    conferirFonte?.(pagina);
+  }, origem, { ...pedido, merchantId: loja ?? undefined });
 }
 
 /** Em um arquivo apresentado pelo operador, a página e o tamanho são os declarados no próprio envelope. */

@@ -176,6 +176,7 @@ export function conferirEcosDaPagina(pagina: Readonly<Record<string, unknown>>,
 function conferirEventos(valor: unknown, escopo: EscopoFontesFinancial, produto: string) {
   if (!Array.isArray(valor) || !valor.length || valor.length > maximoPaginas) throw new ErroPacoteFontesFinancial('EVENTOS');
   const paginas = [];
+  const idsDaLeitura = new Set<string>();
   let quantidadeEventos = 0;
   let somaEventos = 0n;
   try {
@@ -188,7 +189,7 @@ function conferirEventos(valor: unknown, escopo: EscopoFontesFinancial, produto:
       let moedaComprovada = false;
       const pagina = lerPaginaEventosV3(corpo, consulta, p => {
         moedaComprovada = conferirEcosDaPagina(p, consulta, escopo.competencia);
-      });
+      }, 'CONTRATO_TEXTUAL', idsDaLeitura);
       if (pagina.hasNextPage !== (indice < valor.length - 1) || paginaVaziaInconsistente(pagina)) {
         throw new ErroPacoteFontesFinancial('EVENTOS');
       }

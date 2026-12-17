@@ -66,11 +66,12 @@ async function percorrerEventos(entrada: Intervalo, transportar: Transporte, mod
   url.searchParams.set('beginDate', consulta.inicio);
   url.searchParams.set('endDate', consulta.fim);
   url.searchParams.set('size', String(tamanho));
+  const idsDaLeitura = new Set<string>();
   const teto = modo === 'MENSAL' ? MAX_PAGINAS_EVENTOS_PRODUCAO : limiteDePaginas;
   for (let page = 1; page <= teto; page++) {
     url.searchParams.set('page', String(page));
     const pagina = lerPaginaEventosV3(corpo200(await chamar(transportar, url)),
-      { page, size: tamanho, merchantId: consulta.merchantId }, conferirFonte, 'RESPOSTA_IFOOD');
+      { page, size: tamanho, merchantId: consulta.merchantId }, conferirFonte, 'RESPOSTA_IFOOD', idsDaLeitura);
     if (paginaVaziaInconsistente(pagina)) {
       throw new ErroConsultaFinancialV3('PAGINACAO');
     }

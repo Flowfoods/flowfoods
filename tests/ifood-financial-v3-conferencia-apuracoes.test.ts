@@ -59,6 +59,15 @@ async function exigirBloqueio(opcoes: Opcoes) {
 }
 
 describe('Financial v3 · confronto de eventos com liquidações por apuração', () => {
+  it('interrompe antes de consultar liquidações se a última página repete um lançamento', async () => {
+    const id = 'abcdefab-1111-3333-8888-cccccccccccc';
+    const { conferir, chamadas } = cenario({ lotes: [
+      [{ ...evento('15.30'), id }], [{ ...evento('0.00'), hasTransferImpact: false, id: id.toUpperCase() }],
+    ] });
+    await expect(conferir()).rejects.toMatchObject({ codigo: 'EVENTO_REPETIDO' });
+    expect(chamadas.map(u => u.pathname.split('/').at(-1))).toEqual(['financial-events', 'financial-events']);
+  });
+
   it('preserva ocorrências repetidas, soma somente impacto com sinal e compara o saldo uma vez por período', async () => {
     const repetido = evento('-2.35');
     const { conferir, chamadas } = cenario({

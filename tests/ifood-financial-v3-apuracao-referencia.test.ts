@@ -96,7 +96,7 @@ describe('apuração de referência do aplicativo de homologação', () => {
   });
 
   it('lê o literal numérico dos GETs com precisão antes de qualquer conversão para Number', async () => {
-    const corpo = pagina([evento(15.3)]).toString().replace('"value":15.3', '"value":9007199254740993123.45');
+    const corpo = pagina([evento(15.3, true, 'aaaaaaaa-bbbb-3333-8888-0123456789ab')]).toString().replace('"value":15.3', '"value":9007199254740993123.45');
     const lido = await consultarEventosFinancialV3({ ...periodo, merchantId: loja }, async () => ({ status: 200, cabecalhos: {}, corpo }));
     expect(lido.eventos[0].valorCentavos).toBe(900719925474099312345n);
     const resultado = await apurar({ eventos: [Buffer.from(corpo)] });
