@@ -11,6 +11,7 @@ import { browserSupportsWebAuthn, startAuthentication } from '@simplewebauthn/br
 import { ScanFace } from 'lucide-react';
 import { AREA_DO_ERP, destinoSeguro } from '@/lib/destino-seguro';
 import { acaoEntrarComRosto, acaoOpcoesDoRosto } from './actions';
+import { fraseDoErroDoRosto } from './falhas';
 
 /** `manter` e `retorno` vêm do formulário de senha: valem igual para quem entra pelo rosto. */
 export function EntrarComRosto({ manter = false, retorno = '', className = '' }: { manter?: boolean; retorno?: string; className?: string }) {
@@ -43,12 +44,8 @@ export function EntrarComRosto({ manter = false, retorno = '', className = '' }:
       }
       setErro(r.erro);
     } catch (e) {
-      const nome = e instanceof Error ? e.name : '';
-      setErro(
-        nome === 'NotAllowedError' || nome === 'AbortError'
-          ? 'Cancelado. Tente de novo ou entre com a senha.'
-          : 'Não deu para entrar com o rosto. Use e-mail e senha.',
-      );
+      // Sistema atualizado com a tela aberta: mandar para a senha não ajudaria (ela cairia no mesmo erro); pede para recarregar.
+      setErro(fraseDoErroDoRosto(e));
     }
     setEsperando(false);
   }
