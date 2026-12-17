@@ -93,14 +93,15 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(semNotas).toContain('0 avaliações com nota');
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, total: 0, semNota: 0, distribuicao: [0, 0, 0, 0, 0], httpResumo: 404 } });
     const vazia = await html({ loja: loja.id });
-    expect(vazia).toContain('O iFood confirmou que não há avaliações neste período.');
+    expect(vazia).toContain('A consulta ao iFood não retornou avaliações para este período.');
+    expect(vazia).toContain('Avaliações recentes podem aparecer mais tarde. Consulte novamente incluindo a data da avaliação.');
     expect(vazia).toContain('Resumo oficial indisponível');
     expect(vazia).toContain('Consulta do resumo · HTTP 404');
     expect(vazia).not.toMatch(/4,9|Solicite uma nova consulta do período|Avaliações individuais/);
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, estado: 'INCONCLUSIVA', cobertura: 'PARCIAL' } });
     const parcial = await html({ loja: loja.id });
     expect(parcial).toContain('Cobertura parcial');
-    expect(parcial).not.toMatch(/3,67|Distribuição das notas|O iFood confirmou que não há/);
+    expect(parcial).not.toMatch(/3,67|Distribuição das notas|A consulta ao iFood não retornou/);
     api.periodo.mockResolvedValue({ origemDisponivel: false, recibo });
     expect(await html({ loja: loja.id })).not.toMatch(/Distribuição das notas|3,67|4,9|Solicitar consulta no iFood TEST/);
   });
@@ -116,14 +117,14 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(parcial).toContain('0 páginas validadas');
     expect(parcial).toContain(recibo.motivo);
     expect(parcial).toContain('Resumo não consultado');
-    expect(parcial).not.toMatch(/O iFood confirmou que não há|Distribuição das notas|Avaliações individuais/);
+    expect(parcial).not.toMatch(/A consulta ao iFood não retornou|Distribuição das notas|Avaliações individuais/);
 
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, estado: 'FALHA',
       cobertura: null, httpMerchant: null, httpLista: null, motivo: null } });
     const legado = await html({ loja: loja.id });
     expect(legado).toContain('Listagem de avaliações · Sem resposta HTTP registrada');
     expect(legado).toContain('Sem resposta HTTP registrada para o resumo');
-    expect(legado).not.toMatch(/HTTP 200|Resumo não consultado|O iFood confirmou que não há/);
+    expect(legado).not.toMatch(/HTTP 200|Resumo não consultado|A consulta ao iFood não retornou/);
   });
 
   it.each([
@@ -189,7 +190,8 @@ describe('Review no Barney · consulta de demonstração', () => {
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, total: 0 },
       caixa: { ...caixa, itens: [], total: 0, pagina: 1, paginas: 0 } });
     const vazia = await html({ loja: loja.id });
-    expect(vazia).toContain('O iFood confirmou que não há avaliações neste período.');
+    expect(vazia).toContain('A consulta ao iFood não retornou avaliações para este período.');
+    expect(vazia).toContain('Avaliações recentes podem aparecer mais tarde. Consulte novamente incluindo a data da avaliação.');
     expect(vazia).not.toMatch(/Solicite uma nova consulta do período|Páginas das avaliações individuais/);
   });
 

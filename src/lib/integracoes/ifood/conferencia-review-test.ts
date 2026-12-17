@@ -10,7 +10,7 @@ import { Limitador } from './limitador';
 import {
   acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
   conferirDetalheReview, conferirDetalheReviewPorPedido, conferirPaginaReview, conferirPaginaReviewPorPedido,
-  conferirResumoReview, conferirResumoReviewPorPedido, ErroContratoReview,
+  conferirResumoReview, ErroContratoReview,
 } from './review-leitura';
 import type { Transporte } from './transporte';
 
@@ -237,8 +237,7 @@ export async function executarConferenciaReviewTest(
 
   function conferirResumo() {
     return consultar('resumo', chamadaDoResumoReview({ merchantId }), dados => {
-      const lerResumo = pedidoId ? conferirResumoReviewPorPedido : conferirResumoReview;
-      const resumo = lerResumo({ merchantId }, dados);
+      const resumo = conferirResumoReview({ merchantId }, dados);
       const semMetricas = pedidoId !== undefined && resumo.totalAvaliacoes === null && resumo.avaliacoesValidas === null && resumo.nota === null;
       return {
         estado: semMetricas ? 'sem-metricas' : 'conferido',
