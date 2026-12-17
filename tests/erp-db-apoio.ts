@@ -18,7 +18,7 @@ export const TABELAS_DE_TENANT = MODELOS_DE_TENANT.map((m) => m[0].toUpperCase()
 /** Filhos antes dos pais. */
 const ORDEM_DE_LIMPEZA = [
   'ConsultoriaFonteAdicional',
-  'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest', 'ReleituraStatusMerchantTest', 'ReleituraCatalogTest', 'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
+  'ComandoCozinhaTest', 'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest', 'ReleituraStatusMerchantTest', 'ReleituraCatalogTest', 'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
   'CasoReview', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
   'ConsultaPeriodoReviewTest', 'ReviewPoliticaVersao', 'ReviewPolitica',
   'IntegracaoTentativaFinancial', 'IntegracaoEvidenciaEventosFinancial', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial',
@@ -35,7 +35,7 @@ const SEM_GATILHO_NA_LIMPEZA = [
   'CasoReview',
   'ReleituraCatalogTest',
   'ReleituraStatusMerchantTest',
-  'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest',
+  'ComandoCozinhaTest', 'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest',
   'IntegracaoEvidenciaEventosFinancial', 'IntegracaoTentativaFinancial',
   'ConsultaPeriodoReviewTest', 'PedidoCompra', 'PedidoCompraItem', 'RecebimentoCompra', 'RecebimentoCompraItem',
   'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao', 'ReviewPoliticaVersao', 'ReviewPolitica', 'IntegracaoSomasFinancial', 'IntegracaoReciboFinancial', 'IntegracaoFaturamentoFonte', 'IntegracaoFaturamentoDia', 'FaturamentoLancamento', 'KpiIfoodDia', 'IntegracaoSnapshot', 'IntegracaoPagamentoSnapshot', 'IntegracaoDistribuicaoSnapshot', 'IntegracaoPayload', 'DreFotografia', 'DreFotografiaLinha', 'ListaProducaoItem', 'CategoriaInsumo', 'ContagemRetratoItem', 'MetaCmvConjunto', 'MetaCmvCategoria', 'Etiqueta', 'EtiquetaImpressao', 'AberturaDeLote'];

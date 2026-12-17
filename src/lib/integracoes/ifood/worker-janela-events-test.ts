@@ -26,7 +26,9 @@ export async function processarUmaRodadaJanelaEventsTest(parceiroId: string, d: 
   };
   const prazoDeRede = Math.min(tarefa.expiraEm.getTime(), tarefa.limiteEm.getTime());
   const exigirPosse = async () => {
-    if (!await rodadaJanelaEventsTestVigente(cliente, tarefa)) {
+    // Depois do commit do lote terminal ainda é preciso concluir o ACK desta mesma rodada.
+    const loteGravado = resultado.novos + resultado.reentregues > 0;
+    if (!await rodadaJanelaEventsTestVigente(cliente, tarefa, loteGravado)) {
       throw new Error('A rodada de Events TEST perdeu a posse ou a origem autorizada.');
     }
   };
@@ -48,8 +50,8 @@ export async function processarUmaRodadaJanelaEventsTest(parceiroId: string, d: 
       },
       gravar: async (_parceiro, alvo, lote) => {
         await exigirPosse();
-        const contagem = await gravarLoteEventsIfood(cliente, alvo, lote,
-          (tx, eventos) => enfileirarRecebimentosDaJanela(tx, tarefa, eventos));
+        const contagem = await gravarLoteEventsIfood(cliente, alvo, lote, tarefa.acompanhamentoPedidoId === null
+          ? (tx, eventos) => enfileirarRecebimentosDaJanela(tx, tarefa, eventos) : undefined);
         resultado.novos = contagem.novos;
         resultado.reentregues = contagem.reentregues;
         return contagem;
@@ -71,7 +73,7 @@ export async function processarUmaRodadaJanelaEventsTest(parceiroId: string, d: 
   }
   const salvo = await registrarRodadaJanelaEventsTest(cliente, tarefa, resultado);
   const primeiraComLote = tarefa.tentativas === 1 && resultado.novos + resultado.reentregues > 0;
-  if (!salvo || resultado.situacao !== 'OK' || (tarefa.tentativas !== 2 && !primeiraComLote)) return;
+  if (!salvo || tarefa.acompanhamentoPedidoId !== null || resultado.situacao !== 'OK' || (tarefa.tentativas !== 2 && !primeiraComLote)) return;
 
   // A medição posterior tem uma posse só para Merchant. Uma interrupção aqui preserva o recibo já salvo.
   const lerCanal: Transporte = async pedido => {

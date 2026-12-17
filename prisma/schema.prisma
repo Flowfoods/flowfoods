@@ -685,6 +685,7 @@ model ParceiroFlow {
   erpReleiturasCatalogTest     ReleituraCatalogTest[]
   erpReleiturasStatusMerchant  ReleituraStatusMerchantTest[]
   erpJanelasEventsTest         JanelaEventsTest[]
+  erpComandosCozinhaTest       ComandoCozinhaTest[]
   erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
@@ -3554,6 +3555,10 @@ model JanelaEventsTest {
   statusMerchantEm  DateTime?           @db.Timestamptz(3)
   importarPedidos   Boolean             @default(false)
   importacoes       ImportacaoRecebimentoJanelaTest[]
+  acompanhamentoPedidoId String?
+  acompanhamentoPedido PedidoVenda? @relation(fields: [parceiroId, acompanhamentoPedidoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "JanelaEventsTest_acompanhamento_fk")
+
+  @@index([parceiroId, acompanhamentoPedidoId], map: "JanelaEventsTest_acompanhamento_idx")
 
   @@unique([parceiroId, id], map: "JanelaEventsTest_parceiro_id_key")
   @@index([parceiroId, conexaoId, appId, solicitadoEm], map: "JanelaEventsTest_historico_idx")
@@ -3998,7 +4003,39 @@ model IntegracaoEventoIfoodAck {
 }
 
 // Pedido recebido da origem, independente de quantas conexões/apps o tenham observado.
+model ComandoCozinhaTest {
+  id             String       @id @default(cuid())
+  parceiroId     String
+  lojaId         String
+  conexaoId      String
+  appId          String
+  merchantId     String
+  pedidoId       String
+  usuarioId      String
+  acao           String
+  estadoObservado String
+  detalheSha256  String
+  situacao       String       @default("PENDENTE")
+  revisao        Int
+  solicitadoEm   DateTime     @default(now()) @db.Timestamptz(3)
+  limiteEm       DateTime     @db.Timestamptz(3)
+  enviadoEm      DateTime?    @db.Timestamptz(3)
+  posse          String?      @db.Uuid
+  concluidoEm    DateTime?    @db.Timestamptz(3)
+  http           Int?
+  motivo         String?
+  parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  pedido         PedidoVenda  @relation(fields: [parceiroId, pedidoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "ComandoCozinhaTest_pedido_fk")
+
+  @@index([parceiroId, situacao, solicitadoEm], map: "ComandoCozinhaTest_fila_idx")
+  @@index([parceiroId, pedidoId, solicitadoEm], map: "ComandoCozinhaTest_pedido_idx")
+}
+
 model PedidoVenda {
+  orderTiming      String?
+  deliveredBy      String?
+  comandosCozinhaTest ComandoCozinhaTest[]
+  acompanhamentosCozinhaTest JanelaEventsTest[]
   id               String                  @id @default(cuid())
   parceiroId       String
   lojaId           String

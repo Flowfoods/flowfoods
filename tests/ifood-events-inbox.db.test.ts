@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
@@ -10,7 +10,13 @@ import { listarRecebimentosEventsTest, resolverOrigemEventsTest } from '@/lib/in
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 import { lerFilaDaCozinha } from '@/lib/erp/cozinha-pedidos';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
-import type { Alcance } from '@/lib/erp/permissoes';
+import { ALCANCE_FLOWFOODS, type Alcance } from '@/lib/erp/permissoes';
+import { registrarObservacaoOfertaFicha } from '@/lib/integracoes/ifood/oferta-ficha';
+import { situacaoAcompanhamentoCozinha } from '@/lib/integracoes/core/acompanhamento-cozinha-test';
+import { lerJanelaEventsTest, registrarRodadaJanelaEventsTest, reservarRodadaJanelaEventsTest,
+  rodadaJanelaEventsTestVigente, solicitarJanelaEventsTest } from '@/lib/integracoes/core/janela-events-test';
+import { concluirImportacaoDaJanela, enfileirarRecebimentosDaJanela,
+  reservarImportacaoDaJanela } from '@/lib/integracoes/core/importacao-recebimento-janela-test';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const AUTOR = 'QA sintético de Events';
@@ -35,6 +41,7 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
   let perfil: PerfilDoBanco;
   const parceiros: string[] = [];
   const apps: string[] = [];
+  const operadores: string[] = [];
 
   beforeAll(async () => {
     const url = new URL(URL_TESTE!);
@@ -48,6 +55,7 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     if (!db) return;
     try {
       if (parceiros.length) await limparParceiros(db, perfil, parceiros);
+      if (operadores.length) await db.user.deleteMany({ where: { id: { in: operadores } } });
       if (apps.length > 0) {
         await db.$transaction(async tx => {
           await tx.$executeRawUnsafe('ALTER TABLE "IntegracaoApp" DISABLE TRIGGER "IntegracaoApp_nao_apaga"');
@@ -97,6 +105,177 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
       alvo: { lojaId: loja.id, conexaoId: conexao.id, appId, merchantId, ambiente: 'TEST' as const },
     };
   }
+
+  const comEventos = { situacao: 'OK', novos: 1, reentregues: 0, httpPolling: 200, ack: 'aceito' } as const;
+
+  // Apenas o relógio dos recibos sintéticos é ajustado pelo dono do banco de teste local.
+  async function transcorrerIntervalo(id: string) {
+    await db.$transaction(async tx => {
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" NO FORCE ROW LEVEL SECURITY`;
+      await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" DISABLE TRIGGER "JanelaEventsTest_confere"`;
+      await tx.$executeRaw`UPDATE "JanelaEventsTest" SET
+          "solicitadoEm"="solicitadoEm"-interval '34 seconds', "limiteEm"="limiteEm"-interval '34 seconds',
+          "proximaEm"="proximaEm"-interval '34 seconds', "concluidoEm"="concluidoEm"-interval '34 seconds',
+          "expiraEm"="expiraEm"-interval '34 seconds', "amostraAte"="amostraAte"-interval '34 seconds'
+        WHERE "parceiroId"=(SELECT "parceiroId" FROM "JanelaEventsTest" WHERE id=${id})`;
+      await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" ENABLE TRIGGER "JanelaEventsTest_confere"`;
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" FORCE ROW LEVEL SECURITY`;
+    });
+  }
+
+  async function prepararAcompanhamento(pertoDoLimite = false) {
+    const { cliente, concorrente, alvo } = await massa();
+    const { parceiroId } = cliente;
+    const { lojaId, conexaoId, appId, merchantId } = alvo;
+    const { id: usuarioId } = await db.user.create({ data: { email: randomUUID() + '@example.invalid', role: 'ADMIN' } });
+    operadores.push(usuarioId);
+    await cliente.integracaoConexaoModulo.create({ data: {
+      parceiroId, conexaoId, appId, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: AUTOR,
+    } });
+    await mudarLiberacao(cliente, 'pedidos-na-cozinha', true, AUTOR);
+    const itemId = randomUUID();
+    await registrarObservacaoOfertaFicha(cliente, { ...alvo, marcaId: null, marcaAtiva: true }, {
+      ambiente: 'TEST', appId, merchantId, itemId, catalogoId: 'menu', grupoId: 'grupo', contexto: 'DEFAULT',
+      itemContextoId: randomUUID(), categoriaId: 'cat', codigoExterno: null, preco: 25, listagem: 'presente',
+      statusCatalogo: 'AVAILABLE', statusCategoria: 'AVAILABLE', statusItem: 'AVAILABLE', statusContexto: 'AVAILABLE',
+      observadoEm: new Date().toISOString(), consultaSha256: createHash('sha256')
+        .update(JSON.stringify([appId,merchantId,'menu',itemId,'DEFAULT'])).digest('hex'),
+    });
+    const { id: ofertaId } = await cliente.ofertaCatalogFicha.findFirstOrThrow();
+    const parceiro = await db.parceiroFlow.findFirstOrThrow({ where: { id: parceiroId } });
+    const ctx = { cliente, parceiro, sessao: { userId: usuarioId, autorNome: AUTOR },
+      alcance: ALCANCE_FLOWFOODS, podeEscrever: true, bloqueio: null };
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, null)).toMatchObject({ ok: true });
+    const manual = (await reservarRodadaJanelaEventsTest(cliente))!;
+    const criadoEm = new Date(Date.now() - (pertoDoLimite ? 3_565_000 : 3000));
+    const original = { ...evento(merchantId), createdAt: criadoEm.toISOString() };
+    await gravarLoteEventsIfood(cliente, alvo, lote(original), (tx, ids) => enfileirarRecebimentosDaJanela(tx, manual, ids));
+    const confirmarAck = () => enviarAckPendenteIfood(cliente, alvo, async () => ({ status: 202 }));
+    expect(await confirmarAck()).toMatchObject({ situacao: 'aceito' });
+    expect(await registrarRodadaJanelaEventsTest(cliente, manual, comEventos)).toBe(true);
+    const reserva = (await reservarImportacaoDaJanela(cliente))!;
+    const { pedidoId } = await gravarPedidoVendaIfood(cliente, { ...alvo, eventoId: original.id, pedidoId: original.orderId }, {
+      id: original.orderId, merchant: { id: merchantId }, category: 'FOOD', isTest: true, displayId: '1234',
+      orderType: 'DELIVERY', delivery: { deliveredBy: 'MERCHANT' }, orderTiming: 'IMMEDIATE', createdAt: original.createdAt,
+      total: { subTotal: 25, orderAmount: 25 }, items: [{ id: itemId, uniqueId: randomUUID(), index: 0, name: AUTOR, quantity: 1 }],
+    });
+    expect(await concluirImportacaoDaJanela(cliente, reserva, { estado: 'IMPORTADO', httpOrders: 200, revisao: 1 })).toBe(true);
+    const { revisao, detalheSha256 } = await cliente.pedidoVenda.findFirstOrThrow();
+    const eventoDoPedido = (codigo: string) => ({ ...original, id: randomUUID(), fullCode: codigo, code: codigo, createdAt: new Date().toISOString() });
+    if (pertoDoLimite) {
+      await gravarLoteEventsIfood(cliente, alvo, lote(eventoDoPedido('CONFIRMED')));
+      await confirmarAck();
+    }
+    const { id } = await cliente.comandoCozinhaTest.create({ data: { parceiroId, lojaId, appId, conexaoId, merchantId,
+      usuarioId, pedidoId, revisao, detalheSha256, limiteEm: new Date(Date.now() + 20_000),
+      acao: pertoDoLimite ? 'PREPARAR' : 'CONFIRMAR', estadoObservado: pertoDoLimite ? 'CONFIRMED' : 'PLACED' } });
+    async function enviar(situacao: 'ACEITO' | 'INCERTO' | 'RECUSADO') {
+      await cliente.comandoCozinhaTest.update({ where: { id }, data: { posse: randomUUID() } });
+      await cliente.sql`UPDATE "ComandoCozinhaTest" SET situacao='ENVIANDO',"enviadoEm"=clock_timestamp()
+        WHERE "parceiroId"=${parceiroId} AND id=${id} RETURNING id`;
+      await cliente.comandoCozinhaTest.update({ where: { id }, data: {
+        situacao, http: situacao === 'ACEITO' ? 202 : null, posse: null, concluidoEm: new Date(),
+      } });
+    }
+    return { cliente, concorrente, alvo, ctx, ofertaId, manual, pedidoId, criadoEm, enviar, original, confirmarAck, eventoDoPedido };
+  }
+
+  it.each(['CONCLUDED', 'CANCELLED'])('segue o pedido comandado até %s com um único receptor e mantém a janela original', async terminal => {
+    const { cliente, concorrente, alvo, ctx, ofertaId, manual, pedidoId, enviar, original, confirmarAck, eventoDoPedido } = await prepararAcompanhamento();
+    expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBeNull();
+    await enviar('ACEITO');
+    expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBe('AGUARDANDO');
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, manual.id)).toMatchObject({ ok: false });
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    await transcorrerIntervalo(manual.id);
+    const rodada = (await Promise.all([reservarRodadaJanelaEventsTest(cliente), reservarRodadaJanelaEventsTest(concorrente)]))
+      .filter(r => !!r);
+    expect(rodada).toHaveLength(1);
+    const [primeira] = rodada;
+    expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBe('ATIVO');
+    expect(primeira).toMatchObject({ acompanhamentoPedidoId: pedidoId, merchantId: alvo.merchantId, appId: alvo.appId });
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, manual.id)).toMatchObject({ ok: false });
+    expect(await lerJanelaEventsTest(ctx, ofertaId)).toMatchObject({ id: manual.id, estado: 'COM_EVENTOS', importarPedidos: true });
+    expect(await rodadaJanelaEventsTestVigente(cliente, primeira)).toBe(true);
+    expect(await rodadaJanelaEventsTestVigente(cliente, { ...primeira, acompanhamentoPedidoId: null })).toBe(false);
+    const outroPedido = { ...eventoDoPedido('CANCELLED'), orderId: randomUUID() };
+    await gravarLoteEventsIfood(cliente, alvo, lote(original, outroPedido, eventoDoPedido('CONFIRMED')));
+    expect(await rodadaJanelaEventsTestVigente(cliente, primeira, true)).toBe(true);
+    expect(await confirmarAck()).toMatchObject({ situacao: 'aceito', quantidade: 3 });
+    expect(await registrarRodadaJanelaEventsTest(cliente, primeira, { ...comEventos, novos: 2, reentregues: 1 })).toBe(true);
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, manual.id)).toMatchObject({ ok: false });
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    await transcorrerIntervalo(primeira.id);
+    const segunda = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(segunda.acompanhamentoPedidoId).toBe(pedidoId);
+    await gravarLoteEventsIfood(cliente, alvo, lote(eventoDoPedido(terminal)));
+    expect(await rodadaJanelaEventsTestVigente(cliente, segunda)).toBe(false);
+    expect(await rodadaJanelaEventsTestVigente(cliente, segunda, true)).toBe(true);
+    expect(await confirmarAck()).toMatchObject({ situacao: 'aceito' });
+    expect(await registrarRodadaJanelaEventsTest(cliente, segunda, comEventos)).toBe(true);
+    expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBe('ENCERRADO');
+    await transcorrerIntervalo(segunda.id);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await cliente.importacaoRecebimentoJanelaTest.count()).toBe(1);
+    expect(await cliente.janelaEventsTest.count()).toBe(3);
+    expect(await cliente.comandoCozinhaTest.count()).toBe(1);
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, manual.id)).toMatchObject({ ok: true });
+  });
+
+  it('renova janela íntegra que venceu na 9ª rodada, mas nunca uma posse perdida', async () => {
+    const { cliente, manual, pedidoId, enviar } = await prepararAcompanhamento();
+    await enviar('ACEITO');
+    await transcorrerIntervalo(manual.id);
+    let id = '';
+    for (let n = 1; n <= 9; n++) {
+      const r = (await reservarRodadaJanelaEventsTest(cliente))!;
+      id ||= r.id;
+      expect(r).toMatchObject({ id, tentativas: n });
+      expect(await registrarRodadaJanelaEventsTest(cliente, r, {
+        situacao: 'OK', novos: 0, reentregues: 0, httpPolling: 204, ack: 'sem-lote-disponivel',
+      })).toBe(true);
+      await transcorrerIntervalo(id);
+    }
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await cliente.janelaEventsTest.findFirst({ where: { id } })).toMatchObject({ estado: 'EXPIRADA', rodadasConfirmadas: 9 });
+    expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBe('AGUARDANDO');
+    await transcorrerIntervalo(id);
+    const seguinte = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(seguinte.id).not.toBe(id);
+    expect(seguinte).toMatchObject({ acompanhamentoPedidoId: pedidoId, tentativas: 1 });
+    await transcorrerIntervalo(seguinte.id);
+    await transcorrerIntervalo(seguinte.id);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBe('INTERROMPIDO');
+    await transcorrerIntervalo(seguinte.id);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await cliente.janelaEventsTest.count()).toBe(3);
+  });
+
+  it('não cria acompanhamento de um pedido só importado, pendente ou recusado', async () => {
+    const { cliente, manual, enviar } = await prepararAcompanhamento();
+    await transcorrerIntervalo(manual.id);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    await enviar('RECUSADO');
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await cliente.janelaEventsTest.count()).toBe(1);
+  });
+
+  it('limita a posse pelo horário do pedido e interrompe o acompanhamento ao perder o módulo', async () => {
+    const { cliente, manual, criadoEm, enviar, ctx, ofertaId } = await prepararAcompanhamento(true);
+    await enviar('INCERTO');
+    await transcorrerIntervalo(manual.id);
+    const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(rodada.expiraEm.getTime()).toBe(criadoEm.getTime() + 3_600_000);
+    await mudarLiberacao(cliente, 'pedidos-na-cozinha', false, AUTOR);
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(false);
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, comEventos)).toBe(true);
+    await mudarLiberacao(cliente, 'pedidos-na-cozinha', true, AUTOR);
+    await transcorrerIntervalo(rodada.id);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await cliente.janelaEventsTest.findFirst({ where: { id: rodada.id } })).toMatchObject({ estado: 'FALHA' });
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, manual.id)).toMatchObject({ ok: true });
+  });
 
   async function caixa(cliente: ClienteDoParceiro) {
     return cliente.transacao(async tx => ({

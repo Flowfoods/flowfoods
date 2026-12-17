@@ -25,15 +25,8 @@ type RegistroDoWorker = {
   concluir: (tx: ClienteDoParceiro, resultado: Resultado) => Promise<void>;
 };
 
-/** Hidrata só uma origem recebida pela inbox. O worker obtém o detalhe antes desta transação curta. */
-export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada: unknown, detalhe: unknown,
-  acompanhamento?: RegistroDoWorker): Promise<Resultado> {
-  const escopo = alvoSchema.safeParse(entrada);
-  if (!escopo.success || cliente.somenteLeitura || !clienteComTransacaoPropria(cliente)) {
-    throw new ErroPedidoVendaIfood('ALVO', 'Origem do pedido ou contexto de escrita inválido.');
-  }
-  const { lojaId, conexaoId, appId, ambiente, merchantId, pedidoId: pedidoExternoId, eventoId } = escopo.data;
-  const pedido = conferirDetalhePedidoIfood({ orderId: pedidoExternoId, merchantId, ambiente }, detalhe);
+/** Compara a mesma projeção na importação e antes de comandar. A logística fica fora do hash legado. */
+export function projetarPedidoVendaIfood(pedido: ReturnType<typeof conferirDetalhePedidoIfood>) {
   const cabecalho = {
     numeroExibicao: pedido.displayId ?? null, canal: pedido.salesChannel ?? null,
     modalidade: pedido.orderType, criadoNoIfoodEm: new Date(pedido.createdAt),
@@ -47,6 +40,20 @@ export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada
     })),
   })).sort((a, b) => a.uniqueId.localeCompare(b.uniqueId));
   const detalheSha256 = createHash('sha256').update(JSON.stringify([cabecalho, itens])).digest('hex');
+  return { cabecalho, itens, detalheSha256 };
+}
+
+/** Hidrata só uma origem recebida pela inbox. O worker obtém o detalhe antes desta transação curta. */
+export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada: unknown, detalhe: unknown,
+  acompanhamento?: RegistroDoWorker): Promise<Resultado> {
+  const escopo = alvoSchema.safeParse(entrada);
+  if (!escopo.success || cliente.somenteLeitura || !clienteComTransacaoPropria(cliente)) {
+    throw new ErroPedidoVendaIfood('ALVO', 'Origem do pedido ou contexto de escrita inválido.');
+  }
+  const { lojaId, conexaoId, appId, ambiente, merchantId, pedidoId: pedidoExternoId, eventoId } = escopo.data;
+  const pedido = conferirDetalhePedidoIfood({ orderId: pedidoExternoId, merchantId, ambiente }, detalhe);
+  const { cabecalho, itens, detalheSha256 } = projetarPedidoVendaIfood(pedido);
+  const orderTiming = pedido.orderTiming, deliveredBy = pedido.delivery?.deliveredBy ?? null;
   const origem = { parceiroId: cliente.parceiroId, ambiente, merchantId, pedidoExternoId };
 
   return cliente.transacao(async tx => {
@@ -66,14 +73,18 @@ export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada
     const anterior = await tx.pedidoVenda.findUnique({
       where: { parceiroId_ambiente_merchantId_pedidoExternoId: origem },
       select: { id: true, lojaId: true, detalheSha256: true, revisao: true, criadoNoIfoodEm: true,
+        orderTiming: true, deliveredBy: true,
         recebimento: { select: { evento: { select: observacao } } } },
     });
+    const mudouDetalhe = anterior?.detalheSha256 !== detalheSha256;
+    const mudouLogistica = anterior?.orderTiming != null &&
+      (anterior.orderTiming !== orderTiming || anterior.deliveredBy !== deliveredBy);
     if (anterior) {
       if (anterior.lojaId !== lojaId || anterior.criadoNoIfoodEm.getTime() !== cabecalho.criadoNoIfoodEm.getTime()) {
         throw new ErroPedidoVendaIfood('CONFLITO', 'A identidade do pedido diverge do registro existente.');
       }
       const ordem = compararObservacoesIfood(evento, anterior.recebimento.evento);
-      if (ordem === 'conflito' || (ordem === 'mesma' && anterior.detalheSha256 !== detalheSha256)) {
+      if (ordem === 'conflito' || (ordem === 'mesma' && (mudouDetalhe || mudouLogistica))) {
         throw new ErroPedidoVendaIfood('CONFLITO', 'A observação do pedido exige reconciliação com a origem.');
       }
       if (ordem === 'mesma' || ordem === 'anterior') {
@@ -85,11 +96,11 @@ export async function gravarPedidoVendaIfood(cliente: ClienteDoParceiro, entrada
     const atualizacao = {
       conexaoId, eventoInternoId: evento.id, appId, estado: evento.codigoCompleto, estadoEm: new Date(evento.criadoNoIfoodEm),
       numeroExibicao: cabecalho.numeroExibicao, canal: cabecalho.canal, modalidade: cabecalho.modalidade, detalheSha256,
+      orderTiming, deliveredBy,
     };
     const select = { id: true, revisao: true } as const;
-    const mudouDetalhe = anterior?.detalheSha256 !== detalheSha256;
     const registro = anterior
-      ? await tx.pedidoVenda.update({ where: { id: anterior.id }, data: { ...atualizacao, revisao: anterior.revisao + Number(mudouDetalhe) }, select })
+      ? await tx.pedidoVenda.update({ where: { id: anterior.id }, data: { ...atualizacao, revisao: anterior.revisao + Number(mudouDetalhe || mudouLogistica) }, select })
       : await tx.pedidoVenda.create({ data: { ...origem, lojaId, ...atualizacao, criadoNoIfoodEm: cabecalho.criadoNoIfoodEm, revisao: 1 }, select });
     if (mudouDetalhe) {
       const pai = { parceiroId: tx.parceiroId, pedidoId: registro.id };

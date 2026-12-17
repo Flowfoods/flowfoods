@@ -33,7 +33,7 @@ function Itens({ pedido }: { pedido: NonNullable<Fila['detalhe']> }) {
   </Painel>;
 }
 
-function FilaDaLoja({ fila, base }: { fila: Fila; base: string }) {
+function FilaDaLoja({ fila, base, controlesTest }: { fila: Fila; base: string; controlesTest?: ReactNode }) {
   if (!fila.loja) return null;
   const urlDaLoja = `${base}?${new URLSearchParams({ loja: fila.loja.id })}`;
   const p = fila.detalhe;
@@ -42,6 +42,7 @@ function FilaDaLoja({ fila, base }: { fila: Fila; base: string }) {
     {p ? <>
       <Link href={urlDaLoja} className={LINK_DE_TEXTO}>Voltar à fila da loja</Link>
       <Painel titulo={`Pedido ${p.numero}`} acessorio={<Selo>{rotulo(p.estado)}</Selo>}>
+        {controlesTest}
         <div className="space-y-2 text-sm">
           <p>Origem · {p.origem}{p.canal ? ` · ${p.canal}` : ''} · {p.modalidade}</p>
           <p>Criado em {data.format(p.criadoEm)} · Estado observado em {data.format(p.estadoEm)}</p>
@@ -57,13 +58,14 @@ function FilaDaLoja({ fila, base }: { fila: Fila; base: string }) {
         {p.haMaisEventos && <p className="text-sm text-suave">Mostrando os {p.eventos.length} eventos mais recentes.</p>}
       </Painel>
     </> : <>
-      <Painel titulo="Fila da cozinha" acessorio={<form action={base} method="get">
+      <Painel titulo="Fila da cozinha" acessorio={controlesTest ?? <form action={base} method="get">
         <input type="hidden" name="loja" value={fila.loja.id} />
         <button type="submit" className={classeDeBotao('secundario')}>Atualizar</button>
       </form>}>
         {fila.pedidos.length ? <ul className="divide-y divide-linha">{fila.pedidos.map(pedido => <li key={pedido.id}>
           <Link className="block space-y-1 py-3" href={`${urlDaLoja}&pedido=${encodeURIComponent(pedido.id)}`}>
             <span className="font-semibold text-texto">Pedido {pedido.numero}</span> · {rotulo(pedido.estado)}{pedido.conflito && ' · Estado a conferir'}
+            {controlesTest && pedido.conferirAceite && <span className="ml-2"><Selo tom="alerta" cheio>Conferir aceite</Selo></span>}
             <span className="block text-sm text-suave">{pedido.origem} · {data.format(pedido.estadoEm)} · Revisão {pedido.revisao}</span>
           </Link>
         </li>)}</ul> : <p>Nenhum pedido com detalhe recebido para esta loja.</p>}
@@ -79,13 +81,14 @@ function FilaDaLoja({ fila, base }: { fila: Fila; base: string }) {
   </>;
 }
 
-export function TelaPedidosNaCozinha({ fila, base, inicio, administracao }: {
-  fila: FilaDaCozinha; base: string; inicio: string; administracao?: ReactNode;
+export function TelaPedidosNaCozinha({ fila, base, inicio, administracao, controlesTest }: {
+  fila: FilaDaCozinha; base: string; inicio: string; administracao?: ReactNode; controlesTest?: ReactNode;
 }) {
   return <div className="space-y-5">
     <Voltar href={inicio}>Voltar para Áreas da Rede</Voltar>
-    <PageHeader icone="cozinha" cor={COR.cozinha} titulo="Pedidos na Cozinha (KDS)" subtitulo="Consulta de pedidos por loja" />
-    {administracao}
+    <PageHeader icone="cozinha" cor={COR.cozinha} titulo="Pedidos na Cozinha (KDS)"
+      subtitulo={controlesTest ? 'iFood TEST · Sem preparo ou entrega real' : 'Consulta de pedidos por loja'} />
+    {!controlesTest && administracao}
     {!fila.ok ? <Aviso titulo="Fila indisponível">{fila.mensagem} {fila.motivo === 'consulta' && <Link href={base} className={LINK_DE_TEXTO}>Voltar à seleção de loja</Link>}</Aviso> : <>
       {fila.lojas.length > 1 && <form action={base} method="get" key={fila.loja?.id} className="flex flex-wrap items-end gap-3">
         <Campo rotulo="Loja" id="kds-loja"><select required name="loja" id="kds-loja" className={CAMPO} defaultValue={fila.loja?.id ?? ''}>
@@ -94,7 +97,8 @@ export function TelaPedidosNaCozinha({ fila, base, inicio, administracao }: {
         <button type="submit" className={classeDeBotao('secundario')}>Consultar fila</button>
       </form>}
       {!fila.lojas.length && <Aviso titulo="Nenhuma loja disponível">Seu acesso precisa incluir uma loja ativa.</Aviso>}
-      <FilaDaLoja fila={fila} base={base} />
+      <FilaDaLoja fila={fila} base={base} controlesTest={controlesTest} />
     </>}
+    {controlesTest && administracao}
   </div>;
 }
