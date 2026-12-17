@@ -73,7 +73,7 @@ Ambas as fontes exigem `origem: SIMULACAO`, `versao: 1`, identidade e cobertura.
 
 `AUSENTE` exige array vazio nos eventos ou valor null na liquidação. Array vazio com cobertura explicitamente completa e apuração encerrada tem soma zero; array vazio por ausência nunca tem esse significado. A cobertura futura precisará demonstrar identidade, período, todas as páginas e maturidade da apuração; paginação completa isoladamente não prova período financeiro encerrado.
 
-Não há ID único de evento comprovado neste recorte. Nome, gatilho e valor iguais não autorizam deduplicação; cada ocorrência fornecida continua distinta. Repetição de captura/página deverá ser tratada pelo futuro contrato de aquisição, sem inventar chave de evento.
+O cenário simulado acima não fornece identificador de lançamento. Cada ocorrência permanece distinta, mesmo com nome, gatilho e valor iguais. A leitura de Financial Events v3 confere o identificador quando presente, conforme detalhado abaixo.
 
 ## Dinheiro e comparação
 
@@ -117,7 +117,11 @@ As consultas recebem o transporte do chamador. O comando `npm run integracao:fin
 
 Nas quatro operações, o schema expandido apresenta um objeto. O exemplo 200 da mesma referência envolve esse objeto em uma lista. Os leitores identificam as duas representações e aceitam uma lista com exatamente um envelope. Uma lista vazia ou com vários envelopes produz erro de contrato. Cabe confirmar a forma retornada no ambiente TEST para cada consulta.
 
-Nos eventos, `amount.value` é texto decimal assinado e `hasTransferImpact` indica impacto no repasse. Competência e período conservam o significado recebido. O identificador de referência pode pertencer ao pedido. Ocorrências iguais permanecem distintas. A página final encerra a navegação da consulta. Identidade de negócio, moeda e encerramento do mês exigem evidência adicional.
+Nos eventos, `amount.value` é texto decimal assinado e `hasTransferImpact` indica impacto no repasse. Competência e período conservam o significado recebido. A página final encerra a navegação da consulta. Moeda e encerramento do mês exigem evidência adicional.
+
+Em 17/12/2026, o [esquema da resposta 200 de Financial Events v3](https://developer.ifood.com.br/pt-BR/docs/references#operations-Conciliation-listFinancialEvents) descrevia `financialEvents[].id` como UUID único do lançamento, sem marcá-lo como obrigatório. O exemplo omitia esse campo. A referência `reference.id` pode identificar um pedido com vários lançamentos.
+
+Na consulta e no pacote mensal, cada leitura de uma loja mantém um conjunto temporário de UUIDs, limitado pelo total de linhas permitido. Um UUID repetido em qualquer página, inclusive com outra capitalização, valor ou impacto, interrompe a leitura inteira antes do recibo e do confronto com liquidações. Um campo presente fora do formato UUID, inclusive nulo, também invalida a leitura. Sem o campo, o leitor preserva cada ocorrência e não consegue comprovar ausência de reenvio. Os IDs não entram no resultado nem são compartilhados entre leituras. Recibos existentes permanecem inalterados.
 
 Em Settlements, `balance` e `amount` são números JSON. O leitor usa o literal numérico original antes de calcular centavos em `bigint`. Aceita decimais e notação exponencial quando representam exatamente centavos. Subcentavos significativos e valores além dos limites locais produzem erro. Campos opcionais sem valor permanecem nulos. O exemplo apresenta títulos diretos e grupos por datas de apuração com títulos em `closingItems`. A saída preserva saldo, grupos e títulos separadamente. O resumo de `consolidatedMerchants` indica se o envelope inclui outras lojas. A projeção descarta detalhes bancários, documentos e identificadores de transação.
 

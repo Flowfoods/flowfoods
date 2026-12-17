@@ -183,6 +183,26 @@ describe('recebimento manual das fontes Financial por loja e competência', () =
     expect(await preparar(f)).toMatchObject({ quantidadeEventos: 1, produto: 'DELIVERY' });
   });
 
+  it.each([false, true])('recusa UUID repetido em outra página (usar maiúsculas = %s)', async maiusculas => {
+    const f = comDuasPaginas();
+    const id = 'fb000000-0000-4000-8000-000000000001';
+    alterarCorpo(f, c => { c.financialEvents[0].id = id; });
+    alterarCorpo(f, c => { c.financialEvents[0].id = maiusculas ? id.toUpperCase() : id; }, 1);
+    await expect(preparar(f)).rejects.toThrow(codigo('EVENTOS'));
+  });
+
+  it('preserva lançamentos de mesmo valor do mesmo pedido quando os UUIDs são distintos', async () => {
+    const f = comDuasPaginas();
+    for (const i of [0, 1]) {
+      alterarCorpo(f, c => {
+        Object.assign(c.financialEvents[0], { id: 'fb000000-0000-4000-8000-00000000000' + i, reference: { id: 'pedido-sintetico' } });
+      }, i);
+    }
+    const recibo = await preparar(f);
+    expect(recibo).toMatchObject({ paginasEventos: 2, quantidadeEventos: 2, somas: { eventosCentavos: '-2400' } });
+    expect(JSON.stringify(recibo)).not.toContain('fb000000-0000-4000-8000');
+  });
+
   it('recusa uma página final vazia após a indicação de mais eventos', async () => {
     const f = comDuasPaginas();
     const ultima = f.manifesto.eventos[1];

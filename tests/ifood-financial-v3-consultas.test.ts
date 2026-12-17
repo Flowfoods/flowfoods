@@ -10,6 +10,27 @@ const pagina = (page: number, hasNextPage: boolean) => ({ page, size: 100, hasNe
 const liquidacao = { merchantId: pedido.merchantId, beginDate: pedido.inicio, endDate: pedido.fim, balance: 0, settlements: [] };
 
 describe('clientes Financial v3 com transporte simulado', () => {
+  it('limita a verificação do UUID à própria consulta, mesmo em leituras simultâneas da mesma loja', async () => {
+    const id = 'a0000000-0000-3000-a000-000000000001';
+    const item = { ...evento, id, reference: { id } };
+    const get = async () => resposta([{ ...pagina(1, false), financialEvents: [item] }]);
+    const resultados = await Promise.all([pedido, pedido, { ...pedido, merchantId: id }].map(p => consultarEventosFinancialV3(p, get)));
+    for (const { eventos } of resultados) {
+      expect(eventos).toHaveLength(1);
+      expect(eventos[0].valorCentavos).toBe(-300n);
+      expect(Object.values(eventos[0])).not.toContain(id);
+    }
+  });
+
+  it('recusa a página com reenvio antes de entregá-la ao consumidor ou à conferência de origem', async () => {
+    const id = 'a0000000-0000-3000-a000-000000000001';
+    const consumir = vi.fn(), observar = vi.fn();
+    let n = 0;
+    const get = async () => resposta({ ...pagina(++n, true), financialEvents: [{ ...evento, id }] });
+    await expect(percorrerEventosMensaisV3(pedido, get, consumir, observar)).rejects.toMatchObject({ codigo: 'EVENTO_REPETIDO' });
+    expect([n, consumir.mock.calls.length, observar.mock.calls.length]).toEqual([2, 1, 1]);
+  });
+
   it('sinaliza o recebedor de outra loja, inclusive em página posterior, sem expor o identificador', async () => {
     const outraLoja = 'aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa';
     const resultado = await consultarEventosFinancialV3(pedido, async requisicao => {
