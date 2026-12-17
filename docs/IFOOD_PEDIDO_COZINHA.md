@@ -1,6 +1,17 @@
-# Pedidos na Cozinha · leitura do iFood
+# Pedidos na Cozinha · iFood
 
 O operador consulta os pedidos da loja pelo módulo **Pedidos na Cozinha** no ERP. O parceiro precisa da liberação do módulo, e a pessoa precisa da permissão `kds.ver` naquela loja. A tela apresenta o estado observado no iFood e a revisão dos itens. Um evento pode chegar antes do detalhe do pedido.
+
+## Operar um pedido de homologação pelo Barney
+
+1. Use apenas uma loja de homologação TEST ativa, com o módulo da cozinha liberado. Mantenha o Barney como único receptor de Events dessa loja durante o ensaio. A janela de recepção precisa estar com importação de pedidos habilitada. Faça um único pedido sintético no aplicativo em modo de teste. Não prepare nem entregue produtos reais.
+2. No Barney, abra **Pedidos na Cozinha** e confira loja, número, itens e horário. Para uma entrega imediata importada pela janela, um administrador FlowFoods pode selecionar **Aceitar pedido** e confirmar antes de oito minutos da criação. A tela do parceiro continua em consulta.
+3. Aguarde o evento de confirmação. Use **Iniciar preparo** e **Marcar como pronto**. O início do preparo é opcional no fluxo imediato. O botão **Despachar pedido** requer entrega da própria loja e evento de pronto. A conclusão e o cancelamento são informados pelo iFood. [Comandos de Orders](https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/endpoints) e [eventos do pedido](https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/events).
+4. Confira o histórico. Um HTTP 202 registra que o provedor aceitou a solicitação. O estado da venda só avança com o evento oficial. Uma resposta incerta impede repetir o comando. Confira o histórico e a situação no aplicativo do consumidor. Se o iFood limitar chamadas, encerre os comandos deste ensaio.
+
+A solicitação expira em até 90 segundos e respeita os prazos do pedido. O worker revalida o operador, a conexão, o app, a loja, o ambiente TEST, a revisão, o detalhe e a logística antes do envio. O banco registra a intenção antes do único POST. Uma interrupção depois desse registro exige conferência. Pedidos antigos sem logística, agendados, retiradas e lojas de produção continuam em consulta.
+
+Depois de um envio, o mesmo receptor consulta Events em intervalos de pelo menos 30 segundos até o encerramento ou o limite de uma hora da criação. O polling e o ACK abrangem os eventos FOOD da loja TEST. O acompanhamento não importa outros pedidos nem dispara comandos adicionais. Uma falha, perda de autorização ou quebra de continuidade pode interromper o acompanhamento. A atualização da tela consulta os dados já recebidos no ERP.
 
 ## Receber eventos em TEST
 

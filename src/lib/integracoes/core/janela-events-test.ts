@@ -5,6 +5,7 @@ import { moduloLiberado } from '@/lib/erp/liberacao';
 import { pode } from '@/lib/erp/permissoes';
 import { checkVioladoDe, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { mesmaOrigemOferta } from '../ifood/oferta-ficha';
+import { abrirAcompanhamentoCozinha, chaveDaJanela, cozinhaAcompanhaOrigem, prazoAcompanhamentoCozinha } from './acompanhamento-cozinha-test';
 import { contextoElegivelParaReleituraTest, ofertaDaReleitura } from './releitura-oferta-catalog-test';
 
 export type { EstadoJanelaEventsTest } from '@prisma/client';
@@ -16,7 +17,7 @@ export type ResumoJanelaEventsTest = Pick<JanelaEventsTest, 'id' | 'estado' | 's
     importacoes: Awaited<ReturnType<typeof contarImportacoesDaJanela>> | null;
   };
 export type RodadaJanelaEventsTest = Pick<JanelaEventsTest, 'id' | 'ofertaId' | 'parceiroId' | 'conexaoId' |
-  'appId' | 'lojaId' | 'marcaId' | 'merchantId' | 'tentativas' | 'limiteEm'> & { posse: string; expiraEm: Date };
+  'appId' | 'lojaId' | 'marcaId' | 'merchantId' | 'tentativas' | 'limiteEm' | 'acompanhamentoPedidoId'> & { posse: string; expiraEm: Date };
 export type ResultadoRodadaJanelaEventsTest = {
   situacao: 'OK' | 'FALHA'; novos: number; reentregues: number; ack: Ack | null; httpPolling: number | null;
 };
@@ -42,7 +43,7 @@ Promise<ResumoJanelaEventsTest | 'SEM_SOLICITACAO' | null> {
   return ctx.cliente.transacao(async tx => {
     const oferta = await ofertaDaReleitura(tx, ofertaId);
     if (!oferta?.atual) return null;
-    const registro = await tx.janelaEventsTest.findFirst({ where: origem(oferta),
+    const registro = await tx.janelaEventsTest.findFirst({ where: { ...origem(oferta), acompanhamentoPedidoId: null },
       orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }], select: { ...resumo, expiraEm: true } });
     if (!registro) return 'SEM_SOLICITACAO';
     const { expiraEm, ack, ...campos } = registro;
@@ -77,10 +78,17 @@ export async function solicitarJanelaEventsTest(ctx: ContextoDoParceiro, ofertaI
     return await ctx.cliente.transacao(async tx => {
       const oferta = await ofertaDaReleitura(tx, ofertaId);
       if (!oferta?.atual) return indisponivel;
-      const chave = JSON.stringify(['janela-events-test', tx.parceiroId, oferta.conexaoId, oferta.appId]);
+      const chave = chaveDaJanela(tx.parceiroId, oferta.conexaoId, oferta.appId);
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${chave},0))::text`;
       await encerrarVencidas(tx);
-      const ultima = await tx.janelaEventsTest.findFirst({ where: { appId: oferta.appId, conexaoId: oferta.conexaoId },
+      const escopo = { appId: oferta.appId, conexaoId: oferta.conexaoId };
+      const acompanhamento = await tx.janelaEventsTest.findFirst({ where: {
+        ...escopo, estado: 'ABERTA', acompanhamentoPedidoId: { not: null },
+      }, select: { id: true } });
+      if (acompanhamento || await cozinhaAcompanhaOrigem(tx, escopo)) {
+        return { ok: false, mensagem: 'A cozinha está acompanhando um pedido nesta loja. Aguarde o fim do acompanhamento.' };
+      }
+      const ultima = await tx.janelaEventsTest.findFirst({ where: { ...escopo, acompanhamentoPedidoId: null },
         orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }] });
       if (ultima?.estado === 'ABERTA') return mesmaOrigemOferta(ultima, oferta) ? { ok: true, estado: ultima.estado } : indisponivel;
       const idAtual = ultima && mesmaOrigemOferta(ultima, oferta) ? ultima.id : null;
@@ -103,29 +111,39 @@ async function origemVigente(tx: ClienteDoParceiro, tarefa: Pick<RodadaJanelaEve
 export async function reservarRodadaJanelaEventsTest(cliente: ClienteDoParceiro): Promise<RodadaJanelaEventsTest | null> {
   return cliente.transacao(async tx => {
     await encerrarVencidas(tx);
-    const [candidata] = await tx.sql<RodadaJanelaEventsTest>`SELECT id,"parceiroId","ofertaId","conexaoId","appId","lojaId","marcaId","merchantId"
-      FROM "JanelaEventsTest" WHERE "parceiroId"=${tx.parceiroId} AND estado='ABERTA' AND posse IS NULL AND tentativas<10
-        AND "proximaEm"<=clock_timestamp() AND "limiteEm">clock_timestamp()
+    // Conserva os 30 s entre janelas, inclusive ao voltar de um acompanhamento a uma solicitação manual.
+    const [aberta] = await tx.sql<RodadaJanelaEventsTest>`SELECT id,"parceiroId","ofertaId","conexaoId","appId","lojaId","marcaId","merchantId","acompanhamentoPedidoId"
+      FROM "JanelaEventsTest" j WHERE j."parceiroId"=${tx.parceiroId} AND estado='ABERTA' AND posse IS NULL AND tentativas<10
+        AND "proximaEm"<=clock_timestamp() AND "limiteEm">clock_timestamp() AND NOT EXISTS (
+          SELECT 1 FROM "JanelaEventsTest" ant WHERE ant."parceiroId"=j."parceiroId"
+            AND ant."conexaoId"=j."conexaoId" AND ant."appId"=j."appId" AND ant.tentativas>0
+            AND ant."concluidoEm">clock_timestamp()-interval '30 seconds')
       ORDER BY "proximaEm","solicitadoEm",id LIMIT 1 FOR UPDATE SKIP LOCKED`;
+    const candidata = aberta ?? await abrirAcompanhamentoCozinha(tx);
     if (!candidata) return null;
-    if (!(await origemVigente(tx, candidata))) {
+    const ate = candidata.acompanhamentoPedidoId === null ? null
+      : await prazoAcompanhamentoCozinha(tx, candidata.id, candidata.acompanhamentoPedidoId);
+    if ((candidata.acompanhamentoPedidoId !== null && !ate) || !(await origemVigente(tx, candidata))) {
       await tx.janelaEventsTest.update({ where: { id: candidata.id }, data: { estado: 'FALHA', concluidoEm: new Date(), posseAmostra: null, amostraAte: null } });
       return null;
     }
     const [rodada] = await tx.sql<RodadaJanelaEventsTest>`UPDATE "JanelaEventsTest" SET posse=${randomUUID()}::uuid,
-      "expiraEm"=LEAST("limiteEm",clock_timestamp()+interval '45 seconds'),tentativas=tentativas+1,"posseAmostra"=NULL,"amostraAte"=NULL
+      "expiraEm"=LEAST("limiteEm",${ate}::timestamptz,clock_timestamp()+interval '45 seconds'),tentativas=tentativas+1,"posseAmostra"=NULL,"amostraAte"=NULL
       WHERE "parceiroId"=${tx.parceiroId} AND id=${candidata.id} AND "limiteEm">clock_timestamp()
-      RETURNING id,"ofertaId","parceiroId","conexaoId","appId","lojaId","marcaId","merchantId",tentativas,"limiteEm",posse,"expiraEm"`;
+        AND (${ate}::timestamptz IS NULL OR ${ate}::timestamptz>clock_timestamp())
+      RETURNING id,"ofertaId","parceiroId","conexaoId","appId","lojaId","marcaId","merchantId","acompanhamentoPedidoId",tentativas,"limiteEm",posse,"expiraEm"`;
     return rodada ?? null;
   });
 }
 
-export async function rodadaJanelaEventsTestVigente(cliente: ClienteDoParceiro, tarefa: RodadaJanelaEventsTest): Promise<boolean> {
+export async function rodadaJanelaEventsTestVigente(cliente: ClienteDoParceiro, tarefa: RodadaJanelaEventsTest, loteGravado = false): Promise<boolean> {
   if (tarefa.parceiroId !== cliente.parceiroId) return false;
   return cliente.transacao(async tx => {
     const [dono] = await tx.sql<{ id: string }>`SELECT id FROM "JanelaEventsTest" WHERE "parceiroId"=${tx.parceiroId}
-      AND id=${tarefa.id} AND "ofertaId"=${tarefa.ofertaId} AND estado='ABERTA' AND posse=${tarefa.posse}::uuid AND "expiraEm">clock_timestamp()`;
-    return !!dono && await origemVigente(tx, tarefa);
+      AND id=${tarefa.id} AND "ofertaId"=${tarefa.ofertaId} AND estado='ABERTA' AND posse=${tarefa.posse}::uuid AND "expiraEm">clock_timestamp()
+      AND "acompanhamentoPedidoId" IS NOT DISTINCT FROM ${tarefa.acompanhamentoPedidoId}::text`;
+    return !!dono && await origemVigente(tx, tarefa) && (tarefa.acompanhamentoPedidoId === null ||
+      !!await prazoAcompanhamentoCozinha(tx, tarefa.id, tarefa.acompanhamentoPedidoId, loteGravado));
   }, { repetivel: true });
 }
 
@@ -133,14 +151,15 @@ export async function registrarRodadaJanelaEventsTest(cliente: ClienteDoParceiro
   resultado: ResultadoRodadaJanelaEventsTest): Promise<boolean> {
   if (tarefa.parceiroId !== cliente.parceiroId) return false;
   return cliente.transacao(async tx => {
-    const autorizada = await origemVigente(tx, tarefa);
     const { novos, reentregues, httpPolling, ack } = resultado;
     const comEventos = novos > 0 || reentregues > 0;
+    const autorizada = await origemVigente(tx, tarefa) && (tarefa.acompanhamentoPedidoId === null ||
+      !!await prazoAcompanhamentoCozinha(tx, tarefa.id, tarefa.acompanhamentoPedidoId, comEventos));
     const ok = autorizada && resultado.situacao === 'OK' && (httpPolling === 200 || httpPolling === 204) &&
       (ack === 'aceito' || (!comEventos && ack === 'sem-lote-disponivel'));
     let estado: EstadoJanelaEventsTest = 'FALHA';
     if (ok) estado = comEventos ? 'COM_EVENTOS' : tarefa.tentativas === 10 ? 'SEM_EVENTOS' : 'ABERTA';
-    const podeMedir = ok && (tarefa.tentativas === 2 || (tarefa.tentativas === 1 && comEventos));
+    const podeMedir = ok && tarefa.acompanhamentoPedidoId === null && (tarefa.tentativas === 2 || (tarefa.tentativas === 1 && comEventos));
     const atualizados = await tx.sql`UPDATE "JanelaEventsTest" SET estado=${estado}::"EstadoJanelaEventsTest",
       "rodadasConfirmadas"="rodadasConfirmadas"+${ok ? 1 : 0}, novos=${novos}, reentregues=${reentregues},
       "httpPolling"=${httpPolling},ack=${ack},
@@ -148,6 +167,7 @@ export async function registrarRodadaJanelaEventsTest(cliente: ClienteDoParceiro
       posse=NULL,"expiraEm"=NULL,
       "concluidoEm"=CASE WHEN ${estado}='ABERTA' THEN NULL ELSE clock_timestamp() END
       WHERE "parceiroId"=${tx.parceiroId} AND id=${tarefa.id} AND "ofertaId"=${tarefa.ofertaId} AND tentativas=${tarefa.tentativas}
+        AND "acompanhamentoPedidoId" IS NOT DISTINCT FROM ${tarefa.acompanhamentoPedidoId}::text
         AND estado='ABERTA' AND posse=${tarefa.posse}::uuid AND "expiraEm">clock_timestamp()
       RETURNING id`;
     return atualizados.length === 1;

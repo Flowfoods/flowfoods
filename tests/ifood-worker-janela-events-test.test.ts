@@ -34,7 +34,7 @@ const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', IFOOD_
 
 function preparar(op: { tentativa?: number; lote?: boolean; http?: number; statusMerchantHttp?: number; ackHttp?: number } = {}) {
   const agora = Date.now();
-  const tarefa: RodadaJanelaEventsTest = { id: 'janela', posse: 'posse', ofertaId: 'oferta-test', parceiroId,
+  const tarefa: RodadaJanelaEventsTest = { id: 'janela', posse: 'posse', ofertaId: 'oferta-test', parceiroId, acompanhamentoPedidoId: null,
     lojaId: alvo.lojaId, marcaId: null, appId: alvo.appId, conexaoId: alvo.conexaoId, merchantId: alvo.merchantId,
     tentativas: op.tentativa ?? 1, expiraEm: new Date(agora + 18_000), limiteEm: new Date(agora + 300_000) };
   vi.mocked(reservarRodadaJanelaEventsTest).mockResolvedValue(tarefa);
@@ -67,6 +67,19 @@ function preparar(op: { tentativa?: number; lote?: boolean; http?: number; statu
 }
 
 beforeEach(() => { vi.resetAllMocks(); });
+
+it('o acompanhamento usa o mesmo polling e ACK sem nova importação nem amostra do canal', async () => {
+  const { tarefa, rotas, processar } = preparar({ lote: true });
+  tarefa.acompanhamentoPedidoId = 'pedido-comandado';
+  await processar();
+  expect(rotas.filter(rota => rota === polling)).toHaveLength(1);
+  expect(rotas.filter(rota => rota === ack)).toHaveLength(1);
+  expect(rotas).not.toContain(statusMerchant);
+  expect(gravarLoteEventsIfood).toHaveBeenCalledExactlyOnceWith(expect.anything(), alvo, expect.anything(), undefined);
+  expect(rodadaJanelaEventsTestVigente).toHaveBeenLastCalledWith(expect.anything(), tarefa, true);
+  expect(registrarRodadaJanelaEventsTest).toHaveBeenCalledExactlyOnceWith(expect.anything(), tarefa,
+    expect.objectContaining({ ack: 'aceito', situacao: 'OK' }));
+});
 
 it('sem worker habilitado ou solicitação explícita, não chama o iFood', async () => {
   const { deps, processar } = preparar();

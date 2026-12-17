@@ -5,6 +5,7 @@ import { ErroDeRelatorio, type ClienteDoParceiro } from './tenant';
 import { Prisma, type AmbienteDeIntegracao } from '@prisma/client';
 import { compararObservacoesIfood, ESTADOS_OPERACIONAIS_IFOOD } from '@/lib/integracoes/ifood/pedido-venda-estados';
 import { compararInstantes, lerInstante } from '@/lib/integracoes/ifood/instante-iso';
+import { acoesCozinhaTest } from '@/lib/integracoes/ifood/cozinha-regras-test';
 
 const complemento = z.object({
   nome: z.string(), quantidade: z.number(), grupo: z.string().nullable(),
@@ -12,7 +13,8 @@ const complemento = z.object({
 });
 const complementos = z.array(complemento);
 type Loja = { id: string; nome: string };
-type Pedido = { id: string; numero: string; origem: string; canal: string | null; estado: string; estadoEm: Date; revisao: number; conflito: boolean };
+type Pedido = { id: string; numero: string; origem: string; canal: string | null; estado: string; estadoEm: Date;
+  revisao: number; conflito: boolean; conferirAceite: boolean };
 type Evento = { codigo: string; ocorridoEm: Date };
 type Detalhe = Pedido & { modalidade: string; criadoEm: Date; eventos: Evento[]; haMaisEventos: boolean; itens: Array<{
   chave: string; nome: string; quantidade: string; unidade: string | null; complementos: z.infer<typeof complemento>[] | null;
@@ -28,8 +30,9 @@ export type FilaDaCozinha =
 
 const recusar = (mensagem: string): FilaDaCozinha => ({ ok: false, motivo: 'consulta', mensagem });
 const idValido = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128 && v.trim() === v;
-const cabecalho = {
+export const cabecalho = {
   id: true, numeroExibicao: true, pedidoExternoId: true, estado: true, estadoEm: true, revisao: true, canal: true,
+  criadoNoIfoodEm: true, modalidade: true, orderTiming: true, deliveredBy: true,
   conexao: { select: { nomeExterno: true } },
   recebimento: { select: { evento: { select: { eventoId: true, codigoCompleto: true, criadoNoIfoodEm: true } } } },
 } as const;
@@ -39,7 +42,7 @@ type Observacao = PedidoLido['recebimento']['evento'];
 const ordemDoEvento = Prisma.sql`regexp_replace(e."criadoNoIfoodEm", '[.][0-9]+', '')::timestamptz DESC,
   rtrim(coalesce(substring(e."criadoNoIfoodEm" from '[.]([0-9]+)'), ''), '0') COLLATE "C" DESC, e."eventoId" COLLATE "C" DESC`;
 
-async function comEstadoObservado(tx: ClienteDoParceiro, pedidos: PedidoLido[], lojaId: string, ambiente: AmbienteDeIntegracao): Promise<Pedido[]> {
+export async function comEstadoObservado(tx: ClienteDoParceiro, pedidos: PedidoLido[], lojaId: string, ambiente: AmbienteDeIntegracao): Promise<Pedido[]> {
   if (!pedidos.length) return [];
   const eventos = await tx.sql<Observacao & { pedido: string }>`SELECT DISTINCT ON (p.id, e."codigoCompleto")
     p.id AS pedido, e."eventoId", e."codigoCompleto", e."criadoNoIfoodEm"
@@ -49,6 +52,7 @@ async function comEstadoObservado(tx: ClienteDoParceiro, pedidos: PedidoLido[], 
       AND p.id = ANY(${pedidos.map(p => p.id)}::text[]) AND (e.categoria IS NULL OR e.categoria = 'FOOD')
       AND e."codigoCompleto" = ANY(${[...ESTADOS_OPERACIONAIS_IFOOD]}::text[])
     ORDER BY p.id, e."codigoCompleto", ${ordemDoEvento}`;
+  const agora = new Date();
   return pedidos.map(p => {
     const ancora = p.recebimento.evento;
     const observacoes = eventos.filter(e => e.pedido === p.id).sort((a, b) =>
@@ -59,7 +63,9 @@ async function comEstadoObservado(tx: ClienteDoParceiro, pedidos: PedidoLido[], 
       if (ordem === 'conflito') { conflito = true; atual = ancora; break; }
       if (ordem === 'posterior') atual = evento;
     }
-    return { id: p.id, numero: p.numeroExibicao ?? p.pedidoExternoId.slice(-8), origem: p.conexao.nomeExterno,
+    const conferirAceite = ambiente === 'TEST' && !conflito && atual.codigoCompleto === 'PLACED' &&
+      acoesCozinhaTest({ ...p, estado: atual.codigoCompleto }, agora).includes('CONFIRMAR');
+    return { id: p.id, numero: p.numeroExibicao ?? p.pedidoExternoId.slice(-8), origem: p.conexao.nomeExterno, conferirAceite,
       estado: atual.codigoCompleto, estadoEm: new Date(atual.criadoNoIfoodEm), revisao: p.revisao, canal: p.canal, conflito };
   });
 }
@@ -86,7 +92,7 @@ export async function lerFilaDaCozinha(
       const origem = { lojaId: loja.id, ambiente } as const;
       if (typeof filtros.pedido === 'string') {
         const pedido = await tx.pedidoVenda.findFirst({ where: { ...origem, id: filtros.pedido }, select: {
-          ...cabecalho, merchantId: true, modalidade: true, criadoNoIfoodEm: true,
+          ...cabecalho, merchantId: true,
           itens: { orderBy: [{ indice: 'asc' }, { uniqueId: 'asc' }], select: {
             uniqueId: true, nome: true, quantidade: true, unidade: true, complementos: true,
           } },

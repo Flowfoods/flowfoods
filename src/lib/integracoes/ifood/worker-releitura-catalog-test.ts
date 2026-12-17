@@ -1,3 +1,4 @@
+import { processarUmComandoCozinhaTest } from './worker-comando-cozinha-test';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as esperar } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
@@ -105,7 +106,8 @@ export async function executarRotinaCatalogTest(signal: AbortSignal, aoFalhar: (
         ultimo = parceiro?.id ?? '';
         if (parceiro && !signal.aborted) {
           const deps = { env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch };
-          await processarUmaReleituraCatalogTest(parceiro.id, deps);
+          await processarUmComandoCozinhaTest(parceiro.id, deps).catch(aoFalhar);
+          if (!signal.aborted) await processarUmaReleituraCatalogTest(parceiro.id, deps);
           if (!signal.aborted) await processarUmaReleituraStatusMerchantTest(parceiro.id, deps);
           if (!signal.aborted) await processarUmaRodadaJanelaEventsTest(parceiro.id, deps);
           if (!signal.aborted) await processarUmaImportacaoJanelaTest(parceiro.id, deps);
