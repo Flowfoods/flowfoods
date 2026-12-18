@@ -15,6 +15,7 @@ const reciboDeEventos = z.strictObject({
   estado: z.literal('EVENTOS_OBSERVADOS'), paginacao: z.literal('CONCLUIDA'),
   origemSha256: z.string().regex(/^[0-9a-f]{64}$/), competencia: z.string(), inicio: z.string(), fim: z.string(),
   observadoEm: z.iso.datetime({ precision: 3 }), paginas: z.int().positive().max(MAX_PAGINAS_EVENTOS_PRODUCAO), eventos: z.int().positive(),
+  eventosComId: z.int().nonnegative().optional(),
   impactoCentavos: z.string().regex(/^(0|-?[1-9][0-9]{0,99})$/).nullable(), pendencias: z.array(pendencia).max(4),
 });
 
@@ -30,10 +31,13 @@ export async function registrarEvidenciaEventosFinancial(
   if (r.origemSha256 !== origemSha256 || r.competencia !== entrada.competencia ||
       !janelaDaCompetencia({ merchantId: origem.merchantId, inicio: r.inicio, fim: r.fim }, entrada.competencia) ||
       r.eventos > r.paginas * TAMANHO_PAGINA_EVENTOS_FINANCIAL ||
+      (r.eventosComId !== undefined && r.eventosComId > r.eventos) ||
       (r.impactoCentavos === null) !== (r.pendencias.length > 0) || new Set(r.pendencias).size !== r.pendencias.length) return 'recusada';
   const pendencias = [...r.pendencias].sort();
+  // Recibos antigos conservam o hash original. Zero é uma medição e entra no hash.
   const reciboSha256 = createHash('sha256').update(JSON.stringify([
     origemSha256, r.competencia, r.observadoEm, r.paginas, r.eventos, r.impactoCentavos, pendencias,
+    ...(r.eventosComId === undefined ? [] : [r.eventosComId]),
   ])).digest('hex');
   try {
     const salvo = await doParceiro(entrada.parceiroId, banco).integracaoEvidenciaEventosFinancial.createMany({
@@ -41,7 +45,8 @@ export async function registrarEvidenciaEventosFinancial(
         parceiroId: entrada.parceiroId, conexaoId: entrada.conexaoId, competencia: r.competencia,
         lojaId: origem.lojaId, marcaId: origem.marcaId, moduloId: origem.moduloId, appId: origem.app.id,
         revisaoModulo: new Date(origem.revisaoModulo), revisaoApp: new Date(origem.revisaoApp), origemSha256, reciboSha256,
-        observadoEm: new Date(r.observadoEm), paginas: r.paginas, eventos: r.eventos, impactoCentavos: r.impactoCentavos, pendencias,
+        observadoEm: new Date(r.observadoEm), paginas: r.paginas, eventos: r.eventos, eventosComId: r.eventosComId ?? null,
+        impactoCentavos: r.impactoCentavos, pendencias,
       },
       skipDuplicates: true,
     });
@@ -55,7 +60,7 @@ export async function registrarEvidenciaEventosFinancial(
 
 export interface EvidenciaEventosFinancial {
   id: string; conexaoId: string; marcaId: string | null; nomeConexao: string; nomeMarca: string | null;
-  observadoEm: Date; paginas: number; eventos: number; impactoCentavos: string | null; pendencias: string[];
+  observadoEm: Date; paginas: number; eventos: number; eventosComId: number | null; impactoCentavos: string | null; pendencias: string[];
 }
 
 export const LEITURAS_POR_PAGINA = 10;
@@ -78,7 +83,7 @@ export async function listarEvidenciasEventosFinancial(tx: ClienteDoParceiro, al
   if (ambiente !== 'PRODUCAO' || !lojaId || !diaDoPainelValido(competencia + '-01') ||
       !pode(alcance, 'integracao.ver', { lojaId }) || !pode(alcance, 'faturamento.ver', { lojaId })) return [];
   return tx.sql<EvidenciaEventosFinancial>`SELECT e.id, e."conexaoId", e."marcaId", o."nomeConexao", o."nomeMarca",
-    e."observadoEm", e.paginas, e.eventos, e."impactoCentavos", e.pendencias
+    e."observadoEm", e.paginas, e.eventos, e."eventosComId", e."impactoCentavos", e.pendencias
     FROM erp_origens_evidencia_financial(${lojaId}) o
     CROSS JOIN LATERAL (
       WITH leituras AS NOT MATERIALIZED (

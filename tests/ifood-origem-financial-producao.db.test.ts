@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
@@ -245,6 +245,60 @@ describe.skipIf(!url)('origem da leitura Financial no PostgreSQL descartável', 
       expect(distintas[0].n).toBe(0n);
     }
   }, 30_000);
+
+  it('preserva o hash do recibo antigo e distingue uma medição de zero IDs da ausência de medição', async () => {
+    const a = await criarOrigem(appFinanceiro, 'AUTORIZADO');
+    const { entrada, origem, recibo } = await lerNoWorker(a, null);
+    const { eventosComId, ...legado } = recibo;
+    // A referência do pedido existe, mas o lançamento não trouxe um ID próprio.
+    expect(eventosComId).toBe(0);
+    const hashAnterior = createHash('sha256').update(JSON.stringify([
+      legado.origemSha256, legado.competencia, legado.observadoEm, legado.paginas, legado.eventos,
+      legado.impactoCentavos, [...legado.pendencias].sort(),
+    ])).digest('hex');
+    const gravar = (r: unknown) => registrarEvidenciaEventosFinancial(entrada, origem, r, db);
+    expect(await gravar(legado)).toBe('gravada');
+    expect(await gravar(legado)).toBe('repetida');
+    expect(await gravar(recibo)).toBe('repetida');
+    const anterior = await a.cliente.integracaoEvidenciaEventosFinancial.findFirstOrThrow({
+      where: { ...entrada, reciboSha256: hashAnterior },
+    });
+    expect(anterior.eventosComId).toBeNull();
+    const linhas = await listarEvidenciasEventosFinancial(a.cliente, ALCANCE_FLOWFOODS, {
+      lojaId: a.lojaId, ambiente: 'PRODUCAO', competencia: entrada.competencia, conexaoId: entrada.conexaoId,
+    });
+    expect(linhas).toHaveLength(2);
+    expect(linhas.find(l => l.id === anterior.id)).toMatchObject({ eventos: 1, eventosComId: null });
+    expect(linhas.find(l => l.id !== anterior.id)).toMatchObject({ eventos: 1, eventosComId: 0 });
+    for (const linha of linhas) {
+      expect(linha).toMatchObject({ impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] });
+    }
+  });
+
+  it('distingue medições parciais e completas e rejeita contagens de IDs fora da amostra', async () => {
+    const a = await criarOrigem(appFinanceiro, 'AUTORIZADO');
+    const { entrada, origem, recibo } = await lerNoWorker(a);
+    const gravar = (eventosComId: unknown) => registrarEvidenciaEventosFinancial(
+      entrada, origem, { ...recibo, eventos: 2, eventosComId }, db,
+    );
+    for (const contagem of [0, 1, 2]) {
+      expect(await gravar(contagem)).toBe('gravada');
+      expect(await gravar(contagem)).toBe('repetida');
+    }
+    for (const invalida of [-1, 0.5, 3, '1', null]) expect(await gravar(invalida)).toBe('recusada');
+    const linhas = await a.cliente.integracaoEvidenciaEventosFinancial.findMany({
+      where: { ...entrada, eventos: 2 }, orderBy: { eventosComId: 'asc' },
+    });
+    expect(linhas.map(l => l.eventosComId)).toEqual([0, 1, 2]);
+    for (const eventosComId of [-1, 3]) {
+      await expect(a.cliente.integracaoEvidenciaEventosFinancial.createMany({
+        data: { ...linhas[0], id: randomUUID(), reciboSha256: 'e'.repeat(64), eventosComId },
+      })).rejects.toThrow(/IFE_eventos_com_id/);
+    }
+    await expect(a.cliente.integracaoEvidenciaEventosFinancial.update({
+      where: { id: linhas[0].id }, data: { eventosComId: 1 },
+    })).rejects.toThrow();
+  });
 
   it('grava até mil páginas de cem eventos na evidência e na tentativa e protege as duas tabelas em escrita direta', async () => {
     const a = await criarOrigem(appFinanceiro, 'AUTORIZADO');

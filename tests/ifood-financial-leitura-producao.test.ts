@@ -47,13 +47,13 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     expect(JSON.stringify(r)).not.toContain('erro-privado');
   });
 
-  it('confirma a credencial no Merchant, lê todas as páginas e retorna apenas a soma observada', async () => {
+  it('confirma a credencial no Merchant e preserva a soma observada sem IDs de lançamento', async () => {
     const c = cenario(n => resposta(pagina(n, [n === 1 ? evento : { ...evento, amount: { value: '0.08', currency: 'BRL' } }], n === 1)));
     const r = await c.executar();
     expect(r).toMatchObject({ codigo: 0, recibo: { competencia: '2024-02', fim: '2024-02-29', paginas: 2, eventos: 2,
-      impactoCentavos: '-297', coberturaMensal: 'NAO_COMPROVADA', pendencias: [], registroERP: 'CONFIRMADO' } });
+      eventosComId: 0, impactoCentavos: '-297', coberturaMensal: 'NAO_COMPROVADA', pendencias: [], registroERP: 'CONFIRMADO' } });
     expect(c.registrar).toHaveBeenCalledWith(entrada, origem, expect.objectContaining({
-      fonte: 'FINANCIAL_EVENTS_V3', estado: 'EVENTOS_OBSERVADOS', impactoCentavos: '-297', eventos: 2,
+      fonte: 'FINANCIAL_EVENTS_V3', estado: 'EVENTOS_OBSERVADOS', impactoCentavos: '-297', eventos: 2, eventosComId: 0,
     }));
     expect(c.requisicoes.map(p => p.metodo)).toEqual(['POST', 'GET', 'GET', 'GET']);
     for (const p of c.requisicoes.slice(1)) {
@@ -64,6 +64,24 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     for (const privado of [merchant, evento.reference.id, origem.app.clientId, env.IFOOD_FIN_CLIENT_SECRET, 'token-da-fixture']) {
       expect(JSON.stringify(r)).not.toContain(privado);
     }
+  });
+
+  it('conta só IDs próprios em páginas mistas, inclusive nos lançamentos sem impacto, sem expor os IDs', async () => {
+    const primeiro = 'fb000000-0000-4000-8000-000000000001';
+    const segundo = 'fb000000-0000-4000-8000-000000000002';
+    const pedido = 'fc000000-0000-4000-8000-000000000003';
+    const item = { ...evento, reference: { id: pedido } };
+    const c = cenario(n => resposta(n === 1
+      ? pagina(n, [{ ...item, id: primeiro }, item], true)
+      : [pagina(n, [{ ...item, id: segundo, hasTransferImpact: false }])]));
+    const r = await c.executar();
+    const esperado = { paginas: 2, eventos: 3, eventosComId: 2, impactoCentavos: '-610', pendencias: [], coberturaMensal: 'NAO_COMPROVADA' };
+    expect(r).toMatchObject({ codigo: 0, recibo: { ...esperado, registroERP: 'CONFIRMADO' } });
+    expect(c.registrar).toHaveBeenCalledTimes(1);
+    expect(c.registrar).toHaveBeenCalledWith(entrada, origem, expect.objectContaining(esperado));
+    expect(c.requisicoes).toHaveLength(4);
+    const saida = JSON.stringify([r, c.registrar.mock.calls]).toLowerCase();
+    for (const valor of [primeiro, segundo, pedido]) expect(saida).not.toContain(valor);
   });
 
   it('confere 10.001 eventos em 101 páginas e registra só o total da mesma origem após a última', async () => {
@@ -92,10 +110,10 @@ describe('Financial Events em produção com transporte inteiramente sintético'
   });
 
   it('preserva a pendência da primeira página e a da última sem divulgar uma soma parcial', async () => {
-    const semMoeda = { ...evento, amount: { value: '0.01' } };
+    const semMoeda = { ...evento, id: 'fb000000-0000-4000-8000-000000000001', amount: { value: '0.01' } };
     const semImpacto = { ...evento, hasTransferImpact: null };
     const c = cenario(n => resposta(pagina(n, [n === 1 ? semMoeda : n === 101 ? semImpacto : evento], n < 101)));
-    const recibo = { paginas: 101, eventos: 101, impactoCentavos: null,
+    const recibo = { paginas: 101, eventos: 101, eventosComId: 1, impactoCentavos: null,
       pendencias: expect.arrayContaining(['MOEDA_NAO_COMPROVADA', 'IMPACTO_EVENTO_DESCONHECIDO']) };
     expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { ...recibo, registroERP: 'CONFIRMADO' } });
     expect(c.registrar).toHaveBeenCalledTimes(1);
@@ -129,6 +147,18 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     expect(JSON.stringify(r)).not.toContain(outro);
   });
 
+  it('interrompe a leitura em ID inválido sem divulgar o conteúdo ou a contagem parcial', async () => {
+    const id = 'identificador-invalido-privado';
+    const c = cenario(n => resposta(n === 1 ? pagina(n, [{ ...evento, id: outro }], true)
+      : pagina(n, [{ ...evento, id, hasTransferImpact: false }], true)));
+    const r = await c.executar();
+    expect(r).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'id-evento-invalido', impactoCentavos: null } });
+    expect(r.recibo).not.toHaveProperty('eventosComId');
+    expect(c.requisicoes).toHaveLength(4);
+    expect(c.registrar).not.toHaveBeenCalled();
+    for (const valor of [id, outro]) expect(JSON.stringify(r)).not.toContain(valor);
+  });
+
   it('descarta a coleta se o UUID da primeira página reaparece com outro valor no último lote', async () => {
     const id = 'fb000000-0000-4000-8000-000000000001';
     const c = cenario(n => {
@@ -139,8 +169,9 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     const r = await c.executar();
     expect(c.requisicoes).toHaveLength(103);
     expect(r).toMatchObject({ codigo: 1, recibo: {
-      estado: 'INCONCLUSIVA', motivo: 'consulta-eventos-inconclusiva', impactoCentavos: null,
+      estado: 'INCONCLUSIVA', motivo: 'id-evento-repetido', impactoCentavos: null,
     } });
+    expect(r.recibo).not.toHaveProperty('eventosComId');
     expect(c.registrar).not.toHaveBeenCalled();
     expect(JSON.stringify(r).toLowerCase()).not.toContain(id);
   });
@@ -149,7 +180,8 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     const c = cenario(n => resposta(pagina(n, [{
       ...evento, id: 'fb000000-0000-4000-8000-00000000000' + n, merchantId: n === 1 ? undefined : merchant.toUpperCase(),
     }], n === 1)));
-    expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { eventos: 2, impactoCentavos: '-610', registroERP: 'CONFIRMADO' } });
+    expect(await c.executar()).toMatchObject({ codigo: 0, recibo: { eventos: 2, eventosComId: 2, impactoCentavos: '-610', registroERP: 'CONFIRMADO' } });
+    expect(c.registrar).toHaveBeenCalledWith(entrada, origem, expect.objectContaining({ eventos: 2, eventosComId: 2 }));
     expect(c.registrar).toHaveBeenCalledTimes(1);
   });
 
@@ -216,11 +248,13 @@ describe('Financial Events em produção com transporte inteiramente sintético'
     { paginas: [{ ...pagina(1), endDate: '2024-02-28' }], motivo: 'escopo-ou-moeda-divergente' },
     { paginas: [pagina(1, [{ ...evento, amount: { value: '1.00', currency: 'USD' } }])], motivo: 'escopo-ou-moeda-divergente' },
     { paginas: [pagina(1, [evento], true), pagina(2, [{ ...evento, receiver: { merchantId: outro } }])], motivo: 'recebedor-fora-da-loja' },
-    { paginas: [pagina(1, [evento], true), pagina(1)], motivo: 'consulta-eventos-inconclusiva' },
+    { paginas: [pagina(1, [evento], true), pagina(1)], motivo: 'paginacao-inconclusiva' },
+    { paginas: [pagina(1, [evento], true), { ...pagina(2), size: 50 }], motivo: 'paginacao-inconclusiva' },
     { paginas: [pagina(1, [{ ...evento, amount: { value: '-1.001', currency: 'BRL' } }])], motivo: 'consulta-eventos-inconclusiva' },
   ])('retém a soma em $motivo, inclusive após uma página válida', async ({ paginas, motivo }) => {
     const c = cenario(n => resposta(paginas[n - 1]));
     expect(await c.executar()).toMatchObject({ codigo: 1, recibo: { impactoCentavos: null, motivo } });
+    expect(c.registrar).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -233,7 +267,8 @@ describe('Financial Events em produção com transporte inteiramente sintético'
   ])('explica $pendencia e preserva a ausência de soma', async ({ eventos, codigo, pendencia }) => {
     const c = cenario(n => resposta(pagina(n, eventos)));
     expect(await c.executar()).toMatchObject({ codigo, recibo: {
-      estado: codigo === 0 ? 'EVENTOS_OBSERVADOS' : 'INCONCLUSIVA', impactoCentavos: null, pendencias: [pendencia],
+      estado: codigo === 0 ? 'EVENTOS_OBSERVADOS' : 'INCONCLUSIVA', eventos: eventos.length, eventosComId: 0,
+      impactoCentavos: null, pendencias: [pendencia],
     } });
     expect(c.registrar).toHaveBeenCalledTimes(codigo === 0 ? 1 : 0);
   });

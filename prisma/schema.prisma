@@ -3912,6 +3912,7 @@ model IntegracaoEvidenciaEventosFinancial {
   observadoEm     DateTime @db.Timestamptz(3)
   paginas         Int
   eventos         Int
+  eventosComId    Int?
   impactoCentavos String?
   pendencias      String[]
   reciboSha256    String

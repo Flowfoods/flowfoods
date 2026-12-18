@@ -37,18 +37,31 @@ describe('tela de conferência Financial · fontes e navegação', () => {
 
   it.each(['/erp/integracoes', '/rodolfo/integracoes/rede'])('mostra as leituras por marca no mês da loja em %s', async central => {
     const evidencia = { id: 'leitura-1', conexaoId: 'conexao-1', marcaId: 'marca-1', nomeMarca: 'Marca um', nomeConexao: 'Vínculo um',
-      observadoEm: new Date('2026-07-02T01:20:00Z'), paginas: 2, eventos: 12, impactoCentavos: '-1005', pendencias: [] };
+      observadoEm: new Date('2026-07-02T01:20:00Z'), paginas: 2, eventos: 12, eventosComId: 10, impactoCentavos: '-1005', pendencias: [] };
     ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', filtroEventos: { conexaoId: null, antes: null, proxima: null,
       origens: [evidencia, { conexaoId: 'conexao-2', nomeMarca: null, nomeConexao: 'Vínculo dois' }] }, evidenciasEventos: [evidencia,
       { ...evidencia, id: 'leitura-2', conexaoId: 'conexao-2', marcaId: null, nomeMarca: null, nomeConexao: 'Vínculo dois',
-        impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] }] });
+        eventosComId: null, impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] }] });
     const tela = await html({ loja: loja.id, competencia: '2026-06' }, central);
     const secao = tela.match(/<section id="leituras-api".*?<\/section>/s)?.[0] ?? '';
     for (const texto of ['Leituras da API Financial Events', 'Unidade selecionada · junho de 2026 · Produção', 'Marca um', 'Vínculo um', 'Vínculo dois',
       '01/07/2026, 22:20', 'Páginas lidas', 'Eventos observados', 'Soma com impacto no repasse', '−R$ 10,05', 'Indisponível',
+      'Eventos com UUID', '10 de 12', 'Não aferido', 'Sem UUID, não é possível identificar reenvios',
       'A fonte não confirmou a moeda dos valores.', 'A cobertura do mês continua pendente']) expect(secao).toContain(texto);
     expect(secao).not.toMatch(/MOEDA_NAO_COMPROVADA|R\$ 0,00|Recibos de fontes/);
     expect(tela).toContain('Nenhum pacote Financial recebido para esta loja e competência');
+  });
+
+  it.each([0, 1_234])('mostra a contagem medida de %i eventos com UUID mesmo sem moeda confirmada', async eventosComId => {
+    ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [{ id: 'leitura', conexaoId: 'c1', marcaId: null,
+      nomeMarca: null, nomeConexao: 'Vínculo sintético', observadoEm: new Date(), paginas: 13, eventos: 1_234, eventosComId,
+      impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] }] });
+    const tela = await html({ loja: loja.id, competencia: '2026-06' });
+    const secao = tela.match(/<section id="leituras-api".*?<\/section>/s)?.[0] ?? '';
+    expect(secao).toContain(eventosComId ? '1.234 de 1.234' : '0 de 1.234');
+    expect(secao.includes('Sem UUID, não é possível identificar reenvios')).toBe(eventosComId === 0);
+    expect(secao).toContain('A fonte não confirmou a moeda dos valores.');
+    expect(secao).not.toMatch(/Não aferido|R\$/);
   });
 
   it('mantém a ausência de leitura distinta de um impacto observado de zero', async () => {
@@ -57,7 +70,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     expect(tela).toContain('Nenhuma leitura da API disponível para esta loja e competência.');
     expect(tela).not.toContain('R$');
     ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [{ id: 'leitura', conexaoId: 'c1', marcaId: null,
-      nomeMarca: null, nomeConexao: 'Vínculo sintético', observadoEm: new Date(), paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
+      nomeMarca: null, nomeConexao: 'Vínculo sintético', observadoEm: new Date(), paginas: 1, eventos: 2, eventosComId: null, impactoCentavos: '0', pendencias: [] }] });
     expect(await html({ loja: loja.id, competencia: '2026-06' })).toContain('R$ 0,00');
   });
 
@@ -115,6 +128,8 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     ['preparo-indisponivel', 'O serviço não conseguiu preparar a consulta ao iFood.'],
     ['origem-ou-configuracao-indisponivel', 'Não foi possível conferir o vínculo ou a configuração da coleta.'],
     ['configuracao-do-coletor', 'A FlowFoods precisa conferir a configuração da coleta.'],
+    ['id-evento-invalido', 'Um evento veio com o identificador fora do formato UUID. A leitura foi descartada.'],
+    ['id-evento-repetido', 'O mesmo identificador apareceu em mais de um evento. A leitura foi descartada.'],
   ])('traduz a recusa %s sem mostrar o código nem sugerir nova autorização', async (motivo, texto) => {
     ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', tentativasColeta: [
       { conexaoId: 'c1', nomeConexao: 'Vínculo', nomeMarca: null, estado: 'RECUSADA', motivo, http: null,
@@ -158,7 +173,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     expect(tela).toContain('fonteLeitura=*#leituras-api');
     expect(tela).not.toContain('Ver leituras anteriores');
     const leitura = { ...origem, id: 'observacao-anterior', marcaId: null, observadoEm: new Date('2026-07-01T00:00:00Z'),
-      paginas: 1, eventos: 2, impactoCentavos: '110', pendencias: [] };
+      paginas: 1, eventos: 2, eventosComId: null, impactoCentavos: '110', pendencias: [] };
     ler.mockResolvedValue({ ...base, evidenciasEventos: [leitura], filtroEventos: { ...filtroEventos, proxima: leitura.id } });
     expect(await renderizar({ conexao: 'c2' })).toContain('fonteLeitura=c2&amp;antesLeitura=observacao-anterior#leituras-api');
     ler.mockResolvedValue({ ...base, filtroEventos: { ...filtroEventos, antes: leitura.id } });
@@ -178,7 +193,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     const [a, b] = origens;
     const base = { ...consulta, ambiente: 'PRODUCAO' as const, filtroEventos: { conexaoId: b.conexaoId, origens, antes: null, proxima: null } };
     ler.mockResolvedValue({ ...base, evidenciasEventos: [{ ...b, id: 'leitura', marcaId: null, observadoEm: new Date(),
-      paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
+      paginas: 1, eventos: 2, eventosComId: null, impactoCentavos: '0', pendencias: [] }] });
     const tela = await html({}, central);
     const rotulo = (id: string) => nome + ' · origem final ' + id.slice(-8);
     expect(tela).toContain(rotulo(a.conexaoId) + '</a>');
