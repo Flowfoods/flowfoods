@@ -15,6 +15,7 @@ export interface EventoV3 {
   /** Preserva o conflito de escopo sem devolver o identificador do recebedor. */
   readonly recebedorForaDaLoja?: true;
   readonly nome: string | null;
+  readonly subsidio?: { readonly custeador: 'IFOOD' | 'STORE' | 'CHAIN' | 'INDUSTRY'; readonly destino: null };
   readonly gatilho: string | null;
   readonly produto: string | null;
   readonly competencia: string | null;
@@ -107,6 +108,15 @@ function lerCobranca(nome: string | null, billing: unknown): EventoV3['cobranca'
   return { baseCentavos, percentual };
 }
 
+// Os pares genéricos do guia não especificam onde o benefício incidiu.
+function custeadorDocumentado(nome: string | null, descricao: unknown) {
+  if (nome === 'IFOOD_SUBSIDY' && descricao === 'BENEFIT_OWN') return 'IFOOD';
+  if (nome === 'STORE_SUBSIDY' && descricao === 'BENEFIT_PARTNER') return 'STORE';
+  if (nome === 'CHAIN_SUBSIDY' && descricao === 'BENEFIT_CHAIN') return 'CHAIN';
+  if (nome === 'INDUSTRY_SUBSIDY' && descricao === 'INDUSTRY_SUBSIDY') return 'INDUSTRY';
+  return null;
+}
+
 function lerEvento(valor: unknown, aceitarNumeroJson: boolean, merchantId?: string): EventoV3 {
   if (!objeto(valor)) throw new ErroEventosV3('EVENTO_INVALIDO');
   const competencia = textoOpcional(valor.competence);
@@ -117,11 +127,13 @@ function lerEvento(valor: unknown, aceitarNumeroJson: boolean, merchantId?: stri
   if (merchantId && recebedor != null && !objeto(recebedor)) throw new ErroEventosV3('EVENTO_INVALIDO');
   const idRecebedor = objeto(recebedor) ? recebedor.merchantId : null;
   const nome = textoOpcional(valor.name);
+  const custeador = custeadorDocumentado(nome, valor.description);
   const cobranca = lerCobranca(nome, valor.billing);
   const referencia = objeto(valor.reference) ? valor.reference.date : null;
   const previsao = objeto(valor.settlement) ? valor.settlement.expectedDate : null;
   return {
     ...(cobranca && { cobranca }),
+    ...(custeador && { subsidio: { custeador, destino: null } }),
     ...(instanteIsoComFusoValido(referencia) && { referenciaEm: referencia }),
     ...(diaDoPainelValido(previsao) && { repassePrevistoEm: previsao }),
     ...(merchantId && idRecebedor != null && lerIdDaLojaIfood(idRecebedor) !== merchantId ? { recebedorForaDaLoja: true } : {}),

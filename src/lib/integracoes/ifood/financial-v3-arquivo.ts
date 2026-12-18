@@ -19,6 +19,8 @@ interface ResumoArquivo {
   readonly linhas: number;
   readonly pedidosDistintos: number;
   readonly valorComImpactoCentavos: bigint | null;
+  /** Contagem de rótulos reconhecidos. A ausência não comprova que não houve promoções. */
+  readonly promocoesIdentificadas?: { custeador: 'IFOOD'; destino: 'ITEM' | 'CARRINHO'; linhas: number }[];
 }
 
 export class ErroArquivoConciliacaoV3 extends Error {
@@ -40,7 +42,17 @@ function lerColunas(campos: readonly string[]) {
     valor: campos.indexOf('valor'),
   };
   if (Object.values(colunas).includes(-1)) throw new ErroArquivoConciliacaoV3('CABECALHO');
-  return { ...colunas, largura: campos.length, moeda: campos.indexOf('moeda'), produto: campos.indexOf('produto') };
+  return {
+    ...colunas, largura: campos.length, moeda: campos.indexOf('moeda'), produto: campos.indexOf('produto'),
+    descricao: campos.indexOf('descricao_lancamento'),
+  };
+}
+
+// Só as duas grafias publicadas. Não reter texto livre, inferir outros rótulos ou usar a descrição para somar.
+function destinoPromocaoIfood(descricao: string | undefined) {
+  if (descricao === 'Promoção custeada pelo iFood — no item') return 'ITEM';
+  if (descricao === 'Promoção custeada pelo iFood — no carrinho') return 'CARRINHO';
+  return null;
 }
 
 function lerContagem(valor: unknown): number | null {
@@ -78,6 +90,7 @@ export async function conferirConteudoArquivoV3(
   let colunas: ReturnType<typeof lerColunas> | undefined;
   let linhas = 0;
   const pedidos = new Set<string>();
+  const promocoes = new Map<'ITEM' | 'CARRINHO', number>();
   let soma: bigint | null = 0n;
   await lerRegistrosCsvGzip(bytes, campos => {
     if (colunas === undefined) {
@@ -96,6 +109,8 @@ export async function conferirConteudoArquivoV3(
       pedidos.add(pedido);
     }
     const valor = decimalFinancialEmCentavos(campos[colunas.valor]);
+    const destino = destinoPromocaoIfood(campos[colunas.descricao]);
+    if (destino) promocoes.set(destino, (promocoes.get(destino) ?? 0) + 1);
     const impacto = campos[colunas.impacto];
     if (impacto === '') soma = null;
     else if (impacto === 'SIM') {
@@ -110,5 +125,8 @@ export async function conferirConteudoArquivoV3(
   return {
     integridade: verificada ? 'VERIFICADA' : 'PARCIAL', linhas, pedidosDistintos: pedidos.size,
     valorComImpactoCentavos: verificada && linhas > 0 ? soma : null,
+    ...(promocoes.size > 0 && {
+      promocoesIdentificadas: Array.from(promocoes, ([destino, linhas]) => ({ custeador: 'IFOOD' as const, destino, linhas })),
+    }),
   };
 }
