@@ -38,6 +38,8 @@ export const motivosDaTentativa = new Map<string, string>([
   ['escopo-ou-moeda-divergente', 'O iFood devolveu loja, período ou moeda diferentes do pedido.'],
   ['limite-paginas-eventos', 'O iFood indicou mais eventos após 1.000 páginas. A leitura ficou incompleta.'],
   ['paginacao-inconclusiva', 'A lista de eventos do iFood não terminou de forma conferível.'],
+  ['id-evento-invalido', 'Um evento veio com o identificador fora do formato UUID. A leitura foi descartada.'],
+  ['id-evento-repetido', 'O mesmo identificador apareceu em mais de um evento. A leitura foi descartada.'],
   ['consulta-eventos-inconclusiva', 'A consulta de eventos ao iFood falhou.'],
   ['leitura-inconclusiva', 'A leitura terminou sem resultado conferível.'],
   ['recibo-sem-contagem', 'A leitura terminou sem a contagem de eventos.'],
@@ -139,11 +141,15 @@ export function LeiturasEventosFinancial({ loja, competencia, evidenciasEventos,
             <h3 className="break-words text-sm font-semibold">{rotulos.get(leitura.conexaoId)}</h3>
             <p className="text-[13px] text-suave">Leitura em <time dateTime={leitura.observadoEm.toISOString()}>
               {instanteAnalytics(leitura.observadoEm.toISOString())}</time> (São Paulo)</p>
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <MedidaFinancial rotulo="Páginas lidas" valor={leitura.paginas.toLocaleString('pt-BR')} />
               <MedidaFinancial rotulo="Eventos observados" valor={leitura.eventos.toLocaleString('pt-BR')} />
+              <MedidaFinancial rotulo="Eventos com UUID" valor={leitura.eventosComId == null ? 'Não aferido'
+                : `${leitura.eventosComId.toLocaleString('pt-BR')} de ${leitura.eventos.toLocaleString('pt-BR')}`} />
               <MedidaFinancial rotulo="Soma com impacto no repasse" valor={leitura.impactoCentavos === null ? 'Indisponível' : dinheiroAnalytics(leitura.impactoCentavos)} />
             </dl>
+            {leitura.eventosComId != null && leitura.eventosComId < leitura.eventos &&
+              <p className="text-[13px] text-suave">Sem UUID, não é possível identificar reenvios desses eventos nesta leitura.</p>}
             {leitura.pendencias.length > 0 && <ul aria-label="Pendências da soma" className="space-y-1 text-[13px] text-suave">
               {leitura.pendencias.map(pendencia => <li key={pendencia}>
                 {pendenciasDaSoma.get(pendencia) ?? 'A soma dos eventos precisa de conferência.'}

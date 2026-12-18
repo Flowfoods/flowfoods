@@ -41,7 +41,7 @@ export function paginaVaziaInconsistente(pagina: PaginaEventosV3): boolean {
 }
 
 type CodigoErro = 'PEDIDO_INVALIDO' | 'JSON_INVALIDO' | 'PAGINA_INVALIDA' | 'PAGINACAO_DIVERGENTE'
-  | 'EVENTO_INVALIDO' | 'EVENTO_REPETIDO' | 'VALOR_INVALIDO' | 'SUBCENTAVO' | 'LIMITE_LOCAL';
+  | 'EVENTO_INVALIDO' | 'ID_EVENTO_INVALIDO' | 'EVENTO_REPETIDO' | 'VALOR_INVALIDO' | 'SUBCENTAVO' | 'LIMITE_LOCAL';
 
 export class ErroEventosV3 extends Error {
   constructor(readonly codigo: CodigoErro) {
@@ -171,7 +171,7 @@ function conferirLancamentos(pagina: Readonly<Record<string, unknown>>, vistos: 
     // A referência pode ser a mesma para várias cobranças. Respostas antigas omitem o id próprio.
     if (!Object.hasOwn(evento, 'id')) continue;
     const id = uuidLancamento.safeParse(evento.id);
-    if (!id.success) throw new ErroEventosV3('EVENTO_INVALIDO');
+    if (!id.success) throw new ErroEventosV3('ID_EVENTO_INVALIDO');
     const chave = id.data.toLowerCase();
     if (vistos.has(chave)) throw new ErroEventosV3('EVENTO_REPETIDO');
     vistos.add(chave);

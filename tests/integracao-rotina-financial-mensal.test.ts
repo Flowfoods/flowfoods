@@ -16,7 +16,7 @@ const coletada: Awaited<ReturnType<Conferir>> = {
   recibo: {
     fonte: 'FINANCIAL_EVENTS_V3', coberturaMensal: 'NAO_COMPROVADA', estado: 'EVENTOS_OBSERVADOS', origemSha256: 'a'.repeat(64),
     competencia: '2026-11', inicio: '2026-11-01', fim: '2026-11-30', observadoEm: '2026-12-10T12:00:00.000Z',
-    paginacao: 'CONCLUIDA', paginas: 1, eventos: 7, impactoCentavos: '123456', pendencias: [], registroERP: 'CONFIRMADO',
+    paginacao: 'CONCLUIDA', paginas: 1, eventos: 7, eventosComId: 5, impactoCentavos: '123456', pendencias: [], registroERP: 'CONFIRMADO',
   },
 };
 const recusada: Awaited<ReturnType<Conferir>> = {
@@ -29,7 +29,7 @@ const inconclusiva: Awaited<ReturnType<Conferir>> = {
   recibo: {
     fonte: 'FINANCIAL_EVENTS_V3', coberturaMensal: 'NAO_COMPROVADA', estado: 'INCONCLUSIVA', origemSha256: 'b'.repeat(64),
     competencia: '2026-11', inicio: '2026-11-01', fim: '2026-11-30', observadoEm: '2026-12-10T12:00:00.000Z',
-    paginacao: 'CONCLUIDA', paginas: 1, eventos: 0, impactoCentavos: null, pendencias: ['SEM_EVENTOS'],
+    paginacao: 'CONCLUIDA', paginas: 1, eventos: 0, eventosComId: 0, impactoCentavos: null, pendencias: ['SEM_EVENTOS'],
   },
 };
 

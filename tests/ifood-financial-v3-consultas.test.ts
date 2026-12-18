@@ -15,7 +15,9 @@ describe('clientes Financial v3 com transporte simulado', () => {
     const item = { ...evento, id, reference: { id } };
     const get = async () => resposta([{ ...pagina(1, false), financialEvents: [item] }]);
     const resultados = await Promise.all([pedido, pedido, { ...pedido, merchantId: id }].map(p => consultarEventosFinancialV3(p, get)));
-    for (const { eventos } of resultados) {
+    for (const resultado of resultados) {
+      expect(resultado).not.toHaveProperty('eventosComId');
+      const { eventos } = resultado;
       expect(eventos).toHaveLength(1);
       expect(eventos[0].valorCentavos).toBe(-300n);
       expect(Object.values(eventos[0])).not.toContain(id);
@@ -80,7 +82,7 @@ describe('clientes Financial v3 com transporte simulado', () => {
       if (lote.paginasLidas !== ++lidas || lote.eventos.length !== 1) throw new Error('lote incorreto');
     }, () => { observadas++; });
     if (continua) await expect(leitura).rejects.toMatchObject({ codigo: 'LIMITE_EVENTOS' });
-    else await expect(leitura).resolves.toEqual({ consulta: pedido, paginasLidas: 1000 });
+    else await expect(leitura).resolves.toEqual({ consulta: pedido, paginasLidas: 1000, eventosComId: 0 });
     expect([chamadas, lidas, observadas]).toEqual([1000, 1000, 1000]);
   });
 

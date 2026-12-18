@@ -75,7 +75,7 @@ async function percorrerEventos(entrada: Intervalo, transportar: Transporte, mod
       throw new ErroConsultaFinancialV3('PAGINACAO');
     }
     consumir({ consulta, paginasLidas: page, eventos: [...pagina.eventos] });
-    if (!pagina.hasNextPage) return { consulta, paginasLidas: page };
+    if (!pagina.hasNextPage) return { consulta, paginasLidas: page, eventosComId: idsDaLeitura.size };
   }
   throw new ErroConsultaFinancialV3(modo === 'MENSAL' ? 'LIMITE_EVENTOS' : 'PAGINACAO');
 }
@@ -83,9 +83,9 @@ async function percorrerEventos(entrada: Intervalo, transportar: Transporte, mod
 /** O leitor que mantém todos os eventos em memória conserva o limite original. */
 export async function consultarEventosFinancialV3(entrada: Intervalo, transportar: Transporte, conferirFonte?: ConferirFonte) {
   const eventos: EventosDaPagina = [];
-  const resumo = await percorrerEventos(entrada, transportar, 'LISTA',
+  const { consulta, paginasLidas } = await percorrerEventos(entrada, transportar, 'LISTA',
     pagina => { eventos.push(...pagina.eventos); }, conferirFonte);
-  return { ...resumo, eventos };
+  return { consulta, paginasLidas, eventos };
 }
 
 /** Uso no coletor mensal. Acumular apenas contagem, soma e pendências até a confirmação final. */

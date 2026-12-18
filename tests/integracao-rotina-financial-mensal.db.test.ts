@@ -128,16 +128,21 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     const { conexaoId, merchantId } = await criarConexao(local);
     const fontes = fontesDoBanco(db);
     let agora = new Date('2024-03-10T15:00:00Z');
+    const idLancamento = randomUUID();
+    const referencia = { id: randomUUID() };
     const json = (dados: unknown) => ({ status: 200, cabecalhos: {}, corpo: JSON.stringify(dados) });
     const transporte = vi.fn(async (pedido: { url: string }) => {
       const { pathname } = new URL(pedido.url);
       if (pathname === '/authentication/v1.0/oauth/token') return json({ accessToken: 'token-ficticio', expiresIn: 3600 });
       if (pathname === '/merchant/v1.0/merchants/' + merchantId) return json({ id: merchantId });
       expect(pathname).toBe('/financial/v3.0/merchants/' + merchantId + '/financial-events');
+      const evento = { hasTransferImpact: true, product: 'IFOOD', competence: '2024-02', receiver: { merchantId },
+        settlement: { expectedDate: '2024-03-05' }, reference: referencia };
       return json({ page: 1, size: 100, hasNextPage: false, merchantId, beginDate: '2024-02-01', endDate: '2024-02-29',
-        financialEvents: [{ hasTransferImpact: true, product: 'IFOOD', competence: '2024-02',
-          amount: { value: '-3.05', currency: 'BRL' }, receiver: { merchantId },
-          settlement: { expectedDate: '2024-03-05' }, reference: { id: 'referencia-sintetica' } }] });
+        financialEvents: [
+          { ...evento, id: idLancamento, amount: { value: '-3.05', currency: 'BRL' } },
+          { ...evento, amount: { value: '1.05', currency: 'BRL' } },
+        ] });
     });
     const conferir = vi.fn<DependenciasFinancialMensal['conferir']>(entrada => conferirFinancialProducao(entrada, {
       env: { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
@@ -157,10 +162,13 @@ describe.skipIf(!url)('coleta Financial mensal no PostgreSQL descartável', () =
     expect(conferir).toHaveBeenCalledTimes(1);
     expect(conferir.mock.calls[0][0]).toEqual({ parceiroId: local.parceiroId, conexaoId, competencia: '2024-02' });
     expect(logs).toEqual([{ estado: 'coletada', detalhe: {
-      parceiroId: local.parceiroId, conexaoId, competencia: '2024-02', codigo: 0, motivo: '', eventos: 1 } }]);
+      parceiroId: local.parceiroId, conexaoId, competencia: '2024-02', codigo: 0, motivo: '', eventos: 2 } }]);
     const gravados = await doParceiro(local.parceiroId, db, { somenteLeitura: true }).integracaoEvidenciaEventosFinancial
-      .findMany({ where: { conexaoId }, select: { competencia: true } });
-    expect(gravados).toEqual([{ competencia: '2024-02' }]);
+      .findMany({ where: { conexaoId } });
+    expect(gravados).toMatchObject([{ competencia: '2024-02', eventos: 2, eventosComId: 1, impactoCentavos: '-200' }]);
+    const registro = JSON.stringify([gravados, logs]);
+    expect(registro).not.toContain(idLancamento);
+    expect(registro).not.toContain(referencia.id);
     expect(await fontes.confirmada(local.parceiroId, conexaoId, '2024-02')).toBe(true);
     expect(await fontes.confirmada(local.parceiroId, conexaoId, '2024-01')).toBe(false);
     // O recibo de um parceiro não vale como confirmado para outro, nem pela mesma conexão.

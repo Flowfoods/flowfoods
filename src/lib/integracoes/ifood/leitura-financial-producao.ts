@@ -7,6 +7,7 @@ import { ehDiagnosticoDoColetor } from '../core/diagnostico-coletor';
 import { lerIdDaLojaIfood } from '../core/campos';
 import { ServicoDeToken, type ArmazemDeToken } from './auth';
 import { percorrerEventosMensaisV3, ErroConsultaFinancialV3 } from './financial-v3-consultas';
+import { ErroEventosV3 } from './financial-v3-eventos';
 import { somarEventosMensaisV3, type MotivoEventosMensaisV3 } from './financial-v3-eventos-mensais';
 import { conferirEcosDaPagina, ErroPacoteFontesFinancial } from './financial-v3-pacote-fontes';
 import { criarClienteIfood } from './http';
@@ -103,6 +104,11 @@ async function comSessao<T>(entrada: Entrada, d: Acesso, executar: (sessao: Sess
     if (consultandoLiquidacoes) return recusar(1, 'CONSULTA_LIQUIDACOES_INCONCLUSIVA',
       http ?? (erro instanceof ErroConsultaFinancialV3 ? erro.status ?? null : null));
     if (erro instanceof ErroPacoteFontesFinancial) return recusar(1, 'escopo-ou-moeda-divergente');
+    if (erro instanceof ErroEventosV3) {
+      if (erro.codigo === 'ID_EVENTO_INVALIDO') return recusar(1, 'id-evento-invalido');
+      if (erro.codigo === 'EVENTO_REPETIDO') return recusar(1, 'id-evento-repetido');
+      if (erro.codigo === 'PAGINACAO_DIVERGENTE') return recusar(1, 'paginacao-inconclusiva');
+    }
     if (erro instanceof ErroConsultaFinancialV3 && erro.codigo === 'LIMITE_EVENTOS') return recusar(1, 'limite-paginas-eventos');
     if (erro instanceof ErroConsultaFinancialV3 && erro.codigo === 'PAGINACAO') return recusar(1, 'paginacao-inconclusiva');
     return recusar(1, fase === 'merchant' ? 'consulta-merchant' : 'consulta-eventos-inconclusiva',
@@ -124,7 +130,7 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
     let contagem = 0;
     let soma = 0n;
     const motivos = new Set<MotivoEventosMensaisV3>();
-    const { paginasLidas } = await percorrerEventosMensaisV3(consulta, ler, lote => {
+    const { paginasLidas, eventosComId } = await percorrerEventosMensaisV3(consulta, ler, lote => {
       soma += somarEventosMensaisV3(lote, { merchantId: origem.merchantId, competencia: entrada.competencia }, 'IFOOD', motivos);
       contagem += lote.eventos.length;
     }, pagina => {
@@ -143,7 +149,7 @@ export async function conferirFinancialProducao(entrada: Entrada, d: Dependencia
       fonte, coberturaMensal, estado: leituraConfirmada ? 'EVENTOS_OBSERVADOS' : 'INCONCLUSIVA', origemSha256,
       competencia: entrada.competencia, inicio, fim: consulta.fim,
       observadoEm: new Date().toISOString(), paginacao: 'CONCLUIDA', paginas: paginasLidas,
-      eventos: contagem, impactoCentavos: somaDisponivel ? soma.toString() : null, pendencias,
+      eventos: contagem, eventosComId, impactoCentavos: somaDisponivel ? soma.toString() : null, pendencias,
     };
     if (!leituraConfirmada) return { codigo: 1 as const, recibo };
     try {

@@ -12,9 +12,13 @@ describe('leitura de uma página Financial Events v3', () => {
 
   it.each([null, 7, true, {}, [], '', 'invalido', ' a0000000-0000-3000-8000-000000000001'])(
     'recusa id de lançamento presente fora do formato UUID (%j)', id => {
-      expect(() => ler(pagina({ id }))).toThrow(expect.objectContaining({ codigo: 'EVENTO_INVALIDO' }));
+      expect(() => ler(pagina({ id }))).toThrow(expect.objectContaining({ codigo: 'ID_EVENTO_INVALIDO' }));
     },
   );
+
+  it('distingue um campo inválido de um problema no identificador do lançamento', () => {
+    expect(() => ler(pagina({ hasTransferImpact: 'sim' }))).toThrow(expect.objectContaining({ codigo: 'EVENTO_INVALIDO' }));
+  });
 
   it('recusa o mesmo UUID na página e preserva outros lançamentos do mesmo pedido', () => {
     const id = 'abcdefab-1234-3234-8234-abcd01020304';
