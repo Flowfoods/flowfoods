@@ -42,18 +42,20 @@ const respostaReviewSchema = lojaInformadaSchema.extend({
   errorType: z.null().optional(),
 });
 
+// A lista pode ter metadados válidos mesmo quando uma avaliação individual indica falha.
+const itemListadoSchema = respostaReviewSchema.extend(avaliacaoSchema.shape);
 const paginaSchema = respostaReviewSchema.extend({
   page: contagem,
   size: contagem,
   total: contagem.optional(),
   pageCount: contagem.optional(),
-  reviews: z.array(avaliacaoSchema).max(TAMANHO_MAXIMO),
+  reviews: z.array(itemListadoSchema).max(TAMANHO_MAXIMO),
 });
 
-const respostaDetalheSchema = respostaReviewSchema.extend({
-  ...avaliacaoSchema.shape, merchant: z.object({ id: guidReview.optional() }).nullish(),
+const respostaDetalheSchema = itemListadoSchema.extend({
+  merchant: z.object({ id: guidReview.optional() }).nullish(),
 });
-const vinculoSchema = lojaInformadaSchema.extend({ orderId: guidReview.nullish(), order: referencia });
+const vinculoSchema = z.object({ orderId: guidReview.nullish(), order: referencia });
 const vinculosDaPaginaSchema = z.object({ reviews: z.array(vinculoSchema).max(TAMANHO_MAXIMO) });
 const respostaResumoSchema = respostaReviewSchema.extend({
   totalReviewsCount: contagem.nullish(),
@@ -201,6 +203,7 @@ export function conferirPaginaReview(entrada: unknown, resposta: unknown) {
   const estado = conferirContagem(consulta, dados);
   const ids = new Set<string>();
   for (const avaliacao of dados.reviews) {
+    conferirLojaInformada(consulta.merchantId, avaliacao);
     const quando = lerInstante(avaliacao.createdAt);
     exigir(compararInstantes(quando, consulta.inicio) >= 0 && compararInstantes(quando, consulta.fim) <= 0,
       'PERIODO', 'A listagem Review trouxe uma avaliação fora do período consultado.');
@@ -236,8 +239,7 @@ function conferirLojaInformada(merchantId: string, loja: z.infer<typeof lojaInfo
   }
 }
 
-function lerPedidoDoReview(merchantId: string, vinculo: z.infer<typeof vinculoSchema>) {
-  conferirLojaInformada(merchantId, vinculo);
+function lerPedidoDoReview(vinculo: z.infer<typeof vinculoSchema>) {
   const id = vinculo.order?.id;
   exigir(id == null || vinculo.orderId == null || id === vinculo.orderId,
     'IDENTIDADE', 'As referências do pedido no Review divergem.');
@@ -247,9 +249,6 @@ function lerPedidoDoReview(merchantId: string, vinculo: z.infer<typeof vinculoSc
 /** A base de estrelas usa todos os registros da loja, inclusive avaliações sem referência de pedido. */
 export function conferirPaginaReviewDaLoja(entrada: unknown, resposta: unknown) {
   const pagina = conferirPaginaReview(entrada, resposta);
-  const lojas = z.object({ reviews: z.array(lojaInformadaSchema).max(TAMANHO_MAXIMO) }).safeParse(resposta);
-  exigir(lojas.success, 'ESQUEMA', 'Origem das avaliações da página inválida.');
-  for (const loja of lojas.data.reviews) conferirLojaInformada(pagina.merchantIdSolicitado, loja);
   for (const { nota } of pagina.avaliacoes) {
     exigir(nota === null || (Number.isInteger(nota) && nota >= 1 && nota <= 5), 'ESQUEMA', 'A nota recebida não pertence à escala de estrelas.');
   }
@@ -264,7 +263,7 @@ export function conferirPaginaReviewPorPedido(entrada: unknown, resposta: unknow
   return {
     ...pagina,
     avaliacoes: pagina.avaliacoes.map((avaliacao, i) => ({
-      ...avaliacao, pedidoId: lerPedidoDoReview(pagina.merchantIdSolicitado, vinculos.data.reviews[i]),
+      ...avaliacao, pedidoId: lerPedidoDoReview(vinculos.data.reviews[i]),
     })),
   };
 }
@@ -286,7 +285,7 @@ export function conferirDetalheReviewPorPedido(entrada: {
   if (detalhe.estado !== 'conferido') return detalhe;
   const vinculo = vinculoSchema.safeParse(resposta);
   exigir(vinculo.success, 'ESQUEMA', 'O vínculo do detalhe Review tem formato inesperado.');
-  exigir(lerPedidoDoReview(detalhe.merchantId, vinculo.data) === pedidoId, 'IDENTIDADE', 'O detalhe Review não confirma o pedido solicitado.');
+  exigir(lerPedidoDoReview(vinculo.data) === pedidoId, 'IDENTIDADE', 'O detalhe Review não confirma o pedido solicitado.');
   const criacao = lerInstante(detalhe.avaliacao.criadaEm);
   exigir(compararInstantes(criacao, lerInstante(de)) >= 0 && compararInstantes(criacao, lerInstante(ate)) <= 0,
     'PERIODO', 'O detalhe Review indica uma avaliação fora do período consultado.');

@@ -330,7 +330,7 @@ export async function executarConferenciaReviewTest(
       if (!Array.isArray(dados)) throw new ErroContratoReview('ESQUEMA', 'Lista de lojas em formato inesperado.');
       const ids = dados.map((loja: unknown) => lerIdDaLojaIfood((loja as { id?: unknown } | null)?.id));
       if (ids.includes(null)) throw new ErroContratoReview('ESQUEMA', 'Lista de lojas sem identificadores válidos.');
-      const valor = ids.includes(merchantId);
+      const valor = ids.filter(id => id === merchantId).length === 1;
       return { estado: valor ? 'loja-confirmada' : 'loja-nao-confirmada', lojasRecebidas: ids.length, valor };
     });
     if (!achouLoja) return;
