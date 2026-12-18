@@ -6,6 +6,12 @@ import { instanteIsoComFusoValido } from './datas';
 
 type PedidoPaginaVendas = PedidoPeriodoFinancialV3 & { readonly page: number };
 
+interface BeneficioV3 {
+  destino: 'ITEM' | 'DELIVERY_FEE' | null;
+  valorCentavos: bigint | null;
+  custeios: { custeador: 'IFOOD' | 'CHAIN' | null; valorCentavos: bigint | null }[] | null;
+}
+
 export interface VendaV3 {
   id: string;
   numeroCurto: string | null;
@@ -14,6 +20,8 @@ export interface VendaV3 {
   categoria: string | null;
   canal: string | null;
   estado: string | null;
+  /** Detalhamento informado na venda, separado dos lançamentos agrupados e do saldo. */
+  beneficios?: { valorTotalCentavos: bigint | null; itens: BeneficioV3[] | null };
   valorBruto: { itensCentavos: bigint | null; entregaCentavos: bigint | null; servicoCentavos: bigint | null } | null;
   faturamento: {
     saldoVendaCentavos: bigint | null;
@@ -39,8 +47,8 @@ export interface PaginaVendasV3 {
   vendas: VendaV3[];
 }
 
-// Limite cumulativo local para vendas, lançamentos e métodos de pagamento projetados por página.
-const MAX_ITENS_LOCAIS = 10_000;
+// Cada venda, lançamento, pagamento, benefício e custeio ocupa uma posição.
+export const MAX_ITENS_VENDAS_V3 = 10_000;
 const MAX_TEXTO = 256;
 
 export class ErroVendasV3 extends Error {
@@ -98,14 +106,37 @@ function centavos(valor: unknown): bigint | null {
   }
 }
 
-function listaOpcional(valor: unknown): unknown[] | null {
-  if (valor == null) return null;
-  if (!Array.isArray(valor)) throw new ErroVendasV3('ESTRUTURA');
-  if (valor.length > MAX_ITENS_LOCAIS) throw new ErroVendasV3('LIMITE_LOCAL');
-  return valor;
+type LerLista = (valor: unknown) => unknown[] | null;
+
+// Só os códigos explícitos nos exemplos de Sales. Jamais extrapolar a partir de billingEntries.
+function lerBeneficios(valor: unknown, lista: LerLista): VendaV3['beneficios'] {
+  if (valor == null) return undefined;
+  const grupo = objeto(valor);
+  return {
+    valorTotalCentavos: centavos(grupo.totalValue),
+    itens: lista(grupo.benefits)?.map((entrada): BeneficioV3 => {
+      const beneficio = objeto(entrada);
+      const destino = texto(beneficio.target);
+      return {
+        destino: destino === 'ITEM' || destino === 'DELIVERY_FEE' ? destino : null,
+        valorCentavos: centavos(beneficio.value),
+        custeios: lista(beneficio.sponsorships)?.map(parte => {
+          const custeio = objeto(parte);
+          const nome = texto(custeio.name);
+          return { custeador: nome === 'IFOOD' || nome === 'CHAIN' ? nome : null, valorCentavos: centavos(custeio.value) };
+        }) ?? null,
+      };
+    }) ?? null,
+  };
 }
 
-function lerVenda(valor: unknown, merchantId: string): VendaV3 {
+export function contarItensVendaV3(venda: VendaV3): number {
+  const beneficios = venda.beneficios?.itens ?? [];
+  return 1 + (venda.faturamento?.lancamentos?.length ?? 0) + (venda.metodosPagamento?.length ?? 0)
+    + beneficios.length + beneficios.reduce((n, item) => n + (item.custeios?.length ?? 0), 0);
+}
+
+function lerVenda(valor: unknown, merchantId: string, listaOpcional: LerLista): VendaV3 {
   const venda = objeto(valor);
   const id = texto(venda.id);
   if (!id?.trim()) throw new ErroVendasV3('ESTRUTURA');
@@ -115,7 +146,9 @@ function lerVenda(valor: unknown, merchantId: string): VendaV3 {
   const bruto = venda.saleGrossValue == null ? null : objeto(venda.saleGrossValue);
   const resumo = venda.billingSummary == null ? null : objeto(venda.billingSummary);
   const pagamentos = venda.payments == null ? null : objeto(venda.payments);
+  const beneficios = lerBeneficios(venda.benefits, listaOpcional);
   return {
+    ...(beneficios && { beneficios }),
     id, numeroCurto: numeroCurto(venda.shortId), criadaEm: criacao(venda.createdAt), tipo: texto(venda.type),
     categoria: texto(venda.category), canal: texto(venda.salesChannel), estado: texto(venda.currentStatus),
     valorBruto: bruto && {
@@ -179,14 +212,17 @@ export function lerPaginaVendasV3(textoJson: string, pedido: PedidoPaginaVendas)
     throw new ErroVendasV3('PAGINACAO');
   }
   let quantidade = corpo.sales.length;
-  if (quantidade > MAX_ITENS_LOCAIS) throw new ErroVendasV3('LIMITE_LOCAL');
+  if (quantidade > MAX_ITENS_VENDAS_V3) throw new ErroVendasV3('LIMITE_LOCAL');
+  // Verificar antes de alocar também as listas aninhadas de cada venda.
+  const listaOpcional: LerLista = valor => {
+    if (valor == null) return null;
+    if (!Array.isArray(valor)) throw new ErroVendasV3('ESTRUTURA');
+    quantidade += valor.length;
+    if (quantidade > MAX_ITENS_VENDAS_V3) throw new ErroVendasV3('LIMITE_LOCAL');
+    return valor;
+  };
   const formato = Array.isArray(resposta) ? 'ARRAY_UNITARIO' : 'OBJETO';
   const merchantId = pedido.merchantId.toLowerCase();
-  const vendas = corpo.sales.map(valor => {
-    const venda = lerVenda(valor, merchantId);
-    quantidade += (venda.faturamento?.lancamentos?.length ?? 0) + (venda.metodosPagamento?.length ?? 0);
-    if (quantidade > MAX_ITENS_LOCAIS) throw new ErroVendasV3('LIMITE_LOCAL');
-    return venda;
-  });
+  const vendas = corpo.sales.map(valor => lerVenda(valor, merchantId, listaOpcional));
   return { formato, page, size, total, pageCount, inicio: corpo.beginSalesDate, fim: corpo.endSalesDate, vendas };
 }

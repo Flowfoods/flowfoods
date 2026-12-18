@@ -3,7 +3,7 @@ import { diaDoPainelValido } from './painel-campos';
 import { lerPaginaEventosV3, paginaVaziaInconsistente } from './financial-v3-eventos';
 import { lerLiquidacoesV3 } from './financial-v3-liquidacoes';
 import { lerAntecipacoesV3 } from './financial-v3-antecipacoes';
-import { lerPaginaVendasV3, type PaginaVendasV3, type VendaV3 } from './financial-v3-vendas';
+import { contarItensVendaV3, lerPaginaVendasV3, MAX_ITENS_VENDAS_V3, type PaginaVendasV3, type VendaV3 } from './financial-v3-vendas';
 import {
   conferirEscopoConciliacaoV3, lerConsultaConciliacaoV3, lerProtocoloConciliacaoV3,
   requestIdConciliacaoValido, ultimoRequestIdConciliacaoV3, type ProtocoloConciliacaoV3,
@@ -19,7 +19,6 @@ const limiteDePaginas = 100; // Consultas que retêm a lista inteira.
 export const MAX_PAGINAS_EVENTOS_PRODUCAO = 1_000;
 export const MAX_EVENTOS_PRODUCAO = MAX_PAGINAS_EVENTOS_PRODUCAO * tamanho;
 export { tamanho as TAMANHO_PAGINA_EVENTOS_FINANCIAL, limiteDePaginas as MAX_PAGINAS_FINANCIAL };
-const limiteDeItensDeVendas = 10_000; // Vendas, lançamentos e meios de pagamento retidos por consulta.
 
 export class ErroConsultaFinancialV3 extends Error {
   constructor(readonly codigo: 'CONSULTA_INVALIDA' | 'TRANSPORTE' | 'HTTP' | 'PAGINACAO' | 'LIMITE_EVENTOS', readonly status?: number) {
@@ -148,12 +147,12 @@ export async function consultarVendasFinancialV3(entrada: Intervalo, transportar
     if (paginacao && (total !== paginacao.total || pageCount !== paginacao.pageCount)) {
       throw new ErroConsultaFinancialV3('PAGINACAO');
     }
-    if (pageCount > limiteDePaginas || total > limiteDeItensDeVendas) throw new ErroConsultaFinancialV3('PAGINACAO');
+    if (pageCount > limiteDePaginas || total > MAX_ITENS_VENDAS_V3) throw new ErroConsultaFinancialV3('PAGINACAO');
     if (vendas.length + pagina.vendas.length > total) throw new ErroConsultaFinancialV3('PAGINACAO');
     paginacao = { total, pageCount };
     for (const venda of pagina.vendas) {
-      itensRetidos += 1 + (venda.faturamento?.lancamentos?.length ?? 0) + (venda.metodosPagamento?.length ?? 0);
-      if (itensRetidos > limiteDeItensDeVendas) throw new ErroConsultaFinancialV3('PAGINACAO');
+      itensRetidos += contarItensVendaV3(venda);
+      if (itensRetidos > MAX_ITENS_VENDAS_V3) throw new ErroConsultaFinancialV3('PAGINACAO');
       if (ids.has(venda.id)) throw new ErroConsultaFinancialV3('PAGINACAO');
       ids.add(venda.id);
       vendas.push(venda);
