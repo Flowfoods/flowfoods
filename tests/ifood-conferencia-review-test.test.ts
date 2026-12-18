@@ -625,12 +625,26 @@ describe('conferência da avaliação de um pedido específico', () => {
     expect(m.caminhos().filter(c => c.startsWith(LISTA + '/'))).toEqual([]);
   });
 
-  it('não consulta avaliações ou resumo quando não consegue provar a autorização para a loja', async () => {
-    const m = montar({ respostas: { [CAMINHO_DAS_LOJAS]: json([{ id: OUTRA_LOJA }]) } });
+  it.each([
+    { caso: 'ausente', lojas: [{ id: OUTRA_LOJA }] },
+    { caso: 'duplicada', lojas: [{ id: LOJA }, { id: OUTRA_LOJA }, { id: LOJA.toUpperCase() }] },
+  ])('não consulta avaliações ou resumo quando a loja está $caso no Merchant', async ({ lojas }) => {
+    const m = montar({ respostas: { [CAMINHO_DAS_LOJAS]: json(lojas), [LISTA]: pagina([alvo]), [DETALHE]: json(detalhe) } });
     const r = await m.executar(argumentos);
     expect(r.codigo).toBe(1);
     expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS]);
-    expect(evidencia(r).passos.lojas.estado).toBe('loja-nao-confirmada');
+    expect(evidencia(r).passos.lojas).toMatchObject({ estado: 'loja-nao-confirmada', lojasRecebidas: lojas.length });
+  });
+
+  it('interrompe a busca antes do detalhe se a avaliação do pedido indicar falha com HTTP 200', async () => {
+    const m = montar({ respostas: { [LISTA]: pagina([{ ...alvo, success: false }]), [DETALHE]: json(detalhe) } });
+    const r = await m.executar(argumentos);
+    expect(r).toMatchObject({ codigo: 1, evidencia: {
+      resultado: 'inconclusiva', pedido: { localizacao: 'indeterminada', cobertura: 'parcial' },
+      passos: { listagem: { http: 200, estado: 'erro-contrato', codigoContrato: 'ESQUEMA' } },
+    } });
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, RESUMO, LISTA]);
+    expect(JSON.stringify(m.registrar.mock.calls)).not.toContain(COMENTARIO);
   });
 
   it.each([401, 403])('interrompe o modo por pedido após uma recusa %i no resumo', async http => {

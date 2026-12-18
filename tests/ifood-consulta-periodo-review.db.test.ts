@@ -402,6 +402,24 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     });
   });
 
+  it('descarta a contagem e a caixa se um item da segunda página sinalizar erro', async () => {
+    const q = await preparar();
+    await q.solicitar();
+    await q.gerar(Array(51).fill(5), {
+      camposDoItem: i => i === 50 ? { errors: [{ message: 'falha-restrita-da-avaliacao' }] } : {},
+    });
+    const leitura = await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId);
+    expect(leitura?.recibo).toMatchObject({
+      estado: 'INCONCLUSIVA', cobertura: 'PARCIAL', total: null, distribuicao: null, semNota: null,
+      paginas: 1, httpLista: 200, httpResumo: null,
+    });
+    expect(leitura?.caixa).toBeNull();
+    const salvo = await q.cliente.consultaPeriodoReviewTest.findFirstOrThrow();
+    expect(salvo.itensCaixa).toBeNull();
+    expect(JSON.stringify(salvo)).not.toContain('falha-restrita-da-avaliacao');
+    expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
+  });
+
   it('preserva uma avaliação publicada de cinco estrelas quando o resumo retorna 404', async () => {
     const q = await preparar();
     await q.solicitar();
