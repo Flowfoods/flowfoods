@@ -308,10 +308,15 @@ export function conferirResumoReview(entrada: unknown, resposta: unknown) {
   exigir(resultado.success, 'ESQUEMA', 'Resposta do resumo Review fora do formato esperado.');
   conferirLojaInformada(merchantId, resultado.data);
   const { totalReviewsCount, validReviewsCount, score } = resultado.data;
+  const nota = score === 0 ? null : score ?? null;
+  exigir(totalReviewsCount == null || validReviewsCount == null || validReviewsCount <= totalReviewsCount,
+    'DIVERGENCIA', 'O resumo Review indica mais avaliações válidas que o total.');
+  exigir(nota === null || (totalReviewsCount !== 0 && validReviewsCount !== 0),
+    'DIVERGENCIA', 'O resumo Review informa uma nota sem avaliações que a sustentem.');
   return {
     merchantIdSolicitado: merchantId,
     totalAvaliacoes: totalReviewsCount ?? null,
     avaliacoesValidas: validReviewsCount ?? null,
-    nota: score === 0 ? null : score ?? null,
+    nota,
   };
 }
