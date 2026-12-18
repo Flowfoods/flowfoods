@@ -53,7 +53,10 @@ function ResultadoDoPeriodo({ recibo: r, caixa, base, lojaId, vozDoCliente }: {
       </div>}
       {r.motivo && <p className="mt-1 text-sm text-suave">{r.motivo}</p>}
     </div>
-    {completo ? r.total === 0 ? <p className="text-sm">O iFood confirmou que não há avaliações neste período.</p> : <>
+    {completo ? r.total === 0 ? <div className="space-y-1 text-sm">
+      <p>A consulta ao iFood não retornou avaliações para este período.</p>
+      <p className="text-suave">Avaliações recentes podem aparecer mais tarde. Consulte novamente incluindo a data da avaliação.</p>
+    </div> : <>
       <dl className="grid gap-2 text-sm sm:grid-cols-3">
         <div><dt className="text-suave">Avaliações no período</dt><dd>{r.total}</dd></div>
         <div><dt className="text-suave">Média das avaliações com nota</dt>

@@ -8,7 +8,7 @@ import { armazemDoBanco } from '../core/armazem-token';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { mesmaOrigemReview, origemDoPeriodoReview } from '../core/consulta-periodo-review-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
-import { acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReviewPorPedido, ErroContratoReview, itemDoReciboReviewTest } from './review-leitura';
+import { acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReview, ErroContratoReview, itemDoReciboReviewTest } from './review-leitura';
 import { transporteFetch } from './transporte';
 import { lerRetryAfter } from './respostas';
 
@@ -130,7 +130,7 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   let resumoConferido = false;
   if (oficial.ok && oficial.status === 200) {
     try {
-      const agregado = conferirResumoReviewPorPedido({ merchantId: r.merchantId }, oficial.dados);
+      const agregado = conferirResumoReview({ merchantId: r.merchantId }, oficial.dados);
       if ((agregado.avaliacoesValidas !== null && agregado.totalAvaliacoes !== null && agregado.avaliacoesValidas > agregado.totalAvaliacoes) ||
         (agregado.avaliacoesValidas === 0 && agregado.nota !== null)) {
         throw new Error('Contagens divergentes no resumo.');

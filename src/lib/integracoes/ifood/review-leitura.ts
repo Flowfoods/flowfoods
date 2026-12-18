@@ -31,7 +31,18 @@ const avaliacaoSchema = z.object({
   replies: z.array(z.object({ from: texto.nullish() })),
 });
 
-const paginaSchema = z.object({
+const referencia = z.object({ id: guidReview.nullish() }).nullish();
+const lojaInformadaSchema = z.object({ merchantId: guidReview.nullish(), merchant: referencia });
+
+// Mesmo um HTTP 200 pode trazer uma indicação de falha junto de uma contagem zero.
+const respostaReviewSchema = lojaInformadaSchema.extend({
+  success: z.literal(true).optional(),
+  error: z.literal(false).nullish(),
+  errors: z.array(z.unknown()).max(0).nullish(),
+  errorType: z.null().optional(),
+});
+
+const paginaSchema = respostaReviewSchema.extend({
   page: contagem,
   size: contagem,
   total: contagem.optional(),
@@ -39,12 +50,12 @@ const paginaSchema = z.object({
   reviews: z.array(avaliacaoSchema).max(TAMANHO_MAXIMO),
 });
 
-const respostaDetalheSchema = avaliacaoSchema.extend({ merchant: z.object({ id: guidReview.optional() }).nullish() });
-const referencia = z.object({ id: guidReview.nullish() }).nullish();
-const lojaInformadaSchema = z.object({ merchantId: guidReview.nullish(), merchant: referencia });
+const respostaDetalheSchema = respostaReviewSchema.extend({
+  ...avaliacaoSchema.shape, merchant: z.object({ id: guidReview.optional() }).nullish(),
+});
 const vinculoSchema = lojaInformadaSchema.extend({ orderId: guidReview.nullish(), order: referencia });
 const vinculosDaPaginaSchema = z.object({ reviews: z.array(vinculoSchema).max(TAMANHO_MAXIMO) });
-const respostaResumoSchema = z.object({
+const respostaResumoSchema = respostaReviewSchema.extend({
   totalReviewsCount: contagem.nullish(),
   validReviewsCount: contagem.nullish(),
   score: z.number().min(1).max(5).or(z.literal(0)).nullish(),
@@ -186,6 +197,7 @@ export function conferirPaginaReview(entrada: unknown, resposta: unknown) {
   const resultado = paginaSchema.safeParse(resposta);
   exigir(resultado.success, 'ESQUEMA', 'Resposta da listagem Review fora do formato esperado.');
   const dados = resultado.data;
+  conferirLojaInformada(consulta.merchantId, dados);
   const estado = conferirContagem(consulta, dados);
   const ids = new Set<string>();
   for (const avaliacao of dados.reviews) {
@@ -213,8 +225,8 @@ export function conferirDetalheReview(entrada: unknown, resposta: unknown) {
   exigir(resultado.success, 'ESQUEMA', 'Resposta do detalhe Review fora do formato esperado.');
   const dados = resultado.data;
   exigir(dados.id === reviewId, 'IDENTIDADE', 'O detalhe Review indica outra avaliação.');
+  conferirLojaInformada(merchantId, dados);
   if (!dados.merchant?.id) return { estado: 'loja-nao-confirmada' } as const;
-  exigir(dados.merchant.id === merchantId, 'IDENTIDADE', 'O detalhe Review indica outra loja.');
   return { estado: 'conferido', merchantId, avaliacao: projetarAvaliacao(dados) } as const;
 }
 
@@ -294,6 +306,7 @@ export function conferirResumoReview(entrada: unknown, resposta: unknown) {
   const { merchantId } = lerParametrosDoResumo(entrada);
   const resultado = respostaResumoSchema.safeParse(resposta);
   exigir(resultado.success, 'ESQUEMA', 'Resposta do resumo Review fora do formato esperado.');
+  conferirLojaInformada(merchantId, resultado.data);
   const { totalReviewsCount, validReviewsCount, score } = resultado.data;
   return {
     merchantIdSolicitado: merchantId,
@@ -301,12 +314,4 @@ export function conferirResumoReview(entrada: unknown, resposta: unknown) {
     avaliacoesValidas: validReviewsCount ?? null,
     nota: score === 0 ? null : score ?? null,
   };
-}
-
-export function conferirResumoReviewPorPedido(entrada: { merchantId: string }, resposta: unknown) {
-  const resumo = conferirResumoReview(entrada, resposta);
-  const loja = lojaInformadaSchema.safeParse(resposta);
-  exigir(loja.success, 'ESQUEMA', 'A identidade da loja no resumo Review tem formato inesperado.');
-  conferirLojaInformada(resumo.merchantIdSolicitado, loja.data);
-  return resumo;
 }

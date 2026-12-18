@@ -72,11 +72,15 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
       await expect(page).toHaveURL(url => url.pathname === '/rodolfo/erp/' + slug + '/crm-clube/voz-do-cliente');
       return new URL(page.url());
     };
+    const conferirListaVazia = async () => {
+      await expect(page.getByText('A consulta ao iFood não retornou avaliações para este período.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Avaliações recentes podem aparecer mais tarde. Consulte novamente incluindo a data da avaliação.', { exact: true })).toBeVisible();
+    };
     const vazio = await origem.publicar([], null);
     await origem.cadastrarPoliticaOficial(origem.vizinha.id);
     await abrir(page, central);
     const politicaOficial = page.getByRole('region', { name: 'Política para rascunhos oficiais', exact: true });
-    await expect(page.getByText('O iFood confirmou que não há avaliações neste período.', { exact: true })).toBeVisible();
+    await conferirListaVazia();
     await expect(politicaOficial.getByText('Aguardando cadastro', { exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Abrir demonstração da Voz do Cliente' }).click();
     await expect(page.getByText('Demonstração · avaliação fictícia', { exact: true })).toBeVisible();
@@ -88,7 +92,7 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await page.reload();
     await expect(politicaOficial.getByText('Política desta loja · Versão 1', { exact: true })).toBeVisible();
     await expect(politicaOficial).toContainText(/Limite para aprovação interna\s*·\s*850 caracteres/);
-    await expect(page.getByText('O iFood confirmou que não há avaliações neste período.', { exact: true })).toBeVisible();
+    await conferirListaVazia();
     await conferirCasos(0, 1);
     await abrir(page, '/rodolfo/integracoes/' + slug + '/review?loja=' + origem.vizinha.id);
     await expect(page.getByText('Consulta oficial indisponível para esta loja.', { exact: true })).toBeVisible();

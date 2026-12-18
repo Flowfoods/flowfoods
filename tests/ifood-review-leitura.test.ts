@@ -58,6 +58,33 @@ describe('Review v2 · solicitações de leitura', () => {
   });
 });
 
+describe('Review v2 · consistência do retorno', () => {
+  it.each([
+    { success: false }, { errors: [{ code: 'FALHA' }] }, { error: { code: 'FALHA' } }, { errorType: 'INVALID_PARAMETER' },
+  ])('recusa sinal de falha junto de dados aparentemente válidos (%j)', campos => {
+    const erro = expect.objectContaining({ codigo: 'ESQUEMA' });
+    expect(() => conferirPaginaReview(periodo, pagina([], campos))).toThrow(erro);
+    expect(() => conferirPaginaReview(periodo, pagina([avaliacao()], campos))).toThrow(erro);
+    expect(() => conferirDetalheReview(escolha, avaliacao(1, { merchant: { id: loja }, ...campos }))).toThrow(erro);
+    expect(() => conferirResumoReview(consultaResumo, { totalReviewsCount: 0, ...campos })).toThrow(erro);
+  });
+
+  it('recusa outra loja na raiz mesmo com uma lista vazia ou um identificador correto em paralelo', () => {
+    const erro = expect.objectContaining({ codigo: 'IDENTIDADE' });
+    expect(() => conferirPaginaReview(periodo, pagina([], { merchantId: outraLoja }))).toThrow(erro);
+    expect(() => conferirPaginaReview(periodo, pagina([], { merchantId: loja, merchant: { id: outraLoja } }))).toThrow(erro);
+    expect(() => conferirDetalheReview(escolha, avaliacao(1, { merchantId: outraLoja, merchant: { id: loja } }))).toThrow(erro);
+    expect(() => conferirResumoReview(consultaResumo, { totalReviewsCount: 0, merchantId: outraLoja })).toThrow(erro);
+  });
+
+  it('aceita o zero explícito e dados de sucesso da loja solicitada', () => {
+    const campos = { success: true, error: false, errors: [], merchantId: loja.toUpperCase(), merchant: { id: loja } };
+    expect(conferirPaginaReview(periodo, pagina([], campos))).toMatchObject({ estado: 'vazia', total: 0 });
+    expect(conferirDetalheReview(escolha, avaliacao(1, campos)).estado).toBe('conferido');
+    expect(conferirResumoReview(consultaResumo, { totalReviewsCount: 0, ...campos }).totalAvaliacoes).toBe(0);
+  });
+});
+
 describe('Review v2 · conferência da listagem', () => {
   it.each([{ paginas: [1, 2, 3] }, { paginas: [0, 50, 100] }])('aceita uma sequência estável $paginas', ({ paginas }) => {
     const conferir = acompanharPaginacaoReview(50);
