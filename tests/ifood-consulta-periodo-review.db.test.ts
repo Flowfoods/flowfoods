@@ -70,6 +70,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       camposDoItem?: (indice: number) => Record<string, unknown>;
       paginaInformada?: (pagina: number) => number;
       respostaDaLista?: { status: number; corpo: string };
+      dadosDoResumo?: { totalReviewsCount?: number; validReviewsCount?: number; score?: number };
     } = {}) => {
       const avaliacoes = notas.map((score, indice) => ({
         id: randomUUID(), merchantId, createdAt: dia + 'T18:00:00Z', score,
@@ -107,7 +108,8 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
         }
         expect(caminho.endsWith('/summary')).toBe(true);
         await opcoes.duranteResumo?.();
-        return json({ merchantId, totalReviewsCount: 80, validReviewsCount: 75, score: 4.8 }, opcoes.resumo);
+        const dados = opcoes.dadosDoResumo ?? { totalReviewsCount: 80, validReviewsCount: 75, score: 4.8 };
+        return json({ merchantId, ...dados }, opcoes.resumo);
       };
       await processarUmaConsultaPeriodoReviewTest(parceiro.id, {
         env, transporte, armazem: armazemEmMemoria(),
@@ -384,6 +386,20 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(leitura?.caixa).toBeNull();
     expect(JSON.stringify(leitura)).not.toContain('erro-ficticio-restrito');
     expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
+  });
+
+  it.each([
+    { totalReviewsCount: 1, validReviewsCount: 2 },
+    { validReviewsCount: 0, score: 5 },
+    { totalReviewsCount: 0, score: 5 },
+  ])('preserva a lista e descarta as métricas de um resumo contraditório (%j)', async dadosDoResumo => {
+    const q = await preparar();
+    await q.solicitar();
+    await q.gerar([5], { dadosDoResumo });
+    expect(await q.ler()).toMatchObject({
+      estado: 'INCONCLUSIVA', cobertura: 'COMPLETA', total: 1, distribuicao: [0, 0, 0, 0, 1],
+      httpLista: 200, httpResumo: 200, totalResumo: null, validasResumo: null, notaResumo: null,
+    });
   });
 
   it('preserva uma avaliação publicada de cinco estrelas quando o resumo retorna 404', async () => {

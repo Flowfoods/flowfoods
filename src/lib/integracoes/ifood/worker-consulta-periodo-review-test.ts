@@ -131,10 +131,6 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   if (oficial.ok && oficial.status === 200) {
     try {
       const agregado = conferirResumoReview({ merchantId: r.merchantId }, oficial.dados);
-      if ((agregado.avaliacoesValidas !== null && agregado.totalAvaliacoes !== null && agregado.avaliacoesValidas > agregado.totalAvaliacoes) ||
-        (agregado.avaliacoesValidas === 0 && agregado.nota !== null)) {
-        throw new Error('Contagens divergentes no resumo.');
-      }
       resultado.totalResumo = agregado.totalAvaliacoes;
       resultado.validasResumo = agregado.avaliacoesValidas;
       resultado.notaResumo = agregado.nota;

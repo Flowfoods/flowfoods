@@ -181,6 +181,20 @@ describe('Review v2 · resumo por loja', () => {
     });
   });
 
+  it.each([
+    { totalReviewsCount: 1, validReviewsCount: 2 },
+    { totalReviewsCount: 3, validReviewsCount: 0, score: 4.5 },
+    { totalReviewsCount: 0, score: 5 },
+  ])('recusa métricas contraditórias no resumo (%j)', resposta => {
+    expect(() => conferirResumoReview(consultaResumo, resposta)).toThrow(expect.objectContaining({ codigo: 'DIVERGENCIA' }));
+  });
+
+  it('não deduz contagem zero quando apenas a nota foi informada', () => {
+    expect(conferirResumoReview(consultaResumo, { score: 4.5 })).toMatchObject({
+      totalAvaliacoes: null, avaliacoesValidas: null, nota: 4.5,
+    });
+  });
+
   it('preserva zero explícito nas contagens e só retorna nota dentro da escala', () => {
     expect(conferirResumoReview(consultaResumo, { totalReviewsCount: 0, validReviewsCount: 0, score: 0 })).toMatchObject({
       totalAvaliacoes: 0, avaliacoesValidas: 0, nota: null,

@@ -568,6 +568,9 @@ describe('conferência da avaliação de um pedido específico', () => {
     { caso: 'merchant.id conflitante', dados: { totalReviewsCount: 1, merchantId: LOJA, merchant: { id: OUTRA_LOJA } }, estado: 'erro-identidade' },
     { caso: 'agregados nulos', dados: { totalReviewsCount: null, validReviewsCount: null, score: null }, estado: 'sem-metricas' },
     { caso: 'apenas nota zero', dados: { score: 0 }, estado: 'sem-metricas' },
+    { caso: 'mais avaliações válidas que o total', dados: { totalReviewsCount: 1, validReviewsCount: 2 }, estado: 'erro-contrato' },
+    { caso: 'nota sem avaliações válidas', dados: { validReviewsCount: 0, score: 5 }, estado: 'erro-contrato' },
+    { caso: 'nota com total zero', dados: { totalReviewsCount: 0, score: 5 }, estado: 'erro-contrato' },
   ])('mantém o detalhe confirmado e o resultado inconclusivo para resumo com $caso', async ({ dados, estado }) => {
     const m = montar({ respostas: {
       [LISTA]: pagina([alvo]), [DETALHE]: json(detalhe), [RESUMO]: json(dados),
