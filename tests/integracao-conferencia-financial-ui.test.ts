@@ -70,7 +70,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     expect(tela).toContain('Nenhuma leitura da API disponível para esta loja e competência.');
     expect(tela).not.toContain('R$');
     ler.mockResolvedValue({ ...consulta, ambiente: 'PRODUCAO', evidenciasEventos: [{ id: 'leitura', conexaoId: 'c1', marcaId: null,
-      nomeMarca: null, nomeConexao: 'Vínculo sintético', observadoEm: new Date(), paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
+      nomeMarca: null, nomeConexao: 'Vínculo sintético', observadoEm: new Date(), paginas: 1, eventos: 2, eventosComId: null, impactoCentavos: '0', pendencias: [] }] });
     expect(await html({ loja: loja.id, competencia: '2026-06' })).toContain('R$ 0,00');
   });
 
@@ -173,7 +173,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     expect(tela).toContain('fonteLeitura=*#leituras-api');
     expect(tela).not.toContain('Ver leituras anteriores');
     const leitura = { ...origem, id: 'observacao-anterior', marcaId: null, observadoEm: new Date('2026-07-01T00:00:00Z'),
-      paginas: 1, eventos: 2, impactoCentavos: '110', pendencias: [] };
+      paginas: 1, eventos: 2, eventosComId: null, impactoCentavos: '110', pendencias: [] };
     ler.mockResolvedValue({ ...base, evidenciasEventos: [leitura], filtroEventos: { ...filtroEventos, proxima: leitura.id } });
     expect(await renderizar({ conexao: 'c2' })).toContain('fonteLeitura=c2&amp;antesLeitura=observacao-anterior#leituras-api');
     ler.mockResolvedValue({ ...base, filtroEventos: { ...filtroEventos, antes: leitura.id } });
@@ -193,7 +193,7 @@ describe('tela de conferência Financial · fontes e navegação', () => {
     const [a, b] = origens;
     const base = { ...consulta, ambiente: 'PRODUCAO' as const, filtroEventos: { conexaoId: b.conexaoId, origens, antes: null, proxima: null } };
     ler.mockResolvedValue({ ...base, evidenciasEventos: [{ ...b, id: 'leitura', marcaId: null, observadoEm: new Date(),
-      paginas: 1, eventos: 2, impactoCentavos: '0', pendencias: [] }] });
+      paginas: 1, eventos: 2, eventosComId: null, impactoCentavos: '0', pendencias: [] }] });
     const tela = await html({}, central);
     const rotulo = (id: string) => nome + ' · origem final ' + id.slice(-8);
     expect(tela).toContain(rotulo(a.conexaoId) + '</a>');

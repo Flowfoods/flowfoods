@@ -124,7 +124,7 @@ describe('conferência mensal Financial · leitura por loja', () => {
     const m = clienteDeTeste();
     const alcance = acesso();
     const leitura = { id: 'leitura-api', conexaoId: 'c1', marcaId: null, nomeMarca: null, nomeConexao: 'Conexão da loja',
-      observadoEm: new Date('2026-03-01T02:00:00Z'), paginas: 2, eventos: 3, impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] };
+      observadoEm: new Date('2026-03-01T02:00:00Z'), paginas: 2, eventos: 3, eventosComId: 2, impactoCentavos: null, pendencias: ['MOEDA_NAO_COMPROVADA'] };
     vi.mocked(listarEvidenciasEventosFinancial).mockResolvedValueOnce([leitura]);
     expect(await lerConferenciaFinancial(m.cliente, alcance, contexto, { lojaId: m.loja.id, competencia: '2026-02' }))
       .toMatchObject({ evidenciasEventos: [leitura], fonteMensal: 'SEM_DADOS' });
