@@ -683,6 +683,7 @@ model ParceiroFlow {
   erpPedidosVenda              PedidoVenda[]
   erpOfertasCatalogFicha       OfertaCatalogFicha[]
   erpReleiturasCatalogTest     ReleituraCatalogTest[]
+  erpGestaoCatalogTest         GestaoCatalogTest[]
   erpReleiturasStatusMerchant  ReleituraStatusMerchantTest[]
   erpJanelasEventsTest         JanelaEventsTest[]
   erpComandosCozinhaTest       ComandoCozinhaTest[]
@@ -3447,6 +3448,7 @@ model OfertaCatalogFicha {
   @@unique([parceiroId, id], map: "OfertaCatalogFicha_parceiro_id_key")
   @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
   releituras ReleituraCatalogTest[]
+  gestoesCatalogTest     GestaoCatalogTest[]
   leiturasStatusMerchant ReleituraStatusMerchantTest[]
   janelasEventsTest      JanelaEventsTest[]
 }
@@ -3478,6 +3480,29 @@ model ReleituraCatalogTest {
   concluidoEm    DateTime?                @db.Timestamptz(3)
 
   @@index([parceiroId, ofertaId, solicitadoEm], map: "ReleituraCatalogTest_historico_idx")
+}
+
+// Uma etapa de alteração no catálogo TEST só pode ser solicitada uma vez por oferta.
+model GestaoCatalogTest {
+  id             String             @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow       @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId       String
+  oferta         OfertaCatalogFicha @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict)
+  conexaoId      String
+  consultaSha256 String
+  usuarioId      String
+  etapa          Int
+  operacao       String
+  estado         String             @default("PENDENTE")
+  solicitadoEm   DateTime           @default(now()) @db.Timestamptz(3)
+  iniciadoEm     DateTime?          @db.Timestamptz(3)
+  concluidoEm    DateTime?          @db.Timestamptz(3)
+  dados          Json
+  recibo         Json?
+
+  @@unique([parceiroId, ofertaId, etapa], map: "GestaoCatalogTest_etapa_key")
+  @@index([parceiroId, estado, solicitadoEm], map: "GestaoCatalogTest_fila_idx")
 }
 
 enum EstadoReleituraStatusMerchantTest {

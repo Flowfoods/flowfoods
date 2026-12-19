@@ -10,6 +10,7 @@ import { escolherProdutoOferta } from '@/lib/erp/ofertas-catalog-fichas';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { ligarConexao, mudarModulo } from '@/lib/integracoes/core/conexoes';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import { processarGestaoCatalogTeste } from '@/lib/integracoes/ifood/worker-gestao-catalog-test';
 import { executarConferenciaCatalogItemTest } from '@/lib/integracoes/ifood/conferencia-catalog-item-test';
 import { executarConferenciaProdutoPedidoTest } from '@/lib/integracoes/ifood/conferencia-produto-pedido-test';
 import { enviarAckPendenteIfood, gravarLoteEventsIfood } from '@/lib/integracoes/ifood/events-inbox';
@@ -22,6 +23,7 @@ import { executarPreviaCatalogFichaTest } from '@/lib/integracoes/ifood/previa-c
 import { executarRegistroOfertaFichaTest } from '@/lib/integracoes/ifood/registrar-oferta-ficha-test';
 import { processarUmaReleituraCatalogTest } from '@/lib/integracoes/ifood/worker-releitura-catalog-test';
 import { lerReleituraOfertaCatalogTest, solicitarReleituraOfertaCatalogTest } from '@/lib/integracoes/core/releitura-oferta-catalog-test';
+import { lerGestaoCatalogTeste, solicitarGestaoCatalogTeste } from '@/lib/integracoes/core/gestao-catalog-test';
 import { lerReleituraStatusMerchantTest, solicitarReleituraStatusMerchantTest } from '@/lib/integracoes/core/releitura-status-merchant-test';
 import { processarUmaReleituraStatusMerchantTest } from '@/lib/integracoes/ifood/worker-releitura-status-merchant-test';
 import { amostraMerchantJanelaEventsTestVigente, lerJanelaEventsTest, registrarAmostraMerchantJanelaEventsTest,
@@ -664,6 +666,194 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     await leitura.processar();
     expect(leitura.caminhos).toEqual(['/authentication/v1.0/oauth/token','/merchant/v1.0/merchants']);
     expect(await cliente.releituraStatusMerchantTest.findFirst()).toMatchObject({ estado: 'FALHA', httpStatus: null, disponivel: null });
+  });
+
+  it.each([false,true])('confere fila e transporte simulado sem repetir efeitos, opção compartilhada %s', async compartilhada => {
+    const { alvo, oferta, cliente, ctx: base } = await prepararReleitura();
+    const admin = await db.user.create({ data:{ email:randomUUID() + '@example.invalid' } });
+    operadores.push(admin.id);
+    const ctx = { ...base, sessao:{ ...base.sessao, userId:admin.id } };
+    const deps = consultar(alvo).deps;
+    const config = { ...env, IFOOD_CATALOG_TEST_ALVO:JSON.stringify([cliente.parceiroId,oferta.id,oferta.appId,oferta.merchantId,admin.id]) };
+    const api = '/catalog/v2.0/merchants/' + alvo.merchant;
+    const categoriaId = randomUUID();
+    const categorias = [{ id:'cat', name:'Existente', status:'AVAILABLE', index:0 }];
+    type Venda = { id:string;status:string;price:{ value:number } };
+    const itens = new Map<string,{item:Venda;options:Venda[]}>();
+    const gravacoes:string[] = [];
+    const transporte:Transporte = async req=>{
+      const path = new URL(req.url).pathname;
+      const json = (d:unknown,status=200)=>({status,cabecalhos:{'x-request-id':randomUUID()},corpo:JSON.stringify(d)});
+      if (!path.startsWith(api)) return deps.transporte(req);
+      const rota = path.substring(api.length);
+      if (rota === '/catalogs') return deps.transporte(req);
+      if (req.metodo === 'GET') {
+        if (rota === '/catalogs/menu/categories') return json(categorias);
+        if (rota === '/categories/' + categoriaId + '/items') return json([...itens.keys()].map(id=>({id})));
+        if (rota === '/categories/cat/items') return json([{id:oferta.itemId}]);
+        if (rota === '/items/' + oferta.itemId + '/flat') {
+          const opcoes = [...itens.values()].flatMap(i=>i.options);
+          return json({item:{id:oferta.itemId,categoryId:'cat'},options:compartilhada ? [opcoes[0]] : []});
+        }
+        const flat = /^\/items\/([^/]+)\/flat$/.exec(rota);
+        if (flat && itens.has(flat[1])) return json(itens.get(flat[1]));
+        return json({error:'NOT_FOUND'},404);
+      }
+      const dados = JSON.parse(req.corpo!);
+      gravacoes.push(req.metodo + ' ' + rota);
+      if (req.metodo === 'POST' && rota === '/catalogs/menu/categories') {
+        categorias.push({ ...dados,id:categoriaId,index:1 });
+        return json({id:categoriaId},201);
+      }
+      if (req.metodo === 'PUT' && rota === '/items' && dados.item.categoryId === categoriaId && !itens.has(dados.item.id)) {
+        itens.set(dados.item.id,dados);
+        return json({},202);
+      }
+      const recurso = dados.itemId ? itens.get(dados.itemId)?.item :
+        [...itens.values()].flatMap(i=>i.options).find(o=>o.id === dados.optionId);
+      if (!recurso || req.metodo !== 'PATCH') return json({ error:'NOT_FOUND' },404);
+      if (dados.price) recurso.price = dados.price;
+      if (dados.status) recurso.status = dados.status;
+      return json(null);
+    };
+    const rodar = ()=>processarGestaoCatalogTeste(cliente.parceiroId,{...deps,env:config,transporte},db);
+    for (let etapa = 1; etapa <= 8; etapa++) {
+      const entrada = etapa === 2 || etapa === 3 ? {nome:'Pão de queijo ' + etapa, descricao:'Com acentuação',centavos:2550} :
+        etapa === 4 || etapa === 5 ? {centavos:etapa === 4 ? 2850 : 450} : {};
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,etapa,entrada,true,config)).ok).toBe(true);
+      await Promise.all([rodar(),rodar()]);
+      const linha = await cliente.gestaoCatalogTest.findFirstOrThrow({where:{etapa}});
+      if (compartilhada && etapa === 5) {
+        expect(linha.estado).toBe('FALHA');
+        expect(gravacoes).toHaveLength(4);
+        expect(gravacoes).not.toContain('PATCH /options/price');
+        return;
+      }
+      expect(linha.estado, JSON.stringify(linha.recibo)).toBe('CONFIRMADO');
+      expect(gravacoes.length).toBe(etapa);
+      expect(JSON.stringify(linha.recibo)).not.toContain('fixture-local');
+      expect(JSON.stringify(linha.recibo)).not.toContain(alvo.merchant);
+    }
+    expect(gravacoes).toEqual(['POST /catalogs/menu/categories','PUT /items','PUT /items','PATCH /items/price',
+      'PATCH /options/price','PATCH /options/status','PATCH /items/status','PATCH /items/status']);
+    expect(itens.size).toBe(2);
+    expect(itens.has(oferta.itemId)).toBe(false);
+    expect([...itens.values()].map(v=>v.item.status)).toEqual(['UNAVAILABLE','UNAVAILABLE']);
+    expect(categorias[0]).toEqual({ id:'cat', name:'Existente', status:'AVAILABLE', index:0 });
+    expect(await lerGestaoCatalogTeste(ctx,oferta.id,config)).toMatchObject({
+      precoComposto:2850,precoQueijo:450,simples:'Pão de queijo 2',composto:'Pão de queijo 3',
+    });
+    expect(await cliente.ofertaCatalogFicha.findFirstOrThrow()).toEqual(oferta);
+  }, 60000);
+
+  it('gestão Catalog TEST exige confirmação e alvo explícitos e só libera o item após a categoria', async () => {
+    const { cliente, oferta, ctx: base } = await prepararReleitura();
+    const admin = await db.user.create({ data: { email: randomUUID() + '@example.invalid' } });
+    operadores.push(admin.id);
+    const ctx = { ...base, sessao: { ...base.sessao, userId: admin.id } };
+    const alvo = [cliente.parceiroId, oferta.id, oferta.appId, oferta.merchantId, admin.id];
+    const configuracao = { ...env, IFOOD_CATALOG_TEST_ALVO: JSON.stringify(alvo) };
+    const primeira = () => solicitarGestaoCatalogTeste(ctx, oferta.id, 1, {}, true, configuracao);
+    const segunda = () => solicitarGestaoCatalogTeste(ctx, oferta.id, 2,
+      { nome: 'Produto', descricao: 'Teste', centavos: 2450 }, true, configuracao);
+    expect((await solicitarGestaoCatalogTeste(ctx, oferta.id, 1, {}, true, env)).ok).toBe(false);
+    expect((await solicitarGestaoCatalogTeste(ctx, oferta.id, 1, {}, false, configuracao)).ok).toBe(false);
+    expect((await solicitarGestaoCatalogTeste({ ...ctx, podeEscrever: false }, oferta.id, 1, {}, true, configuracao)).ok).toBe(false);
+    for (let i = 0; i < alvo.length; i++) {
+      const outro = alvo.map((valor, n) => n === i ? randomUUID() : valor);
+      expect((await solicitarGestaoCatalogTeste(ctx, oferta.id, 1, {}, true,
+        { ...env, IFOOD_CATALOG_TEST_ALVO: JSON.stringify(outro) })).ok).toBe(false);
+    }
+    expect((await segunda()).ok).toBe(false);
+    const fila = cliente.gestaoCatalogTest;
+    expect(await fila.count()).toBe(0);
+    const cliques = await Promise.all([primeira(), primeira()]);
+    expect(cliques.filter(c => c.ok)).toHaveLength(1);
+    expect(await fila.count()).toBe(1);
+    const categoria = await fila.findFirstOrThrow();
+    expect(categoria).toMatchObject({ operacao: 'CRIAR_CATEGORIA', estado: 'PENDENTE', etapa: 1, usuarioId: admin.id,
+      dados: { lote: expect.any(String) } });
+    expect((await segunda()).ok).toBe(false);
+    const where = { id: categoria.id };
+    await fila.update({ where, data: { estado: 'EM_EXECUCAO', iniciadoEm: new Date() } });
+    expect((await segunda()).ok).toBe(false);
+    const categoriaId = randomUUID();
+    await fila.update({ where, data: { estado: 'CONFIRMADO', concluidoEm: new Date(),
+      recibo: { categoriaId, mensagem: 'Categoria confirmada.', chamadas: [{ http: 200 }] } } });
+    expect((await segunda()).ok).toBe(true);
+    expect(await fila.findFirst({ where: { etapa: 2 } })).toMatchObject({
+      operacao: 'CRIAR_SIMPLES', estado: 'PENDENTE', dados: { nome: 'Produto', centavos: 2450, ids: [expect.any(String), expect.any(String)] },
+    });
+    const painel = await lerGestaoCatalogTeste(ctx, oferta.id, configuracao);
+    expect(painel).toMatchObject({ simples: null, historico: [
+      { etapa: 1, estado: 'CONFIRMADO', http: [200] }, { etapa: 2, estado: 'PENDENTE', http: [] },
+    ] });
+    for (const interno of [...alvo, categoriaId, oferta.consultaSha256]) expect(JSON.stringify(painel)).not.toContain(interno);
+    expect(await lerGestaoCatalogTeste(ctx, oferta.id, env)).toBeNull();
+  });
+
+  it('gestão Catalog TEST exige a origem e a sequência e bloqueia reenvio após timeout', async () => {
+    const { cliente, oferta, ctx, alvo } = await prepararReleitura();
+    const outro = await parceiro();
+    const fila = cliente.gestaoCatalogTest;
+    const inicio = { parceiroId: cliente.parceiroId, ofertaId: oferta.id, conexaoId: oferta.conexaoId,
+      consultaSha256: oferta.consultaSha256, usuarioId: ctx.sessao.userId, etapa: 1, operacao: 'CRIAR_CATEGORIA',
+      dados: { lote: randomUUID() } };
+    const segunda = { ...inicio, etapa: 2, operacao: 'CRIAR_SIMPLES',
+      dados: { ids: [randomUUID(), randomUUID()], nome: 'Produto', descricao: 'Teste', centavos: 2450 } };
+    await expect(outro.gestaoCatalogTest.create({ data: { ...inicio, parceiroId: outro.parceiroId } })).rejects.toThrow();
+    await expect(fila.create({ data: { ...inicio, consultaSha256: '0'.repeat(64) } })).rejects.toThrow();
+    await expect(fila.create({ data: { ...inicio, operacao: 'PRECO_ITEM' } })).rejects.toThrow();
+    await expect(fila.create({ data: { ...inicio, dados: [] } })).rejects.toThrow();
+    await expect(fila.create({ data: segunda })).rejects.toThrow();
+    const primeira = await fila.create({ data: inicio });
+    expect(primeira).toMatchObject({ estado: 'PENDENTE', iniciadoEm: null, concluidoEm: null, recibo: null });
+    expect(await outro.gestaoCatalogTest.findFirst({ where: { id: primeira.id } })).toBeNull();
+    if (perfil.rls) {
+      expect(await outro.sql`SELECT id FROM "GestaoCatalogTest" WHERE id=${primeira.id}`).toEqual([]);
+    }
+    const where = { id: primeira.id };
+    const iniciar = { estado: 'EM_EXECUCAO', iniciadoEm: new Date() };
+    await expect(fila.update({ where, data: { ...iniciar, dados: { lote: randomUUID() } } })).rejects.toThrow();
+    const confirmar = { estado: 'CONFIRMADO', concluidoEm: new Date(), recibo: { categoriaId: randomUUID() } };
+    await expect(fila.update({ where, data: { ...confirmar, iniciadoEm: new Date() } })).rejects.toThrow();
+    await fila.update({ where, data: iniciar });
+    await expect(fila.update({ where, data: { ...confirmar, recibo: 'incorreto' } })).rejects.toThrow();
+    await fila.update({ where, data: confirmar });
+    await expect(fila.create({ data: inicio })).rejects.toThrow();
+    const { id } = await fila.create({ data: segunda });
+    await fila.update({ where: { id }, data: { estado: 'EM_EXECUCAO', iniciadoEm: new Date() } });
+    await fila.update({ where: { id }, data: { estado: 'INCERTO', concluidoEm: new Date(), recibo: { motivo: 'timeout' } } });
+    await expect(fila.update({ where: { id }, data: confirmar })).rejects.toThrow();
+    await expect(fila.create({ data: segunda })).rejects.toThrow();
+    await expect(fila.create({ data: { ...inicio, etapa: 3, operacao: 'CRIAR_COMPOSTO' } })).rejects.toThrow();
+    await expect(fila.deleteMany({ where: { ofertaId: oferta.id } })).rejects.toThrow();
+    expect(await fila.count()).toBe(2);
+    expect(await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome)).toMatchObject({ ok: true });
+    expect(await fila.findFirst({ where: { id } })).toMatchObject({ estado: 'INCERTO' });
+  });
+
+  it('gestão Catalog TEST admite uma única oferta ativa por conexão e recusa origem pausada', async () => {
+    const { cliente, oferta, ctx, alvo } = await prepararReleitura();
+    const item = randomUUID();
+    await consultar(alvo, { item, contextoId: randomUUID() }).registrar();
+    const outra = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { itemId: item } });
+    const fila = cliente.gestaoCatalogTest;
+    const solicitar = (f: typeof oferta) => fila.create({ data: {
+      parceiroId: cliente.parceiroId, ofertaId: f.id, conexaoId: f.conexaoId, consultaSha256: f.consultaSha256,
+      usuarioId: ctx.sessao.userId, etapa: 1, operacao: 'CRIAR_CATEGORIA', dados: { lote: randomUUID() },
+    } });
+    const tentativas = await Promise.allSettled([solicitar(oferta), solicitar(outra)]);
+    expect(tentativas.filter(t => t.status === 'fulfilled')).toHaveLength(1);
+    const ativa = await fila.findFirstOrThrow();
+    const restante = ativa.ofertaId === oferta.id ? outra : oferta;
+    const where = { id: ativa.id };
+    await fila.update({ where, data: { estado: 'EM_EXECUCAO', iniciadoEm: new Date() } });
+    await expect(solicitar(restante)).rejects.toThrow();
+    await fila.update({ where, data: { estado: 'FALHA', concluidoEm: new Date(), recibo: { motivo: 'recusa' } } });
+    expect(await mudarModulo(cliente, alvo.vinculoId, 'pausar', nome)).toMatchObject({ ok: true });
+    await expect(solicitar(restante)).rejects.toThrow();
+    expect(await fila.count()).toBe(1);
   });
 
   it('consolida dois cliques de nível 1 e só um worker confirma a leitura oficial sintética', async () => {

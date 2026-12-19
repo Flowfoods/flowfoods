@@ -1,0 +1,84 @@
+'use client';
+
+import { useState, useTransition, type FormEvent } from 'react';
+import { MensagemDeResposta, type RespostaDeAcao } from '@/components/erp/ui/botoes';
+import { Campo, CAMPO, MARCAR } from '@/components/erp/ui/campos';
+import { classeDeBotao } from '@/components/erp/ui/estilos';
+import { formatarDinheiro, lerDinheiro } from '@/lib/erp/unidades';
+
+export function FormularioGestao({ etapa, acao, precoAtual, solicitar }: {
+  etapa: number; acao: string; precoAtual: number | null; solicitar: (dados: FormData) => Promise<RespostaDeAcao>;
+}) {
+  const cadastro = etapa === 2 || etapa === 3;
+  const pedePreco = cadastro || etapa === 4 || etapa === 5;
+  const [preco, definirPreco] = useState('');
+  const [confirmado, confirmar] = useState(false);
+  const [resposta, responder] = useState<RespostaDeAcao | null>(null);
+  const [pendente, iniciar] = useTransition();
+  const [incerto, marcarIncerto] = useState(false);
+  const bloqueado = pendente || resposta?.ok || incerto;
+  const centavos = /^\d{1,3}(,\d{1,2})?$/.test(preco) ? lerDinheiro(preco) : null;
+  const problema = !pedePreco || !preco ? undefined
+    : !centavos ? 'Digite um valor de R$ 0,01 a R$ 999,99. Use vírgula para os centavos.'
+    : centavos === precoAtual ? 'Informe um preço diferente do atual.' : undefined;
+
+  function enviar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    if (bloqueado || !confirmado || problema) return;
+    const dados = new FormData(evento.currentTarget);
+    const foto = dados.get('foto');
+    // O transporte da ação pode dar nome ao File vazio gerado pelo navegador.
+    if (foto && typeof foto !== 'string' && !foto.name && !foto.size && dados.getAll('foto').length === 1) {
+      dados.delete('foto');
+    }
+    if (foto && typeof foto !== 'string' && foto.size > 240 * 1024) {
+      responder({ ok: false, mensagem: 'A foto excede 240 KB. Escolha um arquivo menor.' });
+      confirmar(false);
+      return;
+    }
+    confirmar(false);
+    iniciar(async () => {
+      try {
+        responder(await solicitar(dados));
+      } catch {
+        marcarIncerto(true);
+        responder({ ok: false, mensagem: 'A resposta não chegou. Atualize o andamento e confira o histórico.' });
+      }
+    });
+  }
+
+  return <form method="post" onSubmit={enviar} className="space-y-3" aria-busy={pendente}>
+    <fieldset disabled={bloqueado} className="min-w-0 space-y-3" onChange={() => { confirmar(false); responder(null); }}>
+      <legend className="sr-only">{acao}</legend>
+      {cadastro && <>
+        <Campo id="catalogo-test-nome" rotulo="Nome do item">
+          <input className={CAMPO} id="catalogo-test-nome" name="nome" maxLength={100} required />
+        </Campo>
+        <Campo id="catalogo-test-descricao" rotulo="Descrição">
+          <input className={CAMPO} id="catalogo-test-descricao" name="descricao" maxLength={500} required />
+        </Campo>
+        <Campo id="catalogo-test-foto" rotulo="Foto do item (opcional)" ajuda="Use um arquivo PNG ou JPG de até 240 KB.">
+          <input className={CAMPO + ' min-w-0'} id="catalogo-test-foto" name="foto" type="file" accept="image/png,image/jpeg,.jpg,.jpeg" />
+        </Campo>
+      </>}
+      {pedePreco && <div className="max-w-xs">
+        <Campo id="catalogo-test-preco" rotulo={cadastro ? 'Preço do item (R$)' : 'Novo preço (R$)'} erro={problema}>
+          <input className={CAMPO} id="catalogo-test-preco" name="preco" inputMode="decimal" placeholder="0,00"
+            aria-invalid={!!problema} aria-describedby={problema ? 'catalogo-test-preco-erro' : undefined}
+            required maxLength={6} value={preco} onChange={e => definirPreco(e.target.value)} />
+        </Campo>
+      </div>}
+    </fieldset>
+    <label className="flex min-h-11 items-center gap-3">
+      <input type="checkbox" name="confirmado" value="sim" className={MARCAR} checked={confirmado}
+        required disabled={bloqueado || !!problema || (pedePreco && !centavos)} onChange={e => confirmar(e.target.checked)} />
+      <span>{pedePreco && !problema && centavos
+        ? `Confirmo o preço de ${formatarDinheiro(centavos)} e autorizo a alteração no iFood TEST.`
+        : 'Autorizo esta alteração no iFood TEST.'}</span>
+    </label>
+    <button type="submit" className={classeDeBotao(etapa >= 6 ? 'perigo' : 'primario')} disabled={!confirmado || bloqueado || !!problema}>
+      {pendente ? 'Solicitando…' : 'Enviar ao iFood TEST'}
+    </button>
+    <MensagemDeResposta resposta={resposta} />
+  </form>;
+}

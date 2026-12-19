@@ -1,0 +1,69 @@
+'use server';
+
+import { Buffer } from 'node:buffer';
+import { revalidatePath } from 'next/cache';
+import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
+import { tipoPelosBytes, TIPOS_DE_FOTO } from '@/lib/erp/foto';
+import { lerDinheiro } from '@/lib/erp/unidades';
+import { solicitarGestaoCatalogTeste } from '@/lib/integracoes/core/gestao-catalog-test';
+import { etapasCatalog } from '@/lib/integracoes/ifood/catalog-test-plano';
+
+const limiteFoto = 240 * 1024;
+const recusar = (mensagem: string) => ({ ok: false, mensagem });
+
+function texto(dados: FormData, campo: string) {
+  const valores = dados.getAll(campo);
+  return valores.length === 1 && typeof valores[0] === 'string' ? valores[0].trim() : '';
+}
+
+async function lerFoto(dados: FormData) {
+  const arquivos = dados.getAll('foto');
+  if (!arquivos.length || (arquivos.length === 1 && arquivos[0] === '')) return undefined;
+  const [foto] = arquivos;
+  if (arquivos.length !== 1 || typeof foto === 'string') return null;
+  if (!foto.size && !foto.name) return undefined;
+  if (!foto.size || foto.size > limiteFoto) return null;
+  const bytes = Buffer.from(await foto.arrayBuffer());
+  const tipo = tipoPelosBytes(bytes);
+  if (bytes.length !== foto.size || (tipo !== 'jpg' && tipo !== 'png')) return null;
+  if (foto.type !== TIPOS_DE_FOTO[tipo] && !(tipo === 'jpg' && foto.type === 'image/jpg')) return null;
+  return `data:${TIPOS_DE_FOTO[tipo]};base64,${bytes.toString('base64')}`;
+}
+
+export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, etapa: number, dados: FormData) {
+  const ctx = await exigirParceiro(slug);
+  exigirPermissao(ctx, 'fichas.ver');
+  exigirPermissao(ctx, 'fichas.editar');
+  exigirPermissao(ctx, 'precos.editar');
+  exigirPermissao(ctx, 'integracao.ver');
+  if (!(dados instanceof FormData) || !Number.isInteger(etapa) || !etapasCatalog[etapa - 1]) {
+    return recusar('Confira a etapa do catálogo TEST.');
+  }
+  const confirmado = texto(dados, 'confirmado') === 'sim';
+  if (!confirmado) return recusar('Confirme a alteração no iFood TEST.');
+
+  let entrada: unknown = {};
+  if (etapa >= 2 && etapa <= 5) {
+    const preco = texto(dados, 'preco');
+    const centavos = /^\d{1,3}(,\d{1,2})?$/.test(preco) ? lerDinheiro(preco) : null;
+    if (centavos === null || centavos < 1 || centavos > 99999) return recusar('Informe um preço entre R$ 0,01 e R$ 999,99.');
+    entrada = { centavos };
+    if (etapa <= 3) {
+      const nome = texto(dados, 'nome');
+      const descricao = texto(dados, 'descricao');
+      if (!nome || nome.length > 100 || !descricao || descricao.length > 500 || /[\p{Cc}\p{Cf}<>]/u.test(nome + descricao)) {
+        return recusar('Confira o nome e a descrição. Use texto simples em uma linha.');
+      }
+      const foto = await lerFoto(dados).catch(() => null);
+      if (foto === null) return recusar('Escolha uma foto PNG ou JPG de até 240 KB.');
+      entrada = { nome, descricao, centavos, ...(foto && { foto }) };
+    }
+  }
+  try {
+    const resposta = await solicitarGestaoCatalogTeste(ctx, ofertaId, etapa, entrada, confirmado);
+    revalidatePath(`/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}/fichas/ofertas-ifood`);
+    return { ok: resposta.ok, mensagem: resposta.mensagem };
+  } catch {
+    return recusar('A solicitação ficou sem confirmação. Atualize o andamento e confira o histórico antes de prosseguir.');
+  }
+}

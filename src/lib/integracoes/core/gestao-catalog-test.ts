@@ -1,0 +1,83 @@
+import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
+import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
+import { contextoElegivelParaReleituraTest, ofertaDaReleitura } from './releitura-oferta-catalog-test';
+import { dadosCatalogTeste, etapasCatalog, planoCatalogTeste } from '../ifood/catalog-test-plano';
+import { montarUploadTeste } from '../ifood/catalog-test-alteracao';
+
+type Ambiente = Readonly<Record<string, string | undefined>>;
+type Origem = NonNullable<Awaited<ReturnType<typeof ofertaDaReleitura>>>;
+
+// Habilitação exclusiva em ambos os serviços. O navegador nunca recebe nem escolhe o app, a loja ou o autor.
+export function destinoCatalogTeste(env: Ambiente, parceiro: string, oferta: string, origem: Origem, autor: string) {
+  return origem.atual && !!autor && env.IFOOD_CATALOG_TEST_ALVO ===
+    JSON.stringify([parceiro, oferta, origem.appId, origem.merchantId, autor]);
+}
+
+const bloqueado = { ok: false, mensagem: 'Confira a autorização da loja TEST e a última etapa antes de continuar.' };
+const resumoRecibo = z.object({
+  mensagem: z.string().max(180),
+  chamadas: z.array(z.object({ http: z.number().int().nullable() })).max(40),
+  duracaoMs: z.number().nonnegative().optional(),
+});
+const dadosProduto = z.object({nome:z.string(),centavos:z.number()});
+const dadosPreco = z.object({centavos:z.number()});
+
+export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: string, env: Ambiente = process.env) {
+  if (!env.IFOOD_CATALOG_TEST_ALVO || !contextoElegivelParaReleituraTest(ctx, ofertaId)) return null;
+  return ctx.cliente.transacao(async tx => {
+    const origem = await ofertaDaReleitura(tx, ofertaId);
+    if (!origem || !destinoCatalogTeste(env, tx.parceiroId, ofertaId, origem, ctx.sessao.userId)) return null;
+    const loja = await tx.loja.findFirst({ where: { id: origem.lojaId, ativa: true }, select: { nome: true } });
+    if (!loja) return null;
+    const linhas = await tx.gestaoCatalogTest.findMany({ where: { ofertaId }, orderBy: { etapa: 'asc' } });
+    if (linhas.some(l => l.conexaoId !== origem.conexaoId || l.consultaSha256 !== origem.consultaSha256 ||
+      l.usuarioId !== ctx.sessao.userId)) return null;
+    const obter = (n: number) => linhas[n-1]?.estado === 'CONFIRMADO' ? linhas[n-1].dados : null;
+    const simples = dadosProduto.safeParse(obter(2)).data;
+    const composto = dadosProduto.safeParse(obter(3)).data;
+    const lote = z.object({lote:z.uuidv4()}).safeParse(linhas[0]?.dados).data?.lote;
+    return {
+      loja: loja.nome, merchantFinal: origem.merchantId.slice(-4), categoria: lote ? 'FlowFoods TEST ' + lote.slice(0,12) : null,
+      simples: simples?.nome ?? null, composto: composto?.nome ?? null, precoSimples: simples?.centavos ?? null,
+      precoComposto: dadosPreco.safeParse(obter(4)).data?.centavos ?? composto?.centavos ?? null,
+      precoQueijo: dadosPreco.safeParse(obter(5)).data?.centavos ?? (composto ? 350 : null),
+      historico: linhas.map(l => {
+        const recibo = resumoRecibo.safeParse(l.recibo).data;
+        return { etapa:l.etapa, estado:l.estado, solicitadoEm:l.solicitadoEm, concluidoEm:l.concluidoEm,
+          mensagem:recibo?.mensagem ?? '', http:recibo?.chamadas.flatMap(c => c.http === null ? [] : [c.http]) ?? [],
+          duracaoMs:recibo?.duracaoMs ?? null };
+      }),
+    };
+  }, { repetivel:true, relatorio:{} });
+}
+
+export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: string, etapa: number,
+  entrada: unknown, confirmado: boolean, env: Ambiente = process.env) {
+  if (!env.IFOOD_CATALOG_TEST_ALVO || !contextoElegivelParaReleituraTest(ctx, ofertaId) ||
+      confirmado !== true || !Number.isInteger(etapa) || !etapasCatalog[etapa-1]) return bloqueado;
+  try {
+    const dados = dadosCatalogTeste(etapa, entrada);
+    return await ctx.cliente.transacao(async tx => {
+      await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${'gestao-catalog-test:' + tx.parceiroId + ':' + ofertaId},0))::text`;
+      const origem = await ofertaDaReleitura(tx, ofertaId);
+      const usuarioId = ctx.sessao.userId;
+      if (!origem || !destinoCatalogTeste(env,tx.parceiroId,ofertaId,origem,usuarioId)) return bloqueado;
+      const linhas = await tx.gestaoCatalogTest.findMany({where:{ofertaId},orderBy:{etapa:'asc'}});
+      if (linhas.length !== etapa - 1 || linhas.some(l => l.consultaSha256 !== origem.consultaSha256 ||
+          l.conexaoId !== origem.conexaoId || l.usuarioId !== usuarioId || l.estado !== 'CONFIRMADO')) return bloqueado;
+      if ('foto' in dados && dados.foto !== undefined) {
+        const limpo = montarUploadTeste(origem.merchantId,dados.foto);
+        dados.foto = z.object({image:z.string().max(350000)}).parse(limpo.corpo).image;
+      }
+      const operacao = etapasCatalog[etapa-1][0];
+      const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dados));
+      planoCatalogTeste([...linhas, {etapa,operacao,estado:'EM_EXECUCAO',dados:json,recibo:null}]);
+      await tx.gestaoCatalogTest.create({data:{parceiroId:tx.parceiroId,ofertaId,usuarioId,etapa,operacao,
+        dados:json,conexaoId:origem.conexaoId,consultaSha256:origem.consultaSha256}});
+      return {ok:true,mensagem:'Etapa registrada. Confira o resultado antes de continuar.'};
+    });
+  } catch {
+    return {ok:false,mensagem:'Etapa sem confirmação. Confira o histórico, os campos, o preço e a imagem antes de continuar.'};
+  }
+}
