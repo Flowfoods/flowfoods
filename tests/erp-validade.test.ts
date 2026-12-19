@@ -319,7 +319,10 @@ describe('ERP 1.4 · planilha com e sem as colunas novas', () => {
     expect(CABECALHO_DO_MODELO.split(';')).toContain('validade_pista_quente');
     const l = lerPlanilhaDeFichas(texto);
     expect(l.erros).toEqual([]);
-    expect(l.fichas.flatMap((f) => f.itens.map((i) => i.fator))).toEqual(['', '', '', '', '', '']);
+    // Sem coluna, preservar o valor gravado. Uma célula explicitamente vazia no legado pede 1.
+    expect(l.fichas.flatMap(f => f.itens.map(i => i.fator))).toEqual(Array(6).fill(undefined));
+    const legado = lerPlanilhaDeFichas('ficha;tipo;rende;insumo;quantidade;unidade;fator\nPrato;prato;1;Cebola;100;g;\nPrato;;;Molho;30;g;1,18');
+    expect(legado.fichas[0].itens.map(i => i.fator)).toEqual(['', '1,18']);
     const molho = l.fichas.find((f) => f.nome === 'Molho da casa')!;
     expect(molho.erros).toEqual([]);
     expect(molho.validade).toEqual({ principal: 'REFRIGERADO', minutos: { REFRIGERADO: 4320, CONGELADO: 43_200 } });
