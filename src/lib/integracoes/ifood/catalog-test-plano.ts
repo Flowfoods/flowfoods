@@ -16,7 +16,7 @@ export const etapasCatalog = [
   ['PAUSAR_COMPOSTO', 'Pausar o item com complementos'],
 ] as const;
 export type LinhaCatalog = Pick<GestaoCatalogTest,'etapa'|'dados'|'recibo'|'operacao'|'estado'>;
-const id = z.uuidv4();
+const id = z.uuidv4().toLowerCase();
 const texto = z.string().trim().min(1).regex(/^[^\p{Cc}\p{Cf}<>]+$/u);
 const preco = z.int().min(1).max(99999);
 const categoria = z.strictObject({ lote: id });

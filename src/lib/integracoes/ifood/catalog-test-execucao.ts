@@ -109,7 +109,9 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     const catalogoAtual = conferirGrupoCatalog(catalogo,catalogos);
     // Os PATCH abaixo são globais. Não inferir que outro canal deve herdar o preço.
     exigir(catalogoAtual.status === 'AVAILABLE');
-    z.tuple([z.object({catalogId:z.literal(catalogId), context:z.tuple([z.literal('DEFAULT')])})]).parse(catalogos);
+    const unico = z.tuple([z.object({catalogId:z.literal(catalogId), context:z.tuple([z.literal('DEFAULT')]),
+      status:z.literal('AVAILABLE'), groupId:z.literal(catalogoAtual.groupId), modifiedAt:z.union([z.number(),z.string()])})]);
+    const [original] = unico.parse(catalogos);
     const lista = async () => {
       const dados = await consultar('categorias',categorias);
       z.array(lojaDeclarada.extend({catalogId:z.literal(catalogId).optional(),merchantId:z.literal(merchantId).optional()})).parse(dados);
@@ -170,9 +172,12 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
             exigir(!JSON.stringify(resposta).toLowerCase().includes(op));
           }
         }
+        exigir(verificados.has(id.parse(alvo.itemId)));
         const atuais = await lista();
         exigir(atuais.length === antes.length && antes.every(c=>atuais.some(a=>a.id === c.id)) &&
           atuais.some(c=>disponivel(c,categoriaId)));
+        const [releitura] = unico.parse(await consultar('revalidar catálogo',chamadaDaListagemCatalog({merchantId})));
+        exigir(releitura.modifiedAt === original.modifiedAt);
       }
       if (n === 2 || n === 3) {
         montarItemTeste(merchantId,categoriaId,alvoItem);
