@@ -8,15 +8,18 @@
  * UMA LINHA POR INSUMO; as colunas da ficha (tipo, rende, descrição, modo de
  * preparo) basta preencher numa linha da ficha.
  *
- *   ficha;tipo;rende;unidade_rende;descricao;modo_de_preparo;insumo;quantidade;unidade;fator
+ *   ficha;tipo;rende;unidade_rende;descricao;modo_de_preparo;insumo;quantidade;unidade
  *
  * 1.3: "insumo" pode ser o nome de um pré-preparo já cadastrado (vira item de
- * pré-preparo, com o custo em cascata) e "fator" (opcional) é o fator de
- * correção da linha (1,18; vazio = 1).
+ * pré-preparo, com o custo em cascata). "fator" (fator de correção da linha,
+ * 1,18; vazio = 1) saiu do modelo e da tela da ficha, mas planilha antiga que
+ * ainda traz a coluna continua lida do mesmo jeito. Sem a coluna, preserva-se
+ * o fator do ingrediente já presente na mesma ficha.
  *
  * 1.4 (colunas opcionais, da ficha): `conservacao` (a principal: seco,
- * pista fria, refrigerado, congelado) e `validade_seco`, `validade_pista_fria`,
- * `validade_refrigerado`, `validade_congelado` ("3 dias", "3", "12 h"; só número
+ * pista fria, pista quente, refrigerado, congelado) e `validade_seco`,
+ * `validade_pista_fria`, `validade_pista_quente`, `validade_refrigerado`,
+ * `validade_congelado` ("3 dias", "3", "12 h"; só número
  * = dias). Planilha sem essas colunas, ou com elas vazias, não mexe na validade
  * da ficha; com alguma preenchida, a ficha passa a ter exatamente aquelas.
  *
@@ -132,12 +135,14 @@ const COLUNAS = {
   conservacao: ['conservacao', 'conservacao principal'],
   validadeSeco: ['validade seco', 'validade ambiente', 'validade seco ambiente'],
   validadePistaFria: ['validade pista fria', 'validade pista'],
+  validadePistaQuente: ['validade pista quente', 'validade banho maria'],
   validadeRefrigerado: ['validade refrigerado', 'validade geladeira'],
   validadeCongelado: ['validade congelado', 'validade freezer'],
 } as const;
 const COLUNA_DA_CONSERVACAO = {
   SECO: 'validadeSeco',
   PISTA_FRIA: 'validadePistaFria',
+  PISTA_QUENTE: 'validadePistaQuente',
   REFRIGERADO: 'validadeRefrigerado',
   CONGELADO: 'validadeCongelado',
 } as const satisfies Record<Conservacao, string>;
@@ -145,7 +150,7 @@ type Coluna = keyof typeof COLUNAS;
 const OBRIGATORIAS: Coluna[] = ['ficha', 'insumo', 'quantidade', 'unidade'];
 
 export const CABECALHO_DO_MODELO =
-  'ficha;tipo;rende;unidade_rende;descricao;modo_de_preparo;insumo;quantidade;unidade;fator;conservacao;validade_seco;validade_pista_fria;validade_refrigerado;validade_congelado';
+  'ficha;tipo;rende;unidade_rende;descricao;modo_de_preparo;insumo;quantidade;unidade;conservacao;validade_seco;validade_pista_fria;validade_pista_quente;validade_refrigerado;validade_congelado';
 
 /** Uma ficha como veio na planilha, ainda com nomes de insumo (texto). */
 export interface FichaDaPlanilha {
@@ -157,7 +162,7 @@ export interface FichaDaPlanilha {
   rendeEm: RendeEm | '';
   descricao: string;
   modoPreparo: string;
-  itens: { linha: number; insumo: string; quantidade: string; unidade: string; fator: string }[];
+  itens: { linha: number; insumo: string; quantidade: string; unidade: string; fator?: string }[];
   /** 1.4: o que a planilha disse da validade (vazio = não disse). Minutos por conservação. */
   validade: { principal: Conservacao | null; minutos: Partial<Record<Conservacao, number>> };
   erros: ErroDeLinha[];
@@ -297,7 +302,7 @@ export function lerPlanilhaDeFichas(texto: string): LeituraDaPlanilha {
     const principalTxt = limpo(val('conservacao'));
     if (principalTxt) {
       const c = lerConservacaoDaPlanilha(principalTxt);
-      if (!c) f.erros.push({ linha: r.linha, mensagem: `Conservação “${principalTxt}” não existe: use seco, pista fria, refrigerado ou congelado.` });
+      if (!c) f.erros.push({ linha: r.linha, mensagem: `Conservação “${principalTxt}” não existe: use seco, pista fria, pista quente, refrigerado ou congelado.` });
       else if (f.validade.principal && f.validade.principal !== c) f.erros.push({ linha: r.linha, mensagem: `Conservação diferente do que veio antes para “${nome}”.` });
       else f.validade.principal = c;
     }
@@ -316,7 +321,7 @@ export function lerPlanilhaDeFichas(texto: string): LeituraDaPlanilha {
     const quantidade = limpo(val('quantidade'));
     const unidade = limpo(val('unidade'));
     if (!insumo) f.erros.push({ linha: r.linha, mensagem: 'Falta o nome do insumo.' });
-    else f.itens.push({ linha: r.linha, insumo, quantidade, unidade: siglaDaPlanilha(unidade), fator: limpo(val('fator')) });
+    else f.itens.push({ linha: r.linha, insumo, quantidade, unidade: siglaDaPlanilha(unidade), fator: posicao.has('fator') ? limpo(val('fator')) : undefined });
   }
 
   // Unidade do rendimento: depende do tipo, que pode ter vindo depois.

@@ -395,9 +395,9 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     area: 'cadastros',
     rotas: ['fichas/nova', 'fichas/[id]/editar'],
     titulo: 'Montar a ficha',
-    versao: 6,
+    versao: 7,
     aula: [
-      { texto: 'Monte a receita com a quantidade limpa, sem casca e sem osso; o fator de correção cobre a perda da limpeza: cebola 1,18 quer dizer que 354 g sujas dão 300 g limpas.' },
+      { texto: 'Monte a receita com a quantidade limpa, sem casca e sem osso: é a quantidade que vai no prato.' },
       { texto: 'Pré-preparo diz quanto rende pronto, onde guarda e quanto dura; marque consumo imediato quando nada fica guardado.' },
       { texto: 'Seção e subseção são opcionais, para pratos e pré-preparos. Escolha uma existente ou escreva um nome novo; o nome novo só é criado ao salvar a ficha.' },
       { texto: 'As embalagens ficam na mesma edição, em bloco separado da receita e do preparo. Delivery próprio e iFood têm quantidades por porção; Loja usa somente a receita.', para: ['precos.ver'] },

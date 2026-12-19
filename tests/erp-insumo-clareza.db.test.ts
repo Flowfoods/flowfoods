@@ -140,7 +140,7 @@ describe.skipIf(!URL_TESTE)('ERP I.1b · clareza do cadastro de insumos (Postgre
       expect(r, String(ruim)).toMatchObject({ ok: false, erros: { conservacao: expect.stringMatching(/Escolha a conservação/) } });
     }
     expect(await a.insumo.count()).toBe(antes);
-    for (const c of ['SECO', 'PISTA_FRIA', 'REFRIGERADO', 'CONGELADO']) {
+    for (const c of ['SECO', 'PISTA_FRIA', 'PISTA_QUENTE', 'REFRIGERADO', 'CONGELADO']) {
       const r = await cadastrarInsumo(a, novo(`Item ${c}`, { conservacao: c, categoriaId: cat.PROTEINA }), 'Marina');
       expect(r.ok, c).toBe(true);
       if (!r.ok) continue;

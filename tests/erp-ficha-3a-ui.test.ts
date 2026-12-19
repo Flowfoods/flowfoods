@@ -80,6 +80,29 @@ describe('3A formulário e rascunho', () => {
     expect(h.match(/<input[^>]*id="ficha-subsecao"[^>]*>/)?.[0]).toContain('disabled=""');
     expect(campo(h, 'subsecaoModo')).toContain('value="nenhuma"');
   });
+  it('recupera um fator inválido do rascunho sem perder a quantidade nem bloquear o envio oculto', () => {
+    estado.rascunho = { ...inicial, itens: [{ escolha: 'arroz', quantidade: '250', unidade: 'g', fator: '1,x' }] };
+    const h = render();
+    expect(h).toContain('Um fator do rascunho era inválido');
+    expect(campo(h, 'item_fator')).toContain('value="1,2"');
+    expect(h).toContain('Bruto 300 g');
+    expect(campo(render({ inicial: undefined }), 'item_fator')).toContain('value=""');
+  });
+  it('sem a coluna Fator: nada de fator à vista; o fator antigo do item vai oculto (não muda o custo) e aparece no bruto', () => {
+    const h = render();
+    expect(h).not.toMatch(/>Fator</);
+    expect(h).not.toContain('placeholder="Fator 1"');
+    expect(h).not.toContain('Fator = bruto');
+    expect(h).not.toContain('Fator de correção do item');
+    const oculto = campo(h, 'item_fator');
+    expect(oculto).toContain('type="hidden"');
+    expect(oculto).toContain('value="1,2"');
+    expect(h).toContain('Bruto 120 g (fator 1,2)');
+    // Item sem fator: vai vazio (= 1) e não fala de bruto.
+    const novo = render({ inicial: { ...inicial, itens: [{ escolha: 'arroz', quantidade: '100', unidade: 'g', fator: '' }] } });
+    expect(campo(novo, 'item_fator')).toContain('value=""');
+    expect(novo).not.toContain('Bruto ');
+  });
 });
 
 describe('3A filtros e apresentação', () => {

@@ -727,6 +727,7 @@ enum CanalVenda {
 enum Conservacao {
   SECO // seco / ambiente
   PISTA_FRIA
+  PISTA_QUENTE // banho-maria / estufa: prazo costuma ser em horas
   REFRIGERADO
   CONGELADO
 }
@@ -938,10 +939,11 @@ model Insumo {
   // Frete rateado por embalagem de compra (1.1), em centavos.
   taxaEntregaCentavos    Int         @default(0)
   conservacao            Conservacao @default(SECO)
-  // Validade por conservação (1.4), em MINUTOS (pista fria conta em horas).
-  // Null = não se aplica àquela conservação.
+  // Validade por conservação (1.4), em MINUTOS (pista fria e pista quente
+  // contam em horas). Null = não se aplica àquela conservação.
   validadeSecoMin        Int?
   validadePistaFriaMin   Int?
+  validadePistaQuenteMin Int?
   validadeRefrigeradoMin Int?
   validadeCongeladoMin   Int?
   estoqueMinimoMilesimos Int?
@@ -1583,6 +1585,7 @@ model FichaTecnica {
   conservacao            Conservacao?
   validadeSecoMin        Int?
   validadePistaFriaMin   Int?
+  validadePistaQuenteMin Int?
   validadeRefrigeradoMin Int?
   validadeCongeladoMin   Int?
   // F4: sai da cozinha para o cliente sem ser guardado. Não é conservação nem prazo; só convive com a validade não

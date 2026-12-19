@@ -544,7 +544,7 @@ function filtroDoIncompleto(): Prisma.InsumoWhereInput {
       { categoriaId: null },
       { categoria: { is: { chave: CHAVE_DO_SISTEMA } } },
       filtroDaConfirmacaoDaSituacao(),
-      { fichaQueProduz: { isNot: null }, validadeSecoMin: null, validadePistaFriaMin: null, validadeRefrigeradoMin: null, validadeCongeladoMin: null },
+      { fichaQueProduz: { isNot: null }, validadeSecoMin: null, validadePistaFriaMin: null, validadePistaQuenteMin: null, validadeRefrigeradoMin: null, validadeCongeladoMin: null },
     ],
   };
 }
@@ -756,7 +756,7 @@ type LinhaDoBanco = Prisma.InsumoGetPayload<{ select: typeof SELECAO_DA_LINHA }>
  * de uma vez (`custosDosPreparos`).
  */
 function paraLinha(i: LinhaDoBanco, preparos: ReadonlyMap<string, CustoDaFicha>, compras: ReadonlyMap<string, UltimaCompra>): LinhaDeInsumo {
-  const { _count, fichaQueProduz, validadeSecoMin: _s, validadePistaFriaMin: _p, validadeRefrigeradoMin: _r, validadeCongeladoMin: _g, conservacaoConfirmadaEm, ...resto } = i;
+  const { _count, fichaQueProduz, validadeSecoMin: _s, validadePistaFriaMin: _p, validadePistaQuenteMin: _q, validadeRefrigeradoMin: _r, validadeCongeladoMin: _g, conservacaoConfirmadaEm, ...resto } = i;
   const c = fichaQueProduz ? preparos.get(fichaQueProduz.id) : undefined;
   const validades = validadesDaLinha(i)!;
   const compra = fichaQueProduz ? undefined : compras.get(i.id);

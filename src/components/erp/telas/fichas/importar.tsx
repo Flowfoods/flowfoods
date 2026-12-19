@@ -121,7 +121,7 @@ export function TelaImportarFichas({
         <div className="space-y-3 text-sm text-suave">
           <p>
             Uma linha por insumo. As colunas da ficha (tipo, rende, descrição e modo de preparo) basta preencher numa das linhas dela. O insumo precisa
-            estar cadastrado com o mesmo nome; a quantidade vai em g, kg, ml, L ou un. Opcionais: fator, conservação principal e validade em cada
+            estar cadastrado com o mesmo nome; a quantidade vai em g, kg, ml, L ou un. Opcionais: conservação principal e validade em cada
             conservação (“3 dias”, “6 h”); sem elas, a validade da ficha não muda.
           </p>
           <p className="rounded-[7px] border border-linha bg-campo px-3 py-2 font-mono text-[12px] text-texto [overflow-wrap:anywhere]">

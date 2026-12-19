@@ -18,6 +18,7 @@ import {
   custoDaFicha,
   custoDoInsumo,
   custoIncompleto,
+  formatarFator,
   formatarRendimento,
   lerFormFicha,
   porUnidadeDeRendimento,
@@ -170,6 +171,17 @@ function planejarUma(
   const erros: ErroDeLinha[] = [...f.erros, ...errosDoCasamento];
   if (atual && !atual.ativa) erros.push({ linha: f.primeiraLinha, mensagem: `A ficha “${f.nome}” está desativada: reative antes de importar por cima.` });
   const jaNaFicha = new Set((atual?.itens ?? []).flatMap((i) => [i.insumoId, i.subfichaId]).filter((x): x is string => !!x));
+  // Ausência da coluna no modelo novo mantém o fator do mesmo ingrediente, mesmo após reordenação.
+  // No formato antigo a célula vazia continua significando 1.
+  if (atual && entrada.itens.some(i => i.fator === undefined)) {
+    const chave = (i: { insumoId?: string | null; subfichaId?: string | null }) =>
+      i.subfichaId ? 'preparo:' + i.subfichaId : 'insumo:' + i.insumoId;
+    const fatores = new Map(atual.itens.map(i => [chave(i), i.fatorCorrecaoMilesimos]));
+    for (const item of entrada.itens) {
+      const fator = fatores.get(chave(item));
+      if (item.fator === undefined && fator !== undefined) item.fator = formatarFator(fator);
+    }
+  }
   const lido = lerFormFicha(entrada, doCadastro, jaNaFicha, { preparos, propriaId: atual?.id });
   if (!lido.ok) {
     for (const [chave, mensagem] of Object.entries(lido.erros)) {

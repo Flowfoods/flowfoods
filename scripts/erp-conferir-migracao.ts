@@ -77,6 +77,39 @@ export async function conferirClientesDoFaturamento(db: Pick<PrismaClient, '$que
   return pendencias;
 }
 
+const CHECKS_DA_PISTA_QUENTE = [
+  ['Insumo', 'Insumo_validade_principal'],
+  ['FichaTecnica', 'FichaTecnica_validade_principal'],
+  ['FichaTecnica', 'FichaTecnica_consumo_imediato_sem_validade'],
+  ['Insumo', 'Insumo_validadePistaQuente_faixa'],
+  ['FichaTecnica', 'FichaTecnica_validadePistaQuente_faixa'],
+] as const;
+
+/** Os três CHECKs refeitos mantêm os nomes antigos. Só conta a versão que inclui a nova coluna. */
+async function conferirPistaQuente(db: Pick<PrismaClient, '$queryRaw'>): Promise<string[]> {
+  const checks = await db.$queryRaw<{ tabela: string; nome: string | null; validado: boolean | null }[]>`
+    SELECT t.relname AS tabela, c.conname AS nome, c.convalidated AS validado
+    FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+    JOIN pg_attribute a ON a.attrelid=t.oid AND a.attname='validadePistaQuenteMin' AND NOT a.attisdropped
+    LEFT JOIN pg_constraint c ON c.conrelid=t.oid AND c.contype='c' AND a.attnum=ANY(c.conkey)
+    WHERE n.nspname=current_schema() AND t.relname IN ('Insumo','FichaTecnica')`;
+  // As duas colunas ainda não existem nos bancos anteriores à segunda migration.
+  if (!checks.length) {
+    const [registro] = await db.$queryRaw<{ existe: boolean }[]>`SELECT to_regclass(format('%I._prisma_migrations', current_schema())) IS NOT NULL AS existe`;
+    if (!registro?.existe) return [];
+    const [m] = await db.$queryRaw<{ aplicada: boolean }[]>`SELECT EXISTS (SELECT 1 FROM "_prisma_migrations"
+      WHERE migration_name='20261226030000_erp_pista_quente' AND rolled_back_at IS NULL) AS aplicada`;
+    if (!m?.aplicada) return [];
+  }
+  const pendencias: string[] = [];
+  for (const [tabela, nome] of CHECKS_DA_PISTA_QUENTE) {
+    const check = checks.find(c => c.tabela === tabela && c.nome === nome);
+    if (!check) pendencias.push(`Pista quente: CHECK ${nome} ausente ou sem a coluna ${tabela}.validadePistaQuenteMin.`);
+    else if (!check.validado) pendencias.push(`CHECK ${nome} ficou NOT VALID. Corrija os dados antigos e rode ALTER TABLE "${tabela}" VALIDATE CONSTRAINT "${nome}";`);
+  }
+  return pendencias;
+}
+
 /** 3C aditiva: não acusa ausência da fase em snapshots históricos. */
 export async function conferirEnvioDaFicha(db: Pick<PrismaClient, '$queryRaw'>): Promise<string[]> {
   const pendencias: string[] = [];
@@ -1494,6 +1527,7 @@ export async function conferirMigracao(db: Pick<PrismaClient, '$queryRaw'>): Pro
   pendencias.push(...await conferirClassificacaoDeFichas(db));
   pendencias.push(...await conferirFaixasDeCmv(db));
   pendencias.push(...await conferirEnvioDaFicha(db));
+  pendencias.push(...await conferirPistaQuente(db));
   pendencias.push(...await conferirPipelineIntegracao(db));
   pendencias.push(...await conferirClientesDoFaturamento(db));
   pendencias.push(...await conferirPonteAnalytics(db));

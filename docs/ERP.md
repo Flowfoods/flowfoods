@@ -566,6 +566,15 @@ Insumo, `NOT VALID`). Nenhuma tabela nova: portão, RLS e trigger sem mudança.
    1,18) → 250 g"); texto do fator curto ("Bruto 354 g (fator 1,18)"); "Sem
    foto" vira faixa baixa no celular; exceção do scanner na seta do comentário.
 
+**Depois (18/12/2026, decisão 553):** quinta conservação, **Pista quente**
+(banho-maria, estufa; em horas, como a pista fria), no mesmo modelo da ficha e do
+insumo: coluna `validadePistaQuenteMin`, coluna `validade_pista_quente` na
+planilha, ícone `ThermometerSun`. Migrations `20261226020000_erp_pista_quente_enum`
+e `20261226030000_erp_pista_quente`. Na mesma entrega, o campo **Fator** saiu do
+formulário da ficha e do modelo da planilha. Sem a coluna, a importação preserva
+o fator de cada insumo ou pré-preparo já presente na mesma ficha, mesmo em outra
+ordem. Item novo usa 1. Em planilhas antigas com a coluna, célula vazia vale 1.
+
 ## Provar a validade (1.4)
 
 ```bash

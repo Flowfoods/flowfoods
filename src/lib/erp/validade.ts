@@ -18,8 +18,8 @@
  *   aberto ou manipulado) — o vencimento do fabricante vem no lote
  *   (etiqueta, fase 3.4), nunca no cadastro.
  *
- * Na tela, a pessoa digita dias ou horas INTEIROS (pista fria costuma ser em
- * horas); grava minutos (3 dias = 4320). Teto: 730 dias.
+ * Na tela, a pessoa digita dias ou horas INTEIROS (pista fria e pista quente
+ * costumam ser em horas); grava minutos (3 dias = 4320). Teto: 730 dias.
  */
 
 import { lerInteiro } from './unidades';
@@ -27,6 +27,7 @@ import { lerInteiro } from './unidades';
 export const CONSERVACOES = {
   SECO: 'Seco',
   PISTA_FRIA: 'Pista fria',
+  PISTA_QUENTE: 'Pista quente',
   REFRIGERADO: 'Refrigerado',
   CONGELADO: 'Congelado',
 } as const;
@@ -40,6 +41,7 @@ export type Conservacao = keyof typeof CONSERVACOES;
 export const ROTULO_DA_OPCAO: Record<Conservacao, string> = {
   SECO: 'Seco (ambiente)',
   PISTA_FRIA: 'Pista fria',
+  PISTA_QUENTE: 'Pista quente',
   REFRIGERADO: 'Refrigerado',
   CONGELADO: 'Congelado',
 };
@@ -47,12 +49,13 @@ export const ROTULO_DA_OPCAO: Record<Conservacao, string> = {
 type Erros = Record<string, string>;
 
 /** Ordem fixa da tela e do texto (a principal vem primeiro no texto). */
-export const ORDEM_DAS_CONSERVACOES: readonly Conservacao[] = ['SECO', 'PISTA_FRIA', 'REFRIGERADO', 'CONGELADO'];
+export const ORDEM_DAS_CONSERVACOES: readonly Conservacao[] = ['SECO', 'PISTA_FRIA', 'PISTA_QUENTE', 'REFRIGERADO', 'CONGELADO'];
 
 /** Coluna de cada conservação (Insumo e FichaTecnica têm as mesmas). */
 export const COLUNA_DA_VALIDADE = {
   SECO: 'validadeSecoMin',
   PISTA_FRIA: 'validadePistaFriaMin',
+  PISTA_QUENTE: 'validadePistaQuenteMin',
   REFRIGERADO: 'validadeRefrigeradoMin',
   CONGELADO: 'validadeCongeladoMin',
 } as const satisfies Record<Conservacao, string>;
@@ -63,8 +66,11 @@ export const VALIDADE_MAXIMA_MIN = 730 * MINUTOS.dia;
 
 export type EmQue = 'dias' | 'horas';
 
+/** Onde o prazo costuma ser curto: a linha já abre em horas. */
+export const EM_HORAS: readonly Conservacao[] = ['PISTA_FRIA', 'PISTA_QUENTE'];
+
 /** I.1b: a conservação do insumo é escolhida; "Selecione a conservação" é orientação do campo, não um valor que se salva. */
-export const FRASE_SEM_CONSERVACAO = 'Escolha a conservação: onde o insumo fica guardado (seco, pista fria, refrigerado ou congelado).';
+export const FRASE_SEM_CONSERVACAO = 'Escolha a conservação: onde o insumo fica guardado (seco, pista fria, pista quente, refrigerado ou congelado).';
 
 
 /** Validades de um item: a principal e os minutos de cada conservação aceita. */
@@ -188,7 +194,7 @@ export function validadesParaCampos(v: Validades | null): Record<Conservacao, { 
   const out = { principal: v?.principal ?? null } as ReturnType<typeof validadesParaCampos>;
   for (const c of ORDEM_DAS_CONSERVACOES) {
     const m = v?.minutos[c];
-    out[c] = m ? { marcada: true, ...validadeParaCampo(m) } : { marcada: false, quantidade: '', em: c === 'PISTA_FRIA' ? 'horas' : 'dias' };
+    out[c] = m ? { marcada: true, ...validadeParaCampo(m) } : { marcada: false, quantidade: '', em: EM_HORAS.includes(c) ? 'horas' : 'dias' };
   }
   return out;
 }
@@ -213,7 +219,7 @@ export function lerValidadeDaPlanilha(texto: string): number | null | undefined 
   return paraMinutos(m[1], em);
 }
 
-/** Nome da conservação escrito na planilha ("refrigerado", "pista fria", "seco", "ambiente") → código. */
+/** Nome da conservação escrito na planilha ("refrigerado", "pista fria", "pista quente", "seco", "ambiente") → código. */
 export function lerConservacaoDaPlanilha(texto: string): Conservacao | null | undefined {
   const t = texto
     .normalize('NFD')
@@ -229,6 +235,8 @@ export function lerConservacaoDaPlanilha(texto: string): Conservacao | null | un
     'seco ambiente': 'SECO',
     'pista fria': 'PISTA_FRIA',
     pista: 'PISTA_FRIA',
+    'pista quente': 'PISTA_QUENTE',
+    'banho maria': 'PISTA_QUENTE',
     refrigerado: 'REFRIGERADO',
     geladeira: 'REFRIGERADO',
     resfriado: 'REFRIGERADO',
@@ -271,11 +279,12 @@ export function retratoDaValidade(v: Validades | null): string | null {
 export type ColunasDaValidade = {
   validadeSecoMin: number | null;
   validadePistaFriaMin: number | null;
+  validadePistaQuenteMin: number | null;
   validadeRefrigeradoMin: number | null;
   validadeCongeladoMin: number | null;
 };
 
-/** Validades → colunas (as 4, sempre: a que não aceita vira null). */
+/** Validades → colunas (todas, sempre: a que não aceita vira null). */
 export function colunasDaValidade(v: Validades | null): ColunasDaValidade {
   const col = {} as ColunasDaValidade;
   for (const c of ORDEM_DAS_CONSERVACOES) col[COLUNA_DA_VALIDADE[c]] = v?.minutos[c] ?? null;
@@ -298,6 +307,7 @@ export const SELECAO_DA_VALIDADE = {
   conservacao: true,
   validadeSecoMin: true,
   validadePistaFriaMin: true,
+  validadePistaQuenteMin: true,
   validadeRefrigeradoMin: true,
   validadeCongeladoMin: true,
 } as const;

@@ -4,7 +4,7 @@
 /**
  * Contagem de abertura (1.6), feita para o CELULAR: a pessoa está na câmara
  * fria, com uma mão. A lista vem agrupada por onde o insumo fica (seco, pista
- * fria, refrigerado, congelado), com busca e "Faltam / Contados / Todos".
+ * fria, pista quente, refrigerado, congelado), com busca e "Faltam / Contados / Todos".
  * Cada item tem campo numérico grande: embalagens fechadas (quando a
  * embalagem padrão não é 1 kg/1 L/1 un) + o solto, em kg ou g. A conta
  * aparece embaixo ("3 × embalagem de 5 kg + 2,4 kg = 17,4 kg"), igual à do

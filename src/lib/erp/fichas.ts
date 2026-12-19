@@ -908,7 +908,7 @@ export async function mudarSituacaoFicha(
         },
       });
       if (atual.insumoProduzidoId) {
-        const { conservacao: _c, validadeSecoMin: _s, validadePistaFriaMin: _p, validadeRefrigeradoMin: _r, validadeCongeladoMin: _g, ...resto } = atual;
+        const { conservacao: _c, validadeSecoMin: _s, validadePistaFriaMin: _p, validadePistaQuenteMin: _q, validadeRefrigeradoMin: _r, validadeCongeladoMin: _g, ...resto } = atual;
         await sincronizarInsumoProduzido(tx, { id, ...resto, ativa, validades: validadesDaLinha(atual) }, autorNome);
       }
       return { ok: true as const, id, nome: atual.nome, mudou: ['ativo'] };

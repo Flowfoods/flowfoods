@@ -260,6 +260,8 @@ export function DocumentoDaFicha({
   const rende = formatarRendimento(f.rendimentoMilesimos, f.unidadeRendimento, f.tipo);
   const validade = validadesEmTexto(f.validades);
   const gerencial = f.verCustos;
+  // O fator saiu da tela da ficha: a coluna do bruto só aparece quando algum item antigo ainda tem fator diferente de 1.
+  const temFator = f.itens.some((i) => i.fatorCorrecaoMilesimos !== 1000);
   return (
       <article className="space-y-6 rounded-[14px] border border-linha bg-painel p-6 print:border-0 print:bg-white print:p-0 print:text-black">
         <header className="space-y-1 border-b-2 border-linha-forte pb-3">
@@ -306,7 +308,7 @@ export function DocumentoDaFicha({
               <tr>
                 <th className={TH}>Item</th>
                 <th className={`${TH} text-right`}>Quantidade limpa</th>
-                <th className={`${TH} text-right`}>Bruto (fator)</th>
+                {temFator && <th className={`${TH} text-right`}>Bruto (fator)</th>}
                 {gerencial && <th className={`${TH} text-right`}>Custo</th>}
               </tr>
             </thead>
@@ -318,11 +320,13 @@ export function DocumentoDaFicha({
                     {i.preparo ? ' · pré-preparo' : ''}
                   </td>
                   <td className={`${TD} text-right`}>{formatarQuantidade(i.quantidadeMilesimos, i.unidade)}</td>
-                  <td className={`${TD} text-right`}>
-                    {i.fatorCorrecaoMilesimos === 1000
-                      ? '—'
-                      : `${formatarQuantidade(quantidadeBruta(i.quantidadeMilesimos, i.fatorCorrecaoMilesimos), i.unidade)} (${formatarFator(i.fatorCorrecaoMilesimos)})`}
-                  </td>
+                  {temFator && (
+                    <td className={`${TD} text-right`}>
+                      {i.fatorCorrecaoMilesimos === 1000
+                        ? '—'
+                        : `${formatarQuantidade(quantidadeBruta(i.quantidadeMilesimos, i.fatorCorrecaoMilesimos), i.unidade)} (${formatarFator(i.fatorCorrecaoMilesimos)})`}
+                    </td>
+                  )}
                   {gerencial && <td className={`${TD} text-right`}>{i.custo ? formatarFracao(i.custo) : 'não informado'}</td>}
                 </tr>
               ))}
@@ -330,7 +334,7 @@ export function DocumentoDaFicha({
             {f.custo && (
               <tfoot>
                 <tr>
-                  <th className={`${TD} text-left font-semibold`} colSpan={3}>
+                  <th className={`${TD} text-left font-semibold`} colSpan={temFator ? 3 : 2}>
                     Custo da receita (rende {rende})
                   </th>
                   <td className={`${TD} text-right font-semibold tabular-nums`}>

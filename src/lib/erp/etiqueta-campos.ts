@@ -18,7 +18,7 @@
 import { lerData } from './compra-campos';
 import { limparTexto } from './texto-limpo';
 import { formatarQuantidade, lerQuantidadeNa, type Escala, type Unidade } from './unidades';
-import { CONSERVACOES, ORDEM_DAS_CONSERVACOES, formatarValidade, type Conservacao } from './validade';
+import { COLUNA_DA_VALIDADE, CONSERVACOES, ORDEM_DAS_CONSERVACOES, formatarValidade, type ColunasDaValidade, type Conservacao } from './validade';
 
 // ================================================================ formatos e limites
 
@@ -376,10 +376,10 @@ export function lerAbertura(f: { conservacao: unknown; quanto: unknown; escala: 
 
 /** O prazo após abertura de um insumo comprado, na conservação escolhida (minutos), ou null = não informado. */
 export function prazoNaConservacao(
-  insumo: { validadeSecoMin: number | null; validadePistaFriaMin: number | null; validadeRefrigeradoMin: number | null; validadeCongeladoMin: number | null },
+  insumo: ColunasDaValidade,
   c: Conservacao,
 ): number | null {
-  const m = { SECO: insumo.validadeSecoMin, PISTA_FRIA: insumo.validadePistaFriaMin, REFRIGERADO: insumo.validadeRefrigeradoMin, CONGELADO: insumo.validadeCongeladoMin }[c];
+  const m = insumo[COLUNA_DA_VALIDADE[c]];
   return m && m > 0 ? m : null;
 }
 

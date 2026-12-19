@@ -348,6 +348,37 @@ describe.skipIf(!URL_TESTE)('ERP 1.3 · subfichas e custo em cascata (Postgres r
     expect(await a.fichaItem.count({ where: { fichaId: { in: [ids.molho, ids.base] } } })).toBe(itensAntes);
   });
 
+  it('sem coluna de fator, preserva insumo e pré-preparo por identidade, inclusive na prévia', async () => {
+    const cabecalho = 'ficha;tipo;rende;insumo;quantidade;unidade';
+    const antigo = [
+      cabecalho + ';fator',
+      'Prato com perdas;prato;1;Molho cheddar;30;g;1,25',
+      'Prato com perdas;;;Cebola;100;g;1,18',
+    ].join('\n');
+    expect(await importarFichas(a, antigo, 'Marina')).toMatchObject({ ok: true, criadas: 1 });
+    const novo = [
+      cabecalho,
+      'Prato com perdas;prato;1;Cebola;100;g',
+      'Prato com perdas;;;Pão brioche;1;un',
+      'Prato com perdas;;;Molho cheddar;30;g',
+    ].join('\n');
+    const explicito = novo.split('\n').map((linha, i) => linha + ';' + ['fator','1,18','1','1,25'][i]).join('\n');
+    const previa = await previaDaImportacao(a, novo);
+    expect(previa.fichas[0]).toMatchObject({ situacao: 'muda', incompleto: false });
+    expect(previa.fichas).toEqual((await previaDaImportacao(a, explicito)).fichas);
+    expect(await importarFichas(a, novo, 'Marina')).toMatchObject({ ok: true, alteradas: 1 });
+    const fatores = async () => (await a.fichaTecnica.findFirstOrThrow({
+      where: { nome: 'Prato com perdas' }, include: { itens: { orderBy: { ordem: 'asc' } } },
+    })).itens.map(i => i.fatorCorrecaoMilesimos);
+    expect(await fatores()).toEqual([1180, 1000, 1250]);
+    expect((await previaDaImportacao(a, novo)).contagem.igual).toBe(1);
+    expect(await importarFichas(a, novo, 'Marina')).toMatchObject({ ok: false, erro: expect.stringContaining('Nada mudou') });
+    expect(await fatores()).toEqual([1180, 1000, 1250]);
+    const zerado = explicito.replace(';1,18', ';').replace(';1,25', ';1');
+    expect(await importarFichas(a, zerado, 'Marina')).toMatchObject({ ok: true, alteradas: 1 });
+    expect(await fatores()).toEqual([1000, 1000, 1000]);
+  });
+
   it('eficiência: a lista faz o mesmo número de consultas com 3 ou 30 fichas usando pré-preparo (sem N+1)', async () => {
     const contado = new PrismaClient({ datasources: { db: { url: URL_TESTE } }, log: [{ emit: 'event', level: 'query' }] });
     let consultas = 0;
