@@ -27,6 +27,10 @@ export function FormularioGestao({ etapa, acao, precoAtual, solicitar }: {
     if (bloqueado || !confirmado || problema) return;
     const dados = new FormData(evento.currentTarget);
     const foto = dados.get('foto');
+    // O transporte da ação pode dar nome ao File vazio gerado pelo navegador.
+    if (foto && typeof foto !== 'string' && !foto.name && !foto.size && dados.getAll('foto').length === 1) {
+      dados.delete('foto');
+    }
     if (foto && typeof foto !== 'string' && foto.size > 240 * 1024) {
       responder({ ok: false, mensagem: 'A foto excede 240 KB. Escolha um arquivo menor.' });
       confirmar(false);

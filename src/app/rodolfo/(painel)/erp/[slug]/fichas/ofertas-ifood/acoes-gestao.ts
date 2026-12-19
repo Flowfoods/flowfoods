@@ -18,7 +18,7 @@ function texto(dados: FormData, campo: string) {
 
 async function lerFoto(dados: FormData) {
   const arquivos = dados.getAll('foto');
-  if (!arquivos.length) return undefined;
+  if (!arquivos.length || (arquivos.length === 1 && arquivos[0] === '')) return undefined;
   const [foto] = arquivos;
   if (arquivos.length !== 1 || typeof foto === 'string') return null;
   if (!foto.size && !foto.name) return undefined;

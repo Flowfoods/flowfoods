@@ -185,12 +185,20 @@ describe('ação de gestão do catálogo iFood TEST', () => {
     expect(vi.mocked(solicitarGestaoCatalogTeste).mock.calls[0][3]).not.toHaveProperty('foto');
   });
 
-  it('recusa foto vazia, excedente, de tipo divergente, repetida ou remota', async () => {
+  it.each([2, 3])('aceita campo de foto opcional serializado como texto vazio na etapa %i', async etapa => {
+    const dados = formulario();
+    dados.set('foto', '');
+    expect((await enviar(etapa, dados)).ok).toBe(true);
+    expect(vi.mocked(solicitarGestaoCatalogTeste).mock.calls[0][3]).not.toHaveProperty('foto');
+  });
+
+  it('recusa arquivo nomeado vazio, excedente, de tipo divergente, repetido ou remoto', async () => {
     const grande = new Uint8Array(240 * 1024 + 1);
     grande.set(PNG_LIMPO);
     const png = arquivo(PNG_LIMPO, 'image/png');
     for (const fotos of [[arquivo(new Uint8Array(), 'image/png')], [arquivo(grande, 'image/png')],
-      [arquivo(JPG_LIMPO, 'image/png')], [arquivo(WEBP_LIMPO, 'image/webp')], [png, png], ['https://example.invalid/a.png']]) {
+      [arquivo(JPG_LIMPO, 'image/png')], [arquivo(WEBP_LIMPO, 'image/webp')], [png, png], ['', png], ['', ''],
+      [' '], ['https://example.invalid/a.png']]) {
       const dados = formulario();
       for (const foto of fotos) dados.append('foto', foto);
       expect((await enviar(3, dados)).ok).toBe(false);
