@@ -49,9 +49,9 @@ function validar(merchantId: string, categoriaId: string, entrada: EntradaItemTe
 }
 
 type Opcao = z.infer<typeof opcao>;
-function produto(p: Opcao) {
+function produto(p: Opcao, serving: 'SERVES_1' | 'NOT_APPLICABLE') {
   return {
-    id: p.produtoId, name: p.nome, externalCode: p.produtoId,
+    id: p.produtoId, name: p.nome, externalCode: p.produtoId, serving,
     ...(p.imagem && { imagePath: p.imagem }),
   };
 }
@@ -59,27 +59,31 @@ function produto(p: Opcao) {
 function oferta(p: Opcao) {
   return {
     id: p.id, productId: p.produtoId, externalCode: p.id, price: { value: p.precoCentavos / 100 },
-    status: 'AVAILABLE', contextModifiers: [{ catalogContext: 'DEFAULT' }],
+    status: 'AVAILABLE',
   };
 }
 
 // PUT substitui a estrutura inteira. O chamador deve confirmar antes que o catálogo TEST é exclusivo de DEFAULT.
-// https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/introduction
+// https://developer.ifood.com.br/pt-BR/docs/references — Food / Catalog v2, FullItemDto.
+// Sem sobrescritas por canal. DEFAULT herda preço e status da raiz, inclusive depois de um PATCH.
 export function montarItemTeste(merchantId: string, categoriaId: string, entrada: EntradaItemTeste): ChamadaIfood {
   const { loja, item, opcoes } = validar(merchantId, categoriaId, entrada, {});
-  const vinculos = item.grupos.map(({ id, min, max }) => ({ id, min, max }));
+  const vinculos = item.grupos.map(({ id, min, max }, index) => ({ id, min, max, index }));
   return {
     metodo: 'PUT', familia: 'catalog', caminho: '/catalog/v2.0/merchants/' + loja + '/items',
     corpo: {
       item: { ...oferta(item), type: 'DEFAULT', categoryId: categoriaId },
       products: [
-        { ...produto(item), description: item.descricao, ...(vinculos.length && { optionGroups: vinculos }) },
-        ...opcoes.map(produto),
+        { ...produto(item, 'SERVES_1'), description: item.descricao, ...(vinculos.length && { optionGroups: vinculos }) },
+        ...opcoes.map(o => produto(o, 'NOT_APPLICABLE')),
       ],
-      optionGroups: item.grupos.map(g => ({
-        id: g.id, name: g.nome, status: 'AVAILABLE', optionGroupType: 'OFFER_UNIT', optionIds: g.opcoes.map(o => o.id),
+      optionGroups: item.grupos.map((g, i) => ({
+        ...vinculos[i], externalCode: g.id, name: g.nome, status: 'AVAILABLE',
+        optionGroupType: 'OFFER_UNIT', optionIds: g.opcoes.map(o => o.id),
       })),
-      options: opcoes.map(oferta),
+      options: item.grupos.flatMap(g => g.opcoes.map((o, index) => ({
+        ...oferta(o), index, fractions: [], contextModifiers: [],
+      }))),
     },
   };
 }
@@ -96,17 +100,17 @@ function esquemaFlat(loja: string) {
     id: uuid, productId: uuid, name: z.string().optional(), status: statusCatalog,
     price: preco, externalCode: z.string(), contextModifiers: z.array(contexto).max(1).optional(),
   });
-  const vinculo = origem.extend({ id: uuid, min: z.int(), max: z.int() });
+  const vinculo = origem.extend({ id: uuid, min: z.int().optional(), max: z.int().optional() });
   return origem.extend({
     success: z.literal(true).optional(), error: z.null().optional(), errors: z.array(z.never()).nullish(),
-    item: venda.extend({ type: z.literal('DEFAULT'), categoryId: segmentoCatalog, contextModifiers: z.array(contexto).length(1) }),
+    item: venda.extend({ type: z.literal('DEFAULT'), categoryId: segmentoCatalog }),
     products: z.array(origem.extend({
       id: uuid, name: z.string(), description: z.string().nullish(), externalCode: z.string(),
-      imagePath: z.string().nullish(), optionGroups: z.array(vinculo).nullish(),
+      imagePath: z.string().nullish(), optionGroups: z.array(vinculo).nullish(), serving: z.string().optional(),
     })),
     optionGroups: z.array(origem.extend({
       id: uuid, name: z.string(), status: z.literal('AVAILABLE'), optionGroupType: z.literal('OFFER_UNIT'),
-      optionIds: z.array(uuid), min: z.int().optional(), max: z.int().optional(),
+      optionIds: z.array(uuid), min: z.int().optional(), max: z.int().optional(), externalCode: z.string().optional(),
     })),
     options: z.array(venda),
   });
@@ -146,6 +150,7 @@ export function conferirItemTeste(
   function conferirVenda(esperada: Opcao, venda: typeof flat.options[number], pausada: boolean) {
     const p = buscarProduto(esperada.produtoId);
     exigir(p.name === esperada.nome && p.externalCode === esperada.produtoId);
+    exigir(p.serving === undefined || p.serving === (esperada === item ? 'SERVES_1' : 'NOT_APPLICABLE'));
     exigir(!esperada.imagem || p.imagePath === esperada.imagem);
     exigir(venda.id === esperada.id && venda.productId === p.id && venda.externalCode === esperada.id);
     exigir(venda.name === undefined || venda.name === p.name);
@@ -161,7 +166,9 @@ export function conferirItemTeste(
   for (const g of item.grupos) {
     const vinculo = buscarVinculo(g.id);
     const observado = buscarGrupo(g.id);
-    exigir(vinculo.min === g.min && vinculo.max === g.max && observado.name === g.nome);
+    exigir(observado.name === g.nome && (observado.externalCode === undefined || observado.externalCode === g.id));
+    // Os limites podem vir no vínculo ou no grupo. Sem prova dos dois valores, parar.
+    exigir((vinculo.min ?? observado.min) === g.min && (vinculo.max ?? observado.max) === g.max);
     exigir((observado.min ?? g.min) === g.min && (observado.max ?? g.max) === g.max);
     const ids = new Set(observado.optionIds);
     exigir(ids.size === observado.optionIds.length && ids.size === g.opcoes.length);

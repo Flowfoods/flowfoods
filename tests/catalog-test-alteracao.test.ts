@@ -14,16 +14,16 @@ const privado = 'detalhe-que-nao-deve-sair';
 
 describe('alterações unitárias no Catalog v2 TEST', () => {
   it.each([
-    { alvo: 'item', rota: 'items', identificador: { itemId: id } },
-    { alvo: 'opcao', rota: 'options', identificador: { optionId: id } },
-  ] as const)('monta os PATCH dedicados de $alvo sem outros campos, contextos ou reenvio', ({ alvo, rota, identificador }) => {
+    { alvo: 'item', preco: 'items/' + id, pausa: 'items/' + id, identificador: {} },
+    { alvo: 'opcao', preco: 'options/price', pausa: 'options/status', identificador: { optionId: id } },
+  ] as const)('monta os PATCH de $alvo sem outros campos, contextos ou reenvio', ({ alvo, preco, pausa, identificador }) => {
     const alvoTeste = { alvo, id: id.toUpperCase() };
     expect(montarAlteracaoTeste(loja.toUpperCase(), { ...alvoTeste, campo: 'preco', centavos: 1029 })).toStrictEqual({
-      familia: 'catalog', metodo: 'PATCH', caminho: `${base}/${rota}/price`, corpo: { ...identificador, price: { value: 10.29 } },
+      familia: 'catalog', metodo: 'PATCH', caminho: `${base}/${preco}`, corpo: { ...identificador, price: { value: 10.29 } },
     });
     for (const status of ['AVAILABLE', 'UNAVAILABLE'] as const) {
       expect(montarAlteracaoTeste(loja, { ...alvoTeste, campo: 'status', status })).toStrictEqual({
-        familia: 'catalog', metodo: 'PATCH', caminho: `${base}/${rota}/status`, corpo: { ...identificador, status },
+        familia: 'catalog', metodo: 'PATCH', caminho: `${base}/${pausa}`, corpo: { ...identificador, status },
       });
     }
   });
@@ -47,6 +47,13 @@ describe('alterações unitárias no Catalog v2 TEST', () => {
 });
 
 describe('imagem de Catalog v2 TEST', () => {
+  it('conta a pasta da loja no limite de 120 caracteres do caminho do produto', () => {
+    const imagePath = loja + '/' + 'a'.repeat(79) + '.jpg';
+    expect(imagePath).toHaveLength(120);
+    expect(conferirUploadTeste(loja, { imagePath })).toBe(imagePath);
+    expect(() => conferirUploadTeste(loja, { imagePath: imagePath.replace('.jpg', 'a.jpg') })).toThrow(ErroContratoCatalog);
+  });
+
   it.each([
     { tipo: 'png', bytes: PNG_LIMPO, mime: 'png' },
     { tipo: 'jpeg', bytes: JPG_LIMPO, mime: 'jpeg' },

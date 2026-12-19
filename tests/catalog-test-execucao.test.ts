@@ -27,8 +27,18 @@ const oauth = '/authentication/v1.0/oauth/token';
 const base = '/catalog/v2.0/merchants/' + loja;
 const catalogos = base + '/catalogs';
 const categorias = catalogos + '/' + alvo.catalogoId + '/categories';
+const listarItens = base + '/categories/' + categoria.id + '/items';
+const criarItem = base + '/items';
 const upload = base + '/image/upload';
 const privado = 'detalhe-privado-sintetico';
+const criada: LinhaCatalog = { ...etapa, estado: 'CONFIRMADO', recibo: { categoriaId: categoria.id } };
+const simples: LinhaCatalog = { etapa: 2, operacao: 'CRIAR_SIMPLES', estado: 'EM_EXECUCAO', recibo: null,
+  dados: { nome: 'Produto', descricao: 'Teste', ids: [id(5), id(6)], centavos: 2450 } };
+const criarComposto: LinhaCatalog[] = [criada, { ...simples, estado: 'CONFIRMADO', recibo: {} },
+  { etapa: 3, operacao: 'CRIAR_COMPOSTO', estado: 'EM_EXECUCAO', recibo: null,
+    dados: { nome: 'Composto', descricao: 'Teste', ids: Array.from({ length: 10 }, (_, i) => id(i + 7)), centavos: 3000 } }];
+const listado = { id: id(5), categoryId: categoria.id, status: 'AVAILABLE' };
+const envelope = { categoryId: categoria.id, items: [listado] };
 
 function json(dados: unknown, status = 200): RespostaHttp {
   return { status, cabecalhos: { 'x-request-id': privado }, corpo: JSON.stringify(dados) };
@@ -40,6 +50,7 @@ type Cenario = {
   antes?: unknown;
   post?: RespostaHttp | FalhaDeRede;
   depois?: unknown;
+  itens?: RespostaHttp;
   revogarApos?: string;
   armazem?: ReturnType<typeof armazemEmMemoria>;
 };
@@ -47,6 +58,13 @@ type Cenario = {
 async function executar(c: Cenario = {}, linhas: LinhaCatalog[] = [etapa]) {
   const pedidos: PedidoHttp[] = [];
   const escritas: string[] = [];
+  const flats = new Map<string, unknown>();
+  if (linhas[1]?.estado === 'CONFIRMADO') flats.set(criarItem + '/' + id(5) + '/flat', {
+    item: { ...listado, productId: id(6), type: 'DEFAULT', externalCode: id(5), price: { value: 24.5 },
+      contextModifiers: [{ catalogContext: 'DEFAULT' }] },
+    products: [{ id: id(6), externalCode: id(6), name: 'Produto', description: 'Teste' }],
+    optionGroups: [], options: [],
+  });
   let autorizado = true;
   const transporte: Transporte = async p => {
     pedidos.push(p);
@@ -61,8 +79,14 @@ async function executar(c: Cenario = {}, linhas: LinhaCatalog[] = [etapa]) {
       if (c.post instanceof FalhaDeRede) throw c.post;
       return c.post ?? json({ id: categoria.id }, 201);
     }
-    if (p.metodo === 'GET' && caminho === base + '/categories/' + categoria.id + '/items') return json([]);
+    if (p.metodo === 'GET' && caminho === listarItens) return c.itens ?? json([]);
     if (p.metodo === 'POST' && caminho === upload) return json({ imagePath: loja + '/teste.png' });
+    if (p.metodo === 'PUT' && caminho === criarItem) {
+      const corpo = JSON.parse(p.corpo!);
+      flats.set(criarItem + '/' + corpo.item.id + '/flat', corpo);
+      return json({}, 202);
+    }
+    if (p.metodo === 'GET' && flats.has(caminho)) return json(flats.get(caminho));
     throw new Error('Rota fora da simulação.');
   };
   const resultado = await executarEtapaCatalogTeste(alvo, linhas, {
@@ -78,6 +102,7 @@ describe('autorização e confirmação da gestão de catálogo TEST', () => {
     expect(estado).toBe('CONFIRMADO');
     expect(escritas).toEqual(['POST ' + categorias]);
     expect(pedidos.map(p => new URL(p.url).pathname)).toEqual([oauth, CAMINHO_DAS_LOJAS, catalogos, categorias, categorias, categorias]);
+    expect(pedidos.slice(3).map(p => new URL(p.url).search)).toEqual(['?includeItems=false', '', '?includeItems=false']);
     expect(pedidos.slice(1).every(p => p.cabecalhos['x-request-homologation'] === 'true')).toBe(true);
     expect(JSON.parse(pedidos[4].corpo!)).toStrictEqual({ name: categoria.name, status: 'AVAILABLE', template: 'DEFAULT' });
     expect(recibo.categoriaId).toBe(categoria.id);
@@ -109,12 +134,54 @@ describe('autorização e confirmação da gestão de catálogo TEST', () => {
   });
 
   it('bloqueia a criação de item se a categoria confirmada mudou de template', async () => {
-    const r = await executar({ antes: [{ ...categoria, template: 'PIZZA' }] }, [
-      { ...etapa, estado: 'CONFIRMADO', recibo: { categoriaId: categoria.id } },
-      { etapa: 2, operacao: 'CRIAR_SIMPLES', estado: 'EM_EXECUCAO', recibo: null,
-        dados: { nome: 'Produto', descricao: 'Teste', ids: [id(5), id(6)], centavos: 2450 } },
-    ]);
+    const r = await executar({ antes: [{ ...categoria, template: 'PIZZA' }] }, [criada, simples]);
     expect(r.estado).toBe('FALHA');
+    expect(r.escritas).toEqual([]);
+  });
+
+  it('cria o item simples sem foto quando a categoria confirmada está vazia no Catalog v2', async () => {
+    const r = await executar({ antes: [categoria], itens: json({ categoryId: categoria.id, items: [] }) }, [criada, simples]);
+    expect(r.estado).toBe('CONFIRMADO');
+    expect(r.escritas).toEqual(['PUT ' + criarItem]);
+    expect(r.pedidos.slice(-3).map(p => new URL(p.url).pathname)).toEqual([listarItens, criarItem, criarItem + '/' + id(5) + '/flat']);
+    expect(r.pedidos.at(-2)!.corpo).not.toContain('imagePath');
+  });
+
+  it.each<[string, unknown]>([
+    ['envelope do Catalog v2', envelope],
+    ['origem declarada', { ...envelope, merchantId: loja, catalogId: alvo.catalogoId }],
+    ['lista direta', [{ id: id(5) }]],
+    ['lista com item aninhado', [{ item: listado }]],
+  ])('confere o item anterior e relê o composto sem foto após o PUT com %s', async (_, dados) => {
+    const r = await executar({ antes: [categoria], itens: json(dados) }, criarComposto);
+    expect(r.estado).toBe('CONFIRMADO');
+    expect(r.escritas).toEqual(['PUT ' + criarItem]);
+    expect(r.pedidos.slice(-4).map(p => new URL(p.url).pathname))
+      .toEqual([listarItens, criarItem + '/' + id(5) + '/flat', criarItem, criarItem + '/' + id(7) + '/flat']);
+  });
+
+  it.each<[string, RespostaHttp]>([
+    ['categoria ausente', json({ items: [listado] })],
+    ['categoria divergente', json({ ...envelope, categoryId: 'outra' })],
+    ['catálogo divergente', json({ ...envelope, catalogId: 'outro' })],
+    ['loja divergente', json({ ...envelope, merchantId: outra })],
+    ['coleção ausente', json({ categoryId: categoria.id })],
+    ['coleção nula', json({ ...envelope, items: null })],
+    ['coleções concorrentes', json({ ...envelope, data: [] })],
+    ['continuação pendente', json({ ...envelope, hasNextPage: true })],
+    ['conteúdo parcial', json(envelope, 206)],
+    ['categoria ausente no item', json({ ...envelope, items: [{ id: id(5) }] })],
+    ['outra categoria no item', json({ ...envelope, items: [{ ...listado, categoryId: 'outra' }] })],
+    ['outra loja no item', json({ ...envelope, items: [{ ...listado, merchantId: outra }] })],
+    ['erro aninhado', json({ ...envelope, items: [{ ...listado, error: privado }] })],
+    ['ID ausente', json({ ...envelope, items: [{ categoryId: categoria.id }] })],
+    ['ID repetido', json({ ...envelope, items: [listado, listado] })],
+    ['IDs divergentes no item', json({ ...envelope, items: [{ ...listado, item: { id: id(9) } }] })],
+    ['outra categoria no item aninhado', json([{ item: { ...listado, categoryId: 'outra' } }])],
+  ])('interrompe a leitura antes de qualquer efeito quando há %s', async (_, itens) => {
+    const r = await executar({ antes: [categoria], itens }, criarComposto);
+    expect(r.estado).toBe('FALHA');
+    expect(new URL(r.pedidos.at(-1)!.url).pathname).toBe(listarItens);
     expect(r.escritas).toEqual([]);
   });
 
