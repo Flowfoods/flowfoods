@@ -40,6 +40,26 @@ const todas = resolverAlcance({ perfilBase: 'DONO', perfilProprio: null, permiss
 const al = (lojaId: string, permissoes: Permissao[] = ['integracao.ver']): Alcance => ({ nivel: 'LOJA', lojas: [lojaId], permissoes: new Set(permissoes) });
 const contexto = (m: MassaFinanceira) => ({ parceiroId: m.cliente.parceiroId, homologacaoDeIntegracao: m.ambiente === 'TEST' });
 
+// Um identificador aleatório de uma fonte já conteve "gmv". Ignorar somente valores
+// inteiros conhecidos da massa, nunca as chaves, os nomes de colunas ou trechos de texto.
+function camposOperacionaisVedados(dados: unknown, ids: readonly string[]) {
+  const conhecidos = new Set(ids);
+  const texto = JSON.stringify(dados, (_chave, valor) =>
+    typeof valor === 'string' && conhecidos.has(valor) ? '[id]' : valor);
+  return ['pedidos', 'valorCentavos', 'gmv', 'vazioOficial', 'numeroGrupos', 'ultimoHash', 'ultimoRequestId', 'appId', 'leaseAte', 'corpoOriginal']
+    .filter(campo => texto.includes(campo));
+}
+
+it('uma chave de fonte com gmv não é uma projeção financeira, mas a métrica continua proibida', () => {
+  const id = 'cficticiogmv0123456789012';
+  const r = { fontes: [{ chave: id }] };
+  const consulta = { where: { moduloId: { in: [id] } } };
+  expect(camposOperacionaisVedados({ r, consultas: [consulta] }, [id])).toEqual([]);
+  expect(camposOperacionaisVedados({ r: { fontes: [{ gmv: id }] } }, [id])).toEqual(['gmv']);
+  expect(camposOperacionaisVedados({ consultas: [{ ...consulta, select: { gmvWithoutDelivery: true, valorCentavos: true } }] }, [id])).toEqual(['valorCentavos', 'gmv']);
+  expect(camposOperacionaisVedados({ consultas: [{ by: ['pedidos'] }], r: { texto: 'prefixo-' + id } }, [id])).toEqual(['pedidos', 'gmv']);
+});
+
 describe.skipIf(!URL_TESTE)('INT-1.8A · fotografia e isolamento reais', { timeout: 120_000 }, () => {
   let db: PrismaClient, concorrente: PrismaClient, perfil: PerfilDoBanco;
   let lider: Awaited<ReturnType<typeof assumirPosseFinanceira>>;
@@ -305,7 +325,9 @@ describe.skipIf(!URL_TESTE)('INT-1.8A · fotografia e isolamento reais', { timeo
     expect(await ler(m)).toMatchObject({ ok: false, motivo: 'sem-modulo' });
   });
   it('operacional não consulta Kpi/payload/dinheiro e nenhuma projeção financeira sai ao navegador', async () => {
-    const m = await massa(); await publicarFinanceiro(m, lider.posse); await aplicar(m);
+    const m = await massa();
+    const { tarefa } = await publicarFinanceiro(m, lider.posse);
+    await aplicar(m);
     const consultas: unknown[] = [];
     const protegido: ClienteDoParceiro = { ...m.cliente, transacao: (fn, opcoes) => m.cliente.transacao(async tx => {
       const envolver = <T extends object>(delegate: T): T => Object.fromEntries(Object.entries(delegate).map(([k, v]) => [k, typeof v === 'function' ? (...args: unknown[]) => {
@@ -317,8 +339,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8A · fotografia e isolamento reais', { timeo
       });
     }, opcoes) };
     const r = await ler(m, protegido); expect(r).toMatchObject({ ok: true, situacao: { podeVerFaturamento: false, cobertura: 'disponivel', aplicacao: { estado: 'aplicado' } } });
-    const texto = JSON.stringify({ r, consultas });
-    for (const vedado of ['pedidos', 'valorCentavos', 'gmv', 'vazioOficial', 'numeroGrupos', 'ultimoHash', 'ultimoRequestId', 'appId', 'leaseAte', 'corpoOriginal']) expect(texto).not.toContain(vedado);
+    expect(camposOperacionaisVedados({ r, consultas }, [m.lojaId, m.conexaoId, m.moduloId, tarefa.id])).toEqual([]);
   });
   it('ausência de leitura difere de versão publicada, inclusive vazio oficial sem revelar zero', async () => {
     const m = await massa();
