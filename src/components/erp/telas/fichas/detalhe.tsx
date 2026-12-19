@@ -99,6 +99,8 @@ export function TelaDetalheFicha({
   const por = porUnidadeDeRendimento(f.unidadeRendimento, f.tipo);
   const incompleto = f.custo ? custoIncompleto(f.custo) : false;
   const verCustos = f.verCustos;
+  // O fator saiu da tela da ficha: só se fala de bruto quando algum item antigo ainda tem fator diferente de 1.
+  const temFator = f.itens.some((i) => i.fatorCorrecaoMilesimos !== 1000);
   const mensagem = fraseDoFeitoDaFicha(feito);
   const busca = de ? `?de=${encodeURIComponent(de)}` : '';
 
@@ -231,7 +233,7 @@ export function TelaDetalheFicha({
           <Painel className="order-3 sm:order-2" titulo="Insumos e pré-preparos" semRespiro acessorio={<span className="text-[12px] tabular-nums text-suave">{f.itens.length}</span>}>
             <table className="w-full text-sm">
               <caption className="sr-only">
-                {verCustos ? 'Insumos e pré-preparos da receita: quantidade limpa, peso bruto e custo de cada um.' : 'Insumos e pré-preparos da receita: quantidade limpa e peso bruto.'}
+                Insumos e pré-preparos da receita, quantidade limpa{temFator && ', peso bruto'}{verCustos && ' e custo de cada um'}.
               </caption>
               <thead>
                 <tr className="bg-forte text-left text-[12px] text-suave">
@@ -338,8 +340,10 @@ export function TelaDetalheFicha({
             </table>
             <p className="border-t border-linha px-4 py-3 text-[12px] text-suave sm:px-5">
               {verCustos
-                ? 'Quantidade limpa; o custo conta o bruto (fator). Insumo pelo custo de referência; pré-preparo pelo custo da receita dele ÷ o que rende. Soma sem arredondar; cada linha mostra o valor arredondado.'
-                : 'Quantidade limpa (já sem casca, osso ou aparas). Bruto é o que se pesa antes de limpar.'}
+                ? `${temFator ? 'Quantidade limpa; o custo conta o bruto (fator).' : 'Quantidade limpa.'} Insumo pelo custo de referência; pré-preparo pelo custo da receita dele ÷ o que rende. Soma sem arredondar; cada linha mostra o valor arredondado.`
+                : temFator
+                  ? 'Quantidade limpa (já sem casca, osso ou aparas). Bruto é o que se pesa antes de limpar.'
+                  : 'Quantidade limpa (já sem casca, osso ou aparas).'}
             </p>
           </Painel>
 

@@ -105,8 +105,10 @@ describe('3.4 · validade efetiva = o menor entre o vencimento do lote e abertur
   });
 
   it('o prazo da conservação escolhida: só o que está cadastrado; zero ou nulo = não informado', () => {
-    const insumo = { validadeSecoMin: null, validadePistaFriaMin: 0, validadeRefrigeradoMin: 3 * DIA, validadeCongeladoMin: null, conservacao: 'SECO' as const };
+    const insumo = { validadeSecoMin: null, validadePistaFriaMin: 0, validadePistaQuenteMin: null, validadeRefrigeradoMin: 3 * DIA, validadeCongeladoMin: null, conservacao: 'SECO' as const };
     expect(prazoNaConservacao(insumo, 'REFRIGERADO')).toBe(3 * DIA);
+    expect(prazoNaConservacao(insumo, 'PISTA_QUENTE')).toBeNull();
+    expect(prazoNaConservacao({ ...insumo, validadePistaQuenteMin: 240 }, 'PISTA_QUENTE')).toBe(240);
     expect(prazoNaConservacao(insumo, 'SECO')).toBeNull();
     expect(prazoNaConservacao(insumo, 'PISTA_FRIA')).toBeNull();
     // A única com prazo é a sugerida (lata de tomate: guarda no seco, depois de aberta vai à geladeira).

@@ -7,7 +7,8 @@ import { FormularioComAcao } from '@/components/erp/ui/formulario-com-acao';
  * Formulário da ficha técnica (nova e editar), a MESMA peça para o nível 1 e
  * para a pessoa do parceiro: a action vem de quem usa a tela. Cada linha é um
  * insumo OU um pré-preparo (1.3: outra ficha, com o custo dela em cascata), com
- * a quantidade LIMPA e o fator de correção (o peso bruto aparece embaixo). Tudo vai como
+ * a quantidade LIMPA. O fator de correção saiu da tela (pedido de Rodolfo, 18/12/2026: sem uso); item novo vai
+ * com fator 1 e o item antigo que já tinha fator diferente o mantém (campo oculto; o bruto aparece embaixo). Tudo vai como
  * texto (a foto já foi enviada pela rota própria: vai só o nome); o servidor converte g/kg/ml/L/un, calcula o
  * custo e confere permissão, versão lida e insumos do parceiro. A conta que
  * aparece aqui embaixo é PRÉVIA, feita com a mesma regra.
@@ -18,6 +19,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
   formatarFator,
+  lerFator,
   LIMITES_DA_FICHA,
   colocarInsumoCriado,
   RENDE_DO_PREPARO,
@@ -132,6 +134,18 @@ export function FormFicha(props: PropsDoFormFicha) {
   const retorno = recuperado?.retorno;
   const criado = !descartou && r.insumoCriado ? retorno?.bloco === 'embalagens' ? props.materiais?.opcoes.find(i => i.id === r.insumoCriado && i.ativo && i.embalagem) : props.opcoes.find((i) => i.id === r.insumoCriado) : undefined;
   let valores = recuperado ?? props.inicial ?? NOVA;
+  // A escolha já distingue insumo e pré-preparo. O fator acompanha o ingrediente, nunca a posição.
+  const fatores = new Map((props.inicial?.itens ?? []).map(l => [l.escolha, l.fator]));
+  let fatorRecuperado = false;
+  if (recuperado) {
+    valores = { ...valores, itens: valores.itens.map(l => {
+      if (typeof l.fator === 'string' && lerFator(l.fator).ok) return l;
+      const salvo = fatores.get(l.escolha);
+      fatorRecuperado = true;
+      return { ...l, fator: salvo && lerFator(salvo).ok ? salvo : '' };
+    }) };
+    for (const l of valores.itens) if (l.escolha) fatores.set(l.escolha, l.fator);
+  }
   valores = { ...valores,
     alterado: recuperado ? recuperado.alterado !== false : false,
     classificacao: valores.classificacao ?? props.inicial?.classificacao ?? classificacaoVazia(),
@@ -161,9 +175,11 @@ export function FormFicha(props: PropsDoFormFicha) {
       pronto={r.valores !== undefined}
       focoAoVoltar={criado && escolhido && retorno?.bloco === 'embalagens' ? retorno.chave : undefined}
       itensGravados={props.inicial?.itens.map(l => l.escolha) ?? []}
+      fatores={fatores}
       avisos={
         <>
           {criado && <AvisoInsumoCriado nome={criado.nome} escolhido={escolhido} />}
+          {fatorRecuperado && <p role="status" className="text-sm text-atencao">Um fator do rascunho era inválido. Usamos o valor salvo para o ingrediente ou 1 para item novo. Confira as quantidades antes de salvar.</p>}
           {recuperado && valores.alterado && <div role="status" className="rounded-[10px] border border-linha-forte px-4 py-3 text-sm"><p>Recuperamos seu rascunho completo nesta aba. Ele ainda não foi salvo na ficha.</p>{(r.versaoMudou || (props.materiais && valores.versaoMateriais !== props.materiais.versao)) && <p className="mt-1 text-atencao">A ficha ou suas embalagens mudaram. Seu rascunho foi mantido com a versão original; confira o que está salvo antes de tentar concluir.</p>}<button type="button" className={`${LINK_DE_TEXTO} mt-2 min-h-11`} onClick={() => { r.descartar(); setDescartou(true); }}>Descartar rascunho e usar a ficha salva</button></div>}
         </>
       }
@@ -221,7 +237,8 @@ function FormFichaBase({
   pronto,
   focoAoVoltar,
   itensGravados,
-}: PropsDoFormFicha & { chaveDoRascunho: string; avisos: ReactNode; pronto: boolean; focoAoVoltar?: number; itensGravados: readonly string[] }) {
+  fatores,
+}: PropsDoFormFicha & { chaveDoRascunho: string; avisos: ReactNode; pronto: boolean; focoAoVoltar?: number; itensGravados: readonly string[]; fatores: ReadonlyMap<string, string> }) {
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (pronto && focoAoVoltar !== undefined) formRef.current?.querySelector<HTMLElement>(`[data-emb-linha="${focoAoVoltar}"]`)?.focus();
@@ -547,7 +564,7 @@ function FormFichaBase({
 
         <Painel titulo="Insumos e pré-preparos" semRespiro>
           <p className="border-b border-linha px-4 py-3 text-[12px] leading-relaxed text-suave sm:px-5">
-            Quantidade <strong className="font-semibold text-texto">limpa</strong>. Fator = bruto ÷ limpo (cebola: 1,18). Vazio = sem perda.
+            Quantidade <strong className="font-semibold text-texto">limpa</strong>.
             {' '}{tipo === 'PRE_PREPARO'
               ? 'Inclua os materiais consumidos na produção deste lote. Embalagens de expedição são configuradas no prato, por canal.'
               : verCustos
@@ -561,12 +578,11 @@ function FormFichaBase({
           )}
           <div
             aria-hidden
-            className={`hidden ${verCustos ? 'grid-cols-[minmax(0,1fr)_6.5rem_5rem_5.5rem_7rem_auto]' : 'grid-cols-[minmax(0,1fr)_6.5rem_5rem_5.5rem_auto]'} gap-2 border-b border-linha bg-forte px-5 py-2 text-[12px] font-semibold text-suave sm:grid`}
+            className={`hidden ${verCustos ? 'grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_7rem_auto]' : 'grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_auto]'} gap-2 border-b border-linha bg-forte px-5 py-2 text-[12px] font-semibold text-suave sm:grid`}
           >
             <span>Insumo ou pré-preparo</span>
             <span className="text-right">Quantidade</span>
             <span>Medida</span>
-            <span className="text-right">Fator</span>
             {verCustos && <span className="text-right">Custo</span>}
             <span className="w-11" />
           </div>
@@ -578,8 +594,8 @@ function FormFichaBase({
               const erro = erros[`item-${n}`];
               return (
                 <li key={l.chave} className="px-4 py-3 sm:px-5">
-                  <div className={`grid grid-cols-[minmax(0,1fr)_4.5rem_5rem_auto] gap-2 ${verCustos ? 'sm:grid-cols-[minmax(0,1fr)_6.5rem_5rem_5.5rem_7rem_auto]' : 'sm:grid-cols-[minmax(0,1fr)_6.5rem_5rem_5.5rem_auto]'} sm:items-center`}>
-                    <div className="col-span-4 sm:col-span-1">
+                  <div className={`grid grid-cols-[minmax(0,1fr)_6.5rem_auto] gap-2 ${verCustos ? 'sm:grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_7rem_auto]' : 'sm:grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_auto]'} sm:items-center`}>
+                    <div className="col-span-3 sm:col-span-1">
                       <label htmlFor={`${idBase}-item-${n}`} className="sr-only">
                         Insumo ou pré-preparo {n + 1}
                       </label>
@@ -588,7 +604,7 @@ function FormFichaBase({
                         name="item_insumo"
                         valor={l.escolha}
                         opcoes={opcoesDoSeletor}
-                        aoEscolher={(v) => mudarLinha(l.chave, { escolha: v })}
+                        aoEscolher={(v) => mudarLinha(l.chave, { escolha: v, fator: v === l.escolha ? l.fator : fatores.get(v) ?? '' })}
                         rotulo={`Insumo ou pré-preparo ${n + 1}`}
                         desabilitado={travado}
                         invalido={!!erro}
@@ -628,24 +644,11 @@ function FormFichaBase({
                         ))}
                       </select>
                     </div>
-                    <div>
-                      <label htmlFor={`${idBase}-item-${n}-fator`} className="sr-only">
-                        Fator de correção do item {n + 1} (vazio = 1)
-                      </label>
-                      <input
-                        id={`${idBase}-item-${n}-fator`}
-                        name="item_fator"
-                        inputMode="decimal"
-                        autoComplete="off"
-                        placeholder="Fator 1"
-                        value={l.fator}
-                        onChange={(ev) => mudarLinha(l.chave, { fator: ev.target.value })}
-                        className={`${CAMPO} text-right tabular-nums placeholder:text-[13px]`}
-                      />
-                    </div>
+                    {/* O fator salvo acompanha o ingrediente, inclusive se voltar à receita. */}
+                    <input type="hidden" name="item_fator" value={l.fator} />
                     {verCustos && (
                       <p
-                        className="col-span-4 row-start-3 flex items-center justify-end text-right text-[13px] tabular-nums text-suave sm:col-span-1 sm:row-start-auto sm:min-h-[42px]"
+                        className="col-span-3 row-start-3 flex items-center justify-end text-right text-[13px] tabular-nums text-suave sm:col-span-1 sm:row-start-auto sm:min-h-[42px]"
                         aria-live="polite"
                       >
                         <span className="mr-1 sm:hidden">Custo</span>

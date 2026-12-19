@@ -148,7 +148,7 @@ export function CamposDeValidade({
       <Erro id={`${idBase}-conservacao-erro`} texto={erroGeral} />
       <p className={AJUDA}>
         {para === 'ficha'
-          ? 'Ligue onde pode ficar e quanto dura em cada lugar. Principal é onde fica normalmente. Pista fria costuma ser em horas.'
+          ? 'Ligue onde pode ficar e quanto dura em cada lugar. Principal é onde fica normalmente. Pista fria e pista quente costumam ser em horas.'
           : 'Principal é onde se guarda. Validade depois de aberto (opcional); a do fabricante vem no lote.'}
       </p>
     </fieldset>

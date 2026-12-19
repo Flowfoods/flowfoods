@@ -681,7 +681,7 @@ html:has(.ff-app[data-tema='escuro']) {
 }
 
 /*
- * Interruptor da Apple (A4, decisão 533) para o que liga e desliga ("onde fica": seco, refrigerado, congelado, pista fria):
+ * Interruptor da Apple (A4, decisão 533) para o que liga e desliga ("onde fica": seco, refrigerado, congelado, pista fria, pista quente):
  * um `input type="checkbox"` com `role="switch"`, 51 × 31 px como no iPhone, ligado no verde do `ok` e com o polegar branco.
  * O alvo de toque é a linha inteira (o rótulo envolve o campo). Com cores forçadas, volta a ser a caixa de marcar do sistema.
  * O foco é o anel neutro dos campos (2 px na cor do texto a 70 %, folga de 1 px): vermelho no campo quer dizer erro.

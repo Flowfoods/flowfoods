@@ -303,7 +303,7 @@ function FormInsumoBase({
   // Erro do servidor: o foco vai para o primeiro campo com problema (teclado e leitor de tela não ficam procurando).
   const vez = estado?.vez;
   // Na ordem em que os campos aparecem na tela (não na ordem em que o servidor os listou).
-  const ORDEM_NA_TELA = ['nome', 'tipo', 'categoriaId', 'marcaReferencia', 'conservacao', 'validade-SECO', 'validade-PISTA_FRIA', 'validade-REFRIGERADO', 'validade-CONGELADO', 'unidade', 'conteudo', 'preco', 'frete'];
+  const ORDEM_NA_TELA = ['nome', 'tipo', 'categoriaId', 'marcaReferencia', 'conservacao', 'validade-SECO', 'validade-PISTA_FRIA', 'validade-PISTA_QUENTE', 'validade-REFRIGERADO', 'validade-CONGELADO', 'unidade', 'conteudo', 'preco', 'frete'];
   const comErro = Object.keys(erros).filter((c) => c !== 'geral' && erros[c]);
   const primeiroErro = [...comErro].sort((x, y) => (ORDEM_NA_TELA.indexOf(x) + 1 || 99) - (ORDEM_NA_TELA.indexOf(y) + 1 || 99))[0];
   const campoDoErro = useRef(primeiroErro);

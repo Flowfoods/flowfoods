@@ -32,11 +32,11 @@ describe('I.1b · conservação escolhida, nunca assumida', () => {
   });
 
   it('o rótulo da opção mora na lib (a lista e o detalhe, de servidor, o leem): Seco é "Seco (ambiente)"', () => {
-    expect(ROTULO_DA_OPCAO).toEqual({ SECO: 'Seco (ambiente)', PISTA_FRIA: 'Pista fria', REFRIGERADO: 'Refrigerado', CONGELADO: 'Congelado' });
+    expect(ROTULO_DA_OPCAO).toEqual({ SECO: 'Seco (ambiente)', PISTA_FRIA: 'Pista fria', PISTA_QUENTE: 'Pista quente', REFRIGERADO: 'Refrigerado', CONGELADO: 'Congelado' });
   });
 
-  it('as quatro conservações legítimas continuam valendo (Seco/ambiente, pista fria, refrigerado, congelado)', () => {
-    for (const c of ['SECO', 'PISTA_FRIA', 'REFRIGERADO', 'CONGELADO']) {
+  it('as cinco conservações legítimas valem (Seco/ambiente, pista fria, pista quente, refrigerado, congelado)', () => {
+    for (const c of ['SECO', 'PISTA_FRIA', 'PISTA_QUENTE', 'REFRIGERADO', 'CONGELADO']) {
       const r = lerFormInsumo({ ...base, conservacao: c });
       expect(r.ok && r.dados.conservacao, c).toBe(c);
     }

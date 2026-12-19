@@ -15,6 +15,21 @@ describe('3C · fingerprint do pedido anterior ao catálogo e aos arquivos', () 
     expect(hashDoEnvioDaFicha(a)).toMatch(/^[0-9a-f]{64}$/);
     expect(hashDoEnvioDaFicha(b)).toBe(hashDoEnvioDaFicha(a));
   });
+  it.each(['sim', ''])('preserva reenvios anteriores à pista quente vazia, consumo imediato "%s"', consumoImediato => {
+    const a = entrada();
+    a.consumoImediato = consumoImediato;
+    a.validade = { principal: '', linhas: { SECO: { marcada: false, quantidade: '', em: 'dias' } } };
+    const anterior = hashDoEnvioDaFicha(a);
+    const quente = { marcada: false, quantidade: '', em: 'horas' as const };
+    a.validade.linhas.PISTA_QUENTE = quente;
+    expect(hashDoEnvioDaFicha(a)).toBe(anterior);
+    quente.quantidade = '2';
+    expect(hashDoEnvioDaFicha(a)).not.toBe(anterior);
+    quente.quantidade = '';
+    quente.marcada = true;
+    expect(hashDoEnvioDaFicha(a)).not.toBe(anterior);
+    expect(a.validade.linhas.PISTA_QUENTE).toBe(quente);
+  });
   it('considera números equivalentes, Unicode composto e ordem não semântica dos materiais', () => {
     const a = entrada(), b = entrada();
     a.nome = 'Pão'; b.nome = '  Pa\u0303o  '; b.rendimento = '10,000';

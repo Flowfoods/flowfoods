@@ -118,7 +118,7 @@ export function TelaEstoqueDaLoja({
         <Painel titulo="Abrir o estoque desta loja" subtitulo="A primeira contagem vira o saldo inicial de cada insumo">
           <div className="max-w-2xl space-y-3 text-sm text-suave">
             <p>
-              A lista traz todos os insumos ativos da rede, separados por onde ficam (seco, pista fria, refrigerado, congelado). Quem conta digita o que tem na loja: embalagens fechadas e o solto. Insumo que não tem na loja é zero.
+              A lista traz todos os insumos ativos da rede, separados por onde ficam (seco, pista fria, pista quente, refrigerado, congelado). Quem conta digita o que tem na loja: embalagens fechadas e o solto. Insumo que não tem na loja é zero.
             </p>
             <p>
               Notas lançadas antes de concluir a abertura já estão na contagem e não entram de novo. Depois de concluir, toda nota desta loja entra no estoque na hora.
