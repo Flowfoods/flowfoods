@@ -689,7 +689,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       if (rota === '/catalogs') return deps.transporte(req);
       if (req.metodo === 'GET') {
         if (rota === '/catalogs/menu/categories') return json(categorias);
-        if (rota === '/categories/' + categoriaId + '/items') return json([...itens.keys()].map(id=>({id})));
+        if (rota === '/categories/' + categoriaId + '/items') return json({categoryId:categoriaId, items:[...itens.keys()].map(id=>({id,categoryId:categoriaId}))});
         if (rota === '/categories/cat/items') return json([{id:oferta.itemId}]);
         if (rota === '/items/' + oferta.itemId + '/flat') {
           const opcoes = [...itens.values()].flatMap(i=>i.options);
@@ -709,7 +709,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         itens.set(dados.item.id,dados);
         return json({},202);
       }
-      const recurso = dados.itemId ? itens.get(dados.itemId)?.item :
+      const item = /^\/items\/([^/]+)$/.exec(rota);
+      const recurso = item ? itens.get(item[1])?.item :
         [...itens.values()].flatMap(i=>i.options).find(o=>o.id === dados.optionId);
       if (!recurso || req.metodo !== 'PATCH') return json({ error:'NOT_FOUND' },404);
       if (dados.price) recurso.price = dados.price;
@@ -734,8 +735,9 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       expect(JSON.stringify(linha.recibo)).not.toContain('fixture-local');
       expect(JSON.stringify(linha.recibo)).not.toContain(alvo.merchant);
     }
-    expect(gravacoes).toEqual(['POST /catalogs/menu/categories','PUT /items','PUT /items','PATCH /items/price',
-      'PATCH /options/price','PATCH /options/status','PATCH /items/status','PATCH /items/status']);
+    const [simples, composto] = [...itens.keys()];
+    expect(gravacoes).toEqual(['POST /catalogs/menu/categories','PUT /items','PUT /items','PATCH /items/' + composto,
+      'PATCH /options/price','PATCH /options/status','PATCH /items/' + simples,'PATCH /items/' + composto]);
     expect(itens.size).toBe(2);
     expect(itens.has(oferta.itemId)).toBe(false);
     expect([...itens.values()].map(v=>v.item.status)).toEqual(['UNAVAILABLE','UNAVAILABLE']);

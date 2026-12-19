@@ -55,9 +55,9 @@ describe('PUT do item de homologação Catalog', () => {
       corpo: {
         item: {
           id: id(3), productId: id(4), categoryId: categoria, type: 'DEFAULT', status: 'AVAILABLE',
-          price: { value: 19.99 }, externalCode: id(3), contextModifiers: [{ catalogContext: 'DEFAULT' }],
+          price: { value: 19.99 }, externalCode: id(3),
         },
-        products: [{ id: id(4), name: simples.nome, description: simples.descricao, externalCode: id(4) }],
+        products: [{ id: id(4), name: simples.nome, description: simples.descricao, externalCode: id(4), serving: 'SERVES_1' }],
         optionGroups: [], options: [],
       },
     });
@@ -68,14 +68,15 @@ describe('PUT do item de homologação Catalog', () => {
     const { corpo } = montarItemTeste(loja, categoria, composto);
     expect(corpo).toMatchObject({
       products: [
-        { id: id(4), imagePath: loja + '/principal.png', optionGroups: [
-          { id: id(5), min: 1, max: 1 }, { id: id(10), min: 0, max: 2 },
+        { id: id(4), serving: 'SERVES_1', imagePath: loja + '/principal.png', optionGroups: [
+          { id: id(5), min: 1, max: 1, index: 0 }, { id: id(10), min: 0, max: 2, index: 1 },
         ] },
-        { id: id(7), imagePath: loja + '/alho.jpg' }, { id: id(9) }, { id: id(12) },
+        { id: id(7), serving: 'NOT_APPLICABLE', imagePath: loja + '/alho.jpg' },
+        { id: id(9), serving: 'NOT_APPLICABLE' }, { id: id(12), serving: 'NOT_APPLICABLE' },
       ],
       optionGroups: [
-        { id: id(5), optionGroupType: 'OFFER_UNIT', optionIds: [id(6), id(8)] },
-        { id: id(10), optionGroupType: 'OFFER_UNIT', optionIds: [id(11)] },
+        { id: id(5), externalCode: id(5), index: 0, min: 1, max: 1, optionGroupType: 'OFFER_UNIT', optionIds: [id(6), id(8)] },
+        { id: id(10), externalCode: id(10), index: 1, min: 0, max: 2, optionGroupType: 'OFFER_UNIT', optionIds: [id(11)] },
       ],
       options: [
         { id: id(6), productId: id(7), price: { value: 0 }, externalCode: id(6) },
@@ -83,6 +84,7 @@ describe('PUT do item de homologação Catalog', () => {
         { id: id(11), productId: id(12), price: { value: 3.5 }, externalCode: id(11) },
       ],
     });
+    expect(corpo).toMatchObject({ options: [0, 1, 0].map(index => ({ index, fractions: [], contextModifiers: [] })) });
     conferirItemTeste(loja, categoria, composto, corpo);
   });
 
@@ -115,6 +117,7 @@ describe('PUT do item de homologação Catalog', () => {
     ['mínimo maior que o máximo', e => { e.grupos[0].min = 2; }],
     ['limite fracionário', e => { e.grupos[0].max = 1.2; }],
     ['imagem externa', e => { e.imagem = 'https://invalido.example/foto.jpg'; }],
+    ['caminho acima de 120 caracteres', e => { e.imagem = loja + '/' + 'a'.repeat(80) + '.png'; }],
     ['imagem de outra loja', e => { e.grupos[0].opcoes[0].imagem = outraLoja + '/alho.jpg'; }],
     ['código externo imposto', e => { Object.assign(e.grupos[0].opcoes[0], { externalCode: 'outro' }); }],
   ])('rejeita entrada com %s', (_, alterar) => {
@@ -126,6 +129,17 @@ describe('PUT do item de homologação Catalog', () => {
 });
 
 describe('conferência do GET flat após escrita TEST', () => {
+  it('confere o catálogo exclusivo DEFAULT sem sobrescritas, com limites comprovados nos grupos', () => {
+    const flat = leitura();
+    flat.item.contextModifiers = [];
+    Object.assign(flat.products[2], { optionGroups: [{ id: id(5) }, { id: id(10) }] });
+    Object.assign(flat.optionGroups[0], { min: 0, max: 2, externalCode: id(10) });
+    Object.assign(flat.optionGroups[1], { min: 1, max: 1, externalCode: id(5) });
+    conferirItemTeste(loja, categoria, composto, flat);
+    Object.assign(flat.optionGroups[1], { min: undefined });
+    expect(() => conferirItemTeste(loja, categoria, composto, flat)).toThrow(ErroContratoCatalog);
+  });
+
   it('confere por ID, aceita ordem diferente e exige o novo preço sem trocar códigos', () => {
     const flat = leitura();
     flat.products[0].id = id(7).toUpperCase();
@@ -179,7 +193,10 @@ describe('conferência do GET flat após escrita TEST', () => {
     ['limites alterados', f => { Object.assign(f.products[2], { optionGroups: [{ id: id(10), min: 0, max: 1 }, { id: id(5), min: 1, max: 1 }] }); }],
     ['opção em grupo errado', f => { f.optionGroups[0].optionIds = [id(6)]; }],
     ['opção duplicada no grupo', f => { f.optionGroups[1].optionIds = [id(6), id(6)]; }],
-    ['contexto ausente', f => { f.item.contextModifiers = []; }],
+    ['código do grupo trocado', f => { Object.assign(f.optionGroups[0], { externalCode: id(5) }); }],
+    ['porção divergente', f => { Object.assign(f.products[2], { serving: 'SERVES_4' }); }],
+    ['limites conflitantes', f => { Object.assign(f.optionGroups[0], { min: 1, max: 2 }); }],
+    ['contexto declarado sem identidade', f => { Object.assign(f.item, { contextModifiers: [{ status: 'AVAILABLE' }] }); }],
     ['contexto repetido', f => { f.item.contextModifiers.push(f.item.contextModifiers[0]); }],
     ['contexto divergente', f => { f.item.contextModifiers[0].catalogContext = 'INDOOR'; }],
     ['preço por contexto divergente', f => { f.item.contextModifiers[0].price.value = 20; }],

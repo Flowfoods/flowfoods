@@ -7,7 +7,7 @@ import { ErroContratoCatalog } from './catalog-listagem';
 import type { ChamadaIfood } from './http';
 
 // Contrato unitário de Catalog v2. O chamador confere a origem TEST e a autorização antes de enviar.
-// https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints
+// https://developer.ifood.com.br/pt-BR/docs/references — Food / Catalog v2, Item e Option.
 export type AlteracaoTeste = { alvo: 'item' | 'opcao'; id: string } & (
   { campo: 'preco'; centavos: number } | { campo: 'status'; status: 'AVAILABLE' | 'UNAVAILABLE' }
 );
@@ -31,12 +31,12 @@ export function montarAlteracaoTeste(merchantId: string, alteracao: AlteracaoTes
   const resultado = alteracaoSchema.safeParse(alteracao);
   if (!resultado.success) throw new ErroContratoCatalog('PARAMETROS', 'Alteração inválida para o catálogo TEST.');
   const a = resultado.data;
-  const recurso = a.alvo === 'item' ? 'items' : 'options';
-  const identificador = a.alvo === 'item' ? { itemId: a.id } : { optionId: a.id };
-  const caminho = `/catalog/v2.0/merchants/${origem}/${recurso}`;
-  return a.campo === 'preco'
-    ? { metodo: 'PATCH', familia: 'catalog', caminho: caminho + '/price', corpo: { ...identificador, price: { value: a.centavos / 100 } } }
-    : { metodo: 'PATCH', familia: 'catalog', caminho: caminho + '/status', corpo: { ...identificador, status: a.status } };
+  const base = `/catalog/v2.0/merchants/${origem}`;
+  const corpo = a.campo === 'preco' ? { price: { value: a.centavos / 100 } } : { status: a.status };
+  // Merge Patch de item identifica o recurso na URL. Opções ainda usam as rotas por campo.
+  if (a.alvo === 'item') return { metodo: 'PATCH', familia: 'catalog', caminho: base + '/items/' + a.id, corpo };
+  const campo = a.campo === 'preco' ? 'price' : 'status';
+  return { metodo: 'PATCH', familia: 'catalog', caminho: base + '/options/' + campo, corpo: { optionId: a.id, ...corpo } };
 }
 
 const limiteImagem = 5 * 1024 * 1024;
@@ -57,7 +57,8 @@ export function montarUploadTeste(merchantId: string, imagem: string): ChamadaIf
   return { metodo: 'POST', familia: 'catalog', caminho: `/catalog/v2.0/merchants/${origem}/image/upload`, corpo: { image } };
 }
 
-const respostaUpload = z.strictObject({ imagePath: z.string().max(292), merchantId: uuid.optional() });
+// O caminho completo precisa caber em ProductDto.imagePath antes do PUT.
+const respostaUpload = z.strictObject({ imagePath: z.string().max(120), merchantId: uuid.optional() });
 const arquivo = /^[a-z0-9][a-z0-9_-]*\.(?:jpe?g|png)$/i;
 
 /** A resposta da API identifica um arquivo relativo na pasta da própria loja. */

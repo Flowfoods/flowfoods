@@ -139,13 +139,22 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const alvoItem = n === 2 || n === 7 ? simples : composto!;
       const anteriores = n === 2 ? [] : n === 3 ? [simples] : [simples,composto!];
       const listarItens = async (categoria:string) => {
-        const origem = lojaDeclarada.extend({categoryId:z.literal(categoria).optional()});
         const dados = await ler('itens da categoria',base + '/categories/' + segmentoCatalog.parse(categoria) + '/items');
-        const linhas = z.array(origem.extend({id:id.optional(),item:origem.extend({id}).optional()})).parse(dados);
-        return linhas.map(l=>{
+        const categoryId = z.literal(categoria);
+        const origem = lojaDeclarada.extend({categoryId:categoryId.optional()});
+        const linha = origem.extend({id:id.optional(),item:origem.extend({id}).optional()});
+        // Catalog v2 declara a categoria no envelope e em cada item. Uma lista
+        // parcial ou uma segunda coleção não comprova exclusividade da opção.
+        const linhas = Array.isArray(dados) ? z.array(linha).parse(dados) : z.strictObject({
+          categoryId, merchantId:z.literal(merchantId).optional(), catalogId:z.literal(catalogId).optional(),
+          items:z.array(linha.extend({id,categoryId})),
+        }).parse(dados).items;
+        const itens = linhas.map(l=>{
           exigir(!l.id || !l.item || l.id === l.item.id);
           return id.parse(l.id ?? l.item?.id);
         });
+        exigir(new Set(itens).size === itens.length);
+        return itens;
       };
       const ids = await listarItens(categoriaId);
       exigir(ids.length === anteriores.length && anteriores.every(a=>ids.includes(a.id)));
