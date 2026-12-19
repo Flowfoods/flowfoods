@@ -389,7 +389,7 @@ popover 13, linha do menu 12, botão 10, campo 9. Ficam 7 (selo) e 10
   detalhe, lista com ícone, nome, "principal" em 12 px suave e a validade em
   600 tabular à direita; nas listas, a frase "Refrigerado: 3 dias · Congelado:
   30 dias". Não informada = texto (atenção no pré-preparo), nunca um prazo
-  inventado. Ícones: Seco `Package`, Pista fria `ThermometerSnowflake`,
+  inventado. Ícones: Seco `Package`, Pista fria `ThermometerSnowflake`, Pista quente `ThermometerSun`,
   Refrigerado `Refrigerator`, Congelado `Snowflake`, sempre com a palavra.
 - **Compras (1.5)**: nota em tela própria (max 896) com três painéis ("A
   nota", "Itens", "Frete e total"); item = insumo, embalagem (padrão, outra

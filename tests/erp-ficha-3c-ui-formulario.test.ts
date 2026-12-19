@@ -22,7 +22,7 @@ describe('3C · rascunho e atalho no formulário real',()=>{
   for(const sair of h.atalhos)expect(sair()).toBe(false);expect(()=>h.antes?.()).not.toThrow();expect(h.guardar).not.toHaveBeenCalled();
  });
  it('antes do envio persiste campos livres e token/versões; rascunho não depende de resposta bem-sucedida',()=>{
-  h.valores=rascunho;renderToStaticMarkup(createElement(FormFicha,props));h.antes?.();expect(h.guardar).toHaveBeenCalledWith('escopo:editar',expect.objectContaining({nome:'Nome atual',descricao:'Texto atual',passos:['Etapa atual'],foto:{tipo:'nova',arquivo:'pendente.jpg'},versaoDaFicha:'receita-antiga',versaoMateriais:'materiais-antigos',chaveEnvio:'chave-original',itens:rascunho.itens,materiais:rascunho.materiais}),'receita-antiga');
+  h.valores=rascunho;renderToStaticMarkup(createElement(FormFicha,props));h.antes?.();expect(h.guardar).toHaveBeenCalledWith('escopo:editar',expect.objectContaining({nome:'Nome atual',descricao:'Texto atual',passos:['Etapa atual'],foto:{tipo:'nova',arquivo:'pendente.jpg'},versaoDaFicha:'receita-antiga',versaoMateriais:'materiais-antigos',chaveEnvio:'chave-original',itens:[{...rascunho.itens[0],fator:''}],materiais:rascunho.materiais}),'receita-antiga');
  });
  it('restaura versões antigas, quantidade inválida e a embalagem somente no canal/linha de retorno',()=>{
   h.valores=rascunho;h.insumoCriado='nova';const html=renderToStaticMarkup(createElement(FormFicha,props));

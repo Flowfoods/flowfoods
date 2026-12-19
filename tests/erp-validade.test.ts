@@ -12,8 +12,11 @@ import { FAXINA, faxinarPendentes, faxinarPendentesDeVezEmQuando } from '@/lib/e
 import { lerFormFicha, retratoDaFicha, type InsumoDaFicha, type PreparoDaFicha } from '@/lib/erp/ficha-campos';
 import { lerFormInsumo } from '@/lib/erp/insumo-campos';
 import { readFileSync } from 'node:fs';
-import { casarComInsumos, decodificarPlanilha, lerPlanilhaDeFichas } from '@/lib/erp/ficha-planilha';
+import { CABECALHO_DO_MODELO, casarComInsumos, decodificarPlanilha, lerPlanilhaDeFichas } from '@/lib/erp/ficha-planilha';
 import {
+  COLUNA_DA_VALIDADE,
+  CONSERVACOES,
+  ORDEM_DAS_CONSERVACOES,
   colunasDaValidade,
   entradaDoFormulario,
   formatarValidade,
@@ -80,6 +83,21 @@ describe('ERP 1.4 · validação das conservações e validades', () => {
   it('pista fria em horas', () => {
     const r = lerValidades(form({ aceita_PISTA_FRIA: 'on', validade_PISTA_FRIA: '6', validadeEm_PISTA_FRIA: 'horas' }), 'ficha');
     expect(r).toEqual({ ok: true, validades: { principal: 'PISTA_FRIA', minutos: { PISTA_FRIA: 360 } } });
+  });
+
+  it('pista quente: quinta conservação, em horas, entre a pista fria e o refrigerado', () => {
+    expect(ORDEM_DAS_CONSERVACOES).toEqual(['SECO', 'PISTA_FRIA', 'PISTA_QUENTE', 'REFRIGERADO', 'CONGELADO']);
+    expect(CONSERVACOES.PISTA_QUENTE).toBe('Pista quente');
+    expect(COLUNA_DA_VALIDADE.PISTA_QUENTE).toBe('validadePistaQuenteMin');
+    const r = lerValidades(form({ aceita_PISTA_QUENTE: 'on', validade_PISTA_QUENTE: '4', validadeEm_PISTA_QUENTE: 'horas' }), 'ficha');
+    expect(r).toEqual({ ok: true, validades: { principal: 'PISTA_QUENTE', minutos: { PISTA_QUENTE: 240 } } });
+    // Junto de outra, a principal precisa ser escolhida; ligada sem número, pede quanto dura.
+    const duas = lerValidades(form({ aceita_PISTA_QUENTE: 'on', validade_PISTA_QUENTE: '4', validadeEm_PISTA_QUENTE: 'horas', aceita_REFRIGERADO: 'on', validade_REFRIGERADO: '2', conservacao: 'PISTA_QUENTE' }), 'ficha');
+    expect(duas.ok && duas.validades).toEqual({ principal: 'PISTA_QUENTE', minutos: { PISTA_QUENTE: 240, REFRIGERADO: 2880 } });
+    const semNumero = lerValidades(form({ aceita_PISTA_QUENTE: 'on', validadeEm_PISTA_QUENTE: 'horas' }), 'ficha');
+    expect(!semNumero.ok && semNumero.erros['validade-PISTA_QUENTE']).toBe('Diga quanto dura em pista quente (ex.: 6 horas) ou desligue.');
+    expect(validadesEmTexto({ principal: 'REFRIGERADO', minutos: { PISTA_QUENTE: 240, REFRIGERADO: 2880 } })).toBe('Refrigerado: 2 dias · Pista quente: 4 horas');
+    expect(retratoDaValidade({ principal: 'REFRIGERADO', minutos: { PISTA_QUENTE: 240, REFRIGERADO: 2880 } })).toBe('Pista quente 4 horas · Refrigerado 2 dias');
   });
 
   it('uma marcada só: ela é a principal sem precisar escolher', () => {
@@ -149,17 +167,22 @@ describe('ERP 1.4 · validação das conservações e validades', () => {
     expect(retratoDaValidade({ principal: 'SECO', minutos: {} })).toBeNull();
   });
 
-  it('banco ↔ validades: as 4 colunas sempre (null onde não aceita); principal nula = não informada', () => {
+  it('banco ↔ validades: todas as colunas sempre (null onde não aceita); principal nula = não informada', () => {
     const col = colunasDaValidade({ principal: 'REFRIGERADO', minutos: { REFRIGERADO: 4320 } });
-    expect(col).toEqual({ validadeSecoMin: null, validadePistaFriaMin: null, validadeRefrigeradoMin: 4320, validadeCongeladoMin: null });
+    expect(col).toEqual({ validadeSecoMin: null, validadePistaFriaMin: null, validadePistaQuenteMin: null, validadeRefrigeradoMin: 4320, validadeCongeladoMin: null });
     expect(validadesDaLinha({ ...col, conservacao: 'REFRIGERADO' })).toEqual({ principal: 'REFRIGERADO', minutos: { REFRIGERADO: 4320 } });
     expect(validadesDaLinha({ ...colunasDaValidade(null), conservacao: null })).toBeNull();
-    expect(colunasDaValidade(null)).toEqual({ validadeSecoMin: null, validadePistaFriaMin: null, validadeRefrigeradoMin: null, validadeCongeladoMin: null });
+    expect(colunasDaValidade(null)).toEqual({ validadeSecoMin: null, validadePistaFriaMin: null, validadePistaQuenteMin: null, validadeRefrigeradoMin: null, validadeCongeladoMin: null });
+    expect(colunasDaValidade({ principal: 'PISTA_QUENTE', minutos: { PISTA_QUENTE: 180 } }).validadePistaQuenteMin).toBe(180);
+    expect(validadesDaLinha({ ...colunasDaValidade(null), validadePistaQuenteMin: 180, conservacao: 'PISTA_QUENTE' })).toEqual({ principal: 'PISTA_QUENTE', minutos: { PISTA_QUENTE: 180 } });
     const campos = validadesParaCampos({ principal: 'REFRIGERADO', minutos: { REFRIGERADO: 4320, PISTA_FRIA: 360 } });
     expect(campos.REFRIGERADO).toEqual({ marcada: true, quantidade: '3', em: 'dias' });
     expect(campos.PISTA_FRIA).toEqual({ marcada: true, quantidade: '6', em: 'horas' });
     expect(campos.SECO.marcada).toBe(false);
     expect(campos.principal).toBe('REFRIGERADO');
+    // Linha desligada já abre na unidade de costume: pistas em horas, o resto em dias.
+    expect(campos.PISTA_QUENTE).toEqual({ marcada: false, quantidade: '', em: 'horas' });
+    expect(validadesParaCampos(null).CONGELADO.em).toBe('dias');
   });
 });
 
@@ -216,6 +239,10 @@ describe('ERP 1.4 · planilha: célula de validade e de conservação', () => {
   it('conservação pelo nome, com ou sem acento, e sinônimos de cozinha', () => {
     expect(lerConservacaoDaPlanilha('Refrigerado')).toBe('REFRIGERADO');
     expect(lerConservacaoDaPlanilha('pista_fria')).toBe('PISTA_FRIA');
+    expect(lerConservacaoDaPlanilha('pista')).toBe('PISTA_FRIA');
+    expect(lerConservacaoDaPlanilha('Pista quente')).toBe('PISTA_QUENTE');
+    expect(lerConservacaoDaPlanilha('pista_quente')).toBe('PISTA_QUENTE');
+    expect(lerConservacaoDaPlanilha('Banho-maria')).toBe('PISTA_QUENTE');
     expect(lerConservacaoDaPlanilha('Freezer')).toBe('CONGELADO');
     expect(lerConservacaoDaPlanilha('ambiente')).toBe('SECO');
     expect(lerConservacaoDaPlanilha('')).toBeUndefined();
@@ -251,6 +278,15 @@ describe('ERP 1.4 · planilha com e sem as colunas novas', () => {
     expect(r.ok && r.dados.validades).toEqual({ principal: 'REFRIGERADO', minutos: { REFRIGERADO: 4320, CONGELADO: 43_200 } });
   });
 
+  it('coluna da pista quente: lida como as outras; conservação desconhecida lista a pista quente', () => {
+    const f = lerPlanilhaDeFichas('ficha;tipo;rende;unidade_rende;insumo;quantidade;unidade;conservacao;validade_pista_quente;validade_refrigerado\nArroz;pré-preparo;1;kg;Cheddar;1;kg;pista quente;4 h;2 dias\n').fichas[0];
+    expect(f.erros).toEqual([]);
+    const r = lerFormFicha(casarComInsumos(f, insumos).entrada, doCadastro);
+    expect(r.ok && r.dados.validades).toEqual({ principal: 'PISTA_QUENTE', minutos: { PISTA_QUENTE: 240, REFRIGERADO: 2880 } });
+    const ruim = lerPlanilhaDeFichas('ficha;tipo;rende;unidade_rende;insumo;quantidade;unidade;conservacao\nB;pré-preparo;1;kg;Cheddar;1;kg;forno\n').fichas[0];
+    expect(ruim.erros[0].mensagem).toBe('Conservação “forno” não existe: use seco, pista fria, pista quente, refrigerado ou congelado.');
+  });
+
   it('cabeçalho sem acento/underline e só uma validade: ela é a principal', () => {
     const f = lerPlanilhaDeFichas('ficha,tipo,rende,unidade_rende,insumo,quantidade,unidade,Validade Pista Fria\nVinagrete,pre-preparo,1,kg,Cheddar,1,kg,6 h\n').fichas[0];
     const r = lerFormFicha(casarComInsumos(f, insumos).entrada, doCadastro);
@@ -277,8 +313,16 @@ describe('ERP 1.4 · planilha com e sem as colunas novas', () => {
 
   it('o modelo para baixar tem as colunas novas e lê sem erro', () => {
     const texto = decodificarPlanilha(new Uint8Array(readFileSync('public/modelos/fichas-tecnicas.csv')));
+    // Sem a coluna do fator (saiu da ficha), com a da pista quente; o cabeçalho é o mesmo que a tela mostra.
+    expect(texto.split(/\r?\n/)[0].replace(/^\uFEFF/, '')).toBe(CABECALHO_DO_MODELO);
+    expect(CABECALHO_DO_MODELO.split(';')).not.toContain('fator');
+    expect(CABECALHO_DO_MODELO.split(';')).toContain('validade_pista_quente');
     const l = lerPlanilhaDeFichas(texto);
     expect(l.erros).toEqual([]);
+    // Sem coluna, preservar o valor gravado. Uma célula explicitamente vazia no legado pede 1.
+    expect(l.fichas.flatMap(f => f.itens.map(i => i.fator))).toEqual(Array(6).fill(undefined));
+    const legado = lerPlanilhaDeFichas('ficha;tipo;rende;insumo;quantidade;unidade;fator\nPrato;prato;1;Cebola;100;g;\nPrato;;;Molho;30;g;1,18');
+    expect(legado.fichas[0].itens.map(i => i.fator)).toEqual(['', '1,18']);
     const molho = l.fichas.find((f) => f.nome === 'Molho da casa')!;
     expect(molho.erros).toEqual([]);
     expect(molho.validade).toEqual({ principal: 'REFRIGERADO', minutos: { REFRIGERADO: 4320, CONGELADO: 43_200 } });

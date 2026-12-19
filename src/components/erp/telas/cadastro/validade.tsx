@@ -6,12 +6,13 @@
  */
 
 import type { ReactNode } from 'react';
-import { Package, Refrigerator, Snowflake, ThermometerSnowflake, type LucideIcon } from 'lucide-react';
+import { Package, Refrigerator, Snowflake, ThermometerSnowflake, ThermometerSun, type LucideIcon } from 'lucide-react';
 import { aceitas, CONSERVACOES, formatarValidade, type Conservacao, type Validades } from '@/lib/erp/validade';
 
 export const ICONE_DA_CONSERVACAO: Record<Conservacao, LucideIcon> = {
   SECO: Package,
   PISTA_FRIA: ThermometerSnowflake,
+  PISTA_QUENTE: ThermometerSun,
   REFRIGERADO: Refrigerator,
   CONGELADO: Snowflake,
 };

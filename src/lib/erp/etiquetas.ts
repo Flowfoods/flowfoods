@@ -58,7 +58,7 @@ import {
 } from './etiqueta-campos';
 import { conteudoDeTeste, montarEtiqueta, nomeDoArquivo, VERSAO_DO_LAYOUT, zplDoLayout, type ConteudoDaEtiqueta, type LayoutDaEtiqueta } from './etiqueta-zpl';
 import { lerPeriodoDoHistorico, rotuloDoPeriodo, type PeriodoDoHistorico } from './producao-equipe-campos';
-import { CONSERVACOES, ORDEM_DAS_CONSERVACOES, formatarValidade, type Conservacao } from './validade';
+import { CONSERVACOES, ORDEM_DAS_CONSERVACOES, formatarValidade, type ColunasDaValidade, type Conservacao } from './validade';
 import { formatarQuantidade, type Unidade } from './unidades';
 
 const ID = /^[a-z0-9_-]{1,64}$/i;
@@ -578,12 +578,13 @@ const SELECAO_DO_INSUMO = {
   marcaReferencia: true,
   validadeSecoMin: true,
   validadePistaFriaMin: true,
+  validadePistaQuenteMin: true,
   validadeRefrigeradoMin: true,
   validadeCongeladoMin: true,
 } as const;
 
 /** Os prazos após abertura do insumo, por conservação (null = não informado). */
-function prazosDoInsumo(i: { validadeSecoMin: number | null; validadePistaFriaMin: number | null; validadeRefrigeradoMin: number | null; validadeCongeladoMin: number | null }) {
+function prazosDoInsumo(i: ColunasDaValidade) {
   return Object.fromEntries(ORDEM_DAS_CONSERVACOES.map((c) => [c, prazoNaConservacao(i, c)])) as Record<Conservacao, number | null>;
 }
 

@@ -30,11 +30,20 @@ export function hashDoEnvioDaFicha(entrada: EntradaFichaUnificada, foto: Mudanca
   const identidadeDaFoto = foto.tipo === 'trocar'
     ? { tipo: foto.tipo, sha256: createHash('sha256').update(foto.bytes).digest('hex') }
     : foto;
+  // Uma opção nova e vazia não pode mudar a identidade de um envio feito antes de existir.
+  // A linha antiga pode não ter vindo ou o navegador pode tê-la restaurado com a unidade padrão.
+  let validade = entrada.validade;
+  const quente = validade?.linhas.PISTA_QUENTE;
+  if (validade && quente && !quente.marcada && !quente.quantidade.trim()) {
+    const linhas = { ...validade.linhas };
+    delete linhas.PISTA_QUENTE;
+    validade = { ...validade, linhas };
+  }
   const conteudo = {
     formato: 1, nome: entrada.nome, tipo: entrada.tipo, descricao: entrada.descricao, modoPreparo: entrada.modoPreparo,
     passos: entrada.passos, rendimento: numero(entrada.rendimento), rendimentoUnidade: entrada.rendimentoUnidade,
     itens: entrada.itens.map(i => ({ insumoId: i.insumoId, subfichaId: i.subfichaId, quantidade: numero(i.quantidade), unidade: i.unidade, fator: numero(i.fator) })),
-    validade: entrada.validade, consumoImediato: entrada.consumoImediato, classificacao: entrada.classificacao,
+    validade, consumoImediato: entrada.consumoImediato, classificacao: entrada.classificacao,
     materiais, foto: identidadeDaFoto,
   };
   return createHash('sha256').update(JSON.stringify(canonico(conteudo))).digest('hex');

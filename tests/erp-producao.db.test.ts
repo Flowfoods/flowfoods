@@ -702,8 +702,8 @@ describe.skipIf(!URL_TESTE)('ERP 3.1 · produção do pré-preparo pela ficha (P
   });
 
   it('F4: ficha de consumo imediato — o lote concluído guarda a marca, sem validade; a ficha volta como era', async () => {
-    const antes = (await a.fichaTecnica.findUnique({ where: { id: ids.molho }, select: { conservacao: true, validadeSecoMin: true, validadePistaFriaMin: true, validadeRefrigeradoMin: true, validadeCongeladoMin: true } }))!;
-    await a.fichaTecnica.update({ where: { id: ids.molho }, data: { consumoImediato: true, conservacao: null, validadeSecoMin: null, validadePistaFriaMin: null, validadeRefrigeradoMin: null, validadeCongeladoMin: null } });
+    const antes = (await a.fichaTecnica.findUnique({ where: { id: ids.molho }, select: { conservacao: true, validadeSecoMin: true, validadePistaFriaMin: true, validadePistaQuenteMin: true, validadeRefrigeradoMin: true, validadeCongeladoMin: true } }))!;
+    await a.fichaTecnica.update({ where: { id: ids.molho }, data: { consumoImediato: true, conservacao: null, validadeSecoMin: null, validadePistaFriaMin: null, validadePistaQuenteMin: null, validadeRefrigeradoMin: null, validadeCongeladoMin: null } });
     try {
       const p = (await planejar(OPERADOR(), '1')) as { ok: boolean; id: string };
       expect(p.ok).toBe(true);

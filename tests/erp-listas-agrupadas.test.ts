@@ -137,9 +137,9 @@ describe('interruptor dos Ajustes', () => {
   it('"onde fica" da ficha: interruptor com o mesmo nome e valor de antes; o "Principal" segue rádio; cabe a 320 px', () => {
     const h = renderToStaticMarkup(createElement(CamposDeValidade, { para: 'ficha', inicial: null, erros: {}, idBase: 'f' }));
     const chaves = [...h.matchAll(/<input type="checkbox" role="switch" class="ff-interruptor" name="(aceita_[A-Z_]+)"/g)].map((m) => m[1]);
-    expect(chaves).toEqual(['aceita_SECO', 'aceita_PISTA_FRIA', 'aceita_REFRIGERADO', 'aceita_CONGELADO']);
+    expect(chaves).toEqual(['aceita_SECO', 'aceita_PISTA_FRIA', 'aceita_PISTA_QUENTE', 'aceita_REFRIGERADO', 'aceita_CONGELADO']);
     // O "Principal" segue rádio, no estilo de marcar de antes.
-    expect(h.match(/<input type="radio"[^>]*class="h-5 w-5 shrink-0 accent-\[rgb\(var\(--ff-acao\)\)\][^"]*" name="conservacao"/g)).toHaveLength(4);
+    expect(h.match(/<input type="radio"[^>]*class="h-5 w-5 shrink-0 accent-\[rgb\(var\(--ff-acao\)\)\][^"]*" name="conservacao"/g)).toHaveLength(5);
     expect(MARCAR).toBe('h-5 w-5 shrink-0 accent-[rgb(var(--ff-acao))]');
     expect(h).toContain('grid grid-cols-[4.75rem_6rem_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 sm:grid-cols-[minmax(0,1fr)_5.5rem_6.5rem_6.5rem] sm:gap-x-2');
     expect(h).not.toContain('grid-cols-[5.5rem_6.5rem_minmax(0,1fr)]');
@@ -152,7 +152,7 @@ describe('interruptor dos Ajustes', () => {
   it('"prazo depois de aberto" do insumo: interruptor com o mesmo nome, na ponta, com o estado; o nome lido tem espaço', () => {
     const h = renderToStaticMarkup(createElement(CamposDeConservacao, { principalInicial: 'REFRIGERADO', validadesIniciais: null, erros: {}, idBase: 'i' }));
     const linhas = [...h.matchAll(/<label class="col-span-3 flex[^"]*">([\s\S]*?)<\/label>/g)].map((m) => m[1]);
-    expect(linhas).toHaveLength(4);
+    expect(linhas).toHaveLength(5);
     for (const l of linhas) {
       // O interruptor vem por último (na ponta da linha), sem `value` (manda "on", como antes).
       expect(l).toMatch(/<input type="checkbox" role="switch" class="ff-interruptor" name="aceita_[A-Z_]+"[^>]*\/>$/);

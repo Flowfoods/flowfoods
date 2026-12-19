@@ -5160,3 +5160,30 @@ A versão final corrige os dois: a chave por pessoa troca o componente quando a 
 **Limite:** o portão completo (banco efêmero, e2e no navegador, build) não rodou nesta máquina. O vídeo não foi visto em iPhone real. A impressão foi conferida pelo CSS, não impressa. A pausa não tem e2e: o Chromium do Playwright em geral não lê H.264, então lá o vídeo e o botão somem; um e2e precisaria do Chrome ou de um WebM.
 
 **Reversão:** reverter os commits; os quatro arquivos de `public/entrada/` e a linha do `system.md` saem junto. Não há migração.
+
+### 553. 2026-12-18 · Ficha Técnica · "Pista quente" em onde fica e quanto dura; sai a coluna Fator
+
+**Pedido de Rodolfo (18/12):** "precisa atualizar nas fichas do flowfoods para ter uma opção chamada pista quente" e, sobre a coluna Fator dos insumos da ficha, "deve ser retirada da ficha, não tem utilização".
+
+**Pista quente:**
+- Quinta conservação, entre a pista fria e o refrigerado: onde o preparo fica quente para servir (banho-maria, estufa). A linha abre em horas, como a pista fria. Ícone `ThermometerSun`, par do `ThermometerSnowflake` da pista fria.
+- Entra no MESMO modelo da ficha e do insumo (decisão 61), não só na ficha: o pré-preparo copia a validade da ficha para o insumo produzido na mesma transação (decisão 62), então o insumo precisa da coluna também. Por isso a pista quente aparece no cadastro do insumo (prazo depois de aberto), na abertura de embalagem e na etiqueta, nos grupos da contagem de estoque e nos filtros por conservação.
+- Banco: `20261226020000_erp_pista_quente_enum` só acrescenta o valor ao enum (o valor novo só pode ser usado depois do commit); `20261226030000_erp_pista_quente` acrescenta `validadePistaQuenteMin` (anulável) em `Insumo` e `FichaTecnica`, a faixa de 1 minuto a 730 dias, refaz com o mesmo nome os CHECKs da principal e do consumo imediato e o gatilho da abertura de lote. Toda linha antiga fica como estava. Se alguma linha antiga ferir a regra, o CHECK fica NOT VALID com WARNING, sem travar o deploy, e continua valendo para escrita nova.
+- Planilha: coluna opcional `validade_pista_quente` (também "validade banho maria"); conservação "pista quente" ou "banho-maria". "pista" sozinha continua sendo pista fria.
+
+**Fator:**
+- Sai a coluna "Fator" (fator de correção, bruto ÷ limpo) do formulário da ficha e a frase que a explicava; a linha fica Insumo, Quantidade, Medida e Custo. Sai também do modelo da planilha para baixar e da ajuda "Montar a ficha" (versão 7).
+- O que já está gravado não muda por efeito colateral (custo não muda sem alguém pedir): o item antigo com fator diferente de 1 leva o seu fator num campo oculto e continua mostrando "Bruto … (fator …)" embaixo da linha; trocar o insumo da linha volta o fator a 1. A planilha antiga que ainda traz a coluna `fator` continua lida do mesmo jeito. No detalhe e na impressão, o "bruto (fator)" só aparece quando algum item ainda tem fator.
+
+**Escolhas de implementação (da sessão, não de Rodolfo):** pista quente no insumo além da ficha (consequência do modelo único); a posição na lista; o ícone; os sinônimos da planilha; preservar o fator antigo em vez de zerá-lo.
+
+**Provado (local, 18/12, sobre a master 3be464b6):**
+- PostgreSQL 16 descartável com os três perfis do portão (`scripts/preparar-banco-teste.sql`), `prisma migrate deploy` do zero e suíte inteira em série (`npx vitest run --no-file-parallelism`): 444 arquivos, 7.951 testes passaram, 1 pulado, nenhuma falha. Inclui `tests/erp-pista-quente.db.test.ts` (ficha → insumo produzido, filtro, abertura de embalagem pelo gatilho, CHECKs) e `tests/erp-pista-quente-migracao.db.test.ts` (dado antigo intacto nos três perfis, enum na ordem, CHECKs validados, conferidor sem pendência; linha antiga inválida = WARNING e NOT VALID sem travar).
+- `npm run typecheck`, `npm run gate`, `npm run build` sem erro; `npm run lint` sem erro (avisos já existentes).
+- Prévia local (`next dev`, massa `npm run e2e:semear`): no formulário da ficha, a linha "Pista quente" com ícone, abrindo em horas e virando a principal ao ligar; a lista de insumos com Insumo, Quantidade, Medida e Custo, sem Fator, no computador e a 375 px (sem rolagem lateral).
+
+**Limite:** sem revisão independente. O e2e no navegador (`npm run e2e`) não rodou. Nada publicado. Para zerar os fatores antigos que existirem, é preciso uma decisão de Rodolfo (muda custo de ficha).
+
+**Integração em 19/12.** As duas migrações seguem as de cozinha e de eventos financeiros. O conferidor aponta restrições ainda sem validação. A quinta opção vazia preserva a identificação dos envios anteriores. A planilha sem a coluna mantém o fator do mesmo ingrediente na mesma ficha, inclusive pré-preparo, mesmo em outra ordem. Uma escolha que volta à receita mantém o fator. Um rascunho com fator inválido usa o valor salvo ou 1 para item novo e avisa antes de salvar.
+
+**Reversão.** Antes do primeiro uso da nova opção, é possível voltar o código mantendo as colunas anuláveis. Depois de gravar PISTA_QUENTE, manter um leitor compatível e corrigir na versão seguinte. O cliente Prisma anterior desconhece o novo valor. Preservar os dados e o enum.
