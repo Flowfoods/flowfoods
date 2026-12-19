@@ -1,0 +1,173 @@
+import { z } from 'zod';
+import { LIMITES_DO_PRECO } from '../../erp/preco-campos';
+import { statusCatalog } from './catalog-item';
+import { ErroContratoCatalog, segmentoCatalog } from './catalog-listagem';
+import { conferirUploadTeste } from './catalog-test-alteracao';
+import type { ChamadaIfood } from './http';
+
+const uuid = z.guid().toLowerCase();
+const novoId = z.uuidv4().toLowerCase();
+const texto = z.string().regex(/^[^\p{Cc}\p{Cf}<>]+$/u).refine(s => s.trim() === s);
+const nome = texto.max(100);
+const centavos = z.int().nonnegative().max(LIMITES_DO_PRECO.centavos);
+const opcao = z.strictObject({
+  id: novoId, produtoId: novoId, nome, precoCentavos: centavos, imagem: z.string().optional(),
+});
+const grupo = z.strictObject({
+  id: novoId, nome, min: z.int().nonnegative(), max: z.int().positive(), opcoes: z.array(opcao).min(1),
+}).refine(g => g.min <= g.max);
+const entradaItem = opcao.extend({
+  descricao: texto.max(500), precoCentavos: centavos.positive(),
+  grupos: z.array(grupo).refine(grupos => grupos.length !== 1),
+});
+export type EntradaItemTeste = z.infer<typeof entradaItem>;
+
+const parametros = z.strictObject({
+  merchantId: uuid, categoriaId: segmentoCatalog, entrada: entradaItem,
+  pausa: z.strictObject({ item: z.boolean().optional(), opcaoId: novoId.optional() }),
+});
+type Pausa = z.input<typeof parametros>['pausa'];
+const parametrosInvalidos = () => new ErroContratoCatalog('PARAMETROS', 'Dados inválidos para o item do catálogo TEST.');
+
+function validar(merchantId: string, categoriaId: string, entrada: EntradaItemTeste, pausa: Pausa) {
+  const resultado = parametros.safeParse({ merchantId, categoriaId, entrada, pausa });
+  if (!resultado.success) throw parametrosInvalidos();
+  const { merchantId: loja, entrada: item, pausa: estado } = resultado.data;
+  const opcoes = item.grupos.flatMap(g => g.opcoes);
+  if (estado.opcaoId && !opcoes.some(o => o.id === estado.opcaoId)) throw parametrosInvalidos();
+  const ids = [item.id, item.produtoId, ...item.grupos.map(g => g.id), ...opcoes.flatMap(o => [o.id, o.produtoId])];
+  if (new Set(ids).size !== ids.length || ids.includes(loja) || ids.includes(categoriaId.toLowerCase())) throw parametrosInvalidos();
+  for (const produto of [item, ...opcoes]) {
+    if (produto.imagem === undefined) continue;
+    try {
+      conferirUploadTeste(loja, { imagePath: produto.imagem });
+    } catch {
+      throw parametrosInvalidos();
+    }
+  }
+  return { loja, item, opcoes, estado };
+}
+
+type Opcao = z.infer<typeof opcao>;
+function produto(p: Opcao) {
+  return {
+    id: p.produtoId, name: p.nome, externalCode: p.produtoId,
+    ...(p.imagem && { imagePath: p.imagem }),
+  };
+}
+
+function oferta(p: Opcao) {
+  return {
+    id: p.id, productId: p.produtoId, externalCode: p.id, price: { value: p.precoCentavos / 100 },
+    status: 'AVAILABLE', contextModifiers: [{ catalogContext: 'DEFAULT' }],
+  };
+}
+
+// PUT substitui a estrutura inteira. O chamador deve confirmar antes que o catálogo TEST é exclusivo de DEFAULT.
+// https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/introduction
+export function montarItemTeste(merchantId: string, categoriaId: string, entrada: EntradaItemTeste): ChamadaIfood {
+  const { loja, item, opcoes } = validar(merchantId, categoriaId, entrada, {});
+  const vinculos = item.grupos.map(({ id, min, max }) => ({ id, min, max }));
+  return {
+    metodo: 'PUT', familia: 'catalog', caminho: '/catalog/v2.0/merchants/' + loja + '/items',
+    corpo: {
+      item: { ...oferta(item), type: 'DEFAULT', categoryId: categoriaId },
+      products: [
+        { ...produto(item), description: item.descricao, ...(vinculos.length && { optionGroups: vinculos }) },
+        ...opcoes.map(produto),
+      ],
+      optionGroups: item.grupos.map(g => ({
+        id: g.id, name: g.nome, status: 'AVAILABLE', optionGroupType: 'OFFER_UNIT', optionIds: g.opcoes.map(o => o.id),
+      })),
+      options: opcoes.map(oferta),
+    },
+  };
+}
+
+function esquemaFlat(loja: string) {
+  // O GET já é por loja. Em qualquer nível que a resposta também a declare, ela deve coincidir.
+  const origem = z.object({ merchantId: uuid.pipe(z.literal(loja)).optional() });
+  const preco = origem.extend({ value: z.number() });
+  const contexto = origem.extend({
+    catalogContext: z.literal('DEFAULT'), status: statusCatalog.optional(),
+    price: preco.optional(), externalCode: z.string().optional(),
+  });
+  const venda = origem.extend({
+    id: uuid, productId: uuid, name: z.string().optional(), status: statusCatalog,
+    price: preco, externalCode: z.string(), contextModifiers: z.array(contexto).max(1).optional(),
+  });
+  const vinculo = origem.extend({ id: uuid, min: z.int(), max: z.int() });
+  return origem.extend({
+    success: z.literal(true).optional(), error: z.null().optional(), errors: z.array(z.never()).nullish(),
+    item: venda.extend({ type: z.literal('DEFAULT'), categoryId: segmentoCatalog, contextModifiers: z.array(contexto).length(1) }),
+    products: z.array(origem.extend({
+      id: uuid, name: z.string(), description: z.string().nullish(), externalCode: z.string(),
+      imagePath: z.string().nullish(), optionGroups: z.array(vinculo).nullish(),
+    })),
+    optionGroups: z.array(origem.extend({
+      id: uuid, name: z.string(), status: z.literal('AVAILABLE'), optionGroupType: z.literal('OFFER_UNIT'),
+      optionIds: z.array(uuid), min: z.int().optional(), max: z.int().optional(),
+    })),
+    options: z.array(venda),
+  });
+}
+
+function exigir(condicao: unknown): asserts condicao {
+  if (!condicao) throw new ErroContratoCatalog('ESQUEMA', 'O iFood não confirmou o item esperado no catálogo TEST.');
+}
+
+/** Mesmas identidades, sem depender da ordem das listas retornadas pelo iFood. */
+function indexar<T extends { id: string }>(lista: T[], quantidade: number) {
+  const mapa = new Map(lista.map(registro => [registro.id, registro]));
+  exigir(mapa.size === lista.length && mapa.size === quantidade);
+  return (id: string) => {
+    const registro = mapa.get(id);
+    exigir(registro);
+    return registro;
+  };
+}
+
+export function conferirItemTeste(
+  merchantId: string, categoriaId: string, entrada: EntradaItemTeste, dados: unknown,
+  pausa: Pausa = {},
+): void {
+  const { loja, item, opcoes, estado } = validar(merchantId, categoriaId, entrada, pausa);
+  const resposta = esquemaFlat(loja).safeParse(dados);
+  exigir(resposta.success);
+  const flat = resposta.data;
+  exigir(flat.item.categoryId === categoriaId);
+  const buscarProduto = indexar(flat.products, opcoes.length + 1);
+  const buscarGrupo = indexar(flat.optionGroups, item.grupos.length);
+  const buscarOpcao = indexar(flat.options, opcoes.length);
+  const principal = buscarProduto(item.produtoId);
+  exigir(principal.description === item.descricao);
+  const buscarVinculo = indexar(principal.optionGroups ?? [], item.grupos.length);
+
+  function conferirVenda(esperada: Opcao, venda: typeof flat.options[number], pausada: boolean) {
+    const p = buscarProduto(esperada.produtoId);
+    exigir(p.name === esperada.nome && p.externalCode === esperada.produtoId);
+    exigir(!esperada.imagem || p.imagePath === esperada.imagem);
+    exigir(venda.id === esperada.id && venda.productId === p.id && venda.externalCode === esperada.id);
+    exigir(venda.name === undefined || venda.name === p.name);
+    exigir(venda.price.value === esperada.precoCentavos / 100 && venda.status === (pausada ? 'UNAVAILABLE' : 'AVAILABLE'));
+    // Uma alteração no contexto muda a oferta efetiva mesmo se a raiz aparenta estar correta.
+    const contexto = venda.contextModifiers?.[0];
+    exigir(contexto?.price === undefined || contexto.price.value === venda.price.value);
+    exigir(contexto?.status === undefined || contexto.status === venda.status);
+    exigir(contexto?.externalCode === undefined || contexto.externalCode === venda.externalCode);
+  }
+
+  conferirVenda(item, flat.item, estado.item === true);
+  for (const g of item.grupos) {
+    const vinculo = buscarVinculo(g.id);
+    const observado = buscarGrupo(g.id);
+    exigir(vinculo.min === g.min && vinculo.max === g.max && observado.name === g.nome);
+    exigir((observado.min ?? g.min) === g.min && (observado.max ?? g.max) === g.max);
+    const ids = new Set(observado.optionIds);
+    exigir(ids.size === observado.optionIds.length && ids.size === g.opcoes.length);
+    for (const o of g.opcoes) {
+      exigir(ids.has(o.id) && !buscarProduto(o.produtoId).optionGroups?.length);
+      conferirVenda(o, buscarOpcao(o.id), estado.opcaoId === o.id);
+    }
+  }
+}

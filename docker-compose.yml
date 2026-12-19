@@ -123,6 +123,8 @@ services:
     environment:
       # Passthrough do painel. Vazias = dry-run (não envia nada) e sem IA.
       NEXTAUTH_URL: ${NEXTAUTH_URL:-}
+      # Restrição de destino para uma única sequência de catálogo TEST. Desligada por padrão.
+      IFOOD_CATALOG_TEST_ALVO: ${IFOOD_CATALOG_TEST_ALVO:-}
       DATABASE_URL: ${DATABASE_URL:-}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-}
       ADMIN_SETUP_TOKEN: ${ADMIN_SETUP_TOKEN:-}
@@ -187,6 +189,7 @@ services:
       # ambiente: SERVICO_DA_INTEGRACAO=1 faz o exportar-segredos.sh carregar a chave aqui e só aqui (decisão 487).
       SERVICO_DA_INTEGRACAO: "1"
       INTEGRACAO_IFOOD_ATIVA: ${INTEGRACAO_IFOOD_ATIVA:-false}
+      IFOOD_CATALOG_TEST_ALVO: ${IFOOD_CATALOG_TEST_ALVO:-}
       INTEGRACAO_CHAVE_CIFRAGEM: ${INTEGRACAO_CHAVE_CIFRAGEM:-}
       IFOOD_API_BASE: ${IFOOD_API_BASE:-https://merchant-api.ifood.com.br}
       IFOOD_TEST_CLIENT_SECRET: ${IFOOD_TEST_CLIENT_SECRET:-}

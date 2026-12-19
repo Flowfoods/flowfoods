@@ -2,6 +2,7 @@ import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import { PaginaOfertasIfood, type FiltrosOfertas } from '@/components/erp/telas/fichas/ofertas-ifood/pagina';
 import { salvarEscolha } from './actions';
 import { ReleituraDoCatalogo } from './releitura';
+import { GestaoCatalogo } from './gestao';
 import { DisponibilidadeDaLoja } from './disponibilidade';
 import { JanelaDeRecepcao } from './janela-de-recepcao';
 
@@ -17,6 +18,7 @@ export default async function OfertasNoBarney(props: {
     filtros={await props.searchParams} salvar={salvarEscolha.bind(null, slug)}
     renderReleitura={oferta => <>
       <ReleituraDoCatalogo ctx={ctx} ofertaId={oferta.id} atual={oferta.atual} />
+      <GestaoCatalogo ctx={ctx} ofertaId={oferta.id} />
       <DisponibilidadeDaLoja ctx={ctx} ofertaId={oferta.id} />
       <JanelaDeRecepcao ctx={ctx} ofertaId={oferta.id} />
     </>} />;
