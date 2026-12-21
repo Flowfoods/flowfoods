@@ -44,6 +44,25 @@ if [ "${SERVICO_DA_INTEGRACAO:-}" = "1" ]; then
   fi
 fi
 
+# Somente web e worker montam este diretório. A configuração direta prevalece.
+# O arquivo contém só o SHA-256 do destino TEST em hex minúsculo, com LF final opcional.
+if [ -z "${IFOOD_CATALOG_TEST_ALVO:-}" ]; then
+  arquivo_catalogo=/run/flowfoods/catalog-test/alvo.sha256
+  if [ -f "$arquivo_catalogo" ] && [ ! -L "$arquivo_catalogo" ] && [ -r "$arquivo_catalogo" ] &&
+    [ "$(wc -c 2>/dev/null < "$arquivo_catalogo")" -le 65 ] 2>/dev/null; then
+    if resumo_catalogo=$(
+      LC_ALL=C tr '\000' ' ' < "$arquivo_catalogo" 2>/dev/null | LC_ALL=C awk '
+        NR == 1 && length($0) == 64 && $0 !~ /[^0-9a-f]/ { alvo=$0 }
+        END { if (NR != 1 || length(alvo) != 64) exit 1; print alvo }
+      '
+    ); then
+      export IFOOD_CATALOG_TEST_ALVO="sha256:$resumo_catalogo"
+    fi
+    unset resumo_catalogo
+  fi
+  unset arquivo_catalogo
+fi
+
 # Usuário e banco são fixos ("flowfoods") de propósito: a URL é montada aqui e
 # no postgres do compose a partir do MESMO arquivo de senha. Quem precisar de
 # outro banco define DATABASE_URL no painel, que vence tudo.
