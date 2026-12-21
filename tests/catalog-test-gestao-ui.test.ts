@@ -33,6 +33,14 @@ function painel(confirmadas: number): Painel {
   };
 }
 
+function falhaInicial(): Painel['historico'][number] {
+  return {
+    ...painel(1).historico[0], estado: 'FALHA', mensagem: 'Nenhuma alteração enviada.',
+    solicitadoEm: new Date('2026-01-01T11:50:00Z'), concluidoEm: new Date('2026-01-01T11:50:10Z'),
+    http: [200, 200, 200, 200], duracaoMs: null,
+  };
+}
+
 async function tela(dados: Painel | null) {
   vi.mocked(lerGestaoCatalogTeste).mockResolvedValueOnce(dados);
   return renderToStaticMarkup(await GestaoCatalogo({ ctx, ofertaId }));
@@ -94,6 +102,58 @@ describe('painel do catálogo iFood TEST', () => {
     expect(html).toContain('Atualizar andamento');
   });
 
+  it('exige nova confirmação e conferência do Portal quando o servidor permite retomar a criação', async () => {
+    const dados = { ...painel(1), historico: [falhaInicial()] };
+    expect(await tela(dados)).not.toContain('<form');
+    const html = await tela({ ...dados, retomada: true });
+    expect(html).toContain('0 de 8');
+    expect(html).toContain('Etapa 1 · Criar categoria exclusiva de teste');
+    expect(html).toContain('FlowFoods TEST exemplo');
+    expect(html).toContain('Conferi o recibo e a ausência da categoria no Portal do Parceiro');
+    expect(html).toContain('Retomar criação da categoria');
+    expect(html).toContain('HTTP 200, 200, 200, 200');
+    const caixa = html.match(/<input[^>]*name="confirmado"[^>]*>/)?.[0];
+    expect(caixa).toContain('value="retomar-categoria"');
+    expect(caixa).toContain('required');
+    expect(caixa).not.toContain('checked');
+    expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('disabled');
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia retomada incompatível com a categoria ou o histórico', async () => {
+    const dados = { ...painel(1), historico: [falhaInicial()], retomada: true };
+    for (const alteracao of [
+      { categoria: null }, { historico: [] }, { historico: [{ ...falhaInicial(), etapa: 2 }] },
+      { historico: [{ ...falhaInicial(), estado: 'INCERTO' }] }, { historico: [falhaInicial(), falhaInicial()] },
+    ]) {
+      expect(await tela({ ...dados, ...alteracao })).not.toContain('<form');
+    }
+  });
+
+  it.each(['PENDENTE', 'EM_EXECUCAO', 'INCERTO', 'FALHA'])('mantém as duas tentativas sem reenvio em %s', async estado => {
+    const dados = painel(1);
+    dados.historico[0].estado = estado;
+    dados.historico.unshift(falhaInicial());
+    const html = await tela(dados);
+    expect(html).toContain('0 de 8');
+    expect(html).toContain('1ª tentativa');
+    expect(html).toContain('2ª tentativa');
+    expect(html).not.toContain('<form');
+  });
+
+  it.each([1, 3, 8])('preserva o recibo anterior e conta %i etapas após a retomada', async n => {
+    const dados = painel(n);
+    dados.historico.unshift(falhaInicial());
+    const html = await tela(dados);
+    expect(html).toContain('Nenhuma alteração enviada.');
+    expect(html).toContain('08:50:10');
+    expect(html).toContain('09:00:01');
+    expect(html).toContain(n + ' de 8');
+    expect(html).not.toContain('retomar-categoria');
+    if (n < 8) expect(html).toContain('Etapa ' + (n + 1) + ' · ');
+    else expect(html).toContain('Todas as etapas do catálogo TEST foram confirmadas.');
+  });
+
   it('impede envio com lacuna no histórico ou sequência concluída', async () => {
     const dados = painel(2);
     dados.historico.shift();
@@ -137,6 +197,29 @@ describe('ação de gestão do catálogo iFood TEST', () => {
     expect((await enviar(etapa, dados)).ok).toBe(true);
     expect(solicitarGestaoCatalogTeste).toHaveBeenCalledExactlyOnceWith(ctx, ofertaId, etapa, {}, true);
     expect(revalidatePath).toHaveBeenCalledWith('/rodolfo/erp/cozinha-teste/fichas/ofertas-ifood');
+  });
+
+  it('separa a confirmação de retomada da solicitação original e deixa o alvo a cargo do servidor', async () => {
+    const dados = formulario();
+    dados.set('retomar', 'true');
+    dados.set('lote', 'outro-lote');
+    await enviar(1, dados);
+    expect(solicitarGestaoCatalogTeste).toHaveBeenNthCalledWith(1, ctx, ofertaId, 1, {}, true);
+    dados.set('confirmado', 'retomar-categoria');
+    await enviar(1, dados);
+    expect(solicitarGestaoCatalogTeste).toHaveBeenNthCalledWith(2, ctx, ofertaId, 1, { retomar: true }, true);
+  });
+
+  it('recusa confirmação de retomada duplicada, misturada ou em outra etapa', async () => {
+    const dados = formulario();
+    dados.set('confirmado', 'retomar-categoria');
+    for (let etapa = 2; etapa <= 8; etapa++) expect((await enviar(etapa, dados)).ok).toBe(false);
+    dados.append('confirmado', 'sim');
+    expect((await enviar(1, dados)).ok).toBe(false);
+    dados.set('confirmado', 'retomar-categoria');
+    dados.append('confirmado', 'retomar-categoria');
+    expect((await enviar(1, dados)).ok).toBe(false);
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
   });
 
   it.each([[4, '0,01', 1], [5, '999,99', 99999], [4, '3,5', 350]] as const)(

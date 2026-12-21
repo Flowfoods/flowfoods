@@ -39,10 +39,12 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
   if (!(dados instanceof FormData) || !Number.isInteger(etapa) || !etapasCatalog[etapa - 1]) {
     return recusar('Confira a etapa do catálogo TEST.');
   }
-  const confirmado = texto(dados, 'confirmado') === 'sim';
+  const confirmacao = texto(dados, 'confirmado');
+  const retomada = etapa === 1 && confirmacao === 'retomar-categoria';
+  const confirmado = confirmacao === 'sim' || retomada;
   if (!confirmado) return recusar('Confirme a alteração no iFood TEST.');
 
-  let entrada: unknown = {};
+  let entrada: unknown = retomada ? { retomar: true } : {};
   if (etapa >= 2 && etapa <= 5) {
     const preco = texto(dados, 'preco');
     const centavos = /^\d{1,3}(,\d{1,2})?$/.test(preco) ? lerDinheiro(preco) : null;

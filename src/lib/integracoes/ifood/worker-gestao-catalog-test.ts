@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { doParceiro } from '@/lib/erp/tenant';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { destinoCatalogTeste } from '../core/gestao-catalog-test';
+import { etapasVigentesCatalogTeste, ordemCatalogTeste } from '../core/retomada-catalog-test';
 import { ofertaDaReleitura } from '../core/releitura-oferta-catalog-test';
 import { executarEtapaCatalogTeste } from './catalog-test-execucao';
 import { comOrigemMerchantTest } from './origem-merchant-test';
@@ -33,8 +34,12 @@ export async function processarGestaoCatalogTeste(parceiroId:string,d:Dependenci
       origem.consultaSha256 !== consultaSha256 || origem.conexaoId !== conexaoId) {
     return concluir('FALHA',{mensagem:'A autorização ou a origem da oferta mudou.',chamadas:[]});
   }
-  const linhas = await cliente.gestaoCatalogTest.findMany({where:{ofertaId,usuarioId,consultaSha256,conexaoId},
-    orderBy:{etapa:'asc'}});
+  const historico = await cliente.gestaoCatalogTest.findMany({where:{ofertaId},orderBy:ordemCatalogTeste});
+  const linhas = etapasVigentesCatalogTeste(historico);
+  if (!linhas || historico.some(l => l.usuarioId !== usuarioId || l.consultaSha256 !== consultaSha256 ||
+      l.conexaoId !== conexaoId)) {
+    return concluir('FALHA',{mensagem:'O histórico da oferta não pôde ser confirmado.',chamadas:[]});
+  }
   const confirmar = async ()=>{
     if (linhas.length !== tarefa.etapa || linhas.at(-1)?.id !== tarefa.id ||
         !destinoCatalogTeste(d.env,parceiroId,ofertaId,origem,usuarioId) || !integracaoIfoodAtiva(d.env) ||

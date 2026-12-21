@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { statusCatalog } from './catalog-item';
 import { ErroContratoCatalog } from './catalog-listagem';
@@ -47,16 +48,42 @@ function exigirCompleto(dados: unknown) {
   }
 }
 
+const colecoes = ['products', 'optionGroups', 'options'] as const;
+const relacionadas = z.object({
+  products: z.array(vinculo), optionGroups: z.array(vinculo), options: z.array(vinculo),
+});
+const detalhe = relacionadas.extend({ item: vinculo });
+
+/** O GET por categoria pode reunir as relações de todos os itens. Validar a união dos
+ * detalhes já conferidos, inclusive quando a categoria que acabou de ser criada está vazia. */
+function compararColecoes(lista: z.infer<typeof relacionadas>, itens: Map<string, unknown>, respostas: unknown[]) {
+  const detalhes = respostas.map(d => detalhe.parse(d));
+  exigir(isDeepStrictEqual(itens, indexar(detalhes.map(d => d.item))));
+  for (const campo of colecoes) {
+    const uniao = new Map<string, unknown>();
+    for (const d of detalhes) {
+      for (const [chave, valor] of indexar(d[campo])) {
+        exigir(!uniao.has(chave) || isDeepStrictEqual(uniao.get(chave), valor));
+        uniao.set(chave, valor);
+      }
+    }
+    exigir(isDeepStrictEqual(indexar(lista[campo]), uniao));
+  }
+}
+
 /** Preserva também os campos próprios da listagem, como preço ou estoque, se fornecidos. */
 export function itensCategoriaTeste(dados: unknown, categoria: string, loja: { merchantId: string; catalogId: string }) {
   const categoryId = z.literal(categoria);
   const origem = z.looseObject({ categoryId: categoryId.optional() });
   const linha = origem.extend({ id: id.optional(), item: origem.extend({ id }).optional() });
   // No envelope v2 a categoria deve ser explícita também em cada item.
-  const linhas = Array.isArray(dados) ? z.array(linha).parse(dados) : z.strictObject({
+  const lista = z.strictObject({
     categoryId, merchantId: z.literal(loja.merchantId).optional(), catalogId: z.literal(loja.catalogId).optional(),
     items: z.array(linha.extend({ id, categoryId })),
-  }).parse(dados).items;
+  });
+  exigirCompleto(dados);
+  const envelope = Array.isArray(dados) ? null : z.union([lista, lista.extend(relacionadas.shape)]).parse(dados);
+  const linhas = envelope?.items ?? z.array(linha).parse(dados);
   const itens = new Map<string, unknown>();
   for (const l of linhas) {
     exigir(!l.id || !l.item || l.id === l.item.id);
@@ -64,7 +91,9 @@ export function itensCategoriaTeste(dados: unknown, categoria: string, loja: { m
     exigir(!itens.has(chave));
     itens.set(chave, l);
   }
-  return itens;
+  return { itens, conferir(respostas: unknown[]) {
+    if (envelope && 'products' in envelope) compararColecoes(envelope, itens, respostas);
+  } };
 }
 
 // Comparar as coleções por identidade, sem depender da ordem do GET. Os índices
@@ -126,24 +155,27 @@ export function conferirExternoTeste(dados: unknown, itemId: string, categoriaId
 /** O resultado só vive durante a etapa. O recibo nunca guarda o inventário. */
 export async function inventarioTeste(
   categorias: { id: string }[], referencia: string, limite: number,
-  listar: (categoriaId: string) => Promise<Map<string, unknown>>,
+  listar: (categoriaId: string) => Promise<ReturnType<typeof itensCategoriaTeste>>,
   lerFlat: (itemId: string) => Promise<unknown>,
   exclusividade?: { proprios: string[]; composto: EntradaItemTeste },
 ) {
   const itens = new Map<string, unknown>();
   exigir(categorias.length <= limite);
   for (const categoria of categorias) {
-    const lista = await listar(categoria.id);
+    const { itens: lista, conferir } = await listar(categoria.id);
+    const detalhes: unknown[] = [];
     exigir(categorias.length + itens.size + lista.size <= limite);
     for (const [itemId, linha] of lista) {
       exigir(!itens.has(itemId) && !exclusividade?.proprios.includes(itemId));
-      exigirCompleto(linha);
       if (exclusividade) conferirExclusividade(linha, exclusividade.composto);
       const listado = origemListada.parse(linha);
-      const flat = conferirExternoTeste(await lerFlat(itemId), itemId, categoria.id, exclusividade?.composto);
+      const dados = await lerFlat(itemId);
+      const flat = conferirExternoTeste(dados, itemId, categoria.id, exclusividade?.composto);
+      detalhes.push(dados);
       exigir([listado.productId, listado.item?.productId].every(p => p === undefined || p === flat.item.productId));
       itens.set(itemId, { linha, flat });
     }
+    conferir(detalhes);
   }
   exigir(itens.has(id.parse(referencia)));
   return itens;

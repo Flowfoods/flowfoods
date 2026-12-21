@@ -13,7 +13,13 @@ A variável privada de configuração `IFOOD_CATALOG_TEST_ALVO` deve estar idên
 1. Confira a identificação da loja no Portal do Parceiro e a situação das solicitações anteriores no Developer. Preserve o catálogo existente. O fluxo recusa mais de um catálogo e qualquer contexto além de DEFAULT.
 2. Crie a categoria identificada pelo sufixo aleatório. Adicione um item simples e um com dois grupos. Os nomes, descrições, preços e fotos opcionais vêm da tela. As fotos do produto devem ser PNG ou JPEG de até 240 KiB. Confira as imagens na consulta e no Portal.
 3. Atualize o preço do item composto e do adicional Queijo. Pause o adicional e os dois itens. A categoria permanece registrada. A consulta posterior confere o estado dos recursos. O tempo mostrado mede até a confirmação da leitura, sem inferir o instante de propagação no aplicativo do consumidor.
-4. Em falha, divergência, demora ou perda de resposta, consulte histórico, Portal e logs oficiais. A etapa permanece bloqueada. Não exclua linhas nem force o estado no banco. Mudanças fora do fluxo e desativação da categoria exigem reconciliação e autorização próprias.
+4. Em falha, divergência, demora ou perda de resposta, consulte histórico, Portal e logs oficiais. Não exclua linhas nem force o estado no banco. Mudanças fora do fluxo e desativação da categoria exigem reconciliação e autorização próprias.
+
+### Inventário e retomada da primeira etapa
+
+O ERP confere cada item da listagem da categoria com a consulta individual. Quando a resposta inclui produtos, grupos e opções, as três coleções precisam estar presentes e coincidir com a união dos detalhes. O inventário anterior deve permanecer intacto e a categoria recém-criada deve estar vazia, inclusive nas coleções relacionadas.
+
+Há uma única possibilidade de retomada manual. O primeiro recibo precisa registrar falha antes de qualquer escrita, exatamente nas quatro leituras bem-sucedidas de lojas, catálogos, categorias e itens da categoria. Confira o recibo e verifique no Portal que a categoria está ausente. Use a confirmação específica da retomada. O servidor reutiliza o lote, confere novamente destino, autor e catálogo e registra uma segunda tentativa separada. A primeira continua imutável. Formulários antigos não autorizam a retomada. Uma resposta incerta, uma tentativa de escrita, uma segunda falha ou uma falha em qualquer etapa seguinte mantém o bloqueio.
 
 Cada operação guarda um resumo técnico sem cabeçalhos de autenticação nem corpo HTTP. O resumo inclui status, método, etapa, horário, duração e identificador da requisição quando retornado em formato UUID. Preserve os logs exigidos pelo analista em separado. Os arquivos enviados pelas ações de cadastro ficam no plano privado da etapa, após o tratamento das imagens do ERP. Use somente material sintético sem dados pessoais.
 

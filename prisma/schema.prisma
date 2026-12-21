@@ -3493,6 +3493,7 @@ model GestaoCatalogTest {
   consultaSha256 String
   usuarioId      String
   etapa          Int
+  tentativa      Int                @default(1)
   operacao       String
   estado         String             @default("PENDENTE")
   solicitadoEm   DateTime           @default(now()) @db.Timestamptz(3)
@@ -3501,7 +3502,7 @@ model GestaoCatalogTest {
   dados          Json
   recibo         Json?
 
-  @@unique([parceiroId, ofertaId, etapa], map: "GestaoCatalogTest_etapa_key")
+  @@unique([parceiroId, ofertaId, etapa, tentativa], map: "GestaoCatalogTest_etapa_tentativa_key")
   @@index([parceiroId, estado, solicitadoEm], map: "GestaoCatalogTest_fila_idx")
 }
 

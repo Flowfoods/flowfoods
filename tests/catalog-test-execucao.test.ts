@@ -51,6 +51,8 @@ const comGrupo = { ...original,
   optionGroups: [{ id: id(23), optionIds: [id(25)] }],
   options: [{ id: id(25), productId: id(24), price: { value: 3.5 } }] };
 const listaAnterior = { categoryId: anterior.id, items: [{ id: alvo.itemId, categoryId: anterior.id }] };
+const vazia = { categoryId: categoria.id, items: [], products: [], options: [], optionGroups: [] };
+const completa = { ...vazia, categoryId: anterior.id, items: [itemOriginal], products: original.products };
 
 function json(dados: unknown, status = 200): RespostaHttp {
   return { status, cabecalhos: { 'x-request-id': privado }, corpo: JSON.stringify(dados) };
@@ -134,6 +136,52 @@ async function executar(c: Cenario = {}, linhas: LinhaCatalog[] = [etapa]) {
 }
 
 describe('autorização e confirmação da gestão de catálogo TEST', () => {
+  it('confere os itens e as três coleções do GET da categoria contra cada detalhe antes e depois do envio', async () => {
+    const antes = { lista: json(completa) };
+    const r = await executar({ antesDoPost: antes, aposPost: antes, itens: json(vazia) });
+    expect(r.estado).toBe('CONFIRMADO');
+    expect(r.escritas).toEqual(['POST ' + categorias]);
+    expect(r.recibo.chamadas).toHaveLength(12);
+  });
+
+  it('relaciona os produtos pela identidade mesmo quando a ordem muda', async () => {
+    const lista = json({ ...completa, products: [...comGrupo.products].reverse(),
+      optionGroups: comGrupo.optionGroups, options: comGrupo.options });
+    const leitura = { lista, detalhe: json(comGrupo) };
+    const r = await executar({ antesDoPost: leitura, aposPost: leitura });
+    expect(r.estado).toBe('CONFIRMADO');
+  });
+
+  it.each([
+    ['coleção ausente', { options: undefined }],
+    ['opções inválidas', { options: null }],
+    ['produto divergente', { products: [{ ...original.products[0], name: 'Divergente' }] }],
+    ['produto ausente', { products: [] }],
+    ['produto duplicado', { products: [...original.products, ...original.products] }],
+    ['produto órfão', { products: [...original.products, { id: id(85) }] }],
+    ['grupo órfão', { optionGroups: comGrupo.optionGroups }],
+    ['opção órfã', { options: comGrupo.options }],
+    ['estoque alterado', { items: [{ ...itemOriginal, stock: 4 }] }],
+    ['envelope parcial', { hasNext: true }],
+    ['outra coleção', { results: [] }],
+  ] as const)('rejeita a categoria sem enviar alterações quando há %s', async (_, alteracao) => {
+    const r = await executar({ antesDoPost: { lista: json({ ...completa, ...alteracao }) } });
+    expect(r.estado).toBe('FALHA');
+    expect(r.escritas).toEqual([]);
+  });
+
+  it('não confirma nem repete a criação se a categoria sem itens contém recursos avulsos', async () => {
+    const r = await executar({ itens: json({ ...vazia, products: original.products }) });
+    expect(r.estado).toBe('INCERTO');
+    expect(r.escritas).toEqual(['POST ' + categorias]);
+  });
+
+  it('rejeita a inclusão na categoria própria com coleção divergente antes de enviar a foto ou o item', async () => {
+    const r = await executar({ antes: [categoria], itens: json({ ...vazia, options: comGrupo.options }) }, [criada, simples]);
+    expect(r.estado).toBe('FALHA');
+    expect(r.escritas).toEqual([]);
+  });
+
   it('confirma a criação se apenas a ordem da resposta e a data de modificação mudaram', async () => {
     const r = await executar({ antes: [anterior], depois: [categoria, anterior],
       antesDoPost: { detalhe: json(comGrupo) },
