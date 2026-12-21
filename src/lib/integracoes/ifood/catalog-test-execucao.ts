@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { ehAppIfoodDeTeste } from '../core/apps';
 import { segredoCombinaComAmbiente } from '../core/campos';
@@ -14,6 +15,7 @@ import { montarAlteracaoTeste, montarUploadTeste, conferirUploadTeste } from './
 import { montarItemTeste, conferirItemTeste, type EntradaItemTeste } from './catalog-test-item';
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
+import { inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
 
 type Registro = { metodo:string; etapa:string; http:number|null; tentativa:number; inicio:string; ms:number; requestId:string|null };
 type Recibo = { mensagem:string; chamadas:Registro[]; categoriaId?:string; imagem?:string; duracaoMs?:number };
@@ -22,6 +24,7 @@ type Alvo = { merchantId:string; appId:string; catalogoId:string; itemId:string 
 const exigir = (ok: boolean) => { if (!ok) throw new Error('Conferência indisponível.'); };
 const lojaDeclarada = z.object({merchantId:z.guid().optional()});
 const id = z.guid().toLowerCase();
+const limiteChamadas = 40;
 
 /** A reserva durável vem do worker. Revalidar também no transporte, imediatamente antes de cada efeito. */
 export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[], d:DependenciasLeituraOferta,
@@ -45,9 +48,10 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     const limitador = new Limitador(d.agora);
     let credencial: string|undefined;
     let recusado = false;
+    let chamadas = 0;
     const efeitos = new Set<string>();
     const transporte: Transporte = async p => {
-      exigir(!recusado);
+      exigir(!recusado && chamadas < limiteChamadas);
       const caminho = new URL(p.url).pathname;
       if (caminho.startsWith('/authentication/')) {
         exigir(!credencial);
@@ -64,6 +68,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
           enviado = true;
         }
       }
+      chamadas++;
       const retorno = await d.transporte(p);
       if (retorno.status === 401 || retorno.status === 403) recusado = true;
       return retorno;
@@ -95,17 +100,34 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     const unico = z.tuple([z.object({catalogId:z.literal(catalogId), context:z.tuple([z.literal('DEFAULT')]),
       status:z.literal('AVAILABLE'), groupId:z.literal(catalogoAtual.groupId), modifiedAt:z.union([z.number(),z.string()])})]);
     const [original] = unico.parse(catalogos);
+    const revalidar = async (antesDeEnviar: boolean) => {
+      const dados = await consultar('revalidar catálogo',chamadaDaListagemCatalog({merchantId}));
+      conferirGrupoCatalog(catalogo,dados);
+      const [atual] = unico.parse(dados);
+      if (antesDeEnviar) exigir(atual.modifiedAt === original.modifiedAt);
+    };
     const lista = async () => {
       const dados = await consultar('categorias',categorias);
       z.array(lojaDeclarada.extend({catalogId:z.literal(catalogId).optional(),merchantId:z.literal(merchantId).optional()})).parse(dados);
       return conferirCategoriasCatalog(catalogo,dados).categorias;
     };
     const antes = await lista();
+    const listarItens = async (categoria:string) => {
+      const dados = await ler('itens da categoria',base + '/categories/' + segmentoCatalog.parse(categoria) + '/items');
+      return itensCategoriaTeste(dados,categoria,catalogo);
+    };
+    const lerExterno = (item:string) => ler(n === 1 ? 'conferir inventário' : 'conferir exclusividade',
+      base + '/items/' + item + '/flat');
     const mesmoNome = (c:{name:string})=>c.name.trim().toLowerCase() === plano.nomeCategoria.toLowerCase();
     const disponivel = (c:typeof antes[number],categoriaId:string) => c.id === categoriaId && mesmoNome(c) &&
       c.status === 'AVAILABLE' && (c.template == null || c.template === 'DEFAULT');
     if (n === 1) {
       exigir(!antes.some(mesmoNome));
+      // Reservar antes do POST as duas passagens pelo inventário e cinco chamadas:
+      // revalidar o catálogo, criar, reler categorias, conferir a nova e reler o catálogo.
+      const limite = Math.floor((limiteChamadas - chamadas - 5) / 2);
+      const inventario = await inventarioTeste(antes,alvo.itemId,limite,listarItens,lerExterno);
+      await revalidar(true);
       const nova = await consultar('criar categoria',{metodo:'POST',familia:'catalog',caminho:categorias.caminho,
         corpo:{name:plano.nomeCategoria,status:'AVAILABLE',template:'DEFAULT'}});
       const criada = z.object({id:segmentoCatalog,name:z.literal(plano.nomeCategoria).optional(),
@@ -121,6 +143,10 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         return atual && atual.name === c.name && atual.status === c.status && atual.index === c.index &&
           atual.externalCode === c.externalCode && atual.template === c.template;
       }));
+      const revisao = await inventarioTeste(antes,alvo.itemId,limite,listarItens,lerExterno);
+      exigir(isDeepStrictEqual(inventario,revisao));
+      exigir((await listarItens(criada)).size === 0);
+      await revalidar(false);
     } else {
       const categoriaId = segmentoCatalog.parse(plano.categoriaId);
       exigir(antes.filter(mesmoNome).length === 1 && antes.some(c=>disponivel(c,categoriaId)));
@@ -128,25 +154,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const composto = plano.composto;
       const alvoItem = n === 2 || n === 7 ? simples : composto!;
       const anteriores = n === 2 ? [] : n === 3 ? [simples] : [simples,composto!];
-      const listarItens = async (categoria:string) => {
-        const dados = await ler('itens da categoria',base + '/categories/' + segmentoCatalog.parse(categoria) + '/items');
-        const categoryId = z.literal(categoria);
-        const origem = lojaDeclarada.extend({categoryId:categoryId.optional()});
-        const linha = origem.extend({id:id.optional(),item:origem.extend({id}).optional()});
-        // Catalog v2 declara a categoria no envelope e em cada item. Uma lista
-        // parcial ou uma segunda coleção não comprova exclusividade da opção.
-        const linhas = Array.isArray(dados) ? z.array(linha).parse(dados) : z.strictObject({
-          categoryId, merchantId:z.literal(merchantId).optional(), catalogId:z.literal(catalogId).optional(),
-          items:z.array(linha.extend({id,categoryId})),
-        }).parse(dados).items;
-        const itens = linhas.map(l=>{
-          exigir(!l.id || !l.item || l.id === l.item.id);
-          return id.parse(l.id ?? l.item?.id);
-        });
-        exigir(new Set(itens).size === itens.length);
-        return itens;
-      };
-      const ids = await listarItens(categoriaId);
+      const ids = [...(await listarItens(categoriaId)).keys()];
       exigir(ids.length === anteriores.length && anteriores.every(a=>ids.includes(a.id)));
       const conferir = async (item:EntradaItemTeste, apos:number) => {
         const dados = await ler('conferir item',base + '/items/' + item.id + '/flat');
@@ -157,26 +165,15 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       for (const item of anteriores) await conferir(item,n-1);
       // PATCH de opção é global. Se outro item passou a compartilhar a opção, nem o preço nem a pausa são locais.
       if (plano.alteracao?.alvo === 'opcao') {
-        const op = plano.alteracao.id;
-        const verificados = new Set(ids);
-        for (const categoria of antes) {
-          if (categoria.id === categoriaId) continue;
-          exigir(recibo.chamadas.length < 34);
-          for (const externo of await listarItens(categoria.id)) {
-            exigir(!verificados.has(externo) && recibo.chamadas.length < 34);
-            verificados.add(externo);
-            const resposta = await ler('conferir exclusividade',base + '/items/' + externo + '/flat');
-            z.object({item:z.object({id:z.literal(externo),categoryId:z.literal(categoria.id)}),
-              options:z.array(z.object({id}))}).parse(resposta);
-            exigir(!JSON.stringify(resposta).toLowerCase().includes(op));
-          }
-        }
-        exigir(verificados.has(id.parse(alvo.itemId)));
+        // As tentativas de OAuth contam no transporte, mas não no recibo. Reservar
+        // as duas revalidações, o PATCH e a leitura de confirmação antes de escrever.
+        const limite = Math.min(34 - recibo.chamadas.length, limiteChamadas - chamadas - 4);
+        await inventarioTeste(antes.filter(c=>c.id !== categoriaId),alvo.itemId,limite,
+          listarItens,lerExterno,{proprios:ids,composto:composto!});
         const atuais = await lista();
-        exigir(atuais.length === antes.length && antes.every(c=>atuais.some(a=>a.id === c.id)) &&
+        exigir(atuais.length === antes.length && antes.every(c=>atuais.some(a=>isDeepStrictEqual(a,c))) &&
           atuais.some(c=>disponivel(c,categoriaId)));
-        const [releitura] = unico.parse(await consultar('revalidar catálogo',chamadaDaListagemCatalog({merchantId})));
-        exigir(releitura.modifiedAt === original.modifiedAt);
+        await revalidar(true);
       }
       if (n === 2 || n === 3) {
         montarItemTeste(merchantId,categoriaId,alvoItem);

@@ -669,7 +669,22 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(await cliente.releituraStatusMerchantTest.findFirst()).toMatchObject({ estado: 'FALHA', httpStatus: null, disponivel: null });
   });
 
-  it.each([false,true])('confere fila e transporte simulado sem repetir efeitos, opção compartilhada %s', async compartilhada => {
+  it.each([
+    { caso:'fluxo completo', bloqueio:0 },
+    { caso:'grupo independente no produto anterior', bloqueio:0 },
+    { caso:'opção compartilhada', bloqueio:5 },
+    { caso:'opção compartilhada', bloqueio:6 },
+    { caso:'mesmo grupo Adicionais com outra opção', bloqueio:5 },
+    { caso:'vínculo ao grupo Adicionais sem definição', bloqueio:5 },
+    { caso:'vínculo ao grupo Adicionais sem definição', bloqueio:6 },
+    { caso:'flat paginado', bloqueio:5 },
+    { caso:'flat paginado', bloqueio:6 },
+    { caso:'flat na primeira de duas páginas', bloqueio:5 },
+    { caso:'flat marcado como incompleto', bloqueio:6 },
+    { caso:'Queijo apenas na listagem externa', bloqueio:5 },
+    { caso:'Queijo apenas na listagem externa', bloqueio:6 },
+    { caso:'outra opção com o produto do Queijo', bloqueio:6 },
+  ])('confere fila e transporte simulado sem repetir efeitos, $caso, bloqueio na etapa $bloqueio', async ({ caso, bloqueio }) => {
     const { alvo, oferta, cliente, ctx: base } = await prepararReleitura();
     const admin = await db.user.create({ data:{ email:randomUUID() + '@example.invalid' } });
     operadores.push(admin.id);
@@ -679,8 +694,46 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     const api = '/catalog/v2.0/merchants/' + alvo.merchant;
     const categoriaId = randomUUID();
     const categorias = [{ id:'cat', name:'Existente', status:'AVAILABLE', index:0 }];
-    type Venda = { id:string;status:string;price:{ value:number } };
-    const itens = new Map<string,{item:Venda;options:Venda[]}>();
+    type Venda = { id:string;productId:string;status:string;price:{ value:number } };
+    const itens = new Map<string,{item:Venda;options:Venda[];optionGroups:{id:string;optionIds:string[]}[]}>();
+    const produtoAnterior = { id:randomUUID(),name:'Produto' };
+    const original = {
+      item:{id:oferta.itemId,categoryId:'cat',productId:produtoAnterior.id,status:'AVAILABLE',price:{value:25},
+        type:'DEFAULT',contextModifiers:[{catalogContext:'DEFAULT',itemContextId:oferta.itemContextoId}]},
+      products:[produtoAnterior],optionGroups:[],options:[],
+    };
+    const grupoExterno = randomUUID(), opcaoExterna = randomUUID(), produtoExterno = randomUUID();
+    function comGrupo(grupoId:string, opcaoId:string, produtoId:string, preco:number) {
+      return {
+        ...original,
+        products:[{...produtoAnterior,optionGroups:[{id:grupoId,min:0,max:1}]},
+          {id:produtoId,name:'Queijo',externalCode:produtoId,serving:'NOT_APPLICABLE'}],
+        optionGroups:[{id:grupoId,name:'Adicionais',externalCode:grupoId,status:'AVAILABLE',optionGroupType:'OFFER_UNIT',
+          min:0,max:1,optionIds:[opcaoId]}],
+        options:[{id:opcaoId,productId:produtoId,externalCode:opcaoId,status:'AVAILABLE',price:{value:preco}}],
+      };
+    }
+    let etapa = 0;
+    const leiturasOriginais:number[] = [];
+    const conflitosNaLista:number[] = [];
+    const conflitoNaLista = caso === 'Queijo apenas na listagem externa';
+    const opcaoQueijo = ()=>[...itens.values()].flatMap(i=>i.options)[0];
+    function flatAnterior() {
+      // Nomes iguais com identidades disjuntas não tornam a opção compartilhada.
+      if (caso === 'grupo independente no produto anterior') return comGrupo(grupoExterno,opcaoExterna,produtoExterno,3.5);
+      if (etapa !== bloqueio || conflitoNaLista) return original;
+      if (caso === 'flat paginado') return {...original,hasNextPage:true};
+      if (caso === 'flat na primeira de duas páginas') return {...original,page:1,totalPages:2};
+      if (caso === 'flat marcado como incompleto') return {...original,complete:false};
+      const queijo = opcaoQueijo();
+      const grupo = [...itens.values()].flatMap(i=>i.optionGroups).find(g=>g.optionIds.includes(queijo.id))!;
+      if (caso === 'vínculo ao grupo Adicionais sem definição') {
+        return {...original,products:[{...produtoAnterior,optionGroups:[{id:grupo.id,min:0,max:2}]}]};
+      }
+      if (caso === 'mesmo grupo Adicionais com outra opção') return comGrupo(grupo.id,opcaoExterna,produtoExterno,3.5);
+      const opcaoId = caso === 'opção compartilhada' ? queijo.id : opcaoExterna;
+      return comGrupo(grupoExterno,opcaoId,queijo.productId,queijo.price.value);
+    }
     const gravacoes:string[] = [];
     const transporte:Transporte = async req=>{
       const path = new URL(req.url).pathname;
@@ -691,10 +744,18 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       if (req.metodo === 'GET') {
         if (rota === '/catalogs/menu/categories') return json(categorias);
         if (rota === '/categories/' + categoriaId + '/items') return json({categoryId:categoriaId, items:[...itens.keys()].map(id=>({id,categoryId:categoriaId}))});
-        if (rota === '/categories/cat/items') return json([{id:oferta.itemId}]);
+        if (rota === '/categories/cat/items') {
+          if (etapa !== bloqueio || !conflitoNaLista) return json([{id:oferta.itemId}]);
+          // A listagem aponta IDs compartilhados, embora o detalhe do produto não os traga.
+          const queijo = opcaoQueijo();
+          const resposta = json([{id:oferta.itemId,options:[{id:queijo.id,productId:queijo.productId}]}]);
+          conflitosNaLista.push(etapa);
+          return resposta;
+        }
         if (rota === '/items/' + oferta.itemId + '/flat') {
-          const opcoes = [...itens.values()].flatMap(i=>i.options);
-          return json({item:{id:oferta.itemId,categoryId:'cat'},options:compartilhada ? [opcoes[0]] : []});
+          const resposta = json(flatAnterior());
+          leiturasOriginais.push(etapa);
+          return resposta;
         }
         const flat = /^\/items\/([^/]+)\/flat$/.exec(rota);
         if (flat && itens.has(flat[1])) return json(itens.get(flat[1]));
@@ -719,22 +780,31 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       return json(null);
     };
     const rodar = ()=>processarGestaoCatalogTeste(cliente.parceiroId,{...deps,env:config,transporte},db);
-    for (let etapa = 1; etapa <= 8; etapa++) {
+    for (etapa = 1; etapa <= 8; etapa++) {
       const entrada = etapa === 2 || etapa === 3 ? {nome:'Pão de queijo ' + etapa, descricao:'Com acentuação',centavos:2550} :
         etapa === 4 || etapa === 5 ? {centavos:etapa === 4 ? 2850 : 450} : {};
       expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,etapa,entrada,true,config)).ok).toBe(true);
       await Promise.all([rodar(),rodar()]);
       const linha = await cliente.gestaoCatalogTest.findFirstOrThrow({where:{etapa}});
-      if (compartilhada && etapa === 5) {
+      for (const privado of ['fixture-local',alvo.merchant,oferta.itemId,produtoAnterior.id,grupoExterno,opcaoExterna,produtoExterno]) {
+        expect(JSON.stringify(linha.recibo)).not.toContain(privado);
+      }
+      if (etapa === 1) expect(leiturasOriginais).toEqual([1,1]);
+      if (etapa === bloqueio && conflitoNaLista) expect(conflitosNaLista).toContain(etapa);
+      else if (etapa === 5 || etapa === 6) expect(leiturasOriginais).toContain(etapa);
+      if (etapa === bloqueio) {
         expect(linha.estado).toBe('FALHA');
-        expect(gravacoes).toHaveLength(4);
-        expect(gravacoes).not.toContain('PATCH /options/price');
+        expect(gravacoes).toHaveLength(etapa-1);
+        expect(gravacoes.filter(g=>g.startsWith('PATCH /options/'))).toEqual(etapa === 5 ? [] : ['PATCH /options/price']);
+        expect(opcaoQueijo()).toMatchObject({status:'AVAILABLE',price:{value:etapa === 5 ? 3.5 : 4.5}});
+        expect(await cliente.ofertaCatalogFicha.findFirstOrThrow()).toEqual(oferta);
+        expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,etapa,entrada,true,config)).ok).toBe(false);
+        await rodar();
+        expect(gravacoes).toHaveLength(etapa-1);
         return;
       }
       expect(linha.estado, JSON.stringify(linha.recibo)).toBe('CONFIRMADO');
       expect(gravacoes.length).toBe(etapa);
-      expect(JSON.stringify(linha.recibo)).not.toContain('fixture-local');
-      expect(JSON.stringify(linha.recibo)).not.toContain(alvo.merchant);
     }
     const [simples, composto] = [...itens.keys()];
     expect(gravacoes).toEqual(['POST /catalogs/menu/categories','PUT /items','PUT /items','PATCH /items/' + composto,
