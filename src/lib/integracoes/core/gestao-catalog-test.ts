@@ -80,12 +80,14 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
       const dados = retomar ? dadosParaRetomada(historico) : novosDados;
       const linhas = retomar ? [] : etapasVigentesCatalogTeste(historico);
       if (!dados || !linhas || linhas.length !== etapa - 1 || linhas.some(l => l.estado !== 'CONFIRMADO')) return bloqueado;
-      if (novosDados && 'foto' in novosDados && novosDados.foto !== undefined) {
-        const limpo = montarUploadTeste(origem.merchantId,novosDados.foto);
-        novosDados.foto = z.object({image:z.string().max(350000)}).parse(limpo.corpo).image;
+      let dadosDaFila: unknown = dados;
+      if ('foto' in dados && dados.foto !== undefined) {
+        const limpo = montarUploadTeste(origem.merchantId,dados.foto);
+        const foto = z.object({image:z.string().max(350000)}).parse(limpo.corpo).image;
+        dadosDaFila = { ...dados, foto };
       }
       const operacao = etapasCatalog[etapa-1][0];
-      const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dados));
+      const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dadosDaFila));
       planoCatalogTeste([...linhas, {etapa,operacao,estado:'EM_EXECUCAO',dados:json,recibo:null}]);
       await tx.gestaoCatalogTest.create({data:{parceiroId:tx.parceiroId,ofertaId,usuarioId,etapa,operacao,tentativa:retomar?2:1,
         dados:json,conexaoId:origem.conexaoId,consultaSha256:origem.consultaSha256}});

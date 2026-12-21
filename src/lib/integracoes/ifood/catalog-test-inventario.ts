@@ -82,8 +82,12 @@ export function itensCategoriaTeste(dados: unknown, categoria: string, loja: { m
     items: z.array(linha.extend({ id, categoryId })),
   });
   exigirCompleto(dados);
-  const envelope = Array.isArray(dados) ? null : z.union([lista, lista.extend(relacionadas.shape)]).parse(dados);
-  const linhas = envelope?.items ?? z.array(linha).parse(dados);
+  const { items: linhas, relacoes } = Array.isArray(dados)
+    ? { items: z.array(linha).parse(dados), relacoes: null }
+    : z.union([
+      lista.transform(r => ({ items: r.items, relacoes: null })),
+      lista.extend(relacionadas.shape).transform(r => ({ items: r.items, relacoes: r })),
+    ]).parse(dados);
   const itens = new Map<string, unknown>();
   for (const l of linhas) {
     exigir(!l.id || !l.item || l.id === l.item.id);
@@ -92,7 +96,7 @@ export function itensCategoriaTeste(dados: unknown, categoria: string, loja: { m
     itens.set(chave, l);
   }
   return { itens, conferir(respostas: unknown[]) {
-    if (envelope && 'products' in envelope) compararColecoes(envelope, itens, respostas);
+    if (relacoes) compararColecoes(relacoes, itens, respostas);
   } };
 }
 
