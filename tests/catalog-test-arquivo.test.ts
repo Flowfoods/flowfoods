@@ -33,7 +33,7 @@ function conferir(arquivo: string | undefined, direto: string, esperado: string,
       'sh -c \'test "$IFOOD_CATALOG_TEST_ALVO" = "$ESPERADO"\'',
     ].join('\n')], {
       cwd: pasta, encoding: 'utf8', timeout: 10_000,
-      env: { PATH: process.env.PATH, IFOOD_CATALOG_TEST_ALVO: direto, ESPERADO: esperado } as NodeJS.ProcessEnv,
+      env: { PATH: process.env.PATH, NODE_ENV: 'test', IFOOD_CATALOG_TEST_ALVO: direto, ESPERADO: esperado },
     });
     expect(r.stdout).toBe('');
     expect(r.stderr).toBe('');
