@@ -1,0 +1,150 @@
+import { z } from 'zod';
+import { statusCatalog } from './catalog-item';
+import { ErroContratoCatalog } from './catalog-listagem';
+import type { EntradaItemTeste } from './catalog-test-item';
+
+const id = z.guid().toLowerCase();
+const origemListada = z.object({ productId: id.optional(), item: z.object({ productId: id.optional() }).optional() });
+const preco = z.looseObject({ value: z.number().nonnegative() });
+const contexto = z.looseObject({
+  catalogContext: z.literal('DEFAULT'), itemContextId: id.optional(),
+  price: preco.nullish(), status: statusCatalog.optional(),
+});
+const vinculo = z.looseObject({ id });
+const produto = vinculo.extend({ optionGroups: z.array(vinculo).nullish() });
+const grupo = vinculo.extend({ optionIds: z.array(id) });
+const opcao = vinculo.extend({
+  productId: id, price: preco.nullish(), status: statusCatalog.optional(),
+  contextModifiers: z.array(contexto).max(1).nullish(),
+});
+const respostaFlat = z.looseObject({
+  item: opcao.extend({
+    categoryId: z.string(), type: z.literal('DEFAULT'), status: statusCatalog,
+    contextModifiers: z.tuple([contexto]),
+  }),
+  products: z.array(produto), optionGroups: z.array(grupo), options: z.array(opcao),
+});
+
+function exigir(ok: boolean) {
+  if (!ok) throw new ErroContratoCatalog('ESQUEMA', 'Inventário do catálogo TEST não confirmado.');
+}
+
+// Uma coleção parcial não demonstra ausência de itens ou exclusividade de uma opção.
+const continuacao = new Set([
+  'hasnext', 'hasnextpage', 'hasmore', 'hasmorepages', 'partial', 'ispartial', 'incomplete', 'isincomplete',
+  'truncated', 'istruncated', 'next', 'nextpage', 'nextcursor', 'nextpagetoken', 'cursor', 'continuationtoken',
+  'pagination', 'paging', 'page', 'currentpage', 'pagenumber', 'pageindex', 'pagesize', 'totalpages', 'pagecount',
+]);
+const conclusao = new Set(['complete', 'iscomplete', 'last', 'islast', 'lastpage', 'islastpage']);
+function exigirCompleto(dados: unknown) {
+  if (!dados || typeof dados !== 'object') return;
+  if (Array.isArray(dados)) return dados.forEach(exigirCompleto);
+  for (const [campo, valor] of Object.entries(dados)) {
+    const chave = campo.toLowerCase().replace(/[_-]/g, '');
+    if (continuacao.has(chave)) exigir(valor == null || valor === false);
+    if (conclusao.has(chave)) exigir(valor === true);
+    exigirCompleto(valor);
+  }
+}
+
+/** Preserva também os campos próprios da listagem, como preço ou estoque, se fornecidos. */
+export function itensCategoriaTeste(dados: unknown, categoria: string, loja: { merchantId: string; catalogId: string }) {
+  const categoryId = z.literal(categoria);
+  const origem = z.looseObject({ categoryId: categoryId.optional() });
+  const linha = origem.extend({ id: id.optional(), item: origem.extend({ id }).optional() });
+  // No envelope v2 a categoria deve ser explícita também em cada item.
+  const linhas = Array.isArray(dados) ? z.array(linha).parse(dados) : z.strictObject({
+    categoryId, merchantId: z.literal(loja.merchantId).optional(), catalogId: z.literal(loja.catalogId).optional(),
+    items: z.array(linha.extend({ id, categoryId })),
+  }).parse(dados).items;
+  const itens = new Map<string, unknown>();
+  for (const l of linhas) {
+    exigir(!l.id || !l.item || l.id === l.item.id);
+    const chave = id.parse(l.id ?? l.item?.id);
+    exigir(!itens.has(chave));
+    itens.set(chave, l);
+  }
+  return itens;
+}
+
+// Comparar as coleções por identidade, sem depender da ordem do GET. Os índices
+// explícitos, preços, estoque e demais campos recebidos continuam na comparação.
+function indexar<T extends { id: string }>(lista: T[]) {
+  const mapa = new Map(lista.map(o => [o.id, o]));
+  exigir(mapa.size === lista.length);
+  return mapa;
+}
+
+function conferirExclusividade(dados: unknown, composto: EntradaItemTeste) {
+  const adicionais = composto.grupos[0];
+  const queijo = adicionais.opcoes[0];
+  // O PATCH vale para a loja inteira. Recusar também uma referência fora
+  // dos campos conhecidos até que a relação seja esclarecida.
+  const corpo = JSON.stringify(dados).toLowerCase();
+  exigir([composto.produtoId, adicionais.id, queijo.produtoId, queijo.id].every(chave => !corpo.includes(chave)));
+}
+
+export function conferirExternoTeste(dados: unknown, itemId: string, categoriaId: string, composto?: EntradaItemTeste) {
+  exigirCompleto(dados);
+  const flat = respostaFlat.parse(dados);
+  exigir(flat.item.id === itemId && flat.item.categoryId === categoriaId);
+  exigir(flat.categoryId === undefined || flat.categoryId === categoriaId);
+  exigir(flat.itemId === undefined || flat.itemId === itemId);
+  exigir(flat.data === undefined && flat.items === undefined && flat.results === undefined);
+
+  const produtos = indexar(flat.products);
+  const grupos = indexar(flat.optionGroups);
+  const opcoes = indexar(flat.options);
+  const idsProdutos = new Set([flat.item.productId]);
+  const idsGrupos = new Set<string>();
+  const idsOpcoes = new Set<string>();
+  // Seguir o grafo a partir do produto principal. Vínculos sem definição ou
+  // coleções avulsas tornam inconclusiva a prova de exclusividade.
+  for (const produtoId of idsProdutos) {
+    const p = produtos.get(produtoId);
+    if (!p) throw new ErroContratoCatalog('ESQUEMA', 'Produto do inventário ausente.');
+    for (const { id: grupoId } of indexar(p.optionGroups ?? []).values()) {
+      const g = grupos.get(grupoId);
+      if (!g) throw new ErroContratoCatalog('ESQUEMA', 'Grupo do inventário ausente.');
+      idsGrupos.add(grupoId);
+      exigir(new Set(g.optionIds).size === g.optionIds.length);
+      for (const opcaoId of g.optionIds) {
+        const o = opcoes.get(opcaoId);
+        if (!o) throw new ErroContratoCatalog('ESQUEMA', 'Opção do inventário ausente.');
+        idsOpcoes.add(opcaoId);
+        idsProdutos.add(o.productId);
+      }
+    }
+  }
+  exigir(produtos.size === idsProdutos.size && grupos.size === idsGrupos.size && opcoes.size === idsOpcoes.size);
+  if (composto) conferirExclusividade(dados, composto);
+  for (const p of produtos.values()) p.optionGroups?.sort((a,b) => a.id.localeCompare(b.id));
+  for (const g of grupos.values()) g.optionIds.sort();
+  return { ...flat, products: produtos, optionGroups: grupos, options: opcoes };
+}
+
+/** O resultado só vive durante a etapa. O recibo nunca guarda o inventário. */
+export async function inventarioTeste(
+  categorias: { id: string }[], referencia: string, limite: number,
+  listar: (categoriaId: string) => Promise<Map<string, unknown>>,
+  lerFlat: (itemId: string) => Promise<unknown>,
+  exclusividade?: { proprios: string[]; composto: EntradaItemTeste },
+) {
+  const itens = new Map<string, unknown>();
+  exigir(categorias.length <= limite);
+  for (const categoria of categorias) {
+    const lista = await listar(categoria.id);
+    exigir(categorias.length + itens.size + lista.size <= limite);
+    for (const [itemId, linha] of lista) {
+      exigir(!itens.has(itemId) && !exclusividade?.proprios.includes(itemId));
+      exigirCompleto(linha);
+      if (exclusividade) conferirExclusividade(linha, exclusividade.composto);
+      const listado = origemListada.parse(linha);
+      const flat = conferirExternoTeste(await lerFlat(itemId), itemId, categoria.id, exclusividade?.composto);
+      exigir([listado.productId, listado.item?.productId].every(p => p === undefined || p === flat.item.productId));
+      itens.set(itemId, { linha, flat });
+    }
+  }
+  exigir(itens.has(id.parse(referencia)));
+  return itens;
+}
