@@ -672,6 +672,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   it.each([
     { caso:'fluxo completo', bloqueio:0 },
     { caso:'fluxo completo com resumo do destino', bloqueio:0 },
+    { caso:'fluxo completo após uma falha sem envio', bloqueio:0 },
     { caso:'grupo independente no produto anterior', bloqueio:0 },
     { caso:'opção compartilhada', bloqueio:5 },
     { caso:'opção compartilhada', bloqueio:6 },
@@ -738,6 +739,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       return comGrupo(grupoExterno,opcaoId,queijo.productId,queijo.price.value);
     }
     const gravacoes:string[] = [];
+    const retomar = caso === 'fluxo completo após uma falha sem envio';
+    let primeiraLeitura = retomar;
     const transporte:Transporte = async req=>{
       const path = new URL(req.url).pathname;
       const json = (d:unknown,status=200)=>({status,cabecalhos:{'x-request-id':randomUUID()},corpo:JSON.stringify(d)});
@@ -748,6 +751,10 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         if (rota === '/catalogs/menu/categories') return json(categorias);
         if (rota === '/categories/' + categoriaId + '/items') return json({categoryId:categoriaId, items:[...itens.keys()].map(id=>({id,categoryId:categoriaId}))});
         if (rota === '/categories/cat/items') {
+          if (primeiraLeitura) {
+            primeiraLeitura = false;
+            return json({error:'RESPOSTA_INCONCLUSIVA'});
+          }
           if (etapa !== bloqueio || !conflitoNaLista) return json([{id:oferta.itemId}]);
           // A listagem aponta IDs compartilhados, embora o detalhe do produto não os traga.
           const queijo = opcaoQueijo();
@@ -783,12 +790,33 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       return json(null);
     };
     const rodar = ()=>processarGestaoCatalogTeste(cliente.parceiroId,{...deps,env:config,transporte},db);
+    const fila = cliente.gestaoCatalogTest;
+    const retomada = () => solicitarGestaoCatalogTeste(ctx,oferta.id,1,{retomar:true},true,config);
+    async function tentarSemEnvio() {
+      expect((await retomada()).ok).toBe(false);
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,1,{},true,config)).ok).toBe(true);
+      await rodar();
+      const falha = await fila.findFirstOrThrow();
+      expect(falha).toMatchObject({estado:'FALHA',tentativa:1});
+      expect(await lerGestaoCatalogTeste(ctx,oferta.id,config)).toMatchObject({
+        retomada:true,historico:[{etapa:1,estado:'FALHA',http:[200,200,200,200]}],
+      });
+      expect(gravacoes).toEqual([]);
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,1,{},true,config)).ok).toBe(false);
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,1,{retomar:true},false,config)).ok).toBe(false);
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,1,{retomar:true,lote:randomUUID()},true,config)).ok).toBe(false);
+      const cliques = await Promise.all([retomada(),retomada()]);
+      expect(cliques.filter(c=>c.ok)).toHaveLength(1);
+      expect(await fila.findFirst({where:{tentativa:2}})).toMatchObject({estado:'PENDENTE',dados:falha.dados});
+      return falha;
+    }
+    const falha = retomar ? await tentarSemEnvio() : null;
     for (etapa = 1; etapa <= 8; etapa++) {
       const entrada = etapa === 2 || etapa === 3 ? {nome:'Pão de queijo ' + etapa, descricao:'Com acentuação',centavos:2550} :
         etapa === 4 || etapa === 5 ? {centavos:etapa === 4 ? 2850 : 450} : {};
-      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,etapa,entrada,true,config)).ok).toBe(true);
+      if (!retomar || etapa !== 1) expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,etapa,entrada,true,config)).ok).toBe(true);
       await Promise.all([rodar(),rodar()]);
-      const linha = await cliente.gestaoCatalogTest.findFirstOrThrow({where:{etapa}});
+      const linha = await fila.findFirstOrThrow({where:{etapa,tentativa:retomar && etapa===1 ? 2 : 1}});
       for (const privado of ['fixture-local',alvo.merchant,oferta.itemId,produtoAnterior.id,grupoExterno,opcaoExterna,produtoExterno]) {
         expect(JSON.stringify(linha.recibo)).not.toContain(privado);
       }
@@ -819,6 +847,14 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(await lerGestaoCatalogTeste(ctx,oferta.id,config)).toMatchObject({
       precoComposto:2850,precoQueijo:450,simples:'Pão de queijo 2',composto:'Pão de queijo 3',
     });
+    if (falha) {
+      expect(await fila.findFirst({where:{id:falha.id}})).toEqual(falha);
+      expect((await retomada()).ok).toBe(false);
+      const painel = await lerGestaoCatalogTeste(ctx,oferta.id,config);
+      expect(painel?.retomada).toBeUndefined();
+      expect(painel?.historico.map(t=>t.etapa)).toEqual([1,1,2,3,4,5,6,7,8]);
+      expect(painel?.historico.slice(0,2)).toMatchObject([{estado:'FALHA'},{estado:'CONFIRMADO'}]);
+    }
     expect(await cliente.ofertaCatalogFicha.findFirstOrThrow()).toEqual(oferta);
   }, 60000);
 
@@ -870,6 +906,62 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     for (const interno of [...alvo, categoriaId, oferta.consultaSha256, codificar(alvo)]) expect(JSON.stringify(painel)).not.toContain(interno);
     expect(await lerGestaoCatalogTeste(ctx, oferta.id, env)).toBeNull();
   });
+
+  it.each(['incerta','escrita','incompleta','ordem','efeito','expiração','segunda falha'])(
+    'retomada de categoria protege o recibo e as tentativas no banco em caso de %s', async caso => {
+      const { alvo, cliente, oferta, ctx } = await prepararReleitura();
+      const fila = cliente.gestaoCatalogTest;
+      const dados = { lote: randomUUID() };
+      const usuarioId = ctx.sessao.userId;
+      const primeira = { parceiroId:cliente.parceiroId, ofertaId:oferta.id, conexaoId:oferta.conexaoId,
+        consultaSha256:oferta.consultaSha256, usuarioId, etapa:1, operacao:'CRIAR_CATEGORIA', dados };
+      const config = { ...env, IFOOD_CATALOG_TEST_ALVO:JSON.stringify([
+        cliente.parceiroId,oferta.id,oferta.appId,oferta.merchantId,usuarioId,
+      ]) };
+      const retomar = ()=>solicitarGestaoCatalogTeste(ctx,oferta.id,1,{retomar:true},true,config);
+      const segunda = { ...primeira,tentativa:2 };
+      await expect(fila.create({data:segunda})).rejects.toThrow();
+      const { id } = await fila.create({data:primeira});
+      const chamadas = ['lojas','catálogos','categorias','itens da categoria'].map(etapa=>({
+        etapa, metodo:'GET', http:200, tentativa:1, inicio:new Date().toISOString(), ms:2, requestId:null,
+      }));
+      if (caso === 'escrita') chamadas[3].metodo='POST';
+      if (caso === 'incompleta') chamadas.pop();
+      if (caso === 'ordem') chamadas.reverse();
+      const recibo = { chamadas, mensagem:'Nenhuma alteração enviada. Confira a autorização, o catálogo e os dados da etapa.',
+        ...(caso === 'efeito' ? { categoriaId:randomUUID() } : {}) };
+      await fila.update({where:{id},data:{estado:'EM_EXECUCAO',iniciadoEm:new Date()}});
+      const falha = await fila.update({where:{id},data:{estado:caso === 'incerta' ? 'INCERTO' : 'FALHA',
+        concluidoEm:new Date(),recibo}});
+      if (caso !== 'expiração' && caso !== 'segunda falha') {
+        expect((await lerGestaoCatalogTeste(ctx,oferta.id,config))?.retomada).toBeUndefined();
+        expect((await retomar()).ok).toBe(false);
+        await expect(fila.create({data:segunda})).rejects.toThrow();
+        expect(await fila.count()).toBe(1);
+        return;
+      }
+      await expect(fila.create({data:{...segunda,usuarioId:randomUUID()}})).rejects.toThrow();
+      await expect(fila.create({data:{...segunda,dados:{lote:randomUUID()}}})).rejects.toThrow();
+      await expect(fila.create({data:{...segunda,tentativa:3}})).rejects.toThrow();
+      await expect(fila.update({where:{id},data:{estado:'PENDENTE',concluidoEm:null,iniciadoEm:null}})).rejects.toThrow();
+      expect((await retomar()).ok).toBe(true);
+      const where = {id:(await fila.findFirstOrThrow({where:{tentativa:2}})).id};
+      await fila.update({where,data:{estado:'EM_EXECUCAO',iniciadoEm:new Date(Date.now()-420000)}});
+      if (caso === 'expiração') {
+        const leitura = consultar(alvo);
+        await processarGestaoCatalogTeste(cliente.parceiroId,{...leitura.deps,env:config},db);
+        expect(leitura.caminhos).toEqual([]);
+        expect(await fila.findFirst({where})).toMatchObject({estado:'INCERTO'});
+      } else {
+        await fila.update({where,data:{estado:'FALHA',concluidoEm:new Date(),recibo}});
+      }
+      expect((await retomar()).ok).toBe(false);
+      expect((await lerGestaoCatalogTeste(ctx,oferta.id,config))?.retomada).toBeUndefined();
+      await expect(fila.create({data:segunda})).rejects.toThrow();
+      await expect(fila.create({data:{...segunda,tentativa:3}})).rejects.toThrow();
+      expect(await fila.count()).toBe(2);
+      expect(await fila.findFirst({where:{id}})).toEqual(falha);
+    });
 
   it('gestão Catalog TEST exige a origem e a sequência e bloqueia reenvio após timeout', async () => {
     const { cliente, oferta, ctx, alvo } = await prepararReleitura();

@@ -22,9 +22,10 @@ function Historico({ linhas }: { linhas: Gestao['historico'] }) {
   return <div className="space-y-2 border-t border-linha pt-4">
     <h3 className="font-semibold">Histórico do catálogo · horário de Brasília</h3>
     <ol className="divide-y divide-linha">
-      {linhas.map(l => <li key={l.etapa} className="space-y-1 py-2">
+      {linhas.map((l, i) => <li key={`${l.etapa}/${i}`} className="space-y-1 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>{l.etapa}. {etapasCatalog[l.etapa - 1]?.[1]}</span>
+          <span>{l.etapa}. {etapasCatalog[l.etapa - 1]?.[1]}
+            {l.etapa === 1 && linhas[1]?.etapa === 1 && ` · ${i + 1}ª tentativa`}</span>
           <Selo tom={l.estado === 'CONFIRMADO' ? 'ok' : l.estado === 'FALHA' || l.estado === 'INCERTO' ? 'alerta' : 'neutro'}>
             {estados.get(l.estado) ?? 'A conferir'}
           </Selo>
@@ -53,9 +54,13 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
   }
   if (!dados) return null;
   const { historico, loja, merchantFinal, categoria, simples, composto, precoSimples, precoComposto, precoQueijo } = dados;
-  const confirmadas = historico.filter(l => l.estado === 'CONFIRMADO').length;
-  const emOrdem = historico.every((l, i) => l.etapa === i + 1 && l.estado === 'CONFIRMADO');
-  const etapa = historico.length + 1;
+  const falhaInicial = historico[0]?.etapa === 1 && historico[0].estado === 'FALHA';
+  const retomada = dados.retomada === true && falhaInicial && historico.length === 1 && !!categoria;
+  // Manter o recibo anterior no histórico sem tratá-lo como uma etapa adicional.
+  const sequencia = retomada || (falhaInicial && historico[1]?.etapa === 1) ? historico.slice(1) : historico;
+  const confirmadas = sequencia.filter(l => l.estado === 'CONFIRMADO').length;
+  const emOrdem = (!dados.retomada || retomada) && sequencia.every((l, i) => l.etapa === i + 1 && l.estado === 'CONFIRMADO');
+  const etapa = sequencia.length + 1;
   const acao = emOrdem && etapasCatalog[etapa - 1]?.[1];
   const atual = etapa === 4 ? precoComposto : etapa === 5 ? precoQueijo : null;
   const emCurso = historico.some(l => l.estado === 'PENDENTE' || l.estado === 'EM_EXECUCAO');
@@ -75,7 +80,9 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
       {acao ? <>
         <div className="space-y-2">
           <h3 className="font-semibold">Etapa {etapa} · {acao}</h3>
-          {etapa === 1 && <p>O iFood receberá uma nova categoria com o nome FlowFoods TEST e um código exclusivo.
+          {retomada && <p>A primeira tentativa terminou antes do envio. Confira o recibo no histórico abaixo e procure
+            a categoria <strong>{categoria}</strong> no Portal do Parceiro. Se ela já existir, não prossiga.</p>}
+          {etapa === 1 && !retomada && <p>O iFood receberá uma nova categoria com o nome FlowFoods TEST e um código exclusivo.
             Nas próximas etapas, você poderá incluir dois itens, alterar preços e pausar os itens e o complemento Queijo.</p>}
           {(etapa === 2 || etapa === 3) && <p>O item ficará disponível na categoria {categoria}. Use dados fictícios.</p>}
           {etapa === 3 && <ul className="list-disc space-y-1 pl-5">
@@ -87,7 +94,8 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
           {etapa === 6 && <p>O complemento <strong>Queijo</strong> ficará indisponível em {composto}.</p>}
           {etapa >= 7 && <p>O item <strong>{etapa === 7 ? simples : composto}</strong> ficará indisponível no iFood TEST.</p>}
         </div>
-        <FormularioGestao key={`${slug}/${ofertaId}/${etapa}`} etapa={etapa} acao={acao} precoAtual={atual}
+        <FormularioGestao key={`${slug}/${ofertaId}/${etapa}/${retomada}`} etapa={etapa} acao={acao} precoAtual={atual}
+          retomada={retomada}
           solicitar={solicitarEtapaCatalogo.bind(null, slug, ofertaId, etapa)} />
       </> : <p role="status">{emOrdem && confirmadas === etapasCatalog.length
         ? 'Todas as etapas do catálogo TEST foram confirmadas.'

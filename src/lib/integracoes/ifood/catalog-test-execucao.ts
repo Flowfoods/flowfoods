@@ -145,7 +145,9 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       }));
       const revisao = await inventarioTeste(antes,alvo.itemId,limite,listarItens,lerExterno);
       exigir(isDeepStrictEqual(inventario,revisao));
-      exigir((await listarItens(criada)).size === 0);
+      const vazia = await listarItens(criada);
+      exigir(vazia.itens.size === 0);
+      vazia.conferir([]);
       await revalidar(false);
     } else {
       const categoriaId = segmentoCatalog.parse(plano.categoriaId);
@@ -154,15 +156,19 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const composto = plano.composto;
       const alvoItem = n === 2 || n === 7 ? simples : composto!;
       const anteriores = n === 2 ? [] : n === 3 ? [simples] : [simples,composto!];
-      const ids = [...(await listarItens(categoriaId)).keys()];
+      const listaAtual = await listarItens(categoriaId);
+      const ids = [...listaAtual.itens.keys()];
       exigir(ids.length === anteriores.length && anteriores.every(a=>ids.includes(a.id)));
       const conferir = async (item:EntradaItemTeste, apos:number) => {
         const dados = await ler('conferir item',base + '/items/' + item.id + '/flat');
         const opcaoId = item === composto && apos >= 6 ? item.grupos[0].opcoes[0].id : undefined;
         conferirItemTeste(merchantId,categoriaId,item,dados,{item:apos >= (item === simples ? 7 : 8),opcaoId});
+        return dados;
       };
       exigir(alvoItem.id !== alvo.itemId && anteriores.every(a=>a.id !== alvo.itemId));
-      for (const item of anteriores) await conferir(item,n-1);
+      const detalhes: unknown[] = [];
+      for (const item of anteriores) detalhes.push(await conferir(item,n-1));
+      listaAtual.conferir(detalhes);
       // PATCH de opção é global. Se outro item passou a compartilhar a opção, nem o preço nem a pausa são locais.
       if (plano.alteracao?.alvo === 'opcao') {
         // As tentativas de OAuth contam no transporte, mas não no recibo. Reservar

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { contextoElegivelParaReleituraTest, ofertaDaReleitura } from './releitura-oferta-catalog-test';
+import { dadosParaRetomada, etapasVigentesCatalogTeste, ordemCatalogTeste } from './retomada-catalog-test';
 import { dadosCatalogTeste, etapasCatalog, planoCatalogTeste } from '../ifood/catalog-test-plano';
 import { montarUploadTeste } from '../ifood/catalog-test-alteracao';
 
@@ -27,6 +28,7 @@ const resumoRecibo = z.object({
 });
 const dadosProduto = z.object({nome:z.string(),centavos:z.number()});
 const dadosPreco = z.object({centavos:z.number()});
+const pedidoRetomada = z.strictObject({ retomar: z.literal(true) });
 
 export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: string, env: Ambiente = process.env) {
   if (!env.IFOOD_CATALOG_TEST_ALVO || !contextoElegivelParaReleituraTest(ctx, ofertaId)) return null;
@@ -35,8 +37,9 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
     if (!origem || !destinoCatalogTeste(env, tx.parceiroId, ofertaId, origem, ctx.sessao.userId)) return null;
     const loja = await tx.loja.findFirst({ where: { id: origem.lojaId, ativa: true }, select: { nome: true } });
     if (!loja) return null;
-    const linhas = await tx.gestaoCatalogTest.findMany({ where: { ofertaId }, orderBy: { etapa: 'asc' } });
-    if (linhas.some(l => l.conexaoId !== origem.conexaoId || l.consultaSha256 !== origem.consultaSha256 ||
+    const historico = await tx.gestaoCatalogTest.findMany({ where: { ofertaId }, orderBy: ordemCatalogTeste });
+    const linhas = etapasVigentesCatalogTeste(historico);
+    if (!linhas || historico.some(l => l.conexaoId !== origem.conexaoId || l.consultaSha256 !== origem.consultaSha256 ||
       l.usuarioId !== ctx.sessao.userId)) return null;
     const obter = (n: number) => linhas[n-1]?.estado === 'CONFIRMADO' ? linhas[n-1].dados : null;
     const simples = dadosProduto.safeParse(obter(2)).data;
@@ -47,7 +50,8 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
       simples: simples?.nome ?? null, composto: composto?.nome ?? null, precoSimples: simples?.centavos ?? null,
       precoComposto: dadosPreco.safeParse(obter(4)).data?.centavos ?? composto?.centavos ?? null,
       precoQueijo: dadosPreco.safeParse(obter(5)).data?.centavos ?? (composto ? 350 : null),
-      historico: linhas.map(l => {
+      ...(dadosParaRetomada(historico) ? { retomada: true } : {}),
+      historico: historico.map(l => {
         const recibo = resumoRecibo.safeParse(l.recibo).data;
         return { etapa:l.etapa, estado:l.estado, solicitadoEm:l.solicitadoEm, concluidoEm:l.concluidoEm,
           mensagem:recibo?.mensagem ?? '', http:recibo?.chamadas.flatMap(c => c.http === null ? [] : [c.http]) ?? [],
@@ -62,23 +66,30 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
   if (!env.IFOOD_CATALOG_TEST_ALVO || !contextoElegivelParaReleituraTest(ctx, ofertaId) ||
       confirmado !== true || !Number.isInteger(etapa) || !etapasCatalog[etapa-1]) return bloqueado;
   try {
-    const dados = dadosCatalogTeste(etapa, entrada);
+    const retomar = etapa === 1 && pedidoRetomada.safeParse(entrada).success;
+    const novosDados = retomar ? null : dadosCatalogTeste(etapa, entrada);
     return await ctx.cliente.transacao(async tx => {
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${'gestao-catalog-test:' + tx.parceiroId + ':' + ofertaId},0))::text`;
       const origem = await ofertaDaReleitura(tx, ofertaId);
       const usuarioId = ctx.sessao.userId;
       if (!origem || !destinoCatalogTeste(env,tx.parceiroId,ofertaId,origem,usuarioId)) return bloqueado;
-      const linhas = await tx.gestaoCatalogTest.findMany({where:{ofertaId},orderBy:{etapa:'asc'}});
-      if (linhas.length !== etapa - 1 || linhas.some(l => l.consultaSha256 !== origem.consultaSha256 ||
-          l.conexaoId !== origem.conexaoId || l.usuarioId !== usuarioId || l.estado !== 'CONFIRMADO')) return bloqueado;
+      const historico = await tx.gestaoCatalogTest.findMany({where:{ofertaId},orderBy:ordemCatalogTeste});
+      if (historico.some(l => l.consultaSha256 !== origem.consultaSha256 ||
+          l.conexaoId !== origem.conexaoId || l.usuarioId !== usuarioId)) return bloqueado;
+      // O envio original nunca reabre uma falha. A confirmação de retomada nunca inicia uma nova sequência.
+      const dados = retomar ? dadosParaRetomada(historico) : novosDados;
+      const linhas = retomar ? [] : etapasVigentesCatalogTeste(historico);
+      if (!dados || !linhas || linhas.length !== etapa - 1 || linhas.some(l => l.estado !== 'CONFIRMADO')) return bloqueado;
+      let dadosDaFila: unknown = dados;
       if ('foto' in dados && dados.foto !== undefined) {
         const limpo = montarUploadTeste(origem.merchantId,dados.foto);
-        dados.foto = z.object({image:z.string().max(350000)}).parse(limpo.corpo).image;
+        const foto = z.object({image:z.string().max(350000)}).parse(limpo.corpo).image;
+        dadosDaFila = { ...dados, foto };
       }
       const operacao = etapasCatalog[etapa-1][0];
-      const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dados));
+      const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dadosDaFila));
       planoCatalogTeste([...linhas, {etapa,operacao,estado:'EM_EXECUCAO',dados:json,recibo:null}]);
-      await tx.gestaoCatalogTest.create({data:{parceiroId:tx.parceiroId,ofertaId,usuarioId,etapa,operacao,
+      await tx.gestaoCatalogTest.create({data:{parceiroId:tx.parceiroId,ofertaId,usuarioId,etapa,operacao,tentativa:retomar?2:1,
         dados:json,conexaoId:origem.conexaoId,consultaSha256:origem.consultaSha256}});
       return {ok:true,mensagem:'Etapa registrada. Confira o resultado antes de continuar.'};
     });
