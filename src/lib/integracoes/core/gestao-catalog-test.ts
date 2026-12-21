@@ -80,9 +80,9 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
       const dados = retomar ? dadosParaRetomada(historico) : novosDados;
       const linhas = retomar ? [] : etapasVigentesCatalogTeste(historico);
       if (!dados || !linhas || linhas.length !== etapa - 1 || linhas.some(l => l.estado !== 'CONFIRMADO')) return bloqueado;
-      if ('foto' in dados && dados.foto !== undefined) {
-        const limpo = montarUploadTeste(origem.merchantId,dados.foto);
-        dados.foto = z.object({image:z.string().max(350000)}).parse(limpo.corpo).image;
+      if (novosDados && 'foto' in novosDados && novosDados.foto !== undefined) {
+        const limpo = montarUploadTeste(origem.merchantId,novosDados.foto);
+        novosDados.foto = z.object({image:z.string().max(350000)}).parse(limpo.corpo).image;
       }
       const operacao = etapasCatalog[etapa-1][0];
       const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dados));
