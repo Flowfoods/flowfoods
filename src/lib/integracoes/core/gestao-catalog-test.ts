@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
@@ -10,8 +11,12 @@ type Origem = NonNullable<Awaited<ReturnType<typeof ofertaDaReleitura>>>;
 
 // Habilitação exclusiva em ambos os serviços. O navegador nunca recebe nem escolhe o app, a loja ou o autor.
 export function destinoCatalogTeste(env: Ambiente, parceiro: string, oferta: string, origem: Origem, autor: string) {
-  return origem.atual && !!autor && env.IFOOD_CATALOG_TEST_ALVO ===
-    JSON.stringify([parceiro, oferta, origem.appId, origem.merchantId, autor]);
+  const alvo = env.IFOOD_CATALOG_TEST_ALVO;
+  if (!origem.atual || !autor || !alvo) return false;
+  const identidade = JSON.stringify([parceiro, oferta, origem.appId, origem.merchantId, autor]);
+  // O resumo evita copiar os IDs para o painel de implantação. Compara sempre os cinco campos.
+  if (alvo.startsWith('sha256:')) return alvo === 'sha256:' + createHash('sha256').update(identidade).digest('hex');
+  return alvo === identidade;
 }
 
 const bloqueado = { ok: false, mensagem: 'Confira a autorização da loja TEST e a última etapa antes de continuar.' };

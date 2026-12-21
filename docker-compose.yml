@@ -147,6 +147,8 @@ services:
       ERP_ARQUIVOS_DIR: /data/erp
     volumes:
       - segredos:/segredos:ro
+      # Configuração exclusiva do catálogo TEST, fora do checkout e da imagem.
+      - ../files/flowfoods-catalog-test:/run/flowfoods/catalog-test:ro
       # Arquivos do Portal do cliente (/data/portal/<token>/<bloco>/). Volume
       # nomeado: sobrevive a redeploy. Sem ele, cada deploy apagaria a
       # planilha que o cliente mandou.
@@ -198,6 +200,7 @@ services:
     volumes:
       - segredos:/segredos:ro
       - financial-worker:/run/flowfoods/financial:ro
+      - ../files/flowfoods-catalog-test:/run/flowfoods/catalog-test:ro
     # Sem porta e sem domínio: o worker não atende requisição nenhuma.
 
 volumes:
