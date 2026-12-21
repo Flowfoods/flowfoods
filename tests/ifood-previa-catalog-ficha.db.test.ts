@@ -671,6 +671,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
 
   it.each([
     { caso:'fluxo completo', bloqueio:0 },
+    { caso:'fluxo completo com resumo do destino', bloqueio:0 },
     { caso:'grupo independente no produto anterior', bloqueio:0 },
     { caso:'opção compartilhada', bloqueio:5 },
     { caso:'opção compartilhada', bloqueio:6 },
@@ -690,7 +691,9 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     operadores.push(admin.id);
     const ctx = { ...base, sessao:{ ...base.sessao, userId:admin.id } };
     const deps = consultar(alvo).deps;
-    const config = { ...env, IFOOD_CATALOG_TEST_ALVO:JSON.stringify([cliente.parceiroId,oferta.id,oferta.appId,oferta.merchantId,admin.id]) };
+    const destino = JSON.stringify([cliente.parceiroId,oferta.id,oferta.appId,oferta.merchantId,admin.id]);
+    const config = { ...env, IFOOD_CATALOG_TEST_ALVO: caso === 'fluxo completo com resumo do destino'
+      ? 'sha256:' + createHash('sha256').update(destino).digest('hex') : destino };
     const api = '/catalog/v2.0/merchants/' + alvo.merchant;
     const categoriaId = randomUUID();
     const categorias = [{ id:'cat', name:'Existente', status:'AVAILABLE', index:0 }];
@@ -819,13 +822,15 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(await cliente.ofertaCatalogFicha.findFirstOrThrow()).toEqual(oferta);
   }, 60000);
 
-  it('gestão Catalog TEST exige confirmação e alvo explícitos e só libera o item após a categoria', async () => {
+  it.each(['json','resumo'])('gestão Catalog TEST exige confirmação e alvo explícitos (%s) e só libera o item após a categoria', async formato => {
     const { cliente, oferta, ctx: base } = await prepararReleitura();
     const admin = await db.user.create({ data: { email: randomUUID() + '@example.invalid' } });
     operadores.push(admin.id);
     const ctx = { ...base, sessao: { ...base.sessao, userId: admin.id } };
     const alvo = [cliente.parceiroId, oferta.id, oferta.appId, oferta.merchantId, admin.id];
-    const configuracao = { ...env, IFOOD_CATALOG_TEST_ALVO: JSON.stringify(alvo) };
+    const codificar = (ids: string[]) => formato === 'json' ? JSON.stringify(ids)
+      : 'sha256:' + createHash('sha256').update(JSON.stringify(ids)).digest('hex');
+    const configuracao = { ...env, IFOOD_CATALOG_TEST_ALVO: codificar(alvo) };
     const primeira = () => solicitarGestaoCatalogTeste(ctx, oferta.id, 1, {}, true, configuracao);
     const segunda = () => solicitarGestaoCatalogTeste(ctx, oferta.id, 2,
       { nome: 'Produto', descricao: 'Teste', centavos: 2450 }, true, configuracao);
@@ -834,8 +839,9 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect((await solicitarGestaoCatalogTeste({ ...ctx, podeEscrever: false }, oferta.id, 1, {}, true, configuracao)).ok).toBe(false);
     for (let i = 0; i < alvo.length; i++) {
       const outro = alvo.map((valor, n) => n === i ? randomUUID() : valor);
-      expect((await solicitarGestaoCatalogTeste(ctx, oferta.id, 1, {}, true,
-        { ...env, IFOOD_CATALOG_TEST_ALVO: JSON.stringify(outro) })).ok).toBe(false);
+      const divergente = { ...env, IFOOD_CATALOG_TEST_ALVO: codificar(outro) };
+      expect(await lerGestaoCatalogTeste(ctx, oferta.id, divergente)).toBeNull();
+      expect((await solicitarGestaoCatalogTeste(ctx, oferta.id, 1, {}, true, divergente)).ok).toBe(false);
     }
     expect((await segunda()).ok).toBe(false);
     const fila = cliente.gestaoCatalogTest;
@@ -861,7 +867,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(painel).toMatchObject({ simples: null, historico: [
       { etapa: 1, estado: 'CONFIRMADO', http: [200] }, { etapa: 2, estado: 'PENDENTE', http: [] },
     ] });
-    for (const interno of [...alvo, categoriaId, oferta.consultaSha256]) expect(JSON.stringify(painel)).not.toContain(interno);
+    for (const interno of [...alvo, categoriaId, oferta.consultaSha256, codificar(alvo)]) expect(JSON.stringify(painel)).not.toContain(interno);
     expect(await lerGestaoCatalogTeste(ctx, oferta.id, env)).toBeNull();
   });
 
