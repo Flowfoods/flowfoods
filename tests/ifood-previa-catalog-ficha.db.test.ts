@@ -98,7 +98,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     return p;
   }
   function consultar(alvo: Awaited<ReturnType<typeof origem>>, opcoes: { codigo?: string | null; preco?: number | null;
-    naListagem?: boolean; statusItem?: 'AVAILABLE' | 'UNAVAILABLE';
+    naListagem?: boolean; erroNosVendaveis?: boolean; statusItem?: 'AVAILABLE' | 'UNAVAILABLE';
     statusUltimo?: number; noUltimo?: () => Promise<void>; parceiro?: string; item?: string; quando?: string; produtoPrincipal?: string;
     nomeItem?: string; nomePrincipal?: string | null; contextoId?: string; respostaIncompleta?: boolean } = {}) {
     const caminhos: string[] = [];
@@ -126,7 +126,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       await opcoes.noUltimo?.();
       if (opcoes.respostaIncompleta) return json({ paginaIncompleta: true });
       return json(opcoes.naListagem === false ? [] :
-        [{ itemId: opcoes.contextoId ?? itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco } }], opcoes.statusUltimo);
+        [{ itemId: opcoes.contextoId ?? itemContexto, categoryId: 'cat', itemExternalCode: codigo, itemPrice: { value: preco },
+          ...(opcoes.erroNosVendaveis && { errors: [{ code: 'ERRO_SINTETICO' }] }) }], opcoes.statusUltimo);
     };
     const args = ['--parceiro', opcoes.parceiro ?? alvo.parceiroId, '--conexao', alvo.conexaoId, '--app', appId, '--item', item];
     const deps = { env, transporte, armazem: armazemEmMemoria(), agora: () => Date.parse(opcoes.quando ?? observadoEm),
@@ -878,6 +879,24 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     await expect(cliente.releituraCatalogTest.deleteMany({ where: { ofertaId: oferta.id } })).rejects.toThrow();
     expect(await cliente.releituraCatalogTest.count({ where: { ofertaId: oferta.id } })).toBe(1);
     expect(await cliente.ofertaCatalogFicha.findFirst()).toMatchObject({ produtoPrincipalIfoodId: principal, observadoEm: new Date(quando) });
+  });
+
+  it('preserva a observação e o vínculo quando um item vendável traz erro dentro de um HTTP 200', async () => {
+    const { alvo, oferta, ctx, cliente } = await prepararReleitura();
+    const interno = await produto(cliente, alvo.marcaId, sku);
+    expect(await escolherProdutoOferta(cliente, ALCANCE_FLOWFOODS, { lojaId: alvo.lojaId, ofertaId: oferta.id,
+      revisaoOferta: oferta.revisaoOferta, revisaoVinculo: oferta.revisaoVinculo, produtoId: interno.id },
+      { nome, usuarioId: randomUUID() })).toEqual({ situacao: 'vinculado' });
+    const anterior = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { id: oferta.id } });
+    expect(anterior).toMatchObject({ revisaoOferta: 1, revisaoVinculo: 1, produtoId: interno.id,
+      fichaId: interno.fichaId, observadoEm: new Date(observadoEm), vendavel: true });
+
+    const leitura = consultar(alvo, { quando: '2026-11-30T12:05:00.000Z', preco: 29, erroNosVendaveis: true });
+    expect(await solicitarReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ ok: true, estado: 'PENDENTE' });
+    await processarUmaReleituraCatalogTest(alvo.parceiroId, leitura.deps, db);
+    expect(leitura.caminhos.at(-1)).toBe('/catalog/v2.0/merchants/' + alvo.merchant + '/catalogs/grupo/sellableItems');
+    expect(await lerReleituraOfertaCatalogTest(ctx, oferta.id)).toMatchObject({ estado: 'INCONCLUSIVA', tentativas: 1 });
+    expect(await cliente.ofertaCatalogFicha.findMany()).toEqual([anterior]);
   });
 
   it('mantém leitura incompleta e recusa de acesso distintas de uma observação de indisponibilidade', async () => {

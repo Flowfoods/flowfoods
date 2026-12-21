@@ -13,6 +13,7 @@ import type { Transporte } from './transporte';
 import { montarAlteracaoTeste, montarUploadTeste, conferirUploadTeste } from './catalog-test-alteracao';
 import { montarItemTeste, conferirItemTeste, type EntradaItemTeste } from './catalog-test-item';
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
+import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 
 type Registro = { metodo:string; etapa:string; http:number|null; tentativa:number; inicio:string; ms:number; requestId:string|null };
 type Recibo = { mensagem:string; chamadas:Registro[]; categoriaId?:string; imagem?:string; duracaoMs?:number };
@@ -21,23 +22,6 @@ type Alvo = { merchantId:string; appId:string; catalogoId:string; itemId:string 
 const exigir = (ok: boolean) => { if (!ok) throw new Error('Conferência indisponível.'); };
 const lojaDeclarada = z.object({merchantId:z.guid().optional()});
 const id = z.guid().toLowerCase();
-
-function semErro(dados: unknown, merchantId?:string, catalogId?:string, nivel = 0) {
-  exigir(nivel < 16);
-  if (!dados || typeof dados !== 'object') return;
-  if (Array.isArray(dados)) {
-    for (const linha of dados) semErro(linha,merchantId,catalogId,nivel+1);
-    return;
-  }
-  const r = dados as Record<string,unknown>;
-  exigir((merchantId === undefined || r.merchantId === undefined || r.merchantId === merchantId) &&
-    (catalogId === undefined || r.catalogId === undefined || r.catalogId === catalogId));
-  exigir(!r.error && !r.errorCode && !r.error_code && !r.failure && !r.errorMessage &&
-    (r.success === undefined || r.success === true) && (r.ok === undefined || r.ok === true) &&
-    (r.errors == null || (Array.isArray(r.errors) && !r.errors.length)) &&
-    !['FAILED','FAILURE','ERROR','REJECTED'].includes(String(r.status).toUpperCase()));
-  for (const parte of Object.values(r)) if (parte && typeof parte === 'object') semErro(parte,merchantId,catalogId,nivel+1);
-}
 
 /** A reserva durável vem do worker. Revalidar também no transporte, imediatamente antes de cada efeito. */
 export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[], d:DependenciasLeituraOferta,
@@ -97,8 +81,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       if (!r.ok || (c.metodo === 'GET' ? r.status !== 200 : ![200,201,202,204].includes(r.status))) {
         throw new Error('Sem resposta conclusiva.');
       }
-      if (c.familia === 'merchant') semErro(r.dados);
-      else semErro(r.dados,merchantId,catalogId);
+      conferirRespostaCatalogTeste(r.dados, c.familia === 'merchant' ? undefined : catalogo);
       return r.dados;
     }
     const ler = (nome:string, caminho:string) => consultar(nome,{metodo:'GET',familia:'catalog',caminho});
@@ -131,6 +114,13 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       recibo.categoriaId = criada;
       const depois = await lista();
       exigir(depois.filter(mesmoNome).length === 1 && depois.some(c=>disponivel(c,criada)));
+      // A única diferença autorizada é a categoria nova. Nunca repetir o POST em caso de dúvida.
+      const porId = new Map(depois.map(c => [c.id, c]));
+      exigir(depois.length === antes.length + 1 && antes.every(c => {
+        const atual = porId.get(c.id);
+        return atual && atual.name === c.name && atual.status === c.status && atual.index === c.index &&
+          atual.externalCode === c.externalCode && atual.template === c.template;
+      }));
     } else {
       const categoriaId = segmentoCatalog.parse(plano.categoriaId);
       exigir(antes.filter(mesmoNome).length === 1 && antes.some(c=>disponivel(c,categoriaId)));

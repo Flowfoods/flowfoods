@@ -81,6 +81,29 @@ function montar(opcoes: Opcoes = {}) {
 }
 
 describe('conferência Catalog TEST de um item', () => {
+  it.each([
+    ['lojas', CAMINHO_DAS_LOJAS, [{ id: LOJA, success: false }]],
+    ['catalogos', CATALOGOS, [{ ...catalogo, errors: ['falha privada'] }]],
+    ['item', FLAT, { item: { ...item, contextModifiers: [{ ...contexto, errorCode: 'falha privada' }] } }],
+    ['categorias', CATEGORIAS, [{ ...categoria, resultado: { status: 'FAILED' } }]],
+    ['vendaveis', VENDAVEIS, [{ ...vendavel, itemPrice: { value: 32.5, ok: false } }]],
+  ] as const)('interrompe em %s quando o HTTP 200 contém falha além dos dados válidos', async (passo, rota, corpo) => {
+    const aoConferirOferta = vi.fn();
+    const m = montar({ respostas: { [rota]: json(corpo) }, aoConferirOferta });
+    const r = await m.executar();
+    expect(r).toMatchObject({
+      codigo: 1, evidencia: { passos: { [passo]: { http: 200, estado: 'erro-contrato' } } },
+    });
+    expect(m.caminhos()).toEqual(ROTAS.slice(0, ROTAS.indexOf(rota) + 1));
+    expect(aoConferirOferta).not.toHaveBeenCalled();
+    expect(JSON.stringify(r)).not.toContain('falha privada');
+  });
+
+  it('aceita indicadores positivos e listas de erro vazias sem exigir um único catálogo para leitura', async () => {
+    const m = montar({ respostas: { [FLAT]: json({ item, ok: true, success: true, errors: [] }) } });
+    expect((await m.executar()).codigo).toBe(0);
+  });
+
   it('confirma categoria, contexto e preço pela cadeia de GETs da loja autorizada', async () => {
     const m = montar();
     const r = await m.executar();

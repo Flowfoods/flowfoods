@@ -97,6 +97,30 @@ async function executar(c: Cenario = {}, linhas: LinhaCatalog[] = [etapa]) {
 }
 
 describe('autorização e confirmação da gestão de catálogo TEST', () => {
+  const anterior = { ...categoria, id: 'existente', name: 'Categoria anterior', externalCode: 'origem', index: 1 };
+  it('confirma a nova categoria se a anterior está intacta, mesmo com a resposta em outra ordem', async () => {
+    const r = await executar({ antes: [anterior], depois: [categoria, anterior] });
+    expect(r.estado).toBe('CONFIRMADO');
+    expect(r.escritas).toEqual(['POST ' + categorias]);
+  });
+
+  it.each([
+    ['remoção', [categoria]],
+    ['outro ID', [categoria, { ...anterior, id: 'substituta' }]],
+    ['nome', [categoria, { ...anterior, name: 'Alterada' }]],
+    ['disponibilidade', [categoria, { ...anterior, status: 'UNAVAILABLE' }]],
+    ['modelo', [categoria, { ...anterior, template: 'PIZZA' }]],
+    ['código externo', [categoria, { ...anterior, externalCode: null }]],
+    ['posição', [categoria, { ...anterior, index: 2 }]],
+    ['inclusão concorrente', [anterior, categoria, { ...anterior, id: 'extra' }]],
+  ] as const)('não confirma nem repete a criação com divergência nas categorias anteriores — %s', async (_, depois) => {
+    const r = await executar({ antes: [anterior], depois });
+    expect(r.estado).toBe('INCERTO');
+    expect(r.recibo.categoriaId).toBe(categoria.id);
+    expect(r.escritas).toEqual(['POST ' + categorias]);
+    expect(JSON.stringify(r.recibo)).not.toContain(anterior.name);
+  });
+
   it('confirma somente após reler a categoria criada na loja autorizada', async () => {
     const { estado, recibo, pedidos, escritas } = await executar();
     expect(estado).toBe('CONFIRMADO');
@@ -200,6 +224,8 @@ describe('autorização e confirmação da gestão de catálogo TEST', () => {
   it.each<[string, Cenario]>([
     ['202 sem categoria na releitura', { post: json({ id: categoria.id }, 202), depois: [] }],
     ['status de erro em HTTP 200', { post: json({ id: categoria.id, status: 'ERROR' }) }],
+    ['status de erro em lista no HTTP 201', { post: json({ id: categoria.id, resultado: { status: ['ERROR'] } }, 201) }],
+    ['status de erro em objeto', { post: json({ id: categoria.id, resultado: { status: { valor: 'FAILED' } } }, 201) }],
     ['erro aninhado em HTTP 200', { post: json({ id: categoria.id, resultado: [{ errors: [privado] }] }) }],
     ['catálogo divergente no POST', { post: json({ id: categoria.id, catalogId: 'outro' }) }],
     ['nome divergente no POST', { post: json({ id: categoria.id, name: 'Outro' }) }],

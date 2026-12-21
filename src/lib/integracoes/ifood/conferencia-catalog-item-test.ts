@@ -5,6 +5,7 @@ import { segredoCombinaComAmbiente } from '../core/campos';
 import { ErroDeCofre, exigirConfiguracao, integracaoIfoodAtiva } from '../core/cofre';
 import { ErroDeAutenticacao, ServicoDeToken, type ArmazemDeToken } from './auth';
 import { conferirItemFlat, conferirPresencaVendavel, statusCatalog, type ProdutoPrincipalCatalog } from './catalog-item';
+import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import {
   chamadaDaListagemCatalog, chamadaDaListagemCategoriasCatalog, conferirCategoriaDoItem,
   conferirGrupoCatalog, ErroContratoCatalog, segmentoCatalog,
@@ -144,6 +145,7 @@ export async function executarConferenciaCatalogItemTest(args: readonly string[]
       throw new LeituraInterrompida();
     }
     try {
+      conferirRespostaCatalogTeste(resposta.dados);
       const valor = ler(resposta.dados);
       evidencia.passos[nome] = { http, estado: 'conferido' };
       return valor;
