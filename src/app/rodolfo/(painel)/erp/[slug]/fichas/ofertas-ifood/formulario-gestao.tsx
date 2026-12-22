@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useState, useTransition, type FormEvent } from 'react';
 import { MensagemDeResposta, type RespostaDeAcao } from '@/components/erp/ui/botoes';
 import { Campo, CAMPO, MARCAR } from '@/components/erp/ui/campos';
@@ -14,6 +15,8 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferenci
   const cadastro = !conferencia && (etapa === 2 || etapa === 3);
   const pedePreco = cadastro || etapa === 4 || etapa === 5;
   const [preco, definirPreco] = useState('');
+  const [exemplo, usarExemplo] = useState(false);
+  const fotoDeExemplo = cadastro && etapa === 3 && exemplo;
   const [confirmado, confirmar] = useState(false);
   const [resposta, responder] = useState<RespostaDeAcao | null>(null);
   const [pendente, iniciar] = useTransition();
@@ -59,8 +62,17 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferenci
         <Campo id="catalogo-test-descricao" rotulo="Descrição">
           <input className={CAMPO} id="catalogo-test-descricao" name="descricao" maxLength={500} required />
         </Campo>
-        <Campo id="catalogo-test-foto" rotulo="Foto do item (opcional)" ajuda="Use um arquivo PNG ou JPG de até 240 KB.">
-          <input className={CAMPO + ' min-w-0'} id="catalogo-test-foto" name="foto" type="file" accept="image/png,image/jpeg,.jpg,.jpeg" />
+        {etapa === 3 && <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-texto">
+          <input type="checkbox" name="fotoExemplo" value="sanduiche" className={MARCAR}
+            checked={fotoDeExemplo} onChange={e => usarExemplo(e.target.checked)} />
+          <Image src="/catalogo-test/sanduiche.jpg" alt="" width={64} height={64} unoptimized
+            className="shrink-0 rounded-campo" />
+          <span>Usar foto de exemplo do sanduíche</span>
+        </label>}
+        <Campo id="catalogo-test-foto" rotulo="Foto do item (opcional)"
+          ajuda={fotoDeExemplo ? 'Somente a foto de exemplo será enviada. Desmarque a opção para usar outro arquivo.' : 'Use um arquivo PNG ou JPG de até 240 KB.'}>
+          <input className={CAMPO + ' min-w-0'} id="catalogo-test-foto" name="foto" type="file" disabled={fotoDeExemplo}
+            accept="image/png,image/jpeg,.jpg,.jpeg" />
         </Campo>
       </>}
       {pedePreco && <div className="max-w-xs">
