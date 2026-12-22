@@ -120,6 +120,26 @@ export function dadosParaConferenciaSimples(historico: GestaoCatalogTest[], merc
   }
 }
 
+const falhaNaLeituraSimples = z.object({
+  etapa: z.literal(2), tentativa: z.literal(2), operacao: z.literal('CONFERIR_SIMPLES'), estado: z.literal('FALHA'),
+  iniciadoEm: z.date(), concluidoEm: z.date(),
+  recibo: z.strictObject({
+    mensagem: z.literal('O item não foi confirmado por leitura. Confira o histórico e a oferta no Portal. Nenhum produto foi reenviado.'),
+    chamadas: z.tuple([
+      leitura('lojas'), leitura('catálogos'), leitura('categorias'), leitura('itens da categoria'), leitura('conferir item'),
+    ]),
+  }),
+});
+
+/** Uma segunda leitura só é possível após a primeira parar no detalhe, sem qualquer escrita. */
+export function dadosParaReconferenciaSimples(historico: GestaoCatalogTest[], merchantId: string) {
+  if (historico.length !== 5) return;
+  const leitura = historico[4];
+  if (!falhaNaLeituraSimples.safeParse(leitura).success || !mesmaOrigem(leitura, historico[0])) return;
+  const original = dadosParaConferenciaSimples(historico.slice(0, 4), merchantId);
+  if (original && isDeepStrictEqual(original.dados, leitura.dados)) return original;
+}
+
 /** Uma linha por etapa no plano. Todos os recibos continuam disponíveis no histórico. */
 export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merchantId?: string) {
   const [primeira, segunda, terceira] = historico;
@@ -133,29 +153,32 @@ export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merch
   if (conferencia && !conferenciaDeCategoriaValida(historico)) return null;
   const inicio = conferencia ? 2 : retomada ? 1 : 0;
   const linhas = historico.slice(inicio);
-  const consulta = historico[4];
-  const simples = consulta?.operacao === 'CONFERIR_SIMPLES';
-  if (simples) {
-    const original = merchantId && dadosParaConferenciaSimples(historico.slice(0, 4), merchantId);
+  const segundaLeitura = historico[5]?.operacao === 'CONFERIR_SIMPLES';
+  const indice = segundaLeitura ? 5 : 4;
+  const consulta = historico[indice];
+  if (consulta?.operacao === 'CONFERIR_SIMPLES') {
+    if (!conferencia || consulta.tentativa !== (segundaLeitura ? 3 : 2)) return null;
+    const preparar = segundaLeitura ? dadosParaReconferenciaSimples : dadosParaConferenciaSimples;
+    const original = merchantId && preparar(historico.slice(0, indice), merchantId);
     if (!original || !mesmaOrigem(consulta, primeira) || !isDeepStrictEqual(consulta.dados, original.dados)) return null;
     let vigente = consulta;
     if (consulta.estado === 'CONFIRMADO') {
       const prova = provaSimples.safeParse(consulta.recibo).data;
       if (!consulta.iniciadoEm || !consulta.concluidoEm || prova?.imagem !== original.imagem) return null;
     } else {
-      if (historico.length !== 5) return null;
+      if (historico.length !== indice + 1) return null;
       if (consulta.estado === 'PENDENTE' || consulta.estado === 'EM_EXECUCAO') {
         if (consulta.recibo !== null || consulta.concluidoEm !== null ||
             (consulta.estado === 'PENDENTE') !== (consulta.iniciadoEm === null)) return null;
         vigente = { ...consulta, recibo: { imagem: original.imagem } };
       }
     }
-    linhas.splice(1, 2, vigente);
+    linhas.splice(1, segundaLeitura ? 3 : 2, vigente);
   }
   return linhas.every((l, i) => {
     if (l.etapa !== i + 1 || (i < linhas.length - 1 && l.estado !== 'CONFIRMADO')) return false;
     if (i === 0 && conferencia) return true;
-    if (i === 1 && simples) return l.tentativa === 2;
+    if (l.operacao === 'CONFERIR_SIMPLES') return i === 1 && consulta?.operacao === l.operacao && l.id === consulta.id;
     return l.tentativa === (i === 0 ? inicio + 1 : 1) && l.operacao === etapasCatalog[i]?.[0];
   }) ? linhas : null;
 }

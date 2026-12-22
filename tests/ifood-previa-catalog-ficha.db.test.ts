@@ -677,6 +677,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     { caso:'fluxo completo após uma falha sem envio', bloqueio:0 },
     { caso:'fluxo completo após 201 sem confirmação', bloqueio:0 },
     { caso:'fluxo completo após item simples sem confirmação', bloqueio:0 },
+    { caso:'fluxo completo após reconferência da foto do item simples', bloqueio:0 },
     { caso:'grupo independente no produto anterior', bloqueio:0 },
     { caso:'opção compartilhada', bloqueio:5 },
     { caso:'opção compartilhada', bloqueio:6 },
@@ -691,7 +692,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     { caso:'Queijo apenas na listagem externa', bloqueio:6 },
     { caso:'outra opção com o produto do Queijo', bloqueio:6 },
   ])('confere fila e transporte simulado sem repetir efeitos, $caso, bloqueio na etapa $bloqueio', async ({ caso, bloqueio }) => {
-    const conferirSimples = caso === 'fluxo completo após item simples sem confirmação';
+    const reconferir = caso === 'fluxo completo após reconferência da foto do item simples';
+    const conferirSimples = reconferir || caso === 'fluxo completo após item simples sem confirmação';
     const conferir = conferirSimples || caso === 'fluxo completo após 201 sem confirmação';
     const { alvo, oferta, cliente, ctx: base } = await prepararReleitura(conferir ? randomUUID() : undefined);
     const admin = await db.user.create({ data:{ email:randomUUID() + '@example.invalid' } });
@@ -747,7 +749,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     }
     const gravacoes:string[] = [];
     const imagem = alvo.merchant + '/teste.png';
-    let primeiroDetalhe = conferirSimples;
+    let detalhesInconclusivos = reconferir ? 2 : conferirSimples ? 1 : 0;
     const retomar = conferir || caso === 'fluxo completo após uma falha sem envio';
     let primeiraLeitura = retomar;
     const transporte:Transporte = async req=>{
@@ -777,8 +779,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
           return resposta;
         }
         const flat = /^\/items\/([^/]+)\/flat$/.exec(rota);
-        if (flat && itens.has(flat[1]) && primeiroDetalhe) {
-          primeiroDetalhe = false;
+        if (flat && itens.has(flat[1]) && detalhesInconclusivos > 0) {
+          detalhesInconclusivos--;
           return json({error:'RESPOSTA_INCONCLUSIVA'});
         }
         if (flat && itens.has(flat[1])) return json(itens.get(flat[1]));
@@ -798,6 +800,11 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         return json({ imagePath:imagem },201);
       }
       if (req.metodo === 'PUT' && rota === '/items' && dados.item.categoryId === categoriaId && !itens.has(dados.item.id)) {
+        if (reconferir && etapa === 2) {
+          // O upload devolve o caminho relativo. O detalhe do item traz a URL completa.
+          if (dados.products[0].imagePath !== imagem) return json({error:'FOTO_DIVERGENTE'},400);
+          dados.products[0].imagePath = 'https://static-images.ifood.com.br/pratos/' + imagem;
+        }
         itens.set(dados.item.id,dados);
         return json({},conferirSimples && etapa === 2 ? 200 : 202);
       }
@@ -858,6 +865,20 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,2,{conferir:true},true,config)).ok).toBe(true);
         await Promise.all([rodar(),rodar()]);
         linha = await fila.findFirstOrThrow({where:{etapa:2,tentativa:2}});
+        if (reconferir) {
+          const falhaLeitura = linha;
+          expect(falhaLeitura).toMatchObject({estado:'FALHA',recibo:{mensagem:falhaFoto,
+            chamadas:leiturasSimples.slice(0,5).map(passo=>({etapa:passo,metodo:'GET',http:200}))}});
+          expect(await lerGestaoCatalogTeste(ctx,oferta.id,config)).toMatchObject({reconferenciaSimples:true});
+          expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,2,{conferir:true},true,config)).ok).toBe(false);
+          const repetir = () => solicitarGestaoCatalogTeste(ctx,oferta.id,2,{reconferir:true},true,config);
+          const cliques = await Promise.all([repetir(),repetir()]);
+          expect(cliques.filter(c=>c.ok)).toHaveLength(1);
+          await Promise.all([rodar(),rodar()]);
+          linha = await fila.findFirstOrThrow({where:{etapa:2,tentativa:3}});
+          expect(await fila.findFirst({where:{id:falhaLeitura.id}})).toEqual(falhaLeitura);
+          expect((await repetir()).ok).toBe(false);
+        }
         expect(linha).toMatchObject({operacao:'CONFERIR_SIMPLES',estado:'CONFIRMADO',dados:incerta.dados,
           recibo:{imagem,chamadas:leiturasSimples.map(passo=>({etapa:passo,metodo:'GET',http:200}))}});
         expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
@@ -904,7 +925,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       const painel = await lerGestaoCatalogTeste(ctx,oferta.id,config);
       expect(painel?.retomada).toBeUndefined();
       expect(painel?.historico.map(t=>t.etapa)).toEqual([
-        1,1,...(conferir ? [1] : []),2,...(conferirSimples ? [2] : []),3,4,5,6,7,8,
+        1,1,...(conferir ? [1] : []),2,...(conferirSimples ? [2] : []),...(reconferir ? [2] : []),3,4,5,6,7,8,
       ]);
       expect(painel?.historico.filter(t=>t.etapa===1).map(t=>t.estado)).toEqual(
         conferir ? ['FALHA','INCERTO','CONFIRMADO'] : ['FALHA','CONFIRMADO']);
@@ -1019,6 +1040,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
 
   const leiturasIniciais = ['lojas','catálogos','categorias','itens da categoria'];
   const leiturasSimples = [...leiturasIniciais,'conferir item','itens da categoria','conferir item','revalidar catálogo'];
+  const falhaFoto = 'O item não foi confirmado por leitura. Confira o histórico e a oferta no Portal. Nenhum produto foi reenviado.';
   const chamadasConsulta = [...leiturasIniciais,'conferir inventário','vendáveis','itens da categoria',
     'categorias','itens da categoria','conferir inventário','vendáveis','itens da categoria','revalidar catálogo'];
   const registros = (passos: string[]) => passos.map((etapa,i) => ({
@@ -1210,6 +1232,103 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
     expect(await fila.count()).toBe(6);
   },30000);
+
+  async function prepararFalhaFoto(caso = '') {
+    const dados = await prepararSimplesIncerto();
+    const {fila,ctx,oferta,config,conferir,pedir,imagem} = dados;
+    const solicitar = () => solicitarGestaoCatalogTeste(ctx,oferta.id,2,{reconferir:true},true,config);
+    expect((await solicitar()).ok).toBe(false);
+    expect((await pedir()).ok).toBe(true);
+    const {id} = await fila.findFirstOrThrow({where:{etapa:2,tentativa:2}});
+    const where = {id};
+    if (caso !== 'sem início') await fila.update({where,data:{estado:'EM_EXECUCAO',iniciadoEm:new Date()}});
+    const chamadas = registros(leiturasSimples.slice(0,5));
+    if (caso === 'fora de ordem') chamadas.reverse();
+    if (caso === 'incompleta') chamadas.pop();
+    if (caso === 'leitura extra') chamadas.push(chamadas[3]);
+    if (caso === 'HTTP') chamadas[4].http=201;
+    if (caso === 'envio') chamadas[4].metodo='PUT';
+    if (caso === 'tentativa') chamadas[4].tentativa=2;
+    if (caso === 'instante') chamadas[4].inicio='inválido';
+    if (caso === 'duração') chamadas[4].ms=-1;
+    if (caso === 'metadado extra') Object.assign(chamadas[4],{extra:true});
+    const recibo = caso === 'confirmada'
+      ? {mensagem:'Item simples confirmado por leitura, sem novo envio.',imagem,chamadas:registros(leiturasSimples)}
+      : {mensagem:caso === 'mensagem' ? 'Outra falha.' : falhaFoto,chamadas,...(caso === 'campo extra' ? {imagem} : {})};
+    const falha = await fila.update({where,data:{concluidoEm:new Date(),recibo,
+      estado:caso === 'incerta' ? 'INCERTO' : caso === 'confirmada' ? 'CONFIRMADO' : 'FALHA'}});
+    return {...dados,falha,solicitar,nova:{...conferir,tentativa:3}};
+  }
+
+  it.each(['sem início','incerta','confirmada','mensagem','campo extra','fora de ordem','incompleta','leitura extra',
+    'HTTP','envio','tentativa','instante','duração','metadado extra'])(
+    'exige uma falha com os cinco GETs exatos antes de reconferir a foto (%s)', async caso => {
+      const {fila,solicitar,nova,ctx,oferta,config} = await prepararFalhaFoto(caso);
+      expect((await lerGestaoCatalogTeste(ctx,oferta.id,config))?.reconferenciaSimples).toBeUndefined();
+      expect((await solicitar()).ok).toBe(false);
+      await expect(fila.create({data:nova})).rejects.toThrow();
+      expect(await fila.count()).toBe(5);
+    });
+
+  it('reconfere a foto somente para a mesma origem e libera a etapa 3 após a prova dos oito GETs', async () => {
+    const {fila,ctx,oferta,config,imagem,incerta,falha,nova,pedir,solicitar} = await prepararFalhaFoto();
+    const painel = () => lerGestaoCatalogTeste(ctx,oferta.id,config);
+    const item = {nome:'Produto',descricao:'Teste',centavos:2450};
+    const composto = () => solicitarGestaoCatalogTeste(ctx,oferta.id,3,item,true,config);
+    const leitura = await painel();
+    expect(leitura).toMatchObject({reconferenciaSimples:true,simples:null});
+    expect(leitura?.conferenciaSimples).toBeUndefined();
+    expect((await pedir()).ok).toBe(false);
+    expect((await composto()).ok).toBe(false);
+    expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,2,{reconferir:true},false,config)).ok).toBe(false);
+    for (const entrada of [item,{reconferir:true,conferir:true},{reconferir:true,imagem},{reconferir:true,ids:nova.dados.ids}]) {
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,2,entrada,true,config)).ok).toBe(false);
+    }
+    for (const alteracao of [{usuarioId:randomUUID()},{consultaSha256:'0'.repeat(64)},{conexaoId:randomUUID()},
+      {tentativa:4},{operacao:'CRIAR_SIMPLES'},{dados:{...nova.dados,centavos:900}},
+      {dados:{...nova.dados,ids:[randomUUID(),randomUUID()]}},{dados:{...nova.dados,foto:''}}]) {
+      await expect(fila.create({data:{...nova,...alteracao}})).rejects.toThrow();
+    }
+    const cliques = await Promise.all([solicitar(),solicitar()]);
+    expect(cliques.filter(r=>r.ok)).toHaveLength(1);
+    const tarefa = await fila.findFirstOrThrow({where:{etapa:2,tentativa:3}});
+    expect(tarefa).toMatchObject({...nova,estado:'PENDENTE'});
+    const outro = await parceiro();
+    const where = {id:tarefa.id};
+    expect(await outro.gestaoCatalogTest.findFirst({where})).toBeNull();
+    if (perfil.rls) expect(await outro.sql`SELECT id FROM "GestaoCatalogTest" WHERE id=${tarefa.id}`).toEqual([]);
+    await fila.update({where,data:{estado:'EM_EXECUCAO',iniciadoEm:new Date()}});
+    expect((await composto()).ok).toBe(false);
+    const chamadas = registros(leiturasSimples);
+    const recibo = {chamadas,imagem,mensagem:'Item simples confirmado por leitura, sem novo envio.'};
+    const confirmar = (prova: typeof recibo) =>
+      fila.update({where,data:{estado:'CONFIRMADO',concluidoEm:new Date(),recibo:prova}});
+    await expect(confirmar({...recibo,imagem:oferta.merchantId + '/outra.png'})).rejects.toThrow();
+    await expect(confirmar({...recibo,chamadas:chamadas.slice(0,5)})).rejects.toThrow();
+    await expect(confirmar({...recibo,chamadas:[{...chamadas[0],metodo:'POST'},...chamadas.slice(1)]})).rejects.toThrow();
+    await confirmar(recibo);
+    expect((await solicitar()).ok).toBe(false);
+    expect((await composto()).ok).toBe(true);
+    expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
+    expect(await fila.findFirst({where:{id:falha.id}})).toEqual(falha);
+    expect(await fila.count()).toBe(7);
+  },30000);
+
+  it('não abre nova tentativa de leitura nem criação se a reconferência da foto falhar', async () => {
+    const {fila,nova,solicitar,pedir,ctx,oferta,config} = await prepararFalhaFoto();
+    const {id} = await fila.create({data:nova});
+    await fila.update({where:{id},data:{estado:'EM_EXECUCAO',iniciadoEm:new Date()}});
+    await fila.update({where:{id},data:{estado:'FALHA',concluidoEm:new Date(),recibo:{
+      mensagem:falhaFoto,chamadas:registros(leiturasSimples.slice(0,5)),
+    }}});
+    expect((await solicitar()).ok).toBe(false);
+    expect((await pedir()).ok).toBe(false);
+    expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,3,{nome:'Item',descricao:'Teste',centavos:2450},true,config)).ok).toBe(false);
+    await expect(fila.create({data:{...nova,tentativa:4}})).rejects.toThrow();
+    await expect(fila.create({data:{...nova,tentativa:4,operacao:'CRIAR_SIMPLES'}})).rejects.toThrow();
+    await expect(fila.create({data:{...nova,etapa:3,tentativa:1,operacao:'CRIAR_COMPOSTO'}})).rejects.toThrow();
+    expect(await fila.count()).toBe(6);
+  });
 
   it('gestão Catalog TEST exige a origem e a sequência e bloqueia reenvio após timeout', async () => {
     const { cliente, oferta, ctx, alvo } = await prepararReleitura();

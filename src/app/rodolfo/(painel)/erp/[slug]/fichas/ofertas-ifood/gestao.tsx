@@ -25,7 +25,7 @@ function Historico({ linhas }: { linhas: Gestao['historico'] }) {
       {linhas.map((l, i) => <li key={`${l.etapa}/${i}`} className="space-y-1 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>{l.etapa}. {l.conferencia
-            ? (l.etapa === 2 ? 'Conferência por leitura do item simples' : 'Conferência por leitura')
+            ? (l.reconferencia ? 'Nova conferência do item e da foto' : l.etapa === 2 ? 'Conferência por leitura do item simples' : 'Conferência por leitura')
             : etapasCatalog[l.etapa - 1]?.[1]}
             {!l.conferencia && l.etapa === 1 && linhas[1]?.etapa === 1 && ` · ${i + 1}ª tentativa`}</span>
           <Selo tom={l.estado === 'CONFIRMADO' ? 'ok' : l.estado === 'FALHA' || l.estado === 'INCERTO' ? 'alerta' : 'neutro'}>
@@ -67,16 +67,21 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
     !historico[3].conferencia && historico[3].estado === 'INCERTO';
   const conferenciaSimples = dados.conferenciaSimples === true && itemIncerto && historico.length === 4 && !!categoria;
   const itemLido = itemIncerto && historico[4]?.etapa === 2 && historico[4].conferencia === true;
-  // Na etapa 2 o recibo do cadastro continua no histórico. Só a conferência pode liberar a etapa 3.
-  const sequencia = conferenciaSimples || itemLido ? [historico[2], ...historico.slice(4)]
+  const falhaLeitura = itemLido && !historico[4].reconferencia && historico[4].estado === 'FALHA' &&
+    historico[4].http.length === 5 && historico[4].http.every(h => h === 200);
+  const reconferencia = dados.reconferenciaSimples === true && falhaLeitura && historico.length === 5 && !!categoria;
+  const segundaLeitura = falhaLeitura && historico[5]?.etapa === 2 && historico[5].conferencia && historico[5].reconferencia;
+  // O recibo do cadastro e as leituras são exibidos integralmente. Só a última leitura pode liberar a etapa 3.
+  const sequencia = conferenciaSimples || itemLido ? [historico[2], ...historico.slice(reconferencia || segundaLeitura ? 5 : 4)]
     : historico.slice(conferencia || lida ? 2 : retomada || segunda ? 1 : 0);
   const confirmadas = sequencia.filter(l => l.estado === 'CONFIRMADO').length;
   const emOrdem = (!dados.retomada || retomada) && (!dados.conferencia || conferencia) &&
-    (!dados.conferenciaSimples || conferenciaSimples) &&
+    (!dados.conferenciaSimples || conferenciaSimples) && (!dados.reconferenciaSimples || reconferencia) &&
     sequencia.every((l, i) => l.etapa === i + 1 && l.estado === 'CONFIRMADO');
   const etapa = sequencia.length + 1;
-  const leitura = conferencia ? 'categoria' : conferenciaSimples ? 'simples' : null;
+  const leitura = conferencia ? 'categoria' : reconferencia ? 'foto' : conferenciaSimples ? 'simples' : null;
   const acao = emOrdem && (conferencia ? 'Conferir categoria já criada'
+    : reconferencia ? 'Conferir novamente o item e a foto'
     : conferenciaSimples ? 'Conferir item simples já cadastrado' : etapasCatalog[etapa - 1]?.[1]);
   const atual = etapa === 4 ? precoComposto : etapa === 5 ? precoQueijo : null;
   const emCurso = historico.some(l => l.estado === 'PENDENTE' || l.estado === 'EM_EXECUCAO');
@@ -102,9 +107,11 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
             no Portal do Parceiro. O ERP consultará o catálogo e a oferta original sem reenviar a criação.</p>}
           {etapa === 1 && !retomada && !conferencia && <p>O iFood receberá uma nova categoria com o nome FlowFoods TEST e um código exclusivo.
             Nas próximas etapas, você poderá incluir dois itens, alterar preços e pausar os itens e o complemento Queijo.</p>}
-          {conferenciaSimples && <p>Confira o item da categoria <strong>{categoria}</strong> no Portal do Parceiro.
+          {reconferencia && <p>A primeira consulta parou na leitura do item. O ERP vai conferir novamente os dados
+            e o endereço da foto, sem reenviar o produto ou a imagem.</p>}
+          {(conferenciaSimples || reconferencia) && <p>Confira o item da categoria <strong>{categoria}</strong> no Portal do Parceiro.
             O ERP consultará o catálogo sem reenviar a foto nem cadastrar o item novamente.</p>}
-          {!conferenciaSimples && (etapa === 2 || etapa === 3) && <p>O item ficará disponível na categoria {categoria}. Use dados fictícios.</p>}
+          {!leitura && (etapa === 2 || etapa === 3) && <p>O item ficará disponível na categoria {categoria}. Use dados fictícios.</p>}
           {etapa === 3 && <ul className="list-disc space-y-1 pl-5">
             <li>Adicionais · até 2 escolhas opcionais. Queijo por R$ 3,50 e Tomate por R$ 2,50.</li>
             <li>Molhos · 1 escolha opcional. Molho da casa por R$ 1,50.</li>
