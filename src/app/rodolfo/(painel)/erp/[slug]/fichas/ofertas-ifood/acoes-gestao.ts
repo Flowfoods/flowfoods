@@ -1,6 +1,9 @@
 'use server';
 
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { revalidatePath } from 'next/cache';
 import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import { tipoPelosBytes, TIPOS_DE_FOTO } from '@/lib/erp/foto';
@@ -18,6 +21,12 @@ function texto(dados: FormData, campo: string) {
 
 async function lerFoto(dados: FormData) {
   const arquivos = dados.getAll('foto');
+  if (dados.has('fotoExemplo')) {
+    // O formulário só escolhe o exemplo. Nunca aceite um caminho fornecido pelo navegador.
+    const jpg = await readFile(join(process.cwd(), 'public', 'catalogo-test', 'sanduiche.jpg'));
+    if (createHash('sha256').update(jpg).digest('hex') !== '1bab66ed6622f804f2acd305bfa2e27c1858cb45d9e970259bbe2ea9d3e1b6c2') return null;
+    arquivos.push(new File([new Uint8Array(jpg)], 'sanduiche.jpg', { type: 'image/jpeg' }));
+  }
   if (!arquivos.length || (arquivos.length === 1 && arquivos[0] === '')) return undefined;
   const [foto] = arquivos;
   if (arquivos.length !== 1 || typeof foto === 'string') return null;
@@ -40,6 +49,10 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
     return recusar('Confira a etapa do catálogo TEST.');
   }
   const confirmacao = texto(dados, 'confirmado');
+  if (dados.has('fotoExemplo') && (etapa !== 3 || dados.get('confirmado') !== 'sim'
+    || dados.getAll('fotoExemplo').length !== 1 || dados.get('fotoExemplo') !== 'sanduiche' || dados.has('foto'))) {
+    return recusar('Escolha apenas a foto de exemplo ou um arquivo na etapa de complementos.');
+  }
   const retomada = etapa === 1 && confirmacao === 'retomar-categoria';
   const reconferir = etapa === 2 && confirmacao === 'conferir-foto';
   const conferirSimples = reconferir || (etapa === 2 && confirmacao === 'conferir-simples');
@@ -63,7 +76,9 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
         return recusar('Confira o nome e a descrição. Use texto simples em uma linha.');
       }
       const foto = await lerFoto(dados).catch(() => null);
-      if (foto === null) return recusar('Escolha uma foto PNG ou JPG de até 240 KB.');
+      if (foto === null) return recusar(dados.has('fotoExemplo')
+        ? 'A foto de exemplo está indisponível. Desmarque a opção e escolha um arquivo.'
+        : 'Escolha uma foto PNG ou JPG de até 240 KB.');
       entrada = { nome, descricao, centavos, ...(foto && { foto }) };
     }
   }

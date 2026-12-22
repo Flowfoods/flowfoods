@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { revalidatePath } from 'next/cache';
@@ -87,7 +89,24 @@ describe('painel do catálogo iFood TEST', () => {
     expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('disabled');
     expect(html.includes('name="preco"')).toBe(etapa >= 2 && etapa <= 5);
     expect(html.includes('name="foto"')).toBe(etapa === 2 || etapa === 3);
+    expect(html.includes('name="fotoExemplo"')).toBe(etapa === 3);
+    expect(html.includes('Usar foto de exemplo do sanduíche')).toBe(etapa === 3);
+    expect(html.includes('/catalogo-test/sanduiche.jpg')).toBe(etapa === 3);
     expect(html).toContain('Atualizar andamento');
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+  });
+
+  it('mostra a prévia do sanduíche sem selecionar o exemplo nem bloquear a foto manual', async () => {
+    const html = await tela(painel(2));
+    const exemplo = html.match(/<input[^>]*name="fotoExemplo"[^>]*>/g);
+    expect(exemplo).toHaveLength(1);
+    expect(exemplo?.[0]).toContain('type="checkbox"');
+    expect(exemplo?.[0]).toContain('value="sanduiche"');
+    expect(exemplo?.[0]).not.toMatch(/\s(?:checked|required|disabled)=/);
+    expect(html).toMatch(/<img[^>]*\ssrc="\/catalogo-test\/sanduiche\.jpg"/);
+    const manual = html.match(/<input[^>]*name="foto"[^>]*>/)?.[0];
+    expect(manual).toContain('type="file"');
+    expect(manual).not.toMatch(/\s(?:required|disabled)=/);
     expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
   });
 
@@ -266,6 +285,70 @@ describe('ação de gestão do catálogo iFood TEST', () => {
     dados.set('foto', new File([], ''));
     expect((await enviar(2, dados)).ok).toBe(true);
     expect(vi.mocked(solicitarGestaoCatalogTeste).mock.calls[0][3]).not.toHaveProperty('foto');
+  });
+
+  function comExemplo() {
+    const dados = formulario();
+    dados.set('fotoExemplo', 'sanduiche');
+    return dados;
+  }
+
+  it('encaminha a foto de exemplo exata do arquivo público no cadastro do item composto', async () => {
+    const bytes = await readFile('public/catalogo-test/sanduiche.jpg');
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(
+      '1bab66ed6622f804f2acd305bfa2e27c1858cb45d9e970259bbe2ea9d3e1b6c2',
+    );
+    expect((await enviar(3, comExemplo())).ok).toBe(true);
+    expect(solicitarGestaoCatalogTeste).toHaveBeenCalledExactlyOnceWith(ctx, ofertaId, 3, {
+      nome: 'Item sintético', descricao: 'Descrição de teste', centavos: 1525,
+      foto: 'data:image/jpeg;base64,' + bytes.toString('base64'),
+    }, true);
+    expect(revalidatePath).toHaveBeenCalledWith('/rodolfo/erp/cozinha-teste/fichas/ofertas-ifood');
+  });
+
+  it('recusa o exemplo fora do cadastro do item composto, inclusive em retomadas e consultas', async () => {
+    for (const etapa of [1, 2, 4, 5, 6, 7, 8]) expect((await enviar(etapa, comExemplo())).ok).toBe(false);
+    for (const [etapa, acao] of [[1, 'retomar-categoria'], [1, 'conferir-categoria'],
+      [2, 'conferir-simples'], [2, 'conferir-foto']] as const) {
+      const dados = new FormData();
+      dados.set('confirmado', acao);
+      dados.set('fotoExemplo', 'sanduiche');
+      expect((await enviar(etapa, dados)).ok).toBe(false);
+    }
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('recusa o exemplo sem uma única confirmação explícita do cadastro', async () => {
+    for (const valores of [[], [''], ['on'], [' sim '], ['conferir-foto'], ['sim', 'sim'], ['sim', 'on']]) {
+      const dados = comExemplo();
+      dados.delete('confirmado');
+      for (const valor of valores) dados.append('confirmado', valor);
+      expect((await enviar(3, dados)).ok).toBe(false);
+    }
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('recusa seletor duplicado, desconhecido, caminho, URL ou arquivo no lugar do exemplo', async () => {
+    for (const valores of [['sanduiche', 'sanduiche'], ['sanduiche', ''], [''], ['outro'], [' sanduiche '],
+      ['/catalogo-test/sanduiche.jpg'], ['https://example.invalid/a.jpg'], [arquivo(JPG_LIMPO, 'image/jpeg')]]) {
+      const dados = formulario();
+      for (const valor of valores) dados.append('fotoExemplo', valor);
+      expect((await enviar(3, dados)).ok).toBe(false);
+    }
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('recusa o exemplo junto com qualquer campo de foto manual, mesmo vazio', async () => {
+    for (const foto of ['', new File([], ''), arquivo(JPG_LIMPO, 'image/jpeg')]) {
+      const dados = comExemplo();
+      dados.set('foto', foto);
+      expect((await enviar(3, dados)).ok).toBe(false);
+    }
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it.each([2, 3])('aceita campo de foto opcional serializado como texto vazio na etapa %i', async etapa => {
