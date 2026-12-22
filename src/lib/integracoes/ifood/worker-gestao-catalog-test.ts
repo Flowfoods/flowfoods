@@ -35,7 +35,7 @@ export async function processarGestaoCatalogTeste(parceiroId:string,d:Dependenci
     return concluir('FALHA',{mensagem:'A autorização ou a origem da oferta mudou.',chamadas:[]});
   }
   const historico = await cliente.gestaoCatalogTest.findMany({where:{ofertaId},orderBy:ordemCatalogTeste});
-  const linhas = etapasVigentesCatalogTeste(historico);
+  const linhas = etapasVigentesCatalogTeste(historico, origem.merchantId);
   if (!linhas || historico.some(l => l.usuarioId !== usuarioId || l.consultaSha256 !== consultaSha256 ||
       l.conexaoId !== conexaoId)) {
     return concluir('FALHA',{mensagem:'O histórico da oferta não pôde ser confirmado.',chamadas:[]});

@@ -336,3 +336,86 @@ describe('conferência por leitura da primeira etapa', () => {
     expect(solicitarGestaoCatalogTeste).toHaveBeenCalledExactlyOnceWith(ctx,ofertaId,1,{conferir:true},true);
   });
 });
+
+describe('conferência do item simples já cadastrado', () => {
+  const [categoria, item] = painel(2).historico;
+  const historico = [
+    falhaInicial(),
+    { ...categoria, estado: 'INCERTO', http: [200, 200, 200, 200, 200, 200, 201] },
+    { ...categoria, conferencia: true, http: Array(13).fill(200) },
+    { ...item, estado: 'INCERTO', http: [200, 200, 200, 200, 201, 200, 200] },
+  ];
+  const leitura = { ...item, conferencia: true, http: Array(8).fill(200) };
+  const solicitar = () => {
+    const dados = new FormData();
+    dados.set('confirmado', 'conferir-simples');
+    return dados;
+  };
+
+  it('mostra apenas a confirmação de leitura e exige conferência do recibo e do Portal', async () => {
+    const html = await tela({ ...painel(1), historico, conferenciaSimples: true });
+    expect(html).toContain('1 de 8');
+    expect(html).toContain('Etapa 2 · Conferir item simples já cadastrado');
+    expect(html).toContain('FlowFoods TEST exemplo');
+    expect(html).toContain('foto (HTTP 201) e do item (HTTP 200)');
+    expect(html).toContain('um único item com a foto e o preço corretos no Portal do Parceiro');
+    expect(html).toContain('Conferir item simples no iFood TEST');
+    expect(html).not.toMatch(/Enviar ao iFood TEST|O item ficará disponível|Retomar criação/);
+    expect(html.match(/<form\b/g)).toHaveLength(1);
+    const campos = html.match(/<input[^>]*>/g);
+    expect(campos).toHaveLength(1);
+    expect(campos?.[0]).toContain('value="conferir-simples"');
+    expect(campos?.[0]).toContain('required');
+    expect(campos?.[0]).not.toMatch(/disabled|checked/);
+    expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('disabled');
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+  });
+
+  it('exige autorização do servidor, categoria confirmada e cadastro sem confirmação', async () => {
+    const dados = { ...painel(1), historico, conferenciaSimples: true };
+    for (const alteracao of [
+      { conferenciaSimples: false }, { retomada: true }, { conferencia: true }, { categoria: null },
+      { historico: historico.slice(0, 3) }, { historico: [categoria, historico[3]] },
+      { historico: [...historico.slice(0, 3), item] }, { historico: [...historico, leitura] },
+      { historico: [...historico.slice(0, 2), { ...historico[2], estado: 'FALHA' }, historico[3]] },
+      { historico: [...historico.slice(0, 3), { ...historico[3], conferencia: true }] },
+    ]) expect(await tela({ ...dados, ...alteracao })).not.toContain('<form');
+  });
+
+  it.each(['PENDENTE', 'EM_EXECUCAO', 'INCERTO', 'FALHA'])('não reenvia nem avança durante leitura em %s', async estado => {
+    const html = await tela({ ...painel(1), historico: [...historico, { ...leitura, estado }] });
+    expect(html).toContain('1 de 8');
+    expect(html).not.toContain('<form');
+    expect(html).toContain('2. Adicionar item simples');
+    expect(html).toContain('2. Conferência por leitura do item simples');
+    expect(html).toContain('HTTP 200, 200, 200, 200, 201, 200, 200');
+  });
+
+  it.each([2, 3, 8])('mantém os recibos e conta %i etapas sem duplicar o item', async n => {
+    const dados = painel(n);
+    const html = await tela({ ...dados, historico: [...historico, leitura, ...dados.historico.slice(2)] });
+    expect(html).toContain(n + ' de 8');
+    expect(html).toContain('2. Adicionar item simples');
+    expect(html).toContain('2. Conferência por leitura do item simples');
+    expect(html).not.toContain('value="conferir-simples"');
+    if (n < 8) expect(html).toContain('Etapa ' + (n + 1) + ' · ');
+    else expect(html).toContain('Todas as etapas do catálogo TEST foram confirmadas.');
+  });
+
+  it('envia apenas a intenção de conferir na etapa 2', async () => {
+    expect((await enviar(2, solicitar())).ok).toBe(true);
+    expect(solicitarGestaoCatalogTeste).toHaveBeenCalledExactlyOnceWith(ctx, ofertaId, 2, { conferir: true }, true);
+    expect(revalidatePath).toHaveBeenCalledWith('/rodolfo/erp/cozinha-teste/fichas/ofertas-ifood');
+  });
+
+  it('recusa troca de etapa, duplicação e outros campos na leitura', async () => {
+    for (const etapa of [1, 3, 4, 5, 6, 7, 8]) expect((await enviar(etapa, solicitar())).ok).toBe(false);
+    for (const campo of ['nome', 'descricao', 'preco', 'foto', 'itemId', 'ofertaId', 'merchantId', 'confirmado']) {
+      const dados = solicitar();
+      dados.append(campo, campo === 'foto' ? arquivo(JPG_LIMPO, 'image/jpeg') : 'conferir-simples');
+      expect((await enviar(2, dados)).ok).toBe(false);
+    }
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});

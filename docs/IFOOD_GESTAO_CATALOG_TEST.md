@@ -35,6 +35,14 @@ O [guia de endpoints](https://developer.ifood.com.br/en-US/docs/food/guides/modu
 
 Esta entrega parcial cobre a sequência descrita. A [homologação de Food](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/catalog/homologation) ainda depende da cobertura dos critérios aplicáveis, de demonstração na interface final, das gravações solicitadas e da análise do iFood. O fluxo não cobre edição de nome e foto após o cadastro, fotos por adicional, outros contextos, agendamento, operações em massa ou testes de carga no provedor.
 
+## Conferência do item simples já cadastrado
+
+Se o envio do item simples terminou sem confirmação, não envie novamente a foto ou o produto. Abra a categoria exclusiva no Portal da mesma loja TEST. Verifique se existe um único item, com a imagem e o preço esperados. A ação de conferência só aparece para o mesmo responsável e origem, após a conferência da categoria e um recibo específico de sete chamadas. Esse recibo inclui o upload com HTTP 201, a inclusão com HTTP 200 e a leitura com HTTP 200.
+
+Após confirmação do operador, o servidor usa os dados originais e o caminho de imagem já devolvido pelo iFood. A segunda linha da etapa 2 só permite consulta. O worker verifica a identidade da loja, catálogo e categoria, compara duas listagens com os detalhes do item e exige a mesma versão do catálogo ao fim das oito leituras. O nome de exibição pode variar em capitalização. IDs, códigos, preço, descrição e caminho da foto continuam com comparação exata. Uma divergência interrompe o fluxo.
+
+O histórico preserva os dois recibos, e o item simples conta uma vez. Somente a confirmação permite cadastrar o item com complementos. A migração de conferência do item simples deve ser aplicada antes da atualização do web e do worker.
+
 ## Verificação
 
 Use o PostgreSQL descartável e os três perfis da esteira. Execute as migrations e os testes `catalog-test-*`, `ifood-previa-catalog-ficha.db.test.ts` e `erp-tenant-portao.test.ts` com os demais testes da integração. O transporte dos testes é simulado.

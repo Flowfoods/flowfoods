@@ -1,5 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { GestaoCatalogTest, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { conferirUploadTeste, montarUploadTeste } from '../ifood/catalog-test-alteracao';
+import { etapasCatalog, produtoCatalogTeste } from '../ifood/catalog-test-plano';
 
 // Contrato do recibo anterior à retomada. Uma chamada a mais, outra fase ou qualquer
 // sinal de efeito (inclusive timeout) impede a retomada da escrita.
@@ -26,11 +29,12 @@ export function dadosParaRetomada(historico: GestaoCatalogTest[]) {
   return historico.length === 1 ? semEnvio.safeParse(historico[0]).data?.dados : undefined;
 }
 
+const resultadoIncerto = z.literal('Resultado incerto. Confira o catálogo e os registros antes de qualquer nova ação.');
 const criacaoSemLeitura = z.object({
   etapa: z.literal(1), tentativa: z.literal(2), operacao: z.literal('CRIAR_CATEGORIA'), estado: z.literal('INCERTO'),
   iniciadoEm: z.date(), concluidoEm: z.date(),
   recibo: z.strictObject({
-    mensagem: z.literal('Resultado incerto. Confira o catálogo e os registros antes de qualquer nova ação.'),
+    mensagem: resultadoIncerto,
     chamadas: z.tuple([
       leitura('lojas'), leitura('catálogos'), leitura('categorias'), leitura('itens da categoria'),
       leitura('conferir inventário'), leitura('revalidar catálogo'),
@@ -49,10 +53,14 @@ const provaDeLeitura = z.strictObject({
   chamadas: z.tuple([leitura('lojas'), leitura('catálogos'), ...passagem(), ...passagem(), leitura('revalidar catálogo')]),
 });
 
-function mesmoLote(linha: GestaoCatalogTest, primeira: GestaoCatalogTest, lote: string) {
+function mesmaOrigem(linha: GestaoCatalogTest, primeira: GestaoCatalogTest) {
   return linha.parceiroId === primeira.parceiroId && linha.ofertaId === primeira.ofertaId &&
     linha.conexaoId === primeira.conexaoId && linha.consultaSha256 === primeira.consultaSha256 &&
-    linha.usuarioId === primeira.usuarioId && z.strictObject({ lote: z.literal(lote) }).safeParse(linha.dados).success;
+    linha.usuarioId === primeira.usuarioId;
+}
+
+function mesmoLote(linha: GestaoCatalogTest, primeira: GestaoCatalogTest, lote: string) {
+  return mesmaOrigem(linha, primeira) && z.strictObject({ lote: z.literal(lote) }).safeParse(linha.dados).success;
 }
 
 /** A única solicitação elegível depois de um 201 sem releitura é uma consulta do mesmo lote. */
@@ -63,8 +71,57 @@ export function dadosParaConferencia(historico: GestaoCatalogTest[]) {
   if (dados && criacaoSemLeitura.safeParse(segunda).success && mesmoLote(segunda, primeira, dados.lote)) return dados;
 }
 
+function conferenciaDeCategoriaValida(historico: GestaoCatalogTest[]) {
+  const [primeira, segunda, terceira] = historico;
+  const dados = dadosParaConferencia([primeira, segunda]);
+  if (!dados || terceira.etapa !== 1 || terceira.tentativa !== 3 || terceira.operacao !== 'CONFERIR_CATEGORIA' ||
+      !mesmoLote(terceira, primeira, dados.lote)) return false;
+  if (terceira.estado !== 'CONFIRMADO') return historico.length === 3;
+  return !!terceira.iniciadoEm && !!terceira.concluidoEm && provaDeLeitura.safeParse(terceira.recibo).success;
+}
+
+const criacaoSimplesIncerta = z.object({
+  etapa: z.literal(2), tentativa: z.literal(1), operacao: z.literal('CRIAR_SIMPLES'), estado: z.literal('INCERTO'),
+  iniciadoEm: z.date(), concluidoEm: z.date(),
+  dados: produtoCatalogTeste.required({ foto: true }),
+  recibo: z.strictObject({
+    mensagem: resultadoIncerto, imagem: z.string().min(1).max(120),
+    chamadas: z.tuple([
+      leitura('lojas'), leitura('catálogos'), leitura('categorias'), leitura('itens da categoria'),
+      leitura('enviar foto').extend({ metodo: z.literal('POST'), http: z.literal(201) }),
+      leitura('criar item').extend({ metodo: z.literal('PUT') }), leitura('conferir item'),
+    ]),
+  }),
+});
+const provaSimples = z.strictObject({
+  mensagem: z.literal('Item simples confirmado por leitura, sem novo envio.'), imagem: z.string(),
+  chamadas: z.tuple([
+    leitura('lojas'), leitura('catálogos'), leitura('categorias'), leitura('itens da categoria'),
+    leitura('conferir item'), leitura('itens da categoria'), leitura('conferir item'), leitura('revalidar catálogo'),
+  ]),
+});
+
+/** A consulta usa apenas o cadastro que já teve upload, PUT e GET concluídos na loja autorizada. */
+export function dadosParaConferenciaSimples(historico: GestaoCatalogTest[], merchantId: string) {
+  if (historico.length !== 4 || !conferenciaDeCategoriaValida(historico)) return;
+  const item = historico[3];
+  const original = criacaoSimplesIncerta.safeParse(item).data;
+  if (!original || !mesmaOrigem(item, historico[0]) || !isDeepStrictEqual(original.dados, item.dados)) return;
+  const { dados, recibo } = original;
+  if (dados.ids.length !== 2 || dados.ids[0] === dados.ids[1]) return;
+  try {
+    const imagem = conferirUploadTeste(merchantId, { imagePath: recibo.imagem });
+    // Validação local dos bytes já higienizados. Não há transporte nem substituição de foto.
+    const corpo = montarUploadTeste(merchantId, dados.foto).corpo;
+    if (!isDeepStrictEqual(corpo, { image: dados.foto })) return;
+    return { dados, imagem };
+  } catch {
+    return;
+  }
+}
+
 /** Uma linha por etapa no plano. Todos os recibos continuam disponíveis no histórico. */
-export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[]) {
+export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merchantId?: string) {
   const [primeira, segunda, terceira] = historico;
   const retomada = segunda?.tentativa === 2;
   const conferencia = terceira?.tentativa === 3;
@@ -73,16 +130,32 @@ export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[]) {
     if (!anterior || segunda.etapa !== 1 || segunda.operacao !== primeira.operacao ||
         !mesmoLote(segunda, primeira, anterior.dados.lote)) return null;
   }
-  if (conferencia) {
-    const dados = dadosParaConferencia([primeira, segunda]);
-    if (!dados || terceira.etapa !== 1 || terceira.operacao !== 'CONFERIR_CATEGORIA' ||
-        !mesmoLote(terceira, primeira, dados.lote)) return null;
-    if (terceira.estado === 'CONFIRMADO') {
-      if (!terceira.iniciadoEm || !terceira.concluidoEm || !provaDeLeitura.safeParse(terceira.recibo).success) return null;
-    } else if (historico.length !== 3) return null;
-  }
+  if (conferencia && !conferenciaDeCategoriaValida(historico)) return null;
   const inicio = conferencia ? 2 : retomada ? 1 : 0;
   const linhas = historico.slice(inicio);
-  return linhas.every((l, i) => l.etapa === i + 1 && l.tentativa === (i === 0 ? inicio + 1 : 1) &&
-    (l.operacao === 'CONFERIR_CATEGORIA') === (conferencia && i === 0)) ? linhas : null;
+  const consulta = historico[4];
+  const simples = consulta?.operacao === 'CONFERIR_SIMPLES';
+  if (simples) {
+    const original = merchantId && dadosParaConferenciaSimples(historico.slice(0, 4), merchantId);
+    if (!original || !mesmaOrigem(consulta, primeira) || !isDeepStrictEqual(consulta.dados, original.dados)) return null;
+    let vigente = consulta;
+    if (consulta.estado === 'CONFIRMADO') {
+      const prova = provaSimples.safeParse(consulta.recibo).data;
+      if (!consulta.iniciadoEm || !consulta.concluidoEm || prova?.imagem !== original.imagem) return null;
+    } else {
+      if (historico.length !== 5) return null;
+      if (consulta.estado === 'PENDENTE' || consulta.estado === 'EM_EXECUCAO') {
+        if (consulta.recibo !== null || consulta.concluidoEm !== null ||
+            (consulta.estado === 'PENDENTE') !== (consulta.iniciadoEm === null)) return null;
+        vigente = { ...consulta, recibo: { imagem: original.imagem } };
+      }
+    }
+    linhas.splice(1, 2, vigente);
+  }
+  return linhas.every((l, i) => {
+    if (l.etapa !== i + 1 || (i < linhas.length - 1 && l.estado !== 'CONFIRMADO')) return false;
+    if (i === 0 && conferencia) return true;
+    if (i === 1 && simples) return l.tentativa === 2;
+    return l.tentativa === (i === 0 ? inicio + 1 : 1) && l.operacao === etapasCatalog[i]?.[0];
+  }) ? linhas : null;
 }

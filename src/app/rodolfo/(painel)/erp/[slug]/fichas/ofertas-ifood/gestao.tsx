@@ -24,7 +24,9 @@ function Historico({ linhas }: { linhas: Gestao['historico'] }) {
     <ol className="divide-y divide-linha">
       {linhas.map((l, i) => <li key={`${l.etapa}/${i}`} className="space-y-1 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>{l.etapa}. {l.conferencia ? 'Conferência por leitura' : etapasCatalog[l.etapa - 1]?.[1]}
+          <span>{l.etapa}. {l.conferencia
+            ? (l.etapa === 2 ? 'Conferência por leitura do item simples' : 'Conferência por leitura')
+            : etapasCatalog[l.etapa - 1]?.[1]}
             {!l.conferencia && l.etapa === 1 && linhas[1]?.etapa === 1 && ` · ${i + 1}ª tentativa`}</span>
           <Selo tom={l.estado === 'CONFIRMADO' ? 'ok' : l.estado === 'FALHA' || l.estado === 'INCERTO' ? 'alerta' : 'neutro'}>
             {estados.get(l.estado) ?? 'A conferir'}
@@ -61,12 +63,21 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
   const conferencia = dados.conferencia === true && incerta && historico.length === 2 && !!categoria;
   // Os dois envios e a conferência continuam visíveis, mas juntos contam uma única etapa.
   const lida = incerta && historico[2]?.etapa === 1 && historico[2].conferencia === true;
-  const sequencia = historico.slice(conferencia || lida ? 2 : retomada || segunda ? 1 : 0);
+  const itemIncerto = lida && historico[2].estado === 'CONFIRMADO' && historico[3]?.etapa === 2 &&
+    !historico[3].conferencia && historico[3].estado === 'INCERTO';
+  const conferenciaSimples = dados.conferenciaSimples === true && itemIncerto && historico.length === 4 && !!categoria;
+  const itemLido = itemIncerto && historico[4]?.etapa === 2 && historico[4].conferencia === true;
+  // Na etapa 2 o recibo do cadastro continua no histórico. Só a conferência pode liberar a etapa 3.
+  const sequencia = conferenciaSimples || itemLido ? [historico[2], ...historico.slice(4)]
+    : historico.slice(conferencia || lida ? 2 : retomada || segunda ? 1 : 0);
   const confirmadas = sequencia.filter(l => l.estado === 'CONFIRMADO').length;
   const emOrdem = (!dados.retomada || retomada) && (!dados.conferencia || conferencia) &&
+    (!dados.conferenciaSimples || conferenciaSimples) &&
     sequencia.every((l, i) => l.etapa === i + 1 && l.estado === 'CONFIRMADO');
   const etapa = sequencia.length + 1;
-  const acao = emOrdem && (conferencia ? 'Conferir categoria já criada' : etapasCatalog[etapa - 1]?.[1]);
+  const leitura = conferencia ? 'categoria' : conferenciaSimples ? 'simples' : null;
+  const acao = emOrdem && (conferencia ? 'Conferir categoria já criada'
+    : conferenciaSimples ? 'Conferir item simples já cadastrado' : etapasCatalog[etapa - 1]?.[1]);
   const atual = etapa === 4 ? precoComposto : etapa === 5 ? precoQueijo : null;
   const emCurso = historico.some(l => l.estado === 'PENDENTE' || l.estado === 'EM_EXECUCAO');
   const slug = ctx.parceiro.slug;
@@ -91,7 +102,9 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
             no Portal do Parceiro. O ERP consultará o catálogo e a oferta original sem reenviar a criação.</p>}
           {etapa === 1 && !retomada && !conferencia && <p>O iFood receberá uma nova categoria com o nome FlowFoods TEST e um código exclusivo.
             Nas próximas etapas, você poderá incluir dois itens, alterar preços e pausar os itens e o complemento Queijo.</p>}
-          {(etapa === 2 || etapa === 3) && <p>O item ficará disponível na categoria {categoria}. Use dados fictícios.</p>}
+          {conferenciaSimples && <p>Confira o item da categoria <strong>{categoria}</strong> no Portal do Parceiro.
+            O ERP consultará o catálogo sem reenviar a foto nem cadastrar o item novamente.</p>}
+          {!conferenciaSimples && (etapa === 2 || etapa === 3) && <p>O item ficará disponível na categoria {categoria}. Use dados fictícios.</p>}
           {etapa === 3 && <ul className="list-disc space-y-1 pl-5">
             <li>Adicionais · até 2 escolhas opcionais. Queijo por R$ 3,50 e Tomate por R$ 2,50.</li>
             <li>Molhos · 1 escolha opcional. Molho da casa por R$ 1,50.</li>
@@ -101,8 +114,8 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
           {etapa === 6 && <p>O complemento <strong>Queijo</strong> ficará indisponível em {composto}.</p>}
           {etapa >= 7 && <p>O item <strong>{etapa === 7 ? simples : composto}</strong> ficará indisponível no iFood TEST.</p>}
         </div>
-        <FormularioGestao key={`${slug}/${ofertaId}/${etapa}/${retomada}/${conferencia}`} etapa={etapa} acao={acao} precoAtual={atual}
-          retomada={retomada} conferencia={conferencia}
+        <FormularioGestao key={`${slug}/${ofertaId}/${etapa}/${retomada}/${leitura}`} etapa={etapa} acao={acao} precoAtual={atual}
+          retomada={retomada} conferencia={leitura}
           solicitar={solicitarEtapaCatalogo.bind(null, slug, ofertaId, etapa)} />
       </> : <p role="status">{emOrdem && confirmadas === etapasCatalog.length
         ? 'Todas as etapas do catálogo TEST foram confirmadas.'

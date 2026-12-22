@@ -33,7 +33,9 @@ const limiteChamadas = 40;
 export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[], d:DependenciasLeituraOferta,
   aindaAutorizado:()=>Promise<boolean>):Promise<Resultado> {
   const recibo:Recibo = {mensagem:'',chamadas:[]};
-  const somenteLeitura = linhas.at(-1)?.operacao === 'CONFERIR_CATEGORIA';
+  const conferirCategoria = linhas.at(-1)?.operacao === 'CONFERIR_CATEGORIA';
+  const conferirSimples = linhas.at(-1)?.operacao === 'CONFERIR_SIMPLES';
+  const somenteLeitura = conferirCategoria || conferirSimples;
   let enviado = false, etapa = 'origem', inicio = 0;
   const agora = d.agora ?? Date.now;
   try {
@@ -43,7 +45,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       !segredoCombinaComAmbiente('TEST',app.nomeDoSegredo)) throw new Error('App inválido.');
     exigirConfiguracao([app.nomeDoSegredo],d.env);
     const n = linhas.length;
-    exigir(!somenteLeitura || (n === 1 && linhas[0].etapa === 1 && linhas[0].estado === 'EM_EXECUCAO'));
+    exigir(!somenteLeitura || n === (conferirCategoria ? 1 : 2));
     const plano = planoCatalogTeste(linhas);
     const merchantId = id.parse(alvo.merchantId);
     const catalogId = segmentoCatalog.parse(alvo.catalogoId);
@@ -127,7 +129,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     const mesmoNome = (c:{name:string})=>c.name.trim().toLowerCase() === plano.nomeCategoria.toLowerCase();
     const disponivel = (c:typeof antes[number],categoriaId:string) => c.id === categoriaId && mesmoNome(c) &&
       c.status === 'AVAILABLE' && (c.template == null || c.template === 'DEFAULT');
-    if (somenteLeitura) {
+    if (conferirCategoria) {
       const categoriaId = await conferirCategoriaCriada(alvo,catalogoAtual.groupId,plano.nomeCategoria,antes,{
         categorias:lista, listarItens, lerItem:lerExterno, autorizado:aindaAutorizado,
         vendaveis:()=>ler('vendáveis',base + '/catalogs/' + catalogoAtual.groupId + '/sellableItems'),
@@ -173,6 +175,30 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const simples = plano.simples!;
       const composto = plano.composto;
       const alvoItem = n === 2 || n === 7 ? simples : composto!;
+      // A conferência é uma tarefa distinta. A foto e os identificadores já foram
+      // emitidos pela criação original. Não repetir o upload nem substituir o item.
+      if (conferirSimples) {
+        const imagem = conferirUploadTeste(merchantId, { imagePath: simples.imagem });
+        exigir(!plano.foto && simples.id !== alvo.itemId && simples.produtoId !== alvo.produtoPrincipalIfoodId &&
+          categoriaId !== alvo.categoriaId && antes.length === 2 && antes.some(c => c.id === alvo.categoriaId) &&
+          catalogoAtual.groupId === alvo.grupoId);
+        const passagem = async () => {
+          const listaAtual = await listarItens(categoriaId);
+          exigir(listaAtual.itens.size === 1 && listaAtual.itens.has(simples.id));
+          const detalhe = await ler('conferir item', base + '/items/' + simples.id + '/flat');
+          conferirItemTeste(merchantId, categoriaId, simples, detalhe);
+          listaAtual.conferir([detalhe]);
+          return { lista: listaAtual.itens, detalhe };
+        };
+        const primeira = await passagem();
+        exigir(await aindaAutorizado());
+        exigir(isDeepStrictEqual(primeira, await passagem()));
+        await revalidar(true);
+        exigir(await aindaAutorizado());
+        recibo.imagem = imagem;
+        recibo.mensagem = 'Item simples confirmado por leitura, sem novo envio.';
+        return {estado:'CONFIRMADO',recibo};
+      }
       const anteriores = n === 2 ? [] : n === 3 ? [simples] : [simples,composto!];
       const listaAtual = await listarItens(categoriaId);
       const ids = [...listaAtual.itens.keys()];
@@ -222,6 +248,10 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       : 'Etapa confirmada por nova consulta ao catálogo TEST.';
     return {estado:'CONFIRMADO',recibo};
   } catch {
+    if (conferirSimples) {
+      recibo.mensagem = 'O item não foi confirmado por leitura. Confira o histórico e a oferta no Portal. Nenhum produto foi reenviado.';
+      return {estado:'FALHA',recibo};
+    }
     recibo.mensagem = enviado ? 'Resultado incerto. Confira o catálogo e os registros antes de qualquer nova ação.'
       : 'Nenhuma alteração enviada. Confira a autorização, o catálogo e os dados da etapa.';
     return {estado:enviado ? 'INCERTO' : 'FALHA',recibo};

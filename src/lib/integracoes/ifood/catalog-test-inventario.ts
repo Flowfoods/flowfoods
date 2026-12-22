@@ -96,7 +96,21 @@ export function itensCategoriaTeste(dados: unknown, categoria: string, loja: { m
     itens.set(chave, l);
   }
   return { itens, conferir(respostas: unknown[]) {
-    if (relacoes) compararColecoes(relacoes, itens, respostas);
+    if (relacoes) return compararColecoes(relacoes, itens, respostas);
+    // A lista reduzida pode trazer só IDs ou incluir parte dos campos da venda.
+    // Uma informação explícita não pode contradizer a venda detalhada.
+    const vendas = indexar(respostas.map(d => detalhe.parse(d).item));
+    exigir(vendas.size === itens.size);
+    for (const linha of linhas) {
+      const venda = vendas.get(id.parse(linha.id ?? linha.item?.id));
+      if (!venda) throw new ErroContratoCatalog('ESQUEMA', 'Item ausente no detalhe do catálogo TEST.');
+      const { item: aninhado, ...direto } = linha;
+      for (const campos of [direto, aninhado ?? {}]) {
+        for (const [chave, valor] of Object.entries(campos)) {
+          exigir(Object.hasOwn(venda, chave) && isDeepStrictEqual(venda[chave], valor));
+        }
+      }
+    }
   } };
 }
 
