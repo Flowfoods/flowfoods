@@ -50,7 +50,8 @@ export async function processarGestaoCatalogTeste(parceiroId:string,d:Dependenci
       if (!atual.marcaAtiva || !mesmaOrigemOferta(atual,origem)) return false;
       const vigente = await ofertaDaReleitura(tx,ofertaId);
       if (!vigente?.atual || vigente.consultaSha256 !== consultaSha256 || !mesmaOrigemOferta(vigente,origem) ||
-          vigente.catalogoId !== origem.catalogoId || vigente.itemId !== origem.itemId) return false;
+          vigente.catalogoId !== origem.catalogoId || vigente.itemId !== origem.itemId ||
+          vigente.itemContextoId !== origem.itemContextoId || vigente.conteudoSha256 !== origem.conteudoSha256) return false;
       const [valida] = await tx.sql`SELECT id FROM "GestaoCatalogTest" WHERE "parceiroId"=${parceiroId}
         AND id=${tarefa.id} AND estado='EM_EXECUCAO' AND "solicitadoEm">clock_timestamp()-interval '5 minutes'`;
       return !!valida;

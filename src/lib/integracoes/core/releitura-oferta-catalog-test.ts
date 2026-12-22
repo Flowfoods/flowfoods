@@ -20,7 +20,8 @@ export function contextoElegivelParaReleituraTest(ctx: ContextoDoParceiro, ofert
 export async function ofertaDaReleitura(tx: ClienteDoParceiro, ofertaId: string) {
   const oferta = await tx.ofertaCatalogFicha.findFirst({ where: { id: ofertaId, ambiente: 'TEST' },
     select: { atual: true, consultaSha256: true, lojaId: true, marcaId: true, conexaoId: true, appId: true,
-      merchantId: true, catalogoId: true, itemId: true, itemContextoId: true } });
+      merchantId: true, catalogoId: true, itemId: true, itemContextoId: true, grupoId: true, categoriaId: true,
+      produtoPrincipalIfoodId: true, codigoExterno: true, conteudoSha256: true } });
   if (!oferta) return null;
   const origens = await origensDeOfertasFicha(tx, oferta.lojaId);
   return origens.some(ativa => mesmaOrigemOferta(ativa, oferta)) ? oferta : null;

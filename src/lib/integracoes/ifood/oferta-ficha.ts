@@ -18,6 +18,20 @@ const projecao = z.object({
 });
 const hash = (partes: readonly unknown[]) => createHash('sha256').update(JSON.stringify(partes)).digest('hex');
 
+type ConteudoOferta = Pick<z.infer<typeof projecao>, 'grupoId' | 'categoriaId' | 'codigoExterno' | 'nome' |
+  'statusCatalogo' | 'statusCategoria' | 'statusItem' | 'statusContexto' | 'listagem' | 'preco' | 'produtoPrincipal'>;
+
+/** Mesma projeção para persistir a oferta e conferir seu conteúdo sem alterá-la. */
+export function hashConteudoOferta(o: ConteudoOferta) {
+  const nomeProdutoPrincipalIfood = o.nome?.trim() ? null : o.produtoPrincipal?.nome ?? null;
+  const conteudo = [o.grupoId,o.categoriaId,o.codigoExterno,o.nome ?? null,o.statusCatalogo,o.statusCategoria,
+    o.statusItem,o.statusContexto,o.listagem,o.preco];
+  // Campos opcionais ausentes conservam o hash das capturas anteriores.
+  if (o.produtoPrincipal?.id) conteudo.push(o.produtoPrincipal.id);
+  if (nomeProdutoPrincipalIfood) conteudo.push(nomeProdutoPrincipalIfood);
+  return hash(conteudo);
+}
+
 export type OrigemDaOferta = { lojaId: string; lojaNome: string; marcaId: string | null; conexaoId: string;
   merchantId: string; appId: string; origem: string };
 
@@ -53,12 +67,7 @@ export async function registrarObservacaoOfertaFicha(cliente: ClienteDoParceiro,
   const identidade = hash([...chave,o.itemContextoId]);
   const produtoPrincipalIfoodId = o.produtoPrincipal?.id ?? null;
   const nomeProdutoPrincipalIfood = o.nome?.trim() ? null : o.produtoPrincipal?.nome ?? null;
-  const conteudo = [o.grupoId,o.categoriaId,o.codigoExterno,o.nome ?? null,o.statusCatalogo,o.statusCategoria,
-    o.statusItem,o.statusContexto,o.listagem,o.preco];
-  // Campos opcionais ausentes conservam o hash das capturas anteriores.
-  if (produtoPrincipalIfoodId) conteudo.push(produtoPrincipalIfoodId);
-  if (nomeProdutoPrincipalIfood) conteudo.push(nomeProdutoPrincipalIfood);
-  const conteudoSha256 = hash(conteudo);
+  const conteudoSha256 = hashConteudoOferta(o);
   const observadoEm = new Date(o.observadoEm);
   const vendavel = o.listagem === 'presente' && [o.statusCatalogo,o.statusCategoria,o.statusItem,o.statusContexto].every(s => s === 'AVAILABLE');
   try {
