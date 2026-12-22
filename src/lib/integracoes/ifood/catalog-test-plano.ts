@@ -69,7 +69,8 @@ function montarProduto(linha: LinhaCatalog): EntradaItemTeste {
 export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
   const n = linhas.length;
   if (!n || n > etapasCatalog.length || linhas.some((l, i) => l.etapa !== i + 1 ||
-    l.operacao !== etapasCatalog[i][0] || (i < n - 1 ? l.estado !== 'CONFIRMADO' : l.estado !== 'EM_EXECUCAO'))) {
+    (l.operacao !== etapasCatalog[i][0] && !(i === 0 && l.operacao === 'CONFERIR_CATEGORIA')) ||
+    (i < n - 1 ? l.estado !== 'CONFIRMADO' : l.estado !== 'EM_EXECUCAO'))) {
     throw new Error('Sequência não confirmada.');
   }
   const lote = categoria.parse(linhas[0].dados).lote;

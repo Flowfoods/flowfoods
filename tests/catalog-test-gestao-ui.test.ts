@@ -299,3 +299,40 @@ describe('ação de gestão do catálogo iFood TEST', () => {
     expect(solicitarGestaoCatalogTeste).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('conferência por leitura da primeira etapa', () => {
+  const incerta = { ...falhaInicial(), estado:'INCERTO', http:[200,200,200,200,200,200,201] };
+  const historico = [falhaInicial(),incerta];
+  it('exige intenção explícita de conferir e não mostra envio nem retomada', async () => {
+    const dados = { ...painel(1), historico, conferencia:true };
+    const html = await tela(dados);
+    expect(html).toContain('0 de 8');
+    expect(html).toContain('Conferir categoria no iFood TEST');
+    expect(html).toContain('value="conferir-categoria"');
+    expect(html).not.toMatch(/Retomar criação|Enviar ao iFood TEST/);
+    expect(await tela({...dados,categoria:null})).not.toContain('<form');
+    expect(await tela({...dados,retomada:true})).not.toContain('<form');
+    expect(await tela({...dados,historico:[falhaInicial()]})).not.toContain('<form');
+    expect(await tela({...dados,conferencia:false})).not.toContain('<form');
+  });
+  it.each([1,2,8])('conta %i etapas e mantém os dois recibos separados', async n => {
+    const dados = painel(n);
+    const [primeira,...outras] = dados.historico;
+    const html = await tela({...dados,historico:[...historico,{...primeira,conferencia:true},...outras]});
+    expect(html).toContain(n+' de 8');
+    expect(html).toContain('Conferência por leitura');
+    expect(html).toContain('2ª tentativa');
+    expect(html).not.toMatch(/3ª tentativa|Retomar criação/);
+    if (n === 1) expect(html).toContain('Adicionar item simples');
+  });
+  it('rejeita confirmação trocada, duplicada ou fora da primeira etapa e ignora alvo enviado', async () => {
+    const dados = formulario();
+    dados.set('confirmado','conferir-categoria');
+    dados.set('lote','incorreto');
+    for (let i = 2; i <= 8; i++) expect((await enviar(i,dados)).ok).toBe(false);
+    await enviar(1,dados);
+    dados.append('confirmado','sim');
+    expect((await enviar(1,dados)).ok).toBe(false);
+    expect(solicitarGestaoCatalogTeste).toHaveBeenCalledExactlyOnceWith(ctx,ofertaId,1,{conferir:true},true);
+  });
+});

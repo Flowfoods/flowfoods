@@ -41,10 +41,11 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
   }
   const confirmacao = texto(dados, 'confirmado');
   const retomada = etapa === 1 && confirmacao === 'retomar-categoria';
-  const confirmado = confirmacao === 'sim' || retomada;
+  const conferir = etapa === 1 && confirmacao === 'conferir-categoria';
+  const confirmado = confirmacao === 'sim' || retomada || conferir;
   if (!confirmado) return recusar('Confirme a alteração no iFood TEST.');
 
-  let entrada: unknown = retomada ? { retomar: true } : {};
+  let entrada: unknown = conferir ? { conferir: true } : retomada ? { retomar: true } : {};
   if (etapa >= 2 && etapa <= 5) {
     const preco = texto(dados, 'preco');
     const centavos = /^\d{1,3}(,\d{1,2})?$/.test(preco) ? lerDinheiro(preco) : null;

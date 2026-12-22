@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { AppDeIntegracao } from '@/lib/integracoes/core/apps';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
@@ -134,6 +135,106 @@ async function executar(c: Cenario = {}, linhas: LinhaCatalog[] = [etapa]) {
   expect(JSON.stringify(resultado)).not.toContain(privado);
   return { ...resultado, pedidos, escritas };
 }
+
+describe('leitura específica de uma categoria após HTTP 201', () => {
+  const etapaLeitura: LinhaCatalog = { ...etapa, operacao: 'CONFERIR_CATEGORIA' };
+  const nova = { ...categoria, id: id(31), name: 'Flowfoods Test ' + lote.slice(0, 12) };
+  const contexto = { catalogContext: 'DEFAULT', itemContextId: id(32), status: 'AVAILABLE', externalCode: 'sku-teste' };
+  const item = { ...itemOriginal, contextModifiers: [contexto] };
+  const lista = { ...completa, items: [item] };
+  const detalhe = { ...original, item };
+  const venda = { itemId: contexto.itemContextId, categoryId: anterior.id, itemExternalCode: contexto.externalCode,
+    itemPrice: { value: 25 } };
+  const semProdutos = { ...vazia, categoryId: nova.id };
+  const projecao = [catalogo.groupId, anterior.id, contexto.externalCode, null, 'AVAILABLE', 'AVAILABLE',
+    'AVAILABLE', 'AVAILABLE', 'presente', 25, item.productId, original.products[0].name];
+  const referencia = { ...alvo, grupoId: catalogo.groupId, categoriaId: anterior.id, itemContextoId: contexto.itemContextId,
+    produtoPrincipalIfoodId: item.productId, codigoExterno: contexto.externalCode,
+    conteudoSha256: createHash('sha256').update(JSON.stringify(projecao)).digest('hex') };
+  const passagem: [string, string, unknown][] = [
+    ['itens da categoria', listarAnteriores, lista], ['conferir inventário', relerOriginal, detalhe],
+    ['vendáveis', catalogos + '/' + catalogo.groupId + '/sellableItems', [venda]],
+    ['itens da categoria', base + '/categories/' + nova.id + '/items', semProdutos],
+  ];
+  const leituras: [string, string, unknown][] = [
+    ['lojas', CAMINHO_DAS_LOJAS, [{ id: loja }]], ['catálogos', catalogos, [catalogo]],
+    ['categorias', categorias, [anterior, nova]], ...passagem,
+    ['categorias', categorias, [nova, anterior]], ...passagem, ['revalidar catálogo', catalogos, [catalogo]],
+  ];
+  async function conferir(opcoes: { trocar?: Record<number, RespostaHttp>;
+    origem?: Parameters<typeof executarEtapaCatalogTeste>[0]; revogarDepois?: number } = {}) {
+    const rotas: string[] = [];
+    const transporte: Transporte = async p => {
+      const caminho = new URL(p.url).pathname;
+      if (caminho === oauth) return json({ accessToken: 'token-sintetico', expiresIn: 3600 });
+      const numero = rotas.push(p.metodo + ' ' + caminho);
+      return opcoes.trocar?.[numero] ?? json(leituras[numero - 1][2]);
+    };
+    const r = await executarEtapaCatalogTeste(opcoes.origem ?? referencia,[etapaLeitura],{
+      env, transporte, buscarApp: async () => app, armazem: armazemEmMemoria(),
+    },async () => rotas.length < (opcoes.revogarDepois ?? Infinity));
+    expect(rotas).toEqual(leituras.slice(0,rotas.length).map(([,caminho]) => 'GET ' + caminho));
+    expect(JSON.stringify(r)).not.toContain(privado);
+    if (r.estado !== 'CONFIRMADO') expect(r.recibo).not.toHaveProperty('categoriaId');
+    return r;
+  }
+
+  it('confirma a categoria vazia pela identidade do lote e a mesma oferta por duas passagens, sem novo envio', async () => {
+    const r = await conferir();
+    expect(r.estado).toBe('CONFIRMADO');
+    expect(r.recibo).toEqual({
+      mensagem: 'Categoria de teste confirmada por leitura, sem novo envio.', categoriaId: nova.id,
+      chamadas: leituras.map(([etapa]) => expect.objectContaining({ metodo: 'GET', etapa, http: 200, tentativa: 1 })),
+    });
+  });
+
+  it.each<[string, number, unknown]>([
+    ['catálogo de outro grupo', 2, [{ ...catalogo, groupId: 'outro' }]],
+    ['categoria ausente', 3, [anterior]],
+    ['categoria adicional', 3, [anterior, nova, { ...anterior, id: id(33) }]],
+    ['nome repetido com outra caixa', 3, [{ ...anterior, name: categoria.name }, nova]],
+    ['lote diferente', 3, [anterior, { ...nova, name: nova.name + '0' }]],
+    ['nova sem UUID', 3, [anterior, categoria]],
+    ['nova de outro contexto', 3, [anterior, { ...nova, template: 'PIZZA' }]],
+    ['nova pausada', 3, [anterior, { ...nova, status: 'UNAVAILABLE' }]],
+    ['referência pausada', 3, [{ ...anterior, status: 'UNAVAILABLE' }, nova]],
+    ['item desconhecido', 4, { ...lista, items: [{ ...item, id: id(33) }] }],
+    ['referência com outro item', 4, { ...lista, items: [item, { ...item, id: id(33) }] }],
+    ['referência com lista parcial', 4, { ...lista, hasNext: true }],
+    ['outra loja no detalhe', 5, { ...detalhe, merchantId: outra }],
+    ['vendável ausente', 6, []],
+    ['outro vendável também presente', 6, [venda, { ...venda, itemId: id(33) }]],
+    ['mudança de preço', 6, [{ ...venda, itemPrice: { value: 26 } }]],
+    ['nova ocupada', 7, { ...semProdutos, items: [{ ...item, categoryId: nova.id }] }],
+    ['nova com produtos avulsos', 7, { ...semProdutos, products: original.products }],
+    ['ID da nova trocado', 8, [anterior, { ...nova, id: id(33) }]],
+    ['nome da anterior mudou', 8, [nova, { ...anterior, name: 'Outro nome' }]],
+    ['detalhe e listagem divergentes', 10, { ...detalhe, products: [] }],
+    ['preço mudou na releitura', 11, [{ ...venda, itemPrice: { value: 27 } }]],
+    ['nova com opções avulsas na releitura', 12, { ...semProdutos, options: comGrupo.options }],
+    ['catálogo modificado durante a conferência', 13, [{ ...catalogo, modifiedAt: 2 }]],
+  ])('recusa %s sem chamar qualquer rota de escrita', async (_, numero, corpo) => {
+    expect((await conferir({ trocar: { [numero]: json(corpo) } })).estado).toBe('FALHA');
+  });
+
+  it.each(['grupoId','categoriaId','itemContextoId','produtoPrincipalIfoodId','codigoExterno','conteudoSha256'])(
+    'recusa divergência em %s da oferta persistida', async campo => {
+      const origem = { ...referencia, [campo]: campo === 'conteudoSha256' ? '0'.repeat(64) : id(68) };
+      expect((await conferir({ origem })).estado).toBe('FALHA');
+    });
+
+  it('recusa uma segunda captura internamente coerente mas com estoque alterado', async () => {
+    const mudanca = { ...item, stock: 9 };
+    const trocar = { 9: json({ ...lista, items: [mudanca] }), 10: json({ ...detalhe, item: mudanca }) };
+    expect((await conferir({ trocar })).estado).toBe('FALHA');
+  });
+
+  it.each([0,7,13])('não confirma se perder a autorização após %i leituras', async revogarDepois => {
+    const r = await conferir({ revogarDepois });
+    expect(r.estado).toBe('FALHA');
+    expect(r.recibo.chamadas).toHaveLength(revogarDepois);
+  });
+});
 
 describe('autorização e confirmação da gestão de catálogo TEST', () => {
   it('confere os itens e as três coleções do GET da categoria contra cada detalhe antes e depois do envio', async () => {

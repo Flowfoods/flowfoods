@@ -6,8 +6,9 @@ import { Campo, CAMPO, MARCAR } from '@/components/erp/ui/campos';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { formatarDinheiro, lerDinheiro } from '@/lib/erp/unidades';
 
-export function FormularioGestao({ etapa, acao, precoAtual, retomada, solicitar }: {
+export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferencia, solicitar }: {
   retomada: boolean;
+  conferencia: boolean;
   etapa: number; acao: string; precoAtual: number | null; solicitar: (dados: FormData) => Promise<RespostaDeAcao>;
 }) {
   const cadastro = etapa === 2 || etapa === 3;
@@ -71,16 +72,18 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, solicitar 
       </div>}
     </fieldset>
     <label className="flex min-h-11 items-center gap-3">
-      <input type="checkbox" name="confirmado" value={retomada ? 'retomar-categoria' : 'sim'} className={MARCAR} checked={confirmado}
+      <input type="checkbox" name="confirmado" value={conferencia ? 'conferir-categoria' : retomada ? 'retomar-categoria' : 'sim'} className={MARCAR} checked={confirmado}
         required disabled={bloqueado || !!problema || (pedePreco && !centavos)} onChange={e => confirmar(e.target.checked)} />
-      <span>{retomada
+      <span>{conferencia
+        ? 'Conferi o recibo HTTP 201 e vi a categoria vazia no Portal do Parceiro.'
+        : retomada
         ? 'Conferi o recibo e a ausência da categoria no Portal do Parceiro. Autorizo uma nova tentativa no iFood TEST.'
         : pedePreco && !problema && centavos
         ? `Confirmo o preço de ${formatarDinheiro(centavos)} e autorizo a alteração no iFood TEST.`
         : 'Autorizo esta alteração no iFood TEST.'}</span>
     </label>
     <button type="submit" className={classeDeBotao(etapa >= 6 ? 'perigo' : 'primario')} disabled={!confirmado || bloqueado || !!problema}>
-      {pendente ? 'Solicitando…' : retomada ? 'Retomar criação da categoria' : 'Enviar ao iFood TEST'}
+      {pendente ? 'Solicitando…' : conferencia ? 'Conferir categoria no iFood TEST' : retomada ? 'Retomar criação da categoria' : 'Enviar ao iFood TEST'}
     </button>
     <MensagemDeResposta resposta={resposta} />
   </form>;

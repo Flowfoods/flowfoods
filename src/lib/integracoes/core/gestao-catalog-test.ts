@@ -3,12 +3,12 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { contextoElegivelParaReleituraTest, ofertaDaReleitura } from './releitura-oferta-catalog-test';
-import { dadosParaRetomada, etapasVigentesCatalogTeste, ordemCatalogTeste } from './retomada-catalog-test';
+import { dadosParaConferencia, dadosParaRetomada, etapasVigentesCatalogTeste, ordemCatalogTeste } from './retomada-catalog-test';
 import { dadosCatalogTeste, etapasCatalog, planoCatalogTeste } from '../ifood/catalog-test-plano';
 import { montarUploadTeste } from '../ifood/catalog-test-alteracao';
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
-type Origem = NonNullable<Awaited<ReturnType<typeof ofertaDaReleitura>>>;
+type Origem = Pick<NonNullable<Awaited<ReturnType<typeof ofertaDaReleitura>>>, 'atual' | 'appId' | 'merchantId'>;
 
 // Habilitação exclusiva em ambos os serviços. O navegador nunca recebe nem escolhe o app, a loja ou o autor.
 export function destinoCatalogTeste(env: Ambiente, parceiro: string, oferta: string, origem: Origem, autor: string) {
@@ -28,6 +28,7 @@ const resumoRecibo = z.object({
 });
 const dadosProduto = z.object({nome:z.string(),centavos:z.number()});
 const dadosPreco = z.object({centavos:z.number()});
+const pedidoConferencia = z.strictObject({ conferir: z.literal(true) });
 const pedidoRetomada = z.strictObject({ retomar: z.literal(true) });
 
 export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: string, env: Ambiente = process.env) {
@@ -51,9 +52,11 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
       precoComposto: dadosPreco.safeParse(obter(4)).data?.centavos ?? composto?.centavos ?? null,
       precoQueijo: dadosPreco.safeParse(obter(5)).data?.centavos ?? (composto ? 350 : null),
       ...(dadosParaRetomada(historico) ? { retomada: true } : {}),
+      ...(dadosParaConferencia(historico) ? { conferencia: true } : {}),
       historico: historico.map(l => {
         const recibo = resumoRecibo.safeParse(l.recibo).data;
-        return { etapa:l.etapa, estado:l.estado, solicitadoEm:l.solicitadoEm, concluidoEm:l.concluidoEm,
+        return { ...(l.operacao === 'CONFERIR_CATEGORIA' ? { conferencia: true } : {}),
+          etapa:l.etapa, estado:l.estado, solicitadoEm:l.solicitadoEm, concluidoEm:l.concluidoEm,
           mensagem:recibo?.mensagem ?? '', http:recibo?.chamadas.flatMap(c => c.http === null ? [] : [c.http]) ?? [],
           duracaoMs:recibo?.duracaoMs ?? null };
       }),
@@ -67,7 +70,8 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
       confirmado !== true || !Number.isInteger(etapa) || !etapasCatalog[etapa-1]) return bloqueado;
   try {
     const retomar = etapa === 1 && pedidoRetomada.safeParse(entrada).success;
-    const novosDados = retomar ? null : dadosCatalogTeste(etapa, entrada);
+    const conferir = etapa === 1 && pedidoConferencia.safeParse(entrada).success;
+    const novosDados = retomar || conferir ? null : dadosCatalogTeste(etapa, entrada);
     return await ctx.cliente.transacao(async tx => {
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${'gestao-catalog-test:' + tx.parceiroId + ':' + ofertaId},0))::text`;
       const origem = await ofertaDaReleitura(tx, ofertaId);
@@ -77,8 +81,8 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
       if (historico.some(l => l.consultaSha256 !== origem.consultaSha256 ||
           l.conexaoId !== origem.conexaoId || l.usuarioId !== usuarioId)) return bloqueado;
       // O envio original nunca reabre uma falha. A confirmação de retomada nunca inicia uma nova sequência.
-      const dados = retomar ? dadosParaRetomada(historico) : novosDados;
-      const linhas = retomar ? [] : etapasVigentesCatalogTeste(historico);
+      const dados = conferir ? dadosParaConferencia(historico) : retomar ? dadosParaRetomada(historico) : novosDados;
+      const linhas = retomar || conferir ? [] : etapasVigentesCatalogTeste(historico);
       if (!dados || !linhas || linhas.length !== etapa - 1 || linhas.some(l => l.estado !== 'CONFIRMADO')) return bloqueado;
       let dadosDaFila: unknown = dados;
       if ('foto' in dados && dados.foto !== undefined) {
@@ -86,10 +90,10 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
         const foto = z.object({image:z.string().max(350000)}).parse(limpo.corpo).image;
         dadosDaFila = { ...dados, foto };
       }
-      const operacao = etapasCatalog[etapa-1][0];
+      const operacao = conferir ? 'CONFERIR_CATEGORIA' : etapasCatalog[etapa-1][0];
       const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dadosDaFila));
       planoCatalogTeste([...linhas, {etapa,operacao,estado:'EM_EXECUCAO',dados:json,recibo:null}]);
-      await tx.gestaoCatalogTest.create({data:{parceiroId:tx.parceiroId,ofertaId,usuarioId,etapa,operacao,tentativa:retomar?2:1,
+      await tx.gestaoCatalogTest.create({data:{parceiroId:tx.parceiroId,ofertaId,usuarioId,etapa,operacao,tentativa:conferir?3:retomar?2:1,
         dados:json,conexaoId:origem.conexaoId,consultaSha256:origem.consultaSha256}});
       return {ok:true,mensagem:'Etapa registrada. Confira o resultado antes de continuar.'};
     });

@@ -16,11 +16,14 @@ import { montarItemTeste, conferirItemTeste, type EntradaItemTeste } from './cat
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
+import { conferirCategoriaCriada } from './catalog-test-conferencia';
 
 type Registro = { metodo:string; etapa:string; http:number|null; tentativa:number; inicio:string; ms:number; requestId:string|null };
 type Recibo = { mensagem:string; chamadas:Registro[]; categoriaId?:string; imagem?:string; duracaoMs?:number };
 type Resultado = { estado:'CONFIRMADO'|'INCERTO'|'FALHA'; recibo:Recibo };
-type Alvo = { merchantId:string; appId:string; catalogoId:string; itemId:string };
+type Alvo = { merchantId:string; appId:string; catalogoId:string; itemId:string;
+  grupoId?:string; categoriaId?:string; itemContextoId?:string; produtoPrincipalIfoodId?:string|null;
+  codigoExterno?:string|null; conteudoSha256?:string };
 const exigir = (ok: boolean) => { if (!ok) throw new Error('Conferência indisponível.'); };
 const lojaDeclarada = z.object({merchantId:z.guid().optional()});
 const id = z.guid().toLowerCase();
@@ -30,6 +33,7 @@ const limiteChamadas = 40;
 export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[], d:DependenciasLeituraOferta,
   aindaAutorizado:()=>Promise<boolean>):Promise<Resultado> {
   const recibo:Recibo = {mensagem:'',chamadas:[]};
+  const somenteLeitura = linhas.at(-1)?.operacao === 'CONFERIR_CATEGORIA';
   let enviado = false, etapa = 'origem', inicio = 0;
   const agora = d.agora ?? Date.now;
   try {
@@ -39,6 +43,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       !segredoCombinaComAmbiente('TEST',app.nomeDoSegredo)) throw new Error('App inválido.');
     exigirConfiguracao([app.nomeDoSegredo],d.env);
     const n = linhas.length;
+    exigir(!somenteLeitura || (n === 1 && linhas[0].etapa === 1 && linhas[0].estado === 'EM_EXECUCAO'));
     const plano = planoCatalogTeste(linhas);
     const merchantId = id.parse(alvo.merchantId);
     const catalogId = segmentoCatalog.parse(alvo.catalogoId);
@@ -62,7 +67,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         }
         exigir(!!credencial && p.cabecalhos.Authorization === credencial);
         if (p.metodo !== 'GET') {
-          exigir(!efeitos.has(caminho) && caminho.startsWith(base + '/') && await aindaAutorizado());
+          exigir(!somenteLeitura && !efeitos.has(caminho) && caminho.startsWith(base + '/') && await aindaAutorizado());
           efeitos.add(caminho);
           inicio = agora();
           enviado = true;
@@ -81,6 +86,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         inicio:new Date(agora()-r.duracaoMs).toISOString(), ms:r.duracaoMs, requestId:id.safeParse(r.requestId).data ?? null}),
     });
     async function consultar(nome:string, c:ChamadaIfood) {
+      exigir(!somenteLeitura || c.metodo === 'GET');
       etapa = nome;
       const r = await cliente.chamar<unknown>(c);
       if (!r.ok || (c.metodo === 'GET' ? r.status !== 200 : ![200,201,202,204].includes(r.status))) {
@@ -121,7 +127,19 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     const mesmoNome = (c:{name:string})=>c.name.trim().toLowerCase() === plano.nomeCategoria.toLowerCase();
     const disponivel = (c:typeof antes[number],categoriaId:string) => c.id === categoriaId && mesmoNome(c) &&
       c.status === 'AVAILABLE' && (c.template == null || c.template === 'DEFAULT');
+    if (somenteLeitura) {
+      const categoriaId = await conferirCategoriaCriada(alvo,catalogoAtual.groupId,plano.nomeCategoria,antes,{
+        categorias:lista, listarItens, lerItem:lerExterno, autorizado:aindaAutorizado,
+        vendaveis:()=>ler('vendáveis',base + '/catalogs/' + catalogoAtual.groupId + '/sellableItems'),
+      });
+      await revalidar(true);
+      exigir(await aindaAutorizado());
+      recibo.categoriaId = categoriaId;
+      recibo.mensagem = 'Categoria de teste confirmada por leitura, sem novo envio.';
+      return {estado:'CONFIRMADO',recibo};
+    }
     if (n === 1) {
+      exigir(linhas[0].operacao === 'CRIAR_CATEGORIA');
       exigir(!antes.some(mesmoNome));
       // Reservar antes do POST as duas passagens pelo inventário e cinco chamadas:
       // revalidar o catálogo, criar, reler categorias, conferir a nova e reler o catálogo.
