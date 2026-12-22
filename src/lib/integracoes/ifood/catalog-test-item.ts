@@ -120,6 +120,10 @@ function exigir(condicao: unknown): asserts condicao {
   if (!condicao) throw new ErroContratoCatalog('ESQUEMA', 'O iFood não confirmou o item esperado no catálogo TEST.');
 }
 
+// O catálogo pode devolver o nome de exibição com outra capitalização.
+// Não remover espaços ou acentos e nunca aplicar a equivalência a códigos ou IDs.
+const mesmoNome = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** Mesmas identidades, sem depender da ordem das listas retornadas pelo iFood. */
 function indexar<T extends { id: string }>(lista: T[], quantidade: number) {
   const mapa = new Map(lista.map(registro => [registro.id, registro]));
@@ -149,11 +153,11 @@ export function conferirItemTeste(
 
   function conferirVenda(esperada: Opcao, venda: typeof flat.options[number], pausada: boolean) {
     const p = buscarProduto(esperada.produtoId);
-    exigir(p.name === esperada.nome && p.externalCode === esperada.produtoId);
+    exigir(mesmoNome(p.name, esperada.nome) && p.externalCode === esperada.produtoId);
     exigir(p.serving === undefined || p.serving === (esperada === item ? 'SERVES_1' : 'NOT_APPLICABLE'));
     exigir(!esperada.imagem || p.imagePath === esperada.imagem);
     exigir(venda.id === esperada.id && venda.productId === p.id && venda.externalCode === esperada.id);
-    exigir(venda.name === undefined || venda.name === p.name);
+    exigir(venda.name === undefined || mesmoNome(venda.name, p.name));
     exigir(venda.price.value === esperada.precoCentavos / 100 && venda.status === (pausada ? 'UNAVAILABLE' : 'AVAILABLE'));
     // Uma alteração no contexto muda a oferta efetiva mesmo se a raiz aparenta estar correta.
     const contexto = venda.contextModifiers?.[0];

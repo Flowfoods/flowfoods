@@ -22,6 +22,7 @@ const preco = z.int().min(1).max(99999);
 const categoria = z.strictObject({ lote: id });
 const produto = z.strictObject({ nome: texto.max(100), descricao: texto.max(500), centavos: preco,
   ids: z.array(id).min(2).max(10), foto: z.string().max(350000).optional() });
+export { produto as produtoCatalogTeste };
 const alterar = z.strictObject({ centavos: preco });
 const vazio = z.strictObject({});
 const objeto = z.object({ categoriaId: segmentoCatalog });
@@ -51,8 +52,10 @@ export type PlanoCatalogTeste = {
 function montarProduto(linha: LinhaCatalog): EntradaItemTeste {
   const { ids, nome, descricao, centavos, foto } = produto.parse(linha.dados);
   if (ids.length !== (linha.etapa === 2 ? 2 : 10) || new Set(ids).size !== ids.length) throw new Error('Identidade inválida.');
-  const imagem = linha.estado === 'CONFIRMADO' ? fotoSalva.parse(linha.recibo).imagem : undefined;
-  if (linha.estado === 'CONFIRMADO' && Boolean(foto) !== Boolean(imagem)) throw new Error('Imagem sem confirmação.');
+  const consulta = linha.operacao === 'CONFERIR_SIMPLES';
+  const anterior = consulta || linha.estado === 'CONFIRMADO';
+  const imagem = anterior ? fotoSalva.parse(linha.recibo).imagem : undefined;
+  if ((consulta && !foto) || (anterior && Boolean(foto) !== Boolean(imagem))) throw new Error('Imagem sem confirmação.');
   return { id: ids[0], produtoId: ids[1], nome, descricao, precoCentavos: centavos,
     ...(imagem ? { imagem } : {}), grupos: linha.etapa === 2 ? [] : [
       { id: ids[2], nome: 'Adicionais', min: 0, max: 2, opcoes: [
@@ -69,7 +72,8 @@ function montarProduto(linha: LinhaCatalog): EntradaItemTeste {
 export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
   const n = linhas.length;
   if (!n || n > etapasCatalog.length || linhas.some((l, i) => l.etapa !== i + 1 ||
-    (l.operacao !== etapasCatalog[i][0] && !(i === 0 && l.operacao === 'CONFERIR_CATEGORIA')) ||
+    (l.operacao !== etapasCatalog[i][0] && !(i === 0 && l.operacao === 'CONFERIR_CATEGORIA') &&
+      !(i === 1 && l.operacao === 'CONFERIR_SIMPLES' && linhas[0].operacao === 'CONFERIR_CATEGORIA')) ||
     (i < n - 1 ? l.estado !== 'CONFIRMADO' : l.estado !== 'EM_EXECUCAO'))) {
     throw new Error('Sequência não confirmada.');
   }
@@ -78,7 +82,9 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
   if (n === 1) return plano;
   plano.categoriaId = objeto.parse(linhas[0].recibo).categoriaId;
   const simples = plano.simples = montarProduto(linhas[1]);
-  if (n === 2 || n === 3) plano.foto = produto.parse(linhas[n - 1].dados).foto;
+  if ((n === 2 && linhas[1].operacao === 'CRIAR_SIMPLES') || n === 3) {
+    plano.foto = produto.parse(linhas[n - 1].dados).foto;
+  }
   if (n === 2) return plano;
   const composto = plano.composto = montarProduto(linhas[2]);
   const ids = [1,2].flatMap(i => produto.parse(linhas[i].dados).ids);

@@ -72,6 +72,7 @@ type Cenario = {
   aposPost?: Inventario;
   adicionais?: number;
   itens?: RespostaHttp;
+  conferirSimples?: (passagem:number) => RespostaHttp;
   revogarApos?: string;
   armazem?: ReturnType<typeof armazemEmMemoria>;
 };
@@ -93,7 +94,7 @@ async function executar(c: Cenario = {}, linhas: LinhaCatalog[] = [etapa]) {
     products: [{ id: id(6), externalCode: id(6), name: 'Produto', description: 'Teste' }],
     optionGroups: [], options: [],
   });
-  let autorizado = true, leiturasCatalogo = 0;
+  let autorizado = true, leiturasCatalogo = 0, passagens = 0;
   const transporte: Transporte = async p => {
     pedidos.push(p);
     const caminho = new URL(p.url).pathname;
@@ -124,17 +125,83 @@ async function executar(c: Cenario = {}, linhas: LinhaCatalog[] = [etapa]) {
       flats.set(criarItem + '/' + corpo.item.id + '/flat', corpo);
       return json({}, 202);
     }
+    if (p.metodo === 'GET' && caminho === criarItem + '/' + id(5) + '/flat' && c.conferirSimples) {
+      return c.conferirSimples(++passagens);
+    }
     if (p.metodo === 'GET' && flats.has(caminho)) return json(flats.get(caminho));
     inesperadas.push(p.metodo + ' ' + caminho);
     throw new Error('Rota fora da simulação.');
   };
-  const resultado = await executarEtapaCatalogTeste(alvo, linhas, {
+  const resultado = await executarEtapaCatalogTeste({ ...alvo, grupoId:catalogo.groupId, categoriaId:anterior.id,
+    produtoPrincipalIfoodId:itemOriginal.productId }, linhas, {
     env, transporte, buscarApp: async () => app, armazem: c.armazem ?? armazemEmMemoria(),
   }, async () => autorizado);
   expect(inesperadas).toEqual([]);
   expect(JSON.stringify(resultado)).not.toContain(privado);
   return { ...resultado, pedidos, escritas };
 }
+
+describe('conferência do item simples com foto já recebida', () => {
+  const imagem = loja + '/teste.jpg';
+  const produto = { id:id(6), name:'Test Produto', description:'Teste', externalCode:id(6), imagePath:imagem };
+  const item = { ...listado, productId:id(6), type:'DEFAULT', externalCode:id(5), name:'TEST Produto',
+    price:{value:24.5}, contextModifiers:[{catalogContext:'DEFAULT',status:'AVAILABLE',price:{value:24.5}}] };
+  const flat = { item, products:[produto], optionGroups:[], options:[] };
+  const primeira = { ...criada, operacao:'CONFERIR_CATEGORIA' };
+  const dados = { nome:'TEST Produto', descricao:'Teste', centavos:2450, ids:[id(5),id(6)],
+    foto:'data:image/png;base64,' + Buffer.from(PNG_LIMPO).toString('base64') };
+  const segunda = { ...simples, operacao:'CONFERIR_SIMPLES', dados, recibo:{ imagem } };
+  const linhas = [primeira, segunda];
+  const itens = json({ ...envelope, items:[item], products:[produto], optionGroups:[], options:[] });
+  const ok = { antes:[anterior,categoria], itens, conferirSimples:()=>json(flat) };
+
+  it('aceita a capitalização do nome e exige duas leituras estáveis sem nova escrita', async () => {
+    const r = await executar(ok,linhas);
+    expect(r.escritas).toEqual([]);
+    expect(r.estado).toBe('CONFIRMADO');
+    expect(r.recibo).toEqual({ imagem, mensagem:'Item simples confirmado por leitura, sem novo envio.',
+      chamadas:expect.any(Array) });
+    expect(r.recibo.chamadas.map(c=>[c.metodo,c.etapa,c.http])).toEqual(['lojas','catálogos','categorias',
+      'itens da categoria','conferir item','itens da categoria','conferir item','revalidar catálogo'].map(x=>['GET',x,200]));
+  });
+
+  it.each<[string, Cenario]>([
+    ['outra categoria', {antes:[anterior,{...categoria,name:'Outro'}]}],
+    ['item duplicado', {itens:json({...envelope,items:[listado,listado]})}],
+    ['outro item', {itens:json({...envelope,items:[{...listado,id:id(99)}]})}],
+    ['sem item', {itens:json(vazia)}],
+    ['outro preço na lista', {itens:json({...envelope,items:[{...item,price:{value:7}}],products:[produto],options:[],optionGroups:[]})}],
+    ['nome diferente', { conferirSimples:()=>json({...flat,products:[{...produto,name:'Test Produto!'}]}) }],
+    ['SKU diferente', { conferirSimples:()=>json({...flat,products:[{...produto,externalCode:id(9)}]}) }],
+    ['sem foto', { conferirSimples:()=>json({...flat,products:[{...produto,imagePath:undefined}]}) }],
+    ['foto trocada', { conferirSimples:()=>json({...flat,products:[{...produto,imagePath:loja+'/outra.png'}]}) }],
+    ['um centavo', { conferirSimples:()=>json({...flat,item:{...item,price:{value:24.51}}}) }],
+    ['erro de negócio', { conferirSimples:()=>json({...flat,error:privado}) }],
+    ['instabilidade', {itens:json(envelope),conferirSimples:passo=>json({...flat,versao:passo})}],
+    ['alteração concorrente', {antesDoPost:{catalogos:[{...catalogo,modifiedAt:2}]}}],
+    ['perda da autorização', {revogarApos:listarItens}],
+  ])('não envia produto ou foto e interrompe se houver %s', async (_,cenario) => {
+    const r=await executar({...ok,...cenario},linhas);
+    expect(r.escritas).toEqual([]);
+    expect(r.estado).toBe('FALHA');
+    expect(r.recibo.imagem).toBeUndefined();
+  });
+
+  it('bloqueia sem o comprovante da foto e com operação de consulta na posição errada',async()=>{
+    for(const invalidas of [[primeira,{...segunda,recibo:{}}],[{...segunda,etapa:1}],
+      [primeira,{...segunda,recibo:{imagem:outra+'/foto.png'}}],[criada,segunda]]) {
+      const r = await executar(ok,invalidas);
+      expect(r.estado).toBe('FALHA');
+      expect(r.escritas).toEqual([]);
+    }
+  });
+
+  it('usa a leitura confirmada na etapa do segundo item sem repetir a primeira foto',async()=>{
+    const r = await executar(ok,[primeira,{...segunda,estado:'CONFIRMADO'},criarComposto[2]]);
+    expect(r.escritas).toEqual(['PUT '+criarItem]);
+    expect(r.estado).toBe('CONFIRMADO');
+  });
+});
 
 describe('leitura específica de uma categoria após HTTP 201', () => {
   const etapaLeitura: LinhaCatalog = { ...etapa, operacao: 'CONFERIR_CATEGORIA' };

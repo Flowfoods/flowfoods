@@ -31,12 +31,14 @@ import { amostraMerchantJanelaEventsTestVigente, lerJanelaEventsTest, registrarA
   rodadaJanelaEventsTestVigente, solicitarJanelaEventsTest } from '@/lib/integracoes/core/janela-events-test';
 import type { Transporte } from '@/lib/integracoes/ifood/transporte';
 import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+import { PNG_LIMPO } from './erp-fotos-teste';
 
 const url = process.env.ERP_DB_TESTE;
 const nome = 'QA de catálogo e fichas';
 const observadoEm = '2026-11-29T12:00:00.000Z';
 const proveniencia = { observadoEm, consultaSha256: expect.stringMatching(/^[0-9a-f]{64}$/) };
 const itemId = randomUUID(), itemContexto = randomUUID(), sku = 'ABC-0';
+const fotoSimples = 'data:image/png;base64,' + Buffer.from(PNG_LIMPO).toString('base64');
 const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
   IFOOD_TEST_CLIENT_SECRET: 'fixture-local', INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64) };
 
@@ -674,6 +676,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     { caso:'fluxo completo com resumo do destino', bloqueio:0 },
     { caso:'fluxo completo após uma falha sem envio', bloqueio:0 },
     { caso:'fluxo completo após 201 sem confirmação', bloqueio:0 },
+    { caso:'fluxo completo após item simples sem confirmação', bloqueio:0 },
     { caso:'grupo independente no produto anterior', bloqueio:0 },
     { caso:'opção compartilhada', bloqueio:5 },
     { caso:'opção compartilhada', bloqueio:6 },
@@ -688,7 +691,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     { caso:'Queijo apenas na listagem externa', bloqueio:6 },
     { caso:'outra opção com o produto do Queijo', bloqueio:6 },
   ])('confere fila e transporte simulado sem repetir efeitos, $caso, bloqueio na etapa $bloqueio', async ({ caso, bloqueio }) => {
-    const conferir = caso === 'fluxo completo após 201 sem confirmação';
+    const conferirSimples = caso === 'fluxo completo após item simples sem confirmação';
+    const conferir = conferirSimples || caso === 'fluxo completo após 201 sem confirmação';
     const { alvo, oferta, cliente, ctx: base } = await prepararReleitura(conferir ? randomUUID() : undefined);
     const admin = await db.user.create({ data:{ email:randomUUID() + '@example.invalid' } });
     operadores.push(admin.id);
@@ -742,6 +746,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       return comGrupo(grupoExterno,opcaoId,queijo.productId,queijo.price.value);
     }
     const gravacoes:string[] = [];
+    const imagem = alvo.merchant + '/teste.png';
+    let primeiroDetalhe = conferirSimples;
     const retomar = conferir || caso === 'fluxo completo após uma falha sem envio';
     let primeiraLeitura = retomar;
     const transporte:Transporte = async req=>{
@@ -771,6 +777,10 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
           return resposta;
         }
         const flat = /^\/items\/([^/]+)\/flat$/.exec(rota);
+        if (flat && itens.has(flat[1]) && primeiroDetalhe) {
+          primeiroDetalhe = false;
+          return json({error:'RESPOSTA_INCONCLUSIVA'});
+        }
         if (flat && itens.has(flat[1])) return json(itens.get(flat[1]));
         return json({error:'NOT_FOUND'},404);
       }
@@ -784,9 +794,12 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         }
         return json({id:categoriaId},201);
       }
+      if (req.metodo === 'POST' && rota === '/image/upload' && dados.image === fotoSimples) {
+        return json({ imagePath:imagem },201);
+      }
       if (req.metodo === 'PUT' && rota === '/items' && dados.item.categoryId === categoriaId && !itens.has(dados.item.id)) {
         itens.set(dados.item.id,dados);
-        return json({},202);
+        return json({},conferirSimples && etapa === 2 ? 200 : 202);
       }
       const item = /^\/items\/([^/]+)$/.exec(rota);
       const recurso = item ? itens.get(item[1])?.item :
@@ -819,7 +832,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     }
     const falha = retomar ? await tentarSemEnvio() : null;
     for (etapa = 1; etapa <= 8; etapa++) {
-      const entrada = etapa === 2 || etapa === 3 ? {nome:'Pão de queijo ' + etapa, descricao:'Com acentuação',centavos:2550} :
+      const entrada = etapa === 2 || etapa === 3 ? {nome:'Pão de queijo ' + etapa, descricao:'Com acentuação',centavos:2550,
+        ...(conferirSimples && etapa === 2 ? { foto:fotoSimples } : {})} :
         etapa === 4 || etapa === 5 ? {centavos:etapa === 4 ? 2850 : 450} : {};
       if (!retomar || etapa !== 1) expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,etapa,entrada,true,config)).ok).toBe(true);
       await Promise.all([rodar(),rodar()]);
@@ -836,8 +850,25 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
         expect(gravacoes).toEqual(['POST /catalogs/menu/categories']);
       }
+      if (conferirSimples && etapa === 2) {
+        const incerta = linha;
+        expect(incerta).toMatchObject({estado:'INCERTO',operacao:'CRIAR_SIMPLES',recibo:{imagem}});
+        expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,2,entrada,true,config)).ok).toBe(false);
+        expect(await lerGestaoCatalogTeste(ctx,oferta.id,config)).toMatchObject({conferenciaSimples:true});
+        expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,2,{conferir:true},true,config)).ok).toBe(true);
+        await Promise.all([rodar(),rodar()]);
+        linha = await fila.findFirstOrThrow({where:{etapa:2,tentativa:2}});
+        expect(linha).toMatchObject({operacao:'CONFERIR_SIMPLES',estado:'CONFIRMADO',dados:incerta.dados,
+          recibo:{imagem,chamadas:leiturasSimples.map(passo=>({etapa:passo,metodo:'GET',http:200}))}});
+        expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
+        expect(gravacoes).toEqual(['POST /catalogs/menu/categories','POST /image/upload','PUT /items']);
+        const painel = JSON.stringify(await lerGestaoCatalogTeste(ctx,oferta.id,config));
+        for (const privado of [fotoSimples,imagem,alvo.merchant]) expect(painel).not.toContain(privado);
+      }
       for (const privado of ['fixture-local',alvo.merchant,oferta.itemId,produtoAnterior.id,grupoExterno,opcaoExterna,produtoExterno]) {
-        expect(JSON.stringify(linha.recibo)).not.toContain(privado);
+        // A imagem gravada no recibo interno tem como pasta o merchant. O painel omite esse caminho.
+        const recibo = JSON.stringify(linha.recibo);
+        expect(conferirSimples && etapa === 2 ? recibo.replace(imagem,'') : recibo).not.toContain(privado);
       }
       if (etapa === 1) expect(leiturasOriginais).toEqual(conferir ? [1,1,1] : [1,1]);
       if (etapa === bloqueio && conflitoNaLista) expect(conflitosNaLista).toContain(etapa);
@@ -854,10 +885,11 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         return;
       }
       expect(linha.estado, JSON.stringify(linha.recibo)).toBe('CONFIRMADO');
-      expect(gravacoes.length).toBe(etapa);
+      expect(gravacoes.length).toBe(etapa + (conferirSimples && etapa >= 2 ? 1 : 0));
     }
     const [simples, composto] = [...itens.keys()];
-    expect(gravacoes).toEqual(['POST /catalogs/menu/categories','PUT /items','PUT /items','PATCH /items/' + composto,
+    expect(gravacoes).toEqual(['POST /catalogs/menu/categories',...(conferirSimples ? ['POST /image/upload'] : []),
+      'PUT /items','PUT /items','PATCH /items/' + composto,
       'PATCH /options/price','PATCH /options/status','PATCH /items/' + simples,'PATCH /items/' + composto]);
     expect(itens.size).toBe(2);
     expect(itens.has(oferta.itemId)).toBe(false);
@@ -871,7 +903,9 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       expect((await retomada()).ok).toBe(false);
       const painel = await lerGestaoCatalogTeste(ctx,oferta.id,config);
       expect(painel?.retomada).toBeUndefined();
-      expect(painel?.historico.map(t=>t.etapa)).toEqual(conferir ? [1,1,1,2,3,4,5,6,7,8] : [1,1,2,3,4,5,6,7,8]);
+      expect(painel?.historico.map(t=>t.etapa)).toEqual([
+        1,1,...(conferir ? [1] : []),2,...(conferirSimples ? [2] : []),3,4,5,6,7,8,
+      ]);
       expect(painel?.historico.filter(t=>t.etapa===1).map(t=>t.estado)).toEqual(
         conferir ? ['FALHA','INCERTO','CONFIRMADO'] : ['FALHA','CONFIRMADO']);
     }
@@ -984,6 +1018,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     });
 
   const leiturasIniciais = ['lojas','catálogos','categorias','itens da categoria'];
+  const leiturasSimples = [...leiturasIniciais,'conferir item','itens da categoria','conferir item','revalidar catálogo'];
   const chamadasConsulta = [...leiturasIniciais,'conferir inventário','vendáveis','itens da categoria',
     'categorias','itens da categoria','conferir inventário','vendáveis','itens da categoria','revalidar catálogo'];
   const registros = (passos: string[]) => passos.map((etapa,i) => ({
@@ -1082,6 +1117,99 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
     expect(await fila.count()).toBe(4);
   }, 30000);
+
+  async function prepararSimplesIncerto(caso = '') {
+    const { fila, consulta, ctx, oferta, config } = await prepararCategoriaIncerta();
+    const categoria = await fila.create({data:consulta});
+    const where = {id:categoria.id};
+    await fila.update({where,data:{estado:'EM_EXECUCAO',iniciadoEm:new Date()}});
+    await fila.update({where,data:{estado:'CONFIRMADO',concluidoEm:new Date(),recibo:{
+      mensagem:'Categoria de teste confirmada por leitura, sem novo envio.',
+      chamadas:registros(chamadasConsulta),categoriaId:randomUUID(),
+    }}});
+    const imagem = oferta.merchantId + '/teste.png';
+    const dados = {nome:'Produto',descricao:'Teste',centavos:2450,ids:[randomUUID(),randomUUID()],foto:fotoSimples};
+    if (caso === 'sem foto') dados.foto='';
+    if (caso === 'identidade repetida') dados.ids[1]=dados.ids[0];
+    const envio = {...consulta,etapa:2,tentativa:1,operacao:'CRIAR_SIMPLES',dados};
+    const conferir = {...envio,tentativa:2,operacao:'CONFERIR_SIMPLES'};
+    await expect(fila.create({data:conferir})).rejects.toThrow();
+    const {id} = await fila.create({data:envio});
+    await fila.update({where:{id},data:{estado:'EM_EXECUCAO',iniciadoEm:new Date()}});
+    const chamadas = registros([...leiturasIniciais,'enviar foto','criar item','conferir item']);
+    chamadas[4].metodo='POST';
+    chamadas[4].http=201;
+    chamadas[5].metodo='PUT';
+    if (caso === 'ordem') chamadas.reverse();
+    if (caso === 'sem 201') chamadas[4].http=200;
+    if (caso === 'outro método') chamadas[5].metodo='PATCH';
+    if (caso === 'sem releitura') chamadas.pop();
+    if (caso === 'chamada extra') chamadas.push(chamadas[6]);
+    const incerta = await fila.update({where:{id},data:{
+      estado:caso === 'falha' ? 'FALHA' : 'INCERTO', concluidoEm:new Date(),recibo:{
+        mensagem:'Resultado incerto. Confira o catálogo e os registros antes de qualquer nova ação.',
+        chamadas,imagem:caso === 'sem imagem' ? '' : caso === 'outra loja' ? randomUUID() + '/teste.png' : imagem,
+        ...(caso === 'campo extra' ? {duracaoMs:1} : {}),
+      },
+    }});
+    const pedir = () => solicitarGestaoCatalogTeste(ctx,oferta.id,2,{conferir:true},true,config);
+    return {fila,ctx,oferta,config,imagem,incerta,conferir,pedir};
+  }
+
+  it.each(['ordem','sem 201','outro método','sem releitura','chamada extra','campo extra','falha',
+    'sem imagem','outra loja','sem foto','identidade repetida'])(
+    'conferência do item simples exige a criação incerta com foto e recibo exato (%s)', async caso => {
+      const { fila, conferir, pedir } = await prepararSimplesIncerto(caso);
+      expect((await pedir()).ok).toBe(false);
+      await expect(fila.create({data:conferir})).rejects.toThrow();
+      expect(await fila.count()).toBe(4);
+    });
+
+  it('só libera o composto após oito GETs do item simples, com a foto e todos os recibos preservados', async () => {
+    const { fila, ctx, oferta, config, imagem, incerta, conferir, pedir } = await prepararSimplesIncerto();
+    const painel = () => lerGestaoCatalogTeste(ctx,oferta.id,config);
+    const item = { nome:'Produto', descricao:'Teste', centavos:2450 };
+    const composto = () => solicitarGestaoCatalogTeste(ctx,oferta.id,3,item,true,config);
+    expect(await painel()).toMatchObject({conferenciaSimples:true,simples:null});
+    expect((await composto()).ok).toBe(false);
+    expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,2,{conferir:true},false,config)).ok).toBe(false);
+    for (const entrada of [item,{conferir:true,ids:conferir.dados.ids},{conferir:true,imagem},{retomar:true}]) {
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,2,entrada,true,config)).ok).toBe(false);
+    }
+    for (const alteracao of [{usuarioId:randomUUID()},{consultaSha256:'0'.repeat(64)},{conexaoId:randomUUID()},
+      {tentativa:1},{tentativa:3},{operacao:'CRIAR_SIMPLES'},{dados:{...conferir.dados,centavos:900}},
+      {dados:{...conferir.dados,ids:[randomUUID(),randomUUID()]}},{dados:{...conferir.dados,foto:''}}]) {
+      await expect(fila.create({data:{...conferir,...alteracao}})).rejects.toThrow();
+    }
+    const cliques = await Promise.all([pedir(),pedir()]);
+    expect(cliques.filter(r=>r.ok)).toHaveLength(1);
+    const leitura = await fila.findFirstOrThrow({where:{etapa:2,tentativa:2}});
+    expect(leitura).toMatchObject({...conferir,estado:'PENDENTE'});
+    const outro = await parceiro();
+    expect(await outro.gestaoCatalogTest.findFirst({where:{id:leitura.id}})).toBeNull();
+    if (perfil.rls) expect(await outro.sql`SELECT id FROM "GestaoCatalogTest" WHERE id=${leitura.id}`).toEqual([]);
+    const where = {id:leitura.id};
+    await fila.update({where,data:{estado:'EM_EXECUCAO',iniciadoEm:new Date()}});
+    expect((await composto()).ok).toBe(false);
+    const chamadas = registros(leiturasSimples);
+    const recibo = { chamadas, imagem, mensagem:'Item simples confirmado por leitura, sem novo envio.' };
+    const confirmar = (dados: typeof recibo) =>
+      fila.update({where,data:{estado:'CONFIRMADO',concluidoEm:new Date(),recibo:dados}});
+    const divergencias = [
+      {...recibo,imagem:oferta.merchantId + '/outra.png'}, {...recibo,mensagem:'Resultado desconhecido'},
+      {...recibo,duracaoMs:1}, {...recibo,chamadas:chamadas.slice(1)}, {...recibo,chamadas:[...chamadas].reverse()},
+      ...[{metodo:'PUT'},{http:201},{tentativa:2},{ms:-1},{inicio:'inválido'},{extra:true}].map(alteracao =>
+        ({...recibo,chamadas:[{...chamadas[0],...alteracao},...chamadas.slice(1)]})),
+    ];
+    for (const dados of divergencias) await expect(confirmar(dados)).rejects.toThrow();
+    await confirmar(recibo);
+    await expect(confirmar(recibo)).rejects.toThrow();
+    expect((await pedir()).ok).toBe(false);
+    expect(await painel()).toMatchObject({simples:item.nome,precoSimples:item.centavos});
+    expect((await composto()).ok).toBe(true);
+    expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
+    expect(await fila.count()).toBe(6);
+  },30000);
 
   it('gestão Catalog TEST exige a origem e a sequência e bloqueia reenvio após timeout', async () => {
     const { cliente, oferta, ctx, alvo } = await prepararReleitura();

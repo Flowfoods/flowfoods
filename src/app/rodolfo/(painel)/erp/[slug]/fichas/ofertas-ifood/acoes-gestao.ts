@@ -41,12 +41,16 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
   }
   const confirmacao = texto(dados, 'confirmado');
   const retomada = etapa === 1 && confirmacao === 'retomar-categoria';
-  const conferir = etapa === 1 && confirmacao === 'conferir-categoria';
+  const conferirSimples = etapa === 2 && confirmacao === 'conferir-simples';
+  if (conferirSimples && Array.from(dados.keys()).some(campo => campo !== 'confirmado')) {
+    return recusar('Para conferir o item, use apenas a confirmação de leitura.');
+  }
+  const conferir = (etapa === 1 && confirmacao === 'conferir-categoria') || conferirSimples;
   const confirmado = confirmacao === 'sim' || retomada || conferir;
   if (!confirmado) return recusar('Confirme a alteração no iFood TEST.');
 
   let entrada: unknown = conferir ? { conferir: true } : retomada ? { retomar: true } : {};
-  if (etapa >= 2 && etapa <= 5) {
+  if (!conferir && etapa >= 2 && etapa <= 5) {
     const preco = texto(dados, 'preco');
     const centavos = /^\d{1,3}(,\d{1,2})?$/.test(preco) ? lerDinheiro(preco) : null;
     if (centavos === null || centavos < 1 || centavos > 99999) return recusar('Informe um preço entre R$ 0,01 e R$ 999,99.');

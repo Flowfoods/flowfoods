@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { GestaoCatalogTest } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { dadosParaConferencia, dadosParaRetomada, etapasVigentesCatalogTeste } from '@/lib/integracoes/core/retomada-catalog-test';
+import { dadosParaConferencia, dadosParaConferenciaSimples, dadosParaRetomada,
+  etapasVigentesCatalogTeste } from '@/lib/integracoes/core/retomada-catalog-test';
+import { planoCatalogTeste } from '@/lib/integracoes/ifood/catalog-test-plano';
+import { PNG_LIMPO } from './erp-fotos-teste';
 
 const inicio = '2026-01-02T03:04:05.123Z';
 const chamadas = ['lojas','catálogos','categorias','itens da categoria'].map((etapa,i) => ({
@@ -108,5 +111,101 @@ describe('conferência de categoria por leitura após o HTTP 201', () => {
         expect(etapasVigentesCatalogTeste([...anteriores,incorreta])).toBeNull();
       });
     }
+  });
+
+  describe('conferência do item simples com foto na mesma categoria', () => {
+    const loja = randomUUID();
+    const imagem = loja + '/foto.png';
+    const dados = { nome:'Bolo', descricao:'Fatia de bolo', centavos:1234, ids:[randomUUID(),randomUUID()],
+      foto:'data:image/png;base64,' + Buffer.from(PNG_LIMPO).toString('base64') };
+    const criacao = [ ...chamadas, { ...get('enviar foto'), metodo:'POST', http:201 },
+      { ...get('criar item'), metodo:'PUT' }, get('conferir item') ];
+    const item = { ...falha, id:randomUUID(), etapa:2, operacao:'CRIAR_SIMPLES', dados, estado:'INCERTO',
+      recibo:{ mensagem:incerta.recibo.mensagem, imagem, chamadas:criacao } };
+    const historico = [...anteriores,linha,item];
+    const leituras = [...chamadas,get('conferir item'),get('itens da categoria'),get('conferir item'),get('revalidar catálogo')];
+    const confirmada = { ...item, id:randomUUID(), tentativa:2, operacao:'CONFERIR_SIMPLES', estado:'CONFIRMADO',
+      recibo:{ mensagem:'Item simples confirmado por leitura, sem novo envio.', imagem, chamadas:leituras } };
+    const emCurso = { ...confirmada, estado:'EM_EXECUCAO', concluidoEm:null, recibo:null };
+    const pendente = { ...emCurso, estado:'PENDENTE', iniciadoEm:null };
+    const composto = { ...pendente, id:randomUUID(), etapa:3, tentativa:1, operacao:'CRIAR_COMPOSTO' };
+    const vigentes = (...linhas: GestaoCatalogTest[]) => etapasVigentesCatalogTeste([...historico,...linhas], loja);
+
+    it('preserva a criação incerta e só recupera a imagem para a consulta, sem novo upload', () => {
+      const antes = structuredClone([...historico,pendente,emCurso]);
+      expect(dadosParaConferenciaSimples(historico,loja)).toEqual({dados,imagem});
+      expect(vigentes()).toEqual([linha,item]);
+      for (const consulta of [pendente,emCurso]) {
+        expect(dadosParaConferenciaSimples([...historico,consulta],loja)).toBeUndefined();
+        expect(vigentes(consulta)).toEqual([linha,{...consulta,recibo:{imagem}}]);
+        expect(vigentes(consulta,composto)).toBeNull();
+      }
+      const plano = planoCatalogTeste(vigentes(emCurso)!);
+      expect(plano.simples).toMatchObject({id:dados.ids[0],produtoId:dados.ids[1],imagem});
+      expect(plano.foto).toBeUndefined();
+      expect([...historico,pendente,emCurso]).toEqual(antes);
+      expect(vigentes(confirmada,composto)).toEqual([linha,confirmada,composto]);
+      expect(vigentes(composto)).toBeNull();
+      expect(vigentes(confirmada,confirmada)).toBeNull();
+      for (const estado of ['INCERTO','FALHA']) {
+        const encerrada = {...confirmada,estado,recibo:{mensagem:'Sem confirmação.',chamadas:[]}};
+        expect(vigentes(encerrada)).toEqual([linha,encerrada]);
+        expect(vigentes(encerrada,composto)).toBeNull();
+        expect(dadosParaConferenciaSimples([...historico,encerrada],loja)).toBeUndefined();
+      }
+    });
+
+    it('exige as três linhas de categoria confirmada, o cadastro original e a loja da foto', () => {
+      for (const h of [[], [item], [linha,item], [...anteriores,item], [...anteriores,{...linha,estado:'PENDENTE'},item],
+        [...anteriores,{...linha,recibo:null},item], [falha,{...incerta,estado:'CONFIRMADO'},linha,item],
+        [...historico,composto], [...historico,confirmada]]) {
+        expect(dadosParaConferenciaSimples(h,loja)).toBeUndefined();
+      }
+      expect(dadosParaConferenciaSimples(historico,randomUUID())).toBeUndefined();
+      expect(etapasVigentesCatalogTeste([...historico,emCurso])).toBeNull();
+      expect(etapasVigentesCatalogTeste([...historico,confirmada],randomUUID())).toBeNull();
+      expect(vigentes({...emCurso,recibo:{imagem}})).toBeNull();
+      expect(vigentes({...pendente,iniciadoEm:new Date(inicio)})).toBeNull();
+    });
+
+    it.each([{parceiroId:randomUUID()},{usuarioId:randomUUID()},{ofertaId:randomUUID()},
+      {conexaoId:randomUUID()},{consultaSha256:'b'.repeat(64)},{iniciadoEm:null},{concluidoEm:null},
+      {etapa:3},{tentativa:3},{operacao:'CRIAR_COMPOSTO'},{recibo:null}])(
+      'não aceita troca de origem ou de etapa na criação ou na leitura %#', divergencia => {
+        const h = [...anteriores,linha,{...item,...divergencia}];
+        expect(dadosParaConferenciaSimples(h,loja)).toBeUndefined();
+        expect(etapasVigentesCatalogTeste([...h,confirmada],loja)).toBeNull();
+        expect(vigentes({...confirmada,...divergencia})).toBeNull();
+      });
+
+    it('recusa campos extras, dados inválidos, foto divergente, troca de preço ou de identificadores', () => {
+      for (const alteracao of [{foto:''},{foto:'data:image/png;base64,AAAA'},{ids:[dados.ids[0],dados.ids[0]]},
+        {ids:[...dados.ids,randomUUID()]},{centavos:0},{descricao:' '},{nome:' Bolo'},{extra:1}]) {
+        const invalido = {...item,dados:{...dados,...alteracao}};
+        expect(dadosParaConferenciaSimples([...anteriores,linha,invalido],loja)).toBeUndefined();
+      }
+      for (const alteracao of [{nome:'Doce'},{descricao:'Outra'},{centavos:1235},{ids:[...dados.ids].reverse()},{foto:''}]) {
+        expect(vigentes({...confirmada,dados:{...dados,...alteracao}})).toBeNull();
+      }
+      for (const alteracao of [{imagem:''},{imagem:loja + '/../foto.jpg'},{mensagem:'Outra'},{duracaoMs:0}]) {
+        const invalido = {...item,recibo:{...item.recibo,...alteracao}};
+        expect(dadosParaConferenciaSimples([...anteriores,linha,invalido],loja)).toBeUndefined();
+        expect(vigentes({...confirmada,recibo:{...confirmada.recibo,...alteracao}})).toBeNull();
+      }
+      expect(vigentes({...confirmada,recibo:{...confirmada.recibo,imagem:loja + '/outra.png'}})).toBeNull();
+    });
+
+    it('confere todos os passos, os métodos e os códigos HTTP sem tolerar chamadas extras', () => {
+      const divergencias = (originais: typeof chamadas) => [originais.slice(1), [...originais,get('conferir item')],
+        ...[{metodo:'PATCH'},{etapa:'outra'},{tentativa:2},{http:202},{requestId:'inválido'},{ms:-1},{erro:true}]
+          .flatMap(mudanca=>originais.map((_,i)=>originais.map((c,j)=>i===j ? {...c,...mudanca} : c)))];
+      for (const chamadas of divergencias(criacao)) {
+        const invalido = {...item,recibo:{...item.recibo,chamadas}};
+        expect(dadosParaConferenciaSimples([...anteriores,linha,invalido],loja)).toBeUndefined();
+      }
+      for (const chamadas of divergencias(leituras)) {
+        expect(vigentes({...confirmada,recibo:{...confirmada.recibo,chamadas}})).toBeNull();
+      }
+    });
   });
 });
