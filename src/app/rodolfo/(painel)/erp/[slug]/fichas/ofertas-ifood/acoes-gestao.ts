@@ -41,7 +41,8 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
   }
   const confirmacao = texto(dados, 'confirmado');
   const retomada = etapa === 1 && confirmacao === 'retomar-categoria';
-  const conferirSimples = etapa === 2 && confirmacao === 'conferir-simples';
+  const reconferir = etapa === 2 && confirmacao === 'conferir-foto';
+  const conferirSimples = reconferir || (etapa === 2 && confirmacao === 'conferir-simples');
   if (conferirSimples && Array.from(dados.keys()).some(campo => campo !== 'confirmado')) {
     return recusar('Para conferir o item, use apenas a confirmação de leitura.');
   }
@@ -49,7 +50,7 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
   const confirmado = confirmacao === 'sim' || retomada || conferir;
   if (!confirmado) return recusar('Confirme a alteração no iFood TEST.');
 
-  let entrada: unknown = conferir ? { conferir: true } : retomada ? { retomar: true } : {};
+  let entrada: unknown = reconferir ? { reconferir: true } : conferir ? { conferir: true } : retomada ? { retomar: true } : {};
   if (!conferir && etapa >= 2 && etapa <= 5) {
     const preco = texto(dados, 'preco');
     const centavos = /^\d{1,3}(,\d{1,2})?$/.test(preco) ? lerDinheiro(preco) : null;

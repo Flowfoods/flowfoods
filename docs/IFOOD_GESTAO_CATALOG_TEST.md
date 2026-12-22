@@ -43,6 +43,14 @@ Após confirmação do operador, o servidor usa os dados originais e o caminho d
 
 O histórico preserva os dois recibos, e o item simples conta uma vez. Somente a confirmação permite cadastrar o item com complementos. A migração de conferência do item simples deve ser aplicada antes da atualização do web e do worker.
 
+### Nova conferência após a leitura da foto
+
+O upload retorna um caminho relativo da loja. O detalhe do produto pode exibir esse caminho ou a URL completa com o prefixo literal `https://static-images.ifood.com.br/pratos/`. Em ambos os casos, o identificador da loja e o nome do arquivo precisam coincidir exatamente com o recibo. O ERP não baixa a imagem nem segue redirecionamentos. O recibo conserva o caminho original.
+
+Se a primeira consulta do item simples parou logo após a leitura do detalhe com cinco GETs HTTP 200, confira o histórico e abra a categoria exclusiva no Portal do Parceiro. Verifique se há um único item com a foto e o preço esperados. Se todos os dados conferirem, use **Conferir novamente no iFood TEST**. A confirmação anterior não serve para esta ação.
+
+A nova consulta mantém as duas tentativas anteriores imutáveis e usa os dados do envio original. Ela exige a mesma origem e as mesmas oito leituras da primeira conferência completa. Uma nova falha mantém o bloqueio. Não há repetição automática ou novo cadastro. Aplique a migração de reconferência antes de atualizar a interface e o worker.
+
 ## Verificação
 
 Use o PostgreSQL descartável e os três perfis da esteira. Execute as migrations e os testes `catalog-test-*`, `ifood-previa-catalog-ficha.db.test.ts` e `erp-tenant-portao.test.ts` com os demais testes da integração. O transporte dos testes é simulado.

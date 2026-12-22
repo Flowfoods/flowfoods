@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { contextoElegivelParaReleituraTest, ofertaDaReleitura } from './releitura-oferta-catalog-test';
-import { dadosParaConferencia, dadosParaConferenciaSimples, dadosParaRetomada,
+import { dadosParaConferencia, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
   etapasVigentesCatalogTeste, ordemCatalogTeste } from './retomada-catalog-test';
 import { dadosCatalogTeste, etapasCatalog, planoCatalogTeste } from '../ifood/catalog-test-plano';
 import { montarUploadTeste } from '../ifood/catalog-test-alteracao';
@@ -30,6 +30,7 @@ const resumoRecibo = z.object({
 const dadosProduto = z.object({nome:z.string(),centavos:z.number()});
 const dadosPreco = z.object({centavos:z.number()});
 const pedidoConferencia = z.strictObject({ conferir: z.literal(true) });
+const pedidoReconferencia = z.strictObject({ reconferir: z.literal(true) });
 const pedidoRetomada = z.strictObject({ retomar: z.literal(true) });
 
 export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: string, env: Ambiente = process.env) {
@@ -55,10 +56,12 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
       ...(dadosParaRetomada(historico) ? { retomada: true } : {}),
       ...(dadosParaConferencia(historico) ? { conferencia: true } : {}),
       ...(dadosParaConferenciaSimples(historico, origem.merchantId) ? { conferenciaSimples: true } : {}),
+      ...(dadosParaReconferenciaSimples(historico, origem.merchantId) ? { reconferenciaSimples: true } : {}),
       historico: historico.map(l => {
         const recibo = resumoRecibo.safeParse(l.recibo).data;
         const conferencia = l.operacao === 'CONFERIR_CATEGORIA' || l.operacao === 'CONFERIR_SIMPLES';
         return { ...(conferencia ? { conferencia: true } : {}),
+          ...(l.operacao === 'CONFERIR_SIMPLES' && l.tentativa === 3 ? { reconferencia: true } : {}),
           etapa:l.etapa, estado:l.estado, solicitadoEm:l.solicitadoEm, concluidoEm:l.concluidoEm,
           mensagem:recibo?.mensagem ?? '', http:recibo?.chamadas.flatMap(c => c.http === null ? [] : [c.http]) ?? [],
           duracaoMs:recibo?.duracaoMs ?? null };
@@ -74,7 +77,8 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
   try {
     const retomar = etapa === 1 && pedidoRetomada.safeParse(entrada).success;
     const conferir = etapa === 1 && pedidoConferencia.safeParse(entrada).success;
-    const conferirSimples = etapa === 2 && pedidoConferencia.safeParse(entrada).success;
+    const reconferir = etapa === 2 && pedidoReconferencia.safeParse(entrada).success;
+    const conferirSimples = reconferir || (etapa === 2 && pedidoConferencia.safeParse(entrada).success);
     const novosDados = retomar || conferir || conferirSimples ? null : dadosCatalogTeste(etapa, entrada);
     return await ctx.cliente.transacao(async tx => {
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${'gestao-catalog-test:' + tx.parceiroId + ':' + ofertaId},0))::text`;
@@ -85,11 +89,12 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
       if (historico.some(l => l.consultaSha256 !== origem.consultaSha256 ||
           l.conexaoId !== origem.conexaoId || l.usuarioId !== usuarioId)) return bloqueado;
       // O envio original nunca reabre uma falha. A confirmação de retomada nunca inicia uma nova sequência.
-      const simples = conferirSimples ? dadosParaConferenciaSimples(historico, origem.merchantId) : undefined;
+      const preparar = reconferir ? dadosParaReconferenciaSimples : dadosParaConferenciaSimples;
+      const simples = conferirSimples ? preparar(historico, origem.merchantId) : undefined;
       if (conferirSimples && !simples) return bloqueado;
       const dados = conferir ? dadosParaConferencia(historico) : retomar ? dadosParaRetomada(historico) :
         simples?.dados ?? novosDados;
-      const anteriores = simples ? historico.slice(0, -1) : historico;
+      const anteriores = simples ? historico.slice(0, 3) : historico;
       const linhas = retomar || conferir ? [] : etapasVigentesCatalogTeste(anteriores, origem.merchantId);
       if (!dados || !linhas || linhas.length !== etapa - 1 || linhas.some(l => l.estado !== 'CONFIRMADO')) return bloqueado;
       let dadosDaFila: unknown = dados;
@@ -99,7 +104,7 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
         dadosDaFila = { ...dados, foto };
       }
       const operacao = conferir ? 'CONFERIR_CATEGORIA' : simples ? 'CONFERIR_SIMPLES' : etapasCatalog[etapa-1][0];
-      const tentativa = conferir ? 3 : retomar || simples ? 2 : 1;
+      const tentativa = conferir || reconferir ? 3 : retomar || simples ? 2 : 1;
       const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dadosDaFila));
       const recibo = simples ? { imagem: simples.imagem } : null;
       planoCatalogTeste([...linhas, {etapa,operacao,estado:'EM_EXECUCAO',dados:json,recibo}]);

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { GestaoCatalogTest } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { dadosParaConferencia, dadosParaConferenciaSimples, dadosParaRetomada,
+import { dadosParaConferencia, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
   etapasVigentesCatalogTeste } from '@/lib/integracoes/core/retomada-catalog-test';
 import { planoCatalogTeste } from '@/lib/integracoes/ifood/catalog-test-plano';
 import { PNG_LIMPO } from './erp-fotos-teste';
@@ -130,6 +130,57 @@ describe('conferência de categoria por leitura após o HTTP 201', () => {
     const pendente = { ...emCurso, estado:'PENDENTE', iniciadoEm:null };
     const composto = { ...pendente, id:randomUUID(), etapa:3, tentativa:1, operacao:'CRIAR_COMPOSTO' };
     const vigentes = (...linhas: GestaoCatalogTest[]) => etapasVigentesCatalogTeste([...historico,...linhas], loja);
+    const parada = { ...confirmada, estado:'FALHA', recibo: {
+      mensagem:'O item não foi confirmado por leitura. Confira o histórico e a oferta no Portal. Nenhum produto foi reenviado.',
+      chamadas:leituras.slice(0,5),
+    } };
+    const nova = { ...confirmada, id:randomUUID(), tentativa:3 };
+
+    it('só a falha de leitura no detalhe habilita uma nova consulta, sem mutação ou reenvio', () => {
+      const h = [...historico,parada];
+      const antes = structuredClone(h);
+      expect(dadosParaReconferenciaSimples(h,loja)).toEqual({dados,imagem});
+      expect(dadosParaReconferenciaSimples(h,randomUUID())).toBeUndefined();
+      expect(dadosParaReconferenciaSimples(historico,loja)).toBeUndefined();
+      expect(dadosParaConferenciaSimples(h,loja)).toBeUndefined();
+      for (const consulta of [pendente,emCurso]) {
+        const terceira = { ...consulta, tentativa:3, id:nova.id };
+        expect(vigentes(parada,terceira)).toEqual([linha,{ ...terceira,recibo:{imagem} }]);
+        expect(vigentes(parada,terceira,composto)).toBeNull();
+        if (consulta === emCurso) {
+          const plano = planoCatalogTeste(vigentes(parada,terceira)!);
+          expect(plano.simples).toMatchObject({id:dados.ids[0],imagem});
+          expect(plano.foto).toBeUndefined();
+        }
+      }
+      expect(vigentes(parada,nova,composto)).toEqual([linha,nova,composto]);
+      expect(vigentes(parada,nova,nova)).toBeNull();
+      expect(vigentes(parada,confirmada)).toBeNull();
+      expect(vigentes(nova)).toBeNull();
+      expect(vigentes(parada,{...nova,recibo:{...nova.recibo,imagem:loja+'/outra.jpg'}})).toBeNull();
+      for (const encerrada of [nova,{...parada,id:nova.id,tentativa:3}]) {
+        expect(dadosParaReconferenciaSimples([...h,encerrada],loja)).toBeUndefined();
+      }
+      expect(h).toEqual(antes);
+    });
+
+    it('bloqueia uma nova consulta para recibo divergente, trocas de origem e troca de item', () => {
+      const registro = parada.recibo;
+      const invalidos = [confirmada,pendente,emCurso,{...parada,estado:'INCERTO'},
+        {...parada,concluidoEm:null},{...parada,tentativa:3},{...parada,usuarioId:randomUUID()},
+        {...parada,dados:{...dados,centavos:999}},{...parada,recibo:{...registro,imagem}},
+        {...parada,recibo:{...registro,mensagem:'Outro'}},
+        ...[registro.chamadas.slice(1),[...registro.chamadas,get('catálogos')],
+          ...registro.chamadas.flatMap((_,i)=>[{metodo:'PUT'},{http:201},{etapa:'outra'},{tentativa:2}]
+            .map(m=>registro.chamadas.map((c,j)=>i===j?{...c,...m}:c)))].map(chamadas=>({...parada,recibo:{...registro,chamadas}})),
+      ];
+      for (const linha of invalidos) {
+        expect(dadosParaReconferenciaSimples([...historico,linha],loja)).toBeUndefined();
+        expect(vigentes(linha,nova)).toBeNull();
+      }
+      expect(vigentes(parada,{...nova,ofertaId:randomUUID()})).toBeNull();
+      expect(vigentes(parada,{...nova,dados:{...dados,centavos:999}})).toBeNull();
+    });
 
     it('preserva a criação incerta e só recupera a imagem para a consulta, sem novo upload', () => {
       const antes = structuredClone([...historico,pendente,emCurso]);

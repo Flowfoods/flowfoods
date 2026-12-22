@@ -34,13 +34,14 @@ const listarAnteriores = base + '/categories/' + anterior.id + '/items';
 const criarItem = base + '/items';
 const relerOriginal = criarItem + '/' + alvo.itemId + '/flat';
 const upload = base + '/image/upload';
+const pratos = 'https://static-images.ifood.com.br/pratos/';
 const privado = 'detalhe-privado-sintetico';
 const criada: LinhaCatalog = { ...etapa, estado: 'CONFIRMADO', recibo: { categoriaId: categoria.id } };
 const simples: LinhaCatalog = { etapa: 2, operacao: 'CRIAR_SIMPLES', estado: 'EM_EXECUCAO', recibo: null,
   dados: { nome: 'Produto', descricao: 'Teste', ids: [id(5), id(6)], centavos: 2450 } };
+const dadosComposto = { nome: 'Composto', descricao: 'Teste', ids: Array.from({ length: 10 }, (_, i) => id(i + 7)), centavos: 3000 };
 const criarComposto: LinhaCatalog[] = [criada, { ...simples, estado: 'CONFIRMADO', recibo: {} },
-  { etapa: 3, operacao: 'CRIAR_COMPOSTO', estado: 'EM_EXECUCAO', recibo: null,
-    dados: { nome: 'Composto', descricao: 'Teste', ids: Array.from({ length: 10 }, (_, i) => id(i + 7)), centavos: 3000 } }];
+  { etapa: 3, operacao: 'CRIAR_COMPOSTO', estado: 'EM_EXECUCAO', recibo: null, dados: dadosComposto }];
 const listado = { id: id(5), categoryId: categoria.id, status: 'AVAILABLE' };
 const envelope = { categoryId: categoria.id, items: [listado] };
 const itemOriginal = { id: alvo.itemId, categoryId: anterior.id, productId: id(20), status: 'AVAILABLE',
@@ -73,6 +74,8 @@ type Cenario = {
   adicionais?: number;
   itens?: RespostaHttp;
   conferirSimples?: (passagem:number) => RespostaHttp;
+  imagemUpload?: string;
+  imagemAposPut?: string;
   revogarApos?: string;
   armazem?: ReturnType<typeof armazemEmMemoria>;
 };
@@ -119,9 +122,10 @@ async function executar(c: Cenario = {}, linhas: LinhaCatalog[] = [etapa]) {
       return c.post ?? json({ id: categoria.id }, 201);
     }
     if (p.metodo === 'GET' && caminho === listarItens) return c.itens ?? json([]);
-    if (p.metodo === 'POST' && caminho === upload) return json({ imagePath: loja + '/teste.png' });
+    if (p.metodo === 'POST' && caminho === upload) return json({ imagePath: c.imagemUpload ?? loja + '/teste.png' });
     if (p.metodo === 'PUT' && caminho === criarItem) {
       const corpo = JSON.parse(p.corpo!);
+      if (c.imagemAposPut !== undefined) corpo.products[0].imagePath = c.imagemAposPut;
       flats.set(criarItem + '/' + corpo.item.id + '/flat', corpo);
       return json({}, 202);
     }
@@ -154,15 +158,31 @@ describe('conferência do item simples com foto já recebida', () => {
   const linhas = [primeira, segunda];
   const itens = json({ ...envelope, items:[item], products:[produto], optionGroups:[], options:[] });
   const ok = { antes:[anterior,categoria], itens, conferirSimples:()=>json(flat) };
+  const comUrl = { ...produto, imagePath: pratos + imagem };
+  const leituraComUrl = {
+    ...ok, itens: json({ ...envelope, items:[item], products:[comUrl], optionGroups:[], options:[] }),
+    conferirSimples: () => json({ ...flat, products:[comUrl] }),
+  };
 
-  it('aceita a capitalização do nome e exige duas leituras estáveis sem nova escrita', async () => {
-    const r = await executar(ok,linhas);
+  it.each<[string, Cenario]>([['caminho relativo', ok], ['URL exata', leituraComUrl]])(
+    'aceita a capitalização do nome e exige duas leituras estáveis com %s sem nova escrita', async (_,cenario) => {
+      const r = await executar(cenario,linhas);
+      expect(r.escritas).toEqual([]);
+      expect(r.estado).toBe('CONFIRMADO');
+      expect(r.recibo).toEqual({ imagem, mensagem:'Item simples confirmado por leitura, sem novo envio.',
+        chamadas:expect.any(Array) });
+      expect(r.recibo.chamadas.map(c=>[c.metodo,c.etapa,c.http])).toEqual(['lojas','catálogos','categorias',
+        'itens da categoria','conferir item','itens da categoria','conferir item','revalidar catálogo'].map(x=>['GET',x,200]));
+    });
+
+  it('interrompe a segunda leitura se a foto mudar, mesmo quando a lista reduzida contém apenas o item', async () => {
+    const r = await executar({ ...ok, itens:json(envelope), conferirSimples:passo=>json({ ...flat,
+      products:[passo === 1 ? comUrl : { ...comUrl, imagePath: pratos + outra + '/teste.jpg' }],
+    }) },linhas);
+    expect(r.estado).toBe('FALHA');
     expect(r.escritas).toEqual([]);
-    expect(r.estado).toBe('CONFIRMADO');
-    expect(r.recibo).toEqual({ imagem, mensagem:'Item simples confirmado por leitura, sem novo envio.',
-      chamadas:expect.any(Array) });
-    expect(r.recibo.chamadas.map(c=>[c.metodo,c.etapa,c.http])).toEqual(['lojas','catálogos','categorias',
-      'itens da categoria','conferir item','itens da categoria','conferir item','revalidar catálogo'].map(x=>['GET',x,200]));
+    expect(r.recibo.chamadas).toHaveLength(7);
+    expect(r.recibo.imagem).toBeUndefined();
   });
 
   it.each<[string, Cenario]>([
@@ -175,6 +195,7 @@ describe('conferência do item simples com foto já recebida', () => {
     ['SKU diferente', { conferirSimples:()=>json({...flat,products:[{...produto,externalCode:id(9)}]}) }],
     ['sem foto', { conferirSimples:()=>json({...flat,products:[{...produto,imagePath:undefined}]}) }],
     ['foto trocada', { conferirSimples:()=>json({...flat,products:[{...produto,imagePath:loja+'/outra.png'}]}) }],
+    ['URL divergente entre lista e detalhe', { conferirSimples:leituraComUrl.conferirSimples }],
     ['um centavo', { conferirSimples:()=>json({...flat,item:{...item,price:{value:24.51}}}) }],
     ['erro de negócio', { conferirSimples:()=>json({...flat,error:privado}) }],
     ['instabilidade', {itens:json(envelope),conferirSimples:passo=>json({...flat,versao:passo})}],
@@ -205,6 +226,7 @@ describe('conferência do item simples com foto já recebida', () => {
 
   it('bloqueia sem o comprovante da foto e com operação de consulta na posição errada',async()=>{
     for(const invalidas of [[primeira,{...segunda,recibo:{}}],[{...segunda,etapa:1}],
+      [primeira,{...segunda,recibo:{imagem:pratos+imagem}}],
       [primeira,{...segunda,recibo:{imagem:outra+'/foto.png'}}],[criada,segunda]]) {
       const r = await executar(ok,invalidas);
       expect(r.estado).toBe('FALHA');
@@ -216,6 +238,34 @@ describe('conferência do item simples com foto já recebida', () => {
     const r = await executar(ok,[primeira,{...segunda,estado:'CONFIRMADO'},criarComposto[2]]);
     expect(r.escritas).toEqual(['PUT '+criarItem]);
     expect(r.estado).toBe('CONFIRMADO');
+  });
+
+  it('relê os dois produtos com URL completa e preserva o caminho relativo no PUT e no recibo do composto', async () => {
+    const composto = { ...criarComposto[2], dados: { ...dadosComposto, foto:dados.foto } };
+    const caminho = loja + '/teste.png';
+    const r = await executar({ ...leituraComUrl, imagemAposPut:pratos + caminho },
+      [primeira,{...segunda,estado:'CONFIRMADO'},composto]);
+    expect(r.estado).toBe('CONFIRMADO');
+    expect(r.escritas).toEqual(['POST ' + upload, 'PUT ' + criarItem]);
+    expect(r.recibo.imagem).toBe(caminho);
+    expect(JSON.parse(r.pedidos.at(-2)!.corpo!).products[0].imagePath).toBe(caminho);
+    expect(new URL(r.pedidos.at(-1)!.url).pathname).toBe(criarItem + '/' + id(7) + '/flat');
+  });
+
+  it('recusa URL absoluta no retorno do upload antes de enviar o item simples', async () => {
+    const r = await executar({ antes:[categoria], imagemUpload:pratos + imagem },[criada,{...simples,dados}]);
+    expect(r.estado).toBe('INCERTO');
+    expect(r.escritas).toEqual(['POST ' + upload]);
+    expect(r.recibo.imagem).toBeUndefined();
+  });
+
+  it('mantém o recibo relativo sem repetir o PUT se o composto voltar com outra foto', async () => {
+    const composto = { ...criarComposto[2], dados: { ...dadosComposto, foto:dados.foto } };
+    const r = await executar({ ...leituraComUrl, imagemAposPut:pratos + imagem },
+      [primeira,{...segunda,estado:'CONFIRMADO'},composto]);
+    expect(r.estado).toBe('INCERTO');
+    expect(r.escritas).toEqual(['POST ' + upload, 'PUT ' + criarItem]);
+    expect(r.recibo.imagem).toBe(loja + '/teste.png');
   });
 });
 

@@ -155,7 +155,10 @@ export function conferirItemTeste(
     const p = buscarProduto(esperada.produtoId);
     exigir(mesmoNome(p.name, esperada.nome) && p.externalCode === esperada.produtoId);
     exigir(p.serving === undefined || p.serving === (esperada === item ? 'SERVES_1' : 'NOT_APPLICABLE'));
-    exigir(!esperada.imagem || p.imagePath === esperada.imagem);
+    // O GET flat também devolve a URL completa do caminho relativo já validado no upload.
+    if (esperada.imagem !== undefined) {
+      exigir(p.imagePath === esperada.imagem || p.imagePath === 'https://static-images.ifood.com.br/pratos/' + esperada.imagem);
+    }
     exigir(venda.id === esperada.id && venda.productId === p.id && venda.externalCode === esperada.id);
     exigir(venda.name === undefined || mesmoNome(venda.name, p.name));
     exigir(venda.price.value === esperada.precoCentavos / 100 && venda.status === (pausada ? 'UNAVAILABLE' : 'AVAILABLE'));

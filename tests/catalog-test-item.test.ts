@@ -4,6 +4,7 @@ import { ErroContratoCatalog } from '@/lib/integracoes/ifood/catalog-listagem';
 
 const id = (n: number) => 'abcd0000-0000-4000-8000-' + String(n).padStart(12, '0');
 const loja = id(1), outraLoja = id(2), categoria = 'categoria-teste';
+const pratos = 'https://static-images.ifood.com.br/pratos/';
 const simples: EntradaItemTeste = {
   id: id(3), produtoId: id(4), nome: 'Sanduíche de pão de queijo com rúcula, tomate e cebola roxa',
   descricao: 'Pão de queijo, rúcula, tomate e cebola roxa. Teste do catálogo.', precoCentavos: 1999, grupos: [],
@@ -117,6 +118,8 @@ describe('PUT do item de homologação Catalog', () => {
     ['mínimo maior que o máximo', e => { e.grupos[0].min = 2; }],
     ['limite fracionário', e => { e.grupos[0].max = 1.2; }],
     ['imagem externa', e => { e.imagem = 'https://invalido.example/foto.jpg'; }],
+    ['URL de leitura no produto', e => { e.imagem = pratos + loja + '/principal.png'; }],
+    ['URL de leitura no adicional', e => { e.grupos[0].opcoes[0].imagem = pratos + loja + '/alho.jpg'; }],
     ['caminho acima de 120 caracteres', e => { e.imagem = loja + '/' + 'a'.repeat(80) + '.png'; }],
     ['imagem de outra loja', e => { e.grupos[0].opcoes[0].imagem = outraLoja + '/alho.jpg'; }],
     ['código externo imposto', e => { Object.assign(e.grupos[0].opcoes[0], { externalCode: 'outro' }); }],
@@ -129,6 +132,44 @@ describe('PUT do item de homologação Catalog', () => {
 });
 
 describe('conferência do GET flat após escrita TEST', () => {
+  it('reconhece a URL exata da foto pelo produto, inclusive nos adicionais, sem alterar o PUT', () => {
+    const flat = leitura();
+    Object.assign(flat.products[2], { imagePath: pratos + loja + '/principal.png' });
+    Object.assign(flat.products[0], { imagePath: pratos + loja + '/alho.jpg' });
+    const entrada = structuredClone(composto);
+    const antes = structuredClone(flat);
+    conferirItemTeste(loja, categoria, entrada, flat);
+    expect(flat).toEqual(antes);
+    expect(entrada).toEqual(composto);
+    expect(montarItemTeste(loja, categoria, entrada).corpo).toMatchObject({
+      products: [{ imagePath: loja + '/principal.png' }, { imagePath: loja + '/alho.jpg' }, {}, {}],
+    });
+    Object.assign(flat.products[0], { imagePath: pratos + loja + '/principal.png' });
+    expect(() => conferirItemTeste(loja, categoria, entrada, flat)).toThrow(ErroContratoCatalog);
+  });
+
+  it.each([
+    ['outro host', 'https://imagens.example/pratos/' + loja + '/principal.png'],
+    ['subdomínio enganoso', 'https://static-images.ifood.com.br.example/pratos/' + loja + '/principal.png'],
+    ['HTTP', 'http://static-images.ifood.com.br/pratos/' + loja + '/principal.png'],
+    ['host em maiúsculas', 'https://STATIC-IMAGES.ifood.com.br/pratos/' + loja + '/principal.png'],
+    ['porta explícita', 'https://static-images.ifood.com.br:443/pratos/' + loja + '/principal.png'],
+    ['outra loja', pratos + outraLoja + '/principal.png'],
+    ['pasta com caixa alterada', pratos + loja.toUpperCase() + '/principal.png'],
+    ['nome com caixa alterada', pratos + loja + '/Principal.png'],
+    ['caminho relativo alterado', loja + '/Principal.png'],
+    ['barra adicional', pratos + '/' + loja + '/principal.png'],
+    ['segmento relativo', pratos + 'outra/../' + loja + '/principal.png'],
+    ['caractere codificado', pratos + loja + '/%70rincipal.png'],
+    ['consulta', pratos + loja + '/principal.png?t=1'],
+    ['fragmento', pratos + loja + '/principal.png#foto'],
+    ['espaço no fim', pratos + loja + '/principal.png '],
+  ])('recusa imagem do GET com %s', (_, imagePath) => {
+    const flat = leitura();
+    Object.assign(flat.products[2], { imagePath });
+    expect(() => conferirItemTeste(loja, categoria, composto, flat)).toThrow(ErroContratoCatalog);
+  });
+
   it('confere o catálogo exclusivo DEFAULT sem sobrescritas, com limites comprovados nos grupos', () => {
     const flat = leitura();
     flat.item.contextModifiers = [];

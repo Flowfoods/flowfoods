@@ -346,6 +346,46 @@ describe('conferência do item simples já cadastrado', () => {
     { ...item, estado: 'INCERTO', http: [200, 200, 200, 200, 201, 200, 200] },
   ];
   const leitura = { ...item, conferencia: true, http: Array(8).fill(200) };
+  const parada = { ...leitura, estado: 'FALHA', http: Array(5).fill(200) };
+  const novamente = { ...leitura, reconferencia: true };
+
+  it('só exibe nova consulta sem campos de produto para a falha autorizada pelo servidor', async () => {
+    const dados = { ...painel(1), historico:[...historico,parada], reconferenciaSimples:true };
+    const html = await tela(dados);
+    expect(html).toContain('1 de 8');
+    expect(html).toContain('Etapa 2 · Conferir novamente o item e a foto');
+    expect(html.match(/<input[^>]*>/g)).toHaveLength(1);
+    expect(html).toContain('value="conferir-foto"');
+    expect(html).not.toMatch(/Enviar ao iFood TEST|O item ficará disponível|conferir-simples/);
+    for (const alteracao of [{reconferenciaSimples:false},{conferenciaSimples:true},{historico},
+      {historico:[...historico,leitura]},{historico:[...historico,{...parada,http:[200,200,201,200,200]}]}]) {
+      expect(await tela({...dados,...alteracao})).not.toContain('<form');
+    }
+    for (const estado of ['FALHA','PENDENTE','EM_EXECUCAO','INCERTO']) {
+      expect(await tela({...painel(1),historico:[...historico,parada,{...novamente,estado}]})).not.toContain('<form');
+    }
+    for (let n=2;n<=8;n++) {
+      const p = painel(n);
+      const texto = await tela({...p,historico:[...historico,parada,novamente,...p.historico.slice(2)]});
+      expect(texto).toContain(n+' de 8');
+      expect(texto).toContain('Nova conferência do item e da foto');
+      if (n<8) expect(texto).toContain('Etapa '+(n+1)+' · ');
+    }
+  });
+  it('separa a nova consulta da anterior e rejeita campos extras, inclusive a foto', async () => {
+    const dados = new FormData();
+    dados.set('confirmado','conferir-foto');
+    for (const etapa of [1,3,4,5,6,7,8]) expect((await enviar(etapa,dados)).ok).toBe(false);
+    for (const campo of ['preco','foto','confirmado','itemId']) {
+      dados.append(campo,'extra');
+      expect((await enviar(2,dados)).ok).toBe(false);
+      dados.delete(campo);
+      dados.set('confirmado','conferir-foto');
+    }
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    expect((await enviar(2,dados)).ok).toBe(true);
+    expect(solicitarGestaoCatalogTeste).toHaveBeenCalledExactlyOnceWith(ctx,ofertaId,2,{reconferir:true},true);
+  });
   const solicitar = () => {
     const dados = new FormData();
     dados.set('confirmado', 'conferir-simples');
