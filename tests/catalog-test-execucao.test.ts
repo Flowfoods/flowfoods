@@ -187,6 +187,22 @@ describe('conferência do item simples com foto já recebida', () => {
     expect(r.recibo.imagem).toBeUndefined();
   });
 
+  it.each([
+    ['preço', { ...envelope, items:[{...listado,price:{value:7}}] }],
+    ['status', { ...envelope, items:[{...listado,status:'UNAVAILABLE'}] }],
+    ['produto', [{...listado,productId:id(99)}]],
+    ['produto aninhado', [{item:{...listado,productId:id(99)}}]],
+    ['preço externo ao item aninhado', [{item:listado,price:{value:7}}]],
+    ['contexto', [{item:{...listado,contextModifiers:[{catalogContext:'DEFAULT',status:'UNAVAILABLE'}]}}]],
+  ] as const)('recusa divergência de %s na lista reduzida antes de confirmar ou enviar o composto',async(_,lista)=>{
+    for(const l of [linhas,[primeira,{...segunda,estado:'CONFIRMADO'},criarComposto[2]]]) {
+      const r = await executar({...ok,itens:json(lista)},l);
+      expect(r.estado).toBe('FALHA');
+      expect(r.escritas).toEqual([]);
+      expect(r.recibo.chamadas.at(-1)?.etapa).toBe('conferir item');
+    }
+  });
+
   it('bloqueia sem o comprovante da foto e com operação de consulta na posição errada',async()=>{
     for(const invalidas of [[primeira,{...segunda,recibo:{}}],[{...segunda,etapa:1}],
       [primeira,{...segunda,recibo:{imagem:outra+'/foto.png'}}],[criada,segunda]]) {
