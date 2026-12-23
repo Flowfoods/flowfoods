@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Page } from '@playwright/test';
+import { chaveDoRascunho } from '@/lib/portal/tela';
 import { entrarNoBarney, prepararOperador } from './voz-do-cliente-apoio';
 
 async function cadastrarComModeloGeral(painel: Page, nome: string, baseURL: string) {
@@ -85,6 +86,42 @@ async function conferirPreviaWhatsApp(cliente: Page, link: string, nomeCliente: 
   expect((await arquivo.body()).subarray(0, 3).toString('hex')).toBe('ffd8ff');
 }
 
+async function conferirAntesDaHidratacao(cliente: Page, link: string, chave: string) {
+  const pergunta = cliente.getByPlaceholder('Sua resposta', { exact: true }).first();
+  const scripts = /\/_next\/static\/.*\.js(?:\?|$)/;
+  let liberar!: () => void;
+  const espera = new Promise<void>(resolve => { liberar = resolve; });
+  let retidos = 0;
+  await cliente.route(scripts, async rota => {
+    retidos++;
+    await espera;
+    await rota.continue();
+  });
+  try {
+    await cliente.goto(link, { waitUntil: 'commit' });
+    await expect(pergunta).toHaveJSProperty('readOnly', true);
+    await expect.poll(() => retidos).toBeGreaterThan(0);
+    // Neste documento, o aparelho recusa só a leitura do rascunho deste cliente.
+    await cliente.evaluate(chave => {
+      const ler = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (this: Storage, nome: string) {
+        if (nome === chave) {
+          document.documentElement.dataset.leituraRecusada = 'sim';
+          throw new DOMException('Armazenamento indisponível', 'SecurityError');
+        }
+        return ler.call(this, nome);
+      };
+    }, chave);
+  } finally {
+    liberar();
+  }
+  // Não retirar a rota enquanto o navegador ainda está liberando os scripts retidos.
+  await cliente.waitForLoadState('load');
+  await cliente.unroute(scripts);
+  await expect(pergunta).toBeEditable();
+  await expect(cliente.locator('html')).toHaveAttribute('data-leitura-recusada', 'sim');
+}
+
 test('o cliente recebe o diagnóstico geral por link próprio e a resposta aparece no cadastro correto', async ({ page, browser, baseURL, isMobile, hasTouch }) => {
   test.setTimeout(90_000);
   if (!baseURL || !process.env.DATABASE_URL || [baseURL, process.env.DATABASE_URL].some(
@@ -103,6 +140,8 @@ test('o cliente recebe o diagnóstico geral por link próprio e a resposta apare
     expect(alfa.link).not.toBe(beta.link);
 
     const cliente = await contexto.newPage();
+    const chaveBeta = chaveDoRascunho(new URL(beta.link).pathname.split('/').pop()!);
+    await conferirAntesDaHidratacao(cliente, beta.link, chaveBeta);
     await cliente.goto(alfa.link);
     await expect(cliente.getByRole('heading', { level: 1, name: nomes[0], exact: true })).toBeVisible();
     await expect(cliente.locator('body')).not.toContainText(/valentin/i);
@@ -114,7 +153,13 @@ test('o cliente recebe o diagnóstico geral por link próprio e a resposta apare
 
     await cliente.goto(beta.link);
     await expect(cliente.getByRole('heading', { level: 1, name: nomes[1], exact: true })).toBeVisible();
+    await expect(pergunta).toBeEditable();
     await expect(pergunta).toHaveValue('');
+    const rascunho = 'Vamos rever o tempo de entrega.';
+    await pergunta.evaluate((campo, { chave, texto }) => {
+      const itemId = campo.id.replace(/^campo-/, '');
+      localStorage.setItem(chave, JSON.stringify({ [itemId]: { t: texto, em: Date.now() } }));
+    }, { chave: chaveBeta, texto: rascunho });
     await conferirPreviaWhatsApp(cliente, alfa.link, nomes[0], resposta);
     const linkAnterior = new URL(alfa.link);
     linkAnterior.search = '';
@@ -125,6 +170,14 @@ test('o cliente recebe o diagnóstico geral por link próprio e a resposta apare
     await expect(page.getByText(resposta, { exact: true })).toBeVisible();
     await page.goto(beta.detalhes);
     await expect(page.getByText(resposta, { exact: true })).toHaveCount(0);
+
+    const recuperado = cliente.waitForResponse(r => r.url().endsWith('/salvar') && r.request().method() === 'POST');
+    await cliente.goto(beta.link);
+    await expect(pergunta).toBeEditable();
+    await expect(pergunta).toHaveValue(rascunho);
+    expect((await recuperado).ok()).toBe(true);
+    await page.reload();
+    await expect(page.getByText(rascunho, { exact: true })).toBeVisible();
   } finally {
     await contexto.close();
     await db.portalCliente.deleteMany({ where: { nome: { in: nomes } } });
