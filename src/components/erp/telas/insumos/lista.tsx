@@ -363,10 +363,10 @@ export function FiltrosAtivos({ base, filtros: f, categorias }: { base: string; 
           <li key={x.chave}>
             <Link
               href={hrefCom(base, f, x.sem)}
-              className="ff-transicao inline-flex min-h-9 items-center gap-1.5 rounded-full border border-linha-forte px-3 text-[13px] text-texto hover:border-texto/35 hover:bg-texto/5 [@media(pointer:coarse)]:min-h-11"
+              className="ff-transicao inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-[1.375rem] border border-linha-forte px-3 py-1.5 text-[13px] text-texto hover:border-texto/35 hover:bg-texto/5 [@media(pointer:coarse)]:min-h-11"
             >
               <span>{x.rotulo}</span>
-              <span aria-hidden>×</span>
+              <span aria-hidden className="shrink-0">×</span>
               <span className="sr-only">. Tirar este filtro</span>
             </Link>
           </li>
