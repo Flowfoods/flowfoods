@@ -1,7 +1,7 @@
 import { solicitarComandoCozinhaTest, lerOperacaoCozinhaTest } from '@/lib/integracoes/core/comando-cozinha-test';
 import { processarUmComandoCozinhaTest } from '@/lib/integracoes/ifood/worker-comando-cozinha-test';
 import { createHash, randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { custoPorCanal, salvarPrecos } from '@/lib/erp/canais';
@@ -1383,7 +1383,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     await fila.update({where:{id:simples.id},data:{estado:'CONFIRMADO',concluidoEm:new Date(),recibo:{
       mensagem:'Item simples confirmado por leitura, sem novo envio.',imagem,chamadas:registros(leiturasSimples),
     }}});
-    const ids = Array.from({length:10},()=>randomUUID());
+    const ids: string[] = Array.from({length:10},()=>randomUUID());
     if (caso === 'ID do simples') ids[8]=conferir.dados.ids[1];
     if (caso === 'ID duplicado') ids[8]=ids[7];
     if (caso === 'ID da loja') ids[8]=oferta.merchantId;
@@ -1456,7 +1456,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     await iniciar(leitura.id);
     const chamadas = registros(leiturasPreco);
     const recibo = {mensagem:precoConfirmado,chamadas};
-    const confirmar = (prova:typeof recibo) =>
+    const confirmar = (prova: Prisma.InputJsonObject) =>
       fila.update({where,data:{estado:'CONFIRMADO',concluidoEm:new Date(),recibo:prova}});
     for (const divergente of [
       {...recibo,duracaoMs:10},{...recibo,mensagem:'Outro resultado'},{...recibo,chamadas:chamadas.slice(1)},
