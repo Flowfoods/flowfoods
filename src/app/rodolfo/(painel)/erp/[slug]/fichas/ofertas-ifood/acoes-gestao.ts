@@ -56,10 +56,12 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
   const retomada = etapa === 1 && confirmacao === 'retomar-categoria';
   const reconferir = etapa === 2 && confirmacao === 'conferir-foto';
   const conferirSimples = reconferir || (etapa === 2 && confirmacao === 'conferir-simples');
-  if (conferirSimples && Array.from(dados.keys()).some(campo => campo !== 'confirmado')) {
+  const conferirPreco = etapa === 4 && confirmacao === 'conferir-preco';
+  if (conferirPreco && dados.get('confirmado') !== confirmacao) return recusar('Confira a confirmação de leitura do preço.');
+  if ((conferirSimples || conferirPreco) && Array.from(dados.keys()).some(campo => campo !== 'confirmado')) {
     return recusar('Para conferir o item, use apenas a confirmação de leitura.');
   }
-  const conferir = (etapa === 1 && confirmacao === 'conferir-categoria') || conferirSimples;
+  const conferir = (etapa === 1 && confirmacao === 'conferir-categoria') || conferirSimples || conferirPreco;
   const confirmado = confirmacao === 'sim' || retomada || conferir;
   if (!confirmado) return recusar('Confirme a alteração no iFood TEST.');
 

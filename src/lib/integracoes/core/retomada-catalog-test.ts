@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { GestaoCatalogTest, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { conferirUploadTeste, montarUploadTeste } from '../ifood/catalog-test-alteracao';
-import { etapasCatalog, produtoCatalogTeste } from '../ifood/catalog-test-plano';
+import { alterarPrecoCatalogTeste, etapasCatalog, produtoCatalogTeste } from '../ifood/catalog-test-plano';
 
 // Contrato do recibo anterior à retomada. Uma chamada a mais, outra fase ou qualquer
 // sinal de efeito (inclusive timeout) impede a retomada da escrita.
@@ -140,6 +140,66 @@ export function dadosParaReconferenciaSimples(historico: GestaoCatalogTest[], me
   if (original && isDeepStrictEqual(original.dados, leitura.dados)) return original;
 }
 
+const inicioDoItem = [leitura('lojas'), leitura('catálogos'), leitura('categorias')] as const;
+const lerItens = [leitura('itens da categoria'), leitura('conferir item'), leitura('conferir item')] as const;
+const compostoConfirmado = z.object({
+  etapa: z.literal(3), tentativa: z.literal(1), operacao: z.literal('CRIAR_COMPOSTO'), estado: z.literal('CONFIRMADO'),
+  iniciadoEm: z.date(), concluidoEm: z.date(), dados: produtoCatalogTeste.required({ foto: true }),
+  recibo: z.strictObject({
+    mensagem: z.literal('Etapa confirmada por nova consulta ao catálogo TEST.'),
+    imagem: z.string().min(1).max(120), duracaoMs: z.int().nonnegative(),
+    chamadas: z.tuple([
+      ...inicioDoItem, leitura('itens da categoria'), leitura('conferir item'),
+      leitura('enviar foto').extend({ metodo: z.literal('POST'), http: z.literal(201) }),
+      leitura('criar item').extend({ metodo: z.literal('PUT') }), leitura('conferir item'),
+    ]),
+  }),
+});
+const precoIncerto = z.object({
+  etapa: z.literal(4), tentativa: z.literal(1), operacao: z.literal('PRECO_ITEM'), estado: z.literal('INCERTO'),
+  iniciadoEm: z.date(), concluidoEm: z.date(), dados: alterarPrecoCatalogTeste,
+  recibo: z.strictObject({
+    mensagem: resultadoIncerto,
+    chamadas: z.tuple([
+      ...inicioDoItem, ...lerItens, leitura('alterar item').extend({ metodo: z.literal('PATCH') }), leitura('conferir item'),
+    ]),
+  }),
+});
+const provaPreco = z.strictObject({
+  mensagem: z.literal('Preço do item confirmado por leitura, sem novo envio.'),
+  chamadas: z.tuple([...inicioDoItem, ...lerItens, ...lerItens, leitura('revalidar catálogo')]),
+});
+
+/** Recebe as quatro etapas após validar e agrupar as três tentativas da categoria e do item simples. */
+function precoParaLeitura(linhas: GestaoCatalogTest[], merchantId: string) {
+  const [categoria, simples, composto, alteracao] = linhas;
+  if (linhas.length !== 4 || categoria.operacao !== 'CONFERIR_CATEGORIA' || categoria.tentativa !== 3 ||
+      simples.operacao !== 'CONFERIR_SIMPLES' || simples.tentativa !== 3 ||
+      !mesmaOrigem(composto, categoria) || !mesmaOrigem(alteracao, categoria)) return;
+  const preco = precoIncerto.safeParse(alteracao).data;
+  const item = compostoConfirmado.safeParse(composto).data;
+  if (!preco || !item || preco.dados.centavos === item.dados.centavos ||
+      !isDeepStrictEqual(item.dados, composto.dados) || item.dados.ids.length !== 10) return;
+  const idsSimples = produtoCatalogTeste.safeParse(simples.dados).data?.ids;
+  const categoriaId = provaDeLeitura.safeParse(categoria.recibo).data?.categoriaId;
+  if (!idsSimples || !categoriaId || new Set([...idsSimples, ...item.dados.ids, categoriaId.toLowerCase(),
+    merchantId.toLowerCase()]).size !== 14) return;
+  try {
+    conferirUploadTeste(merchantId, { imagePath: item.recibo.imagem });
+    const corpo = montarUploadTeste(merchantId, item.dados.foto).corpo;
+    if (isDeepStrictEqual(corpo, { image: item.dados.foto })) return preco.dados;
+  } catch {
+    return;
+  }
+}
+
+/** O preço vem do único PATCH já enviado. Uma nona linha encerra a possibilidade de solicitar a consulta. */
+export function dadosParaConferenciaPreco(historico: GestaoCatalogTest[], merchantId: string) {
+  if (historico.length !== 8) return;
+  const linhas = etapasVigentesCatalogTeste(historico, merchantId);
+  if (linhas) return precoParaLeitura(linhas, merchantId);
+}
+
 /** Uma linha por etapa no plano. Todos os recibos continuam disponíveis no histórico. */
 export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merchantId?: string) {
   const [primeira, segunda, terceira] = historico;
@@ -175,10 +235,28 @@ export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merch
     }
     linhas.splice(1, segundaLeitura ? 3 : 2, vigente);
   }
+  const leituraPreco = historico[8];
+  if (leituraPreco?.operacao === 'CONFERIR_PRECO_ITEM') {
+    if (!merchantId || linhas[4] !== leituraPreco || leituraPreco.etapa !== 4 || leituraPreco.tentativa !== 2 ||
+        historico.some(l => !mesmaOrigem(l, primeira))) return null;
+    const dados = precoParaLeitura(linhas.slice(0, 4), merchantId);
+    if (!dados || !isDeepStrictEqual(leituraPreco.dados, dados)) return null;
+    if (leituraPreco.estado === 'CONFIRMADO') {
+      if (!leituraPreco.iniciadoEm || !leituraPreco.concluidoEm || !provaPreco.safeParse(leituraPreco.recibo).success) return null;
+    } else {
+      if (historico.length !== 9) return null;
+      if (leituraPreco.estado === 'PENDENTE' || leituraPreco.estado === 'EM_EXECUCAO') {
+        if (leituraPreco.recibo !== null || leituraPreco.concluidoEm !== null ||
+            (leituraPreco.estado === 'PENDENTE') !== (leituraPreco.iniciadoEm === null)) return null;
+      } else if (leituraPreco.estado !== 'FALHA' && leituraPreco.estado !== 'INCERTO') return null;
+    }
+    linhas.splice(3, 1);
+  }
   return linhas.every((l, i) => {
     if (l.etapa !== i + 1 || (i < linhas.length - 1 && l.estado !== 'CONFIRMADO')) return false;
     if (i === 0 && conferencia) return true;
     if (l.operacao === 'CONFERIR_SIMPLES') return i === 1 && consulta?.operacao === l.operacao && l.id === consulta.id;
+    if (l.operacao === 'CONFERIR_PRECO_ITEM') return i === 3 && l === leituraPreco;
     return l.tentativa === (i === 0 ? inicio + 1 : 1) && l.operacao === etapasCatalog[i]?.[0];
   }) ? linhas : null;
 }

@@ -432,6 +432,70 @@ describe('conferência do item simples já cadastrado', () => {
   const parada = { ...leitura, estado: 'FALHA', http: Array(5).fill(200) };
   const novamente = { ...leitura, reconferencia: true };
 
+  const composto = painel(3).historico[2];
+  const precoIncerto = { ...painel(4).historico[3], estado: 'INCERTO', http: Array(8).fill(200), duracaoMs: null };
+  const atePreco = [...historico, parada, novamente, composto, precoIncerto];
+
+  it('confere apenas o valor solicitado pelo recibo, sem campo para alteração nem reenvio', async () => {
+    const dados = { ...painel(3), historico: atePreco, conferenciaPreco: true, precoParaConferir: 2490 };
+    const html = await tela(dados);
+    expect(html).toContain('Etapa 4 · Conferir preço do item por leitura');
+    expect(html).toContain('3 de 8');
+    expect(html).toContain('sem reenviar a alteração');
+    expect(html).toContain('23,45');
+    expect(html).toContain('24,90');
+    expect(html.match(/<input[^>]*>/g)).toHaveLength(1);
+    expect(html).toContain('value="conferir-preco"');
+    expect(html).not.toMatch(/Enviar ao iFood TEST|Você vai alterar|Novo preço|name="preco"/);
+    for (const erro of [{conferenciaPreco:false}, {precoParaConferir:2345}, {precoParaConferir:undefined},
+      {composto:null}, {categoria:null}, {reconferenciaSimples:true}]) {
+      expect(await tela({...dados,...erro})).not.toContain('<form');
+    }
+    for (const erro of [{estado:'FALHA'}, {http:Array(7).fill(200)}, {http:[...Array(7).fill(200),201]},
+      {duracaoMs:10}, {conferencia:true}, {etapa:5}]) {
+      expect(await tela({...dados,historico:[...atePreco.slice(0,-1),{...precoIncerto,...erro}]})).not.toContain('<form');
+    }
+  });
+
+  it('preserva as duas linhas de preço e libera as próximas etapas somente após a leitura confirmada', async () => {
+    const consulta = {...precoIncerto, conferencia:true, http:Array(10).fill(200)};
+    for (const estado of ['FALHA','PENDENTE','EM_EXECUCAO','INCERTO']) {
+      const html = await tela({...painel(3),historico:[...atePreco,{...consulta,estado}]});
+      expect(html).toContain('3 de 8');
+      expect(html).not.toContain('<form');
+    }
+    for (let n=4;n<=8;n++) {
+      const p = painel(n);
+      const html = await tela({...p,precoComposto:2490,historico:[...atePreco,
+        {...consulta,estado:'CONFIRMADO'}, ...p.historico.slice(4)]});
+      expect(html).toContain('4. Alterar preço do item com complementos');
+      expect(html).toContain('4. Conferência do preço por leitura');
+      expect(html).toContain(n+' de 8');
+      expect(html).not.toContain('value="conferir-preco"');
+      if (n<8) expect(html).toContain('Etapa '+(n+1)+' · ');
+      else expect(html).toContain('Todas as etapas do catálogo TEST foram confirmadas.');
+    }
+  });
+
+  it('aceita a confirmação isolada de leitura apenas na etapa de preço do item', async () => {
+    const dados = new FormData();
+    dados.set('confirmado','conferir-preco');
+    for (const etapa of [1,2,3,5,6,7,8]) expect((await enviar(etapa,dados)).ok).toBe(false);
+    for (const campo of ['confirmado','preco','merchantId','itemId','foto','fotoExemplo','ofertaId','retomar']) {
+      dados.append(campo,'conferir-preco');
+      expect((await enviar(4,dados)).ok).toBe(false);
+      dados.delete(campo);
+      dados.set('confirmado','conferir-preco');
+    }
+    dados.set('confirmado',' conferir-preco ');
+    expect((await enviar(4,dados)).ok).toBe(false);
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+    dados.set('confirmado','conferir-preco');
+    expect((await enviar(4,dados)).ok).toBe(true);
+    expect(solicitarGestaoCatalogTeste).toHaveBeenCalledExactlyOnceWith(ctx,ofertaId,4,{conferir:true},true);
+  });
+
   it('só exibe nova consulta sem campos de produto para a falha autorizada pelo servidor', async () => {
     const dados = { ...painel(1), historico:[...historico,parada], reconferenciaSimples:true };
     const html = await tela(dados);
