@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { GestaoCatalogTest } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { dadosParaConferencia, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
+import { dadosParaConferencia, dadosParaConferenciaPreco, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
   etapasVigentesCatalogTeste } from '@/lib/integracoes/core/retomada-catalog-test';
 import { planoCatalogTeste } from '@/lib/integracoes/ifood/catalog-test-plano';
 import { PNG_LIMPO } from './erp-fotos-teste';
@@ -135,6 +135,116 @@ describe('conferência de categoria por leitura após o HTTP 201', () => {
       chamadas:leituras.slice(0,5),
     } };
     const nova = { ...confirmada, id:randomUUID(), tentativa:3 };
+
+    describe('conferência somente por leitura após o PATCH do item composto', () => {
+      const detalhes = ['itens da categoria','conferir item','conferir item'].map(get);
+      const inicioEtapa = chamadas.slice(0,3);
+      const produto = { ...dados, nome:'Lanche', descricao:'Lanche sintético', centavos:2390,
+        ids:Array.from({length:10},()=>randomUUID()) };
+      const criado = { ...falha, id:randomUUID(), etapa:3, operacao:'CRIAR_COMPOSTO', estado:'CONFIRMADO',
+        dados:produto, recibo:{ mensagem:'Etapa confirmada por nova consulta ao catálogo TEST.', duracaoMs:901,
+          imagem:loja+'/lanche.png', chamadas:[...chamadas,get('conferir item'),...criacao.slice(4)] } };
+      const alteracao = { ...falha, id:randomUUID(), etapa:4, operacao:'PRECO_ITEM', estado:'INCERTO',
+        dados:{centavos:2490}, recibo:{ mensagem:incerta.recibo.mensagem, chamadas:[
+          ...inicioEtapa,...detalhes,{...get('alterar item'),metodo:'PATCH'},get('conferir item'),
+        ] } };
+      const originais = [...historico,parada,nova,criado,alteracao];
+      const leitura = { ...alteracao, id:randomUUID(), tentativa:2, operacao:'CONFERIR_PRECO_ITEM', estado:'CONFIRMADO',
+        recibo:{ mensagem:'Preço do item confirmado por leitura, sem novo envio.',
+          chamadas:[...inicioEtapa,...detalhes,...detalhes,get('revalidar catálogo')] } };
+      const emExecucao = { ...leitura, estado:'EM_EXECUCAO', concluidoEm:null, recibo:null };
+      const fila = { ...emExecucao, estado:'PENDENTE', iniciadoEm:null };
+      const proxima = { ...emExecucao, id:randomUUID(), tentativa:1, etapa:5, operacao:'PRECO_OPCAO', dados:{centavos:400} };
+      const normalizar = (...linhas:GestaoCatalogTest[]) => etapasVigentesCatalogTeste([...originais,...linhas],loja);
+      const recusar = (h:GestaoCatalogTest[]) => {
+        expect(dadosParaConferenciaPreco(h,loja)).toBeUndefined();
+        expect(etapasVigentesCatalogTeste([...h,leitura],loja)).toBeNull();
+      };
+
+      it('recupera só o preço do PATCH e preserva as tentativas originais inclusive após a confirmação', () => {
+        const antes = structuredClone(originais);
+        const preco = dadosParaConferenciaPreco(originais,loja);
+        expect(preco).toEqual({centavos:2490});
+        expect(preco).not.toBe(alteracao.dados);
+        expect(normalizar()).toEqual([linha,nova,criado,alteracao]);
+        expect(normalizar(proxima)).toBeNull();
+        for (const consulta of [fila,emExecucao,leitura]) {
+          expect(normalizar(consulta)).toEqual([linha,nova,criado,consulta]);
+          expect(dadosParaConferenciaPreco([...originais,consulta],loja)).toBeUndefined();
+          expect(normalizar(consulta,leitura)).toBeNull();
+        }
+        expect(normalizar(leitura,proxima)).toEqual([linha,nova,criado,leitura,proxima]);
+        expect(planoCatalogTeste(normalizar(leitura,proxima)!).composto?.precoCentavos).toBe(2490);
+        expect(originais).toEqual(antes);
+      });
+
+      it('bloqueia a etapa seguinte em espera, execução, falha ou incerteza e não abre terceira tentativa', () => {
+        for (const consulta of [fila,emExecucao,...['FALHA','INCERTO'].map(estado=>({...leitura,estado,
+          recibo:{mensagem:'Não confirmado.',chamadas:[]}}))]) {
+          expect(normalizar(consulta)).toEqual([linha,nova,criado,consulta]);
+          expect(normalizar(consulta,proxima)).toBeNull();
+          expect(normalizar(consulta,{...leitura,tentativa:3})).toBeNull();
+          expect(dadosParaConferenciaPreco([...originais,consulta],loja)).toBeUndefined();
+        }
+        for (const invalida of [{...fila,iniciadoEm:new Date(inicio)},{...emExecucao,iniciadoEm:null},
+          {...fila,recibo:leitura.recibo},{...emExecucao,concluidoEm:new Date(inicio)},
+          {...leitura,estado:'OUTRO'},{...leitura,iniciadoEm:null},{...leitura,concluidoEm:null},
+          {...leitura,recibo:null},{...leitura,etapa:5},{...leitura,tentativa:3},{...leitura,tentativa:1},
+          {...leitura,dados:{centavos:2491}},{...leitura,dados:{...leitura.dados,extra:true}},
+          {...leitura,recibo:{...leitura.recibo,duracaoMs:1}},{...leitura,recibo:{...leitura.recibo,mensagem:'Outra'}}]) {
+          expect(normalizar(invalida)).toBeNull();
+        }
+      });
+
+      it('exige a mesma origem e a sequência completa, incluindo as duas conferências do item simples', () => {
+        expect(dadosParaConferenciaPreco(originais,randomUUID())).toBeUndefined();
+        expect(etapasVigentesCatalogTeste([...originais,leitura])).toBeNull();
+        expect(etapasVigentesCatalogTeste([...originais,leitura],randomUUID())).toBeNull();
+        for (const i of originais.keys()) recusar(originais.filter((_,j)=>i!==j));
+        for (const alterado of [{usuarioId:randomUUID()},{ofertaId:randomUUID()},{parceiroId:randomUUID()},
+          {conexaoId:randomUUID()},{consultaSha256:'b'.repeat(64)}]) {
+          for (const i of originais.keys()) recusar(originais.map((l,j)=>i===j?{...l,...alterado}:l));
+          expect(normalizar({...leitura,...alterado})).toBeNull();
+          expect(normalizar(leitura,{...proxima,...alterado})).toBeNull();
+        }
+        recusar([...historico,parada,{...nova,recibo:null},criado,alteracao]);
+        recusar([...historico,parada,{...nova,estado:'INCERTO'},criado,alteracao]);
+        recusar([...historico,parada,{...nova,dados:{...dados,nome:'Outro'}},criado,alteracao]);
+      });
+
+      it('recusa cadastro, imagem, identidades e preço divergentes ou sem prova de escrita', () => {
+        for (const modificado of [{estado:'FALHA'},{etapa:2},{operacao:'CRIAR_SIMPLES'},{tentativa:2},
+          {iniciadoEm:null},{concluidoEm:null},{recibo:null},
+          ...[{duracaoMs:-1},{duracaoMs:1.5},{mensagem:'Outra'},{imagem:randomUUID()+'/lanche.png'},{imagem:''},
+            {extra:true}].map(r=>({recibo:{...criado.recibo,...r}})),
+          ...[{ids:produto.ids.slice(1)},{nome:' Lanche'},{foto:''},{foto:'data:image/png;base64,AAAA'},{extra:true},
+            ...[produto.ids[1],dados.ids[0],loja,prova.categoriaId].map(id=>({ids:[id,...produto.ids.slice(1)]}))]
+            .map(d=>({dados:{...produto,...d}}))]) {
+          recusar([...originais.slice(0,6),{...criado,...modificado},alteracao]);
+        }
+        for (const modificado of [{estado:'CONFIRMADO'},{estado:'FALHA'},{tentativa:2},{operacao:'PRECO_OPCAO'},
+          {iniciadoEm:null},{concluidoEm:null},{recibo:null},{recibo:{...alteracao.recibo,duracaoMs:1}},
+          {recibo:{...alteracao.recibo,mensagem:'Outra'}},{dados:{...alteracao.dados,id:randomUUID()}},
+          ...[0,2390,100000,2490.1,'2490'].map(centavos=>({dados:{centavos}}))]) {
+          recusar([...originais.slice(0,7),{...alteracao,...modificado}]);
+        }
+      });
+
+      it('confere cada chamada da criação, do único PATCH e dos dez GETs, sem aceitar outra escrita', () => {
+        const adulterar = (chamadas:typeof leituras) => [chamadas.slice(1),[...chamadas,get('outra')],
+          ...[{etapa:'outra'},{metodo:'DELETE'},{http:202},{tentativa:2},{requestId:'inválido'},{ms:-1},{extra:true}]
+            .flatMap(m=>chamadas.map((_,i)=>chamadas.map((c,j)=>i===j?{...c,...m}:c)))];
+        for (const chamadas of adulterar(criado.recibo.chamadas)) {
+          recusar([...originais.slice(0,6),{...criado,recibo:{...criado.recibo,chamadas}},alteracao]);
+        }
+        for (const chamadas of adulterar(alteracao.recibo.chamadas)) {
+          recusar([...originais.slice(0,7),{...alteracao,recibo:{...alteracao.recibo,chamadas}}]);
+        }
+        for (const chamadas of adulterar(leitura.recibo.chamadas)) {
+          expect(normalizar({...leitura,recibo:{...leitura.recibo,chamadas}})).toBeNull();
+        }
+      });
+    });
 
     it('só a falha de leitura no detalhe habilita uma nova consulta, sem mutação ou reenvio', () => {
       const h = [...historico,parada];

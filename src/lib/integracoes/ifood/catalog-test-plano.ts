@@ -15,15 +15,16 @@ export const etapasCatalog = [
   ['PAUSAR_SIMPLES', 'Pausar o item simples'],
   ['PAUSAR_COMPOSTO', 'Pausar o item com complementos'],
 ] as const;
-export type LinhaCatalog = Pick<GestaoCatalogTest,'etapa'|'dados'|'recibo'|'operacao'|'estado'>;
+export type LinhaCatalog = Pick<GestaoCatalogTest,'etapa'|'dados'|'recibo'|'operacao'|'estado'> &
+  Partial<Pick<GestaoCatalogTest,'tentativa'>>;
 const id = z.uuidv4().toLowerCase();
 const texto = z.string().trim().min(1).regex(/^[^\p{Cc}\p{Cf}<>]+$/u);
 const preco = z.int().min(1).max(99999);
 const categoria = z.strictObject({ lote: id });
 const produto = z.strictObject({ nome: texto.max(100), descricao: texto.max(500), centavos: preco,
   ids: z.array(id).min(2).max(10), foto: z.string().max(350000).optional() });
-export { produto as produtoCatalogTeste };
 const alterar = z.strictObject({ centavos: preco });
+export { produto as produtoCatalogTeste, alterar as alterarPrecoCatalogTeste };
 const vazio = z.strictObject({});
 const objeto = z.object({ categoriaId: segmentoCatalog });
 const fotoSalva = z.object({ imagem: z.string().optional() });
@@ -73,7 +74,11 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
   const n = linhas.length;
   if (!n || n > etapasCatalog.length || linhas.some((l, i) => l.etapa !== i + 1 ||
     (l.operacao !== etapasCatalog[i][0] && !(i === 0 && l.operacao === 'CONFERIR_CATEGORIA') &&
-      !(i === 1 && l.operacao === 'CONFERIR_SIMPLES' && linhas[0].operacao === 'CONFERIR_CATEGORIA')) ||
+      !(i === 1 && l.operacao === 'CONFERIR_SIMPLES' && linhas[0].operacao === 'CONFERIR_CATEGORIA') &&
+      !(i === 3 && l.operacao === 'CONFERIR_PRECO_ITEM' && l.tentativa === 2 &&
+        linhas[0].operacao === 'CONFERIR_CATEGORIA' && linhas[0].tentativa === 3 &&
+        linhas[1].operacao === 'CONFERIR_SIMPLES' && linhas[1].tentativa === 3 && linhas[2].tentativa === 1)) ||
+    (l.operacao === 'PRECO_ITEM' && l.tentativa !== undefined && l.tentativa !== 1) ||
     (i < n - 1 ? l.estado !== 'CONFIRMADO' : l.estado !== 'EM_EXECUCAO'))) {
     throw new Error('Sequência não confirmada.');
   }
@@ -90,7 +95,14 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
   const ids = [1,2].flatMap(i => produto.parse(linhas[i].dados).ids);
   if (new Set(ids).size !== ids.length) throw new Error('Identidades repetidas.');
   const queijo = composto.grupos[0].opcoes[0];
-  if (n > 4) composto.precoCentavos = alterar.parse(linhas[3].dados).centavos;
+  if (linhas[3]?.operacao === 'CONFERIR_PRECO_ITEM') {
+    // O valor esperado é o do PATCH original. Não montar uma nova alteração na etapa de leitura.
+    const { centavos } = alterar.parse(linhas[3].dados);
+    if (!simples.imagem || !composto.imagem || centavos === composto.precoCentavos ||
+        (n === 4 && linhas[3].recibo !== null)) throw new Error('Conferência de preço inválida.');
+    composto.precoCentavos = centavos;
+    if (n === 4) return plano;
+  } else if (n > 4) composto.precoCentavos = alterar.parse(linhas[3].dados).centavos;
   if (n > 5) queijo.precoCentavos = alterar.parse(linhas[4].dados).centavos;
   if (n === 4 || n === 5) {
     const { centavos } = alterar.parse(linhas[n - 1].dados);

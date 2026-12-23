@@ -9,11 +9,11 @@ import { formatarDinheiro, lerDinheiro } from '@/lib/erp/unidades';
 
 export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferencia, solicitar }: {
   retomada: boolean;
-  conferencia: 'categoria' | 'simples' | 'foto' | null;
+  conferencia: 'categoria' | 'simples' | 'foto' | 'preco' | null;
   etapa: number; acao: string; precoAtual: number | null; solicitar: (dados: FormData) => Promise<RespostaDeAcao>;
 }) {
   const cadastro = !conferencia && (etapa === 2 || etapa === 3);
-  const pedePreco = cadastro || etapa === 4 || etapa === 5;
+  const pedePreco = !conferencia && (cadastro || etapa === 4 || etapa === 5);
   const [preco, definirPreco] = useState('');
   const [exemplo, usarExemplo] = useState(false);
   const fotoDeExemplo = cadastro && etapa === 3 && exemplo;
@@ -86,7 +86,9 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferenci
     <label className="flex min-h-11 items-center gap-3">
       <input type="checkbox" name="confirmado" value={conferencia ? `conferir-${conferencia}` : retomada ? 'retomar-categoria' : 'sim'} className={MARCAR} checked={confirmado}
         required disabled={bloqueado || !!problema || (pedePreco && !centavos)} onChange={e => confirmar(e.target.checked)} />
-      <span>{conferencia === 'foto'
+      <span>{conferencia === 'preco'
+        ? 'Conferi o preço solicitado no Portal do Parceiro e autorizo apenas a consulta.'
+        : conferencia === 'foto'
         ? 'Conferi as cinco consultas no histórico e vi um único item com a foto e o preço corretos no Portal do Parceiro.'
         : conferencia === 'simples'
         ? 'Conferi o recibo da foto (HTTP 201) e do item (HTTP 200). Vi um único item com a foto e o preço corretos no Portal do Parceiro.'
@@ -99,7 +101,8 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferenci
         : 'Autorizo esta alteração no iFood TEST.'}</span>
     </label>
     <button type="submit" className={classeDeBotao(etapa >= 6 ? 'perigo' : 'primario')} disabled={!confirmado || bloqueado || !!problema}>
-      {pendente ? 'Solicitando…' : conferencia === 'foto' ? 'Conferir novamente no iFood TEST'
+      {pendente ? 'Solicitando…' : conferencia === 'preco' ? 'Conferir preço no iFood TEST'
+        : conferencia === 'foto' ? 'Conferir novamente no iFood TEST'
         : conferencia === 'simples' ? 'Conferir item simples no iFood TEST'
         : conferencia === 'categoria' ? 'Conferir categoria no iFood TEST' : retomada ? 'Retomar criação da categoria' : 'Enviar ao iFood TEST'}
     </button>

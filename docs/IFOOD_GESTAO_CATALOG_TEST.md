@@ -51,6 +51,14 @@ Se a primeira consulta do item simples parou logo após a leitura do detalhe com
 
 A nova consulta mantém as duas tentativas anteriores imutáveis e usa os dados do envio original. Ela exige a mesma origem e as mesmas oito leituras da primeira conferência completa. Uma nova falha mantém o bloqueio. Não há repetição automática ou novo cadastro. Aplique a migração de reconferência antes de atualizar a interface e o worker.
 
+### Conferência do preço do item após uma resposta incerta
+
+Quando a etapa 4 terminar sem confirmação, não repita a alteração. Compare a categoria, os dois itens e o preço solicitado com o Portal do Parceiro. O controle **Conferir preço no iFood TEST** exige a categoria e o item simples já confirmados na terceira tentativa, o composto confirmado com foto e o recibo da mudança de preço com oito HTTP 200, incluindo um único PATCH seguido pela leitura do detalhe.
+
+Se os dados conferirem, confirme somente a consulta. A fila recupera o preço do recibo original, mantém o histórico e aceita uma única solicitação de leitura. O trabalhador verifica a loja e o catálogo, compara duas vezes a lista e os dois detalhes e revalida o catálogo. São dez GETs no total. A divergência mantém a sequência bloqueada. Apenas a leitura confirmada libera a etapa 5. A duração da mudança inicial continua sem comprovação.
+
+Aplique a migração de conferência do preço antes de atualizar o web e o worker. A conferência não altera a configuração da loja.
+
 ## Verificação
 
 Use o PostgreSQL descartável e os três perfis da esteira. Execute as migrations e os testes `catalog-test-*`, `ifood-previa-catalog-ficha.db.test.ts` e `erp-tenant-portao.test.ts` com os demais testes da integração. O transporte dos testes é simulado.

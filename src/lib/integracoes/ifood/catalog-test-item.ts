@@ -120,6 +120,18 @@ function exigir(condicao: unknown): asserts condicao {
   if (!condicao) throw new ErroContratoCatalog('ESQUEMA', 'O iFood não confirmou o item esperado no catálogo TEST.');
 }
 
+/** Explica uma recusa da leitura de preço sem persistir a resposta ou flexibilizar o contrato. */
+export function divergenciaPrecoTeste(loja: string, categoriaId: string, esperado: EntradaItemTeste, dados: unknown) {
+  const flat = esquemaFlat(loja).safeParse(dados).data;
+  if (!flat || flat.item.id !== esperado.id || flat.item.productId !== esperado.produtoId ||
+      flat.item.categoryId !== categoriaId) return 'O detalhe do item não corresponde à estrutura ou à identidade esperada.';
+  const valor = esperado.precoCentavos / 100;
+  const contexto = flat.item.contextModifiers?.[0]?.price;
+  if (contexto && contexto.value !== flat.item.price.value) return 'O preço do contexto DEFAULT diverge do preço do item.';
+  if (flat.item.price.value !== valor) return 'O detalhe do item ainda não mostra o preço solicitado.';
+  return 'O preço confere, mas há diferença nos demais dados do item ou dos complementos.';
+}
+
 // O catálogo pode devolver o nome de exibição com outra capitalização.
 // Não remover espaços ou acentos e nunca aplicar a equivalência a códigos ou IDs.
 const mesmoNome = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
