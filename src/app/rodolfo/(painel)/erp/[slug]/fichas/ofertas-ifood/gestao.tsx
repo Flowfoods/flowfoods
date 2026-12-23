@@ -25,7 +25,8 @@ function Historico({ linhas }: { linhas: Gestao['historico'] }) {
       {linhas.map((l, i) => <li key={`${l.etapa}/${i}`} className="space-y-1 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>{l.etapa}. {l.conferencia
-            ? (l.etapa === 6 ? 'Conferência da pausa do Queijo por leitura'
+            ? (l.etapa === 7 ? 'Conferência da pausa do item simples por leitura'
+              : l.etapa === 6 ? 'Conferência da pausa do Queijo por leitura'
               : l.etapa === 4 ? (l.reconferencia ? 'Reconferência dos preços por contexto' : 'Conferência do preço por leitura')
               : l.reconferencia ? 'Nova conferência do item e da foto'
               : l.etapa === 2 ? 'Conferência por leitura do item simples' : 'Conferência por leitura')
@@ -101,17 +102,30 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
   const conferenciaPausa = dados.conferenciaPausa === true && pausaIncerta && comPreco.length === 6 &&
     !!categoria && !!composto && !!precoQueijo;
   const pausaLida = pausaIncerta && comPreco[6]?.etapa === 6 && comPreco[6].conferencia;
-  const sequencia = conferenciaPausa || pausaLida ? [...comPreco.slice(0, 5), ...comPreco.slice(6)] : comPreco;
+  const comQueijo = conferenciaPausa || pausaLida ? [...comPreco.slice(0, 5), ...comPreco.slice(6)] : comPreco;
+  const envioSimples = comQueijo[6];
+  const pausaSimplesIncerta = pausaLida && comQueijo[5].estado === 'CONFIRMADO' &&
+    comQueijo[5].http.length === 15 && comQueijo[5].http.every(h => h === 200) &&
+    envioSimples?.etapa === 7 && !envioSimples.conferencia && envioSimples.estado === 'INCERTO' &&
+    envioSimples.http.length === 8 && envioSimples.http.every(h => h === 200) && envioSimples.duracaoMs === null;
+  const conferenciaPausaSimples = dados.conferenciaPausaSimples === true && pausaSimplesIncerta &&
+    comQueijo.length === 7 && !!categoria && !!simples && !!composto && !!precoSimples && !!precoQueijo;
+  const pausaSimplesLida = pausaSimplesIncerta && comQueijo[7]?.etapa === 7 && comQueijo[7].conferencia &&
+    !comQueijo[7].reconferencia && (comQueijo[7].estado !== 'CONFIRMADO' ||
+      (comQueijo[7].http.length === 15 && comQueijo[7].http.every(h => h === 200) && comQueijo[7].duracaoMs === null));
+  const sequencia = conferenciaPausaSimples || pausaSimplesLida ? [...comQueijo.slice(0, 6), ...comQueijo.slice(7)] : comQueijo;
   const confirmadas = sequencia.filter(l => l.estado === 'CONFIRMADO').length;
   const emOrdem = (!dados.retomada || retomada) && (!dados.conferencia || conferencia) &&
     (!dados.conferenciaSimples || conferenciaSimples) && (!dados.reconferenciaSimples || reconferencia) &&
     (!dados.conferenciaPreco || conferenciaPreco) && (!dados.reconferenciaPreco || reconferenciaPreco) &&
-    (!dados.conferenciaPausa || conferenciaPausa) &&
+    (!dados.conferenciaPausa || conferenciaPausa) && (!dados.conferenciaPausaSimples || conferenciaPausaSimples) &&
     sequencia.every((l, i) => l.etapa === i + 1 && l.estado === 'CONFIRMADO');
   const etapa = sequencia.length + 1;
-  const leitura = conferenciaPausa ? 'pausa' : reconferenciaPreco ? 'contexto' : conferenciaPreco ? 'preco' : conferencia ? 'categoria'
+  const leitura = conferenciaPausaSimples ? 'pausa-simples' : conferenciaPausa ? 'pausa'
+    : reconferenciaPreco ? 'contexto' : conferenciaPreco ? 'preco' : conferencia ? 'categoria'
     : reconferencia ? 'foto' : conferenciaSimples ? 'simples' : null;
   const acao = emOrdem && (conferencia ? 'Conferir categoria já criada'
+    : conferenciaPausaSimples ? 'Conferir a pausa do item simples'
     : conferenciaPausa ? 'Conferir a pausa do Queijo'
     : reconferenciaPreco ? 'Reconferir preço-base e preço de entrega'
     : conferenciaPreco ? 'Conferir preço do item por leitura'
@@ -126,7 +140,8 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
     <div className="space-y-4 break-words text-sm">
       {categoria && <dl className="grid gap-3 sm:grid-cols-2">
         <div><dt className="text-suave">Categoria de teste</dt><dd>{categoria}</dd></div>
-        {simples && <div><dt className="text-suave">Item simples</dt><dd>{simples} · {preco(precoSimples)}</dd></div>}
+        {simples && <div><dt className="text-suave">Item simples</dt><dd>{simples} · {preco(precoSimples)}
+          {sequencia[6]?.etapa === 7 && sequencia[6].estado === 'CONFIRMADO' && ' · Pausado'}</dd></div>}
         {composto && <>
           <div><dt className="text-suave">Item com complementos</dt>
             <dd>{composto} · {dados.precoBaseComposto !== undefined
@@ -165,7 +180,9 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
           {conferenciaPausa && <p>O ERP vai conferir se o <strong>Queijo</strong> de {composto} está pausado na lista
             e no detalhe do item, inclusive na entrega (DEFAULT). A consulta gera um novo recibo e preserva o envio original.</p>}
           {etapa === 6 && !leitura && <p>O complemento <strong>Queijo</strong> ficará indisponível em {composto}.</p>}
-          {etapa >= 7 && <p>O item <strong>{etapa === 7 ? simples : composto}</strong> ficará indisponível no iFood TEST.</p>}
+          {conferenciaPausaSimples && <p>O ERP vai verificar se <strong>{simples}</strong> está pausado na lista e
+            no detalhe, inclusive na entrega (DEFAULT). A consulta preserva o recibo original e não altera o cardápio.</p>}
+          {etapa >= 7 && !leitura && <p>O item <strong>{etapa === 7 ? simples : composto}</strong> ficará indisponível no iFood TEST.</p>}
         </div>
         <FormularioGestao key={`${slug}/${ofertaId}/${etapa}/${retomada}/${leitura}`} etapa={etapa} acao={acao} precoAtual={atual}
           retomada={retomada} conferencia={leitura}

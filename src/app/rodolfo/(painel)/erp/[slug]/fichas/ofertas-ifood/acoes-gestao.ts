@@ -58,7 +58,8 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
   const conferirSimples = reconferir || (etapa === 2 && confirmacao === 'conferir-simples');
   const reconferirPreco = etapa === 4 && confirmacao === 'reconferir-preco';
   const conferirPreco = reconferirPreco || (etapa === 4 && confirmacao === 'conferir-preco');
-  const conferirPausa = etapa === 6 && confirmacao === 'conferir-pausa';
+  const conferirPausa = (etapa === 6 && confirmacao === 'conferir-pausa') ||
+    (etapa === 7 && confirmacao === 'conferir-pausa-simples');
   if (conferirPausa && dados.get('confirmado') !== confirmacao) return recusar('Confira a confirmação de leitura da pausa.');
   if (conferirPreco && dados.get('confirmado') !== confirmacao) return recusar('Confira a confirmação de leitura do preço.');
   if ((conferirSimples || conferirPreco || conferirPausa) && Array.from(dados.keys()).some(campo => campo !== 'confirmado')) {

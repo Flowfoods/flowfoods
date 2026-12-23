@@ -37,7 +37,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
   const conferirCategoria = linhas.at(-1)?.operacao === 'CONFERIR_CATEGORIA';
   const conferirSimples = linhas.at(-1)?.operacao === 'CONFERIR_SIMPLES';
   const conferirPreco = linhas.at(-1)?.operacao === 'CONFERIR_PRECO_ITEM';
-  const conferirPausa = linhas.at(-1)?.operacao === 'CONFERIR_PAUSA_OPCAO';
+  const conferirPausaSimples = linhas.at(-1)?.operacao === 'CONFERIR_PAUSA_SIMPLES';
+  const conferirPausa = conferirPausaSimples || linhas.at(-1)?.operacao === 'CONFERIR_PAUSA_OPCAO';
   const somenteLeitura = conferirCategoria || conferirSimples || conferirPreco || conferirPausa;
   let divergenciaPreco: string | undefined;
   let enviado = false, etapa = 'origem', inicio = 0;
@@ -49,7 +50,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       !segredoCombinaComAmbiente('TEST',app.nomeDoSegredo)) throw new Error('App inválido.');
     exigirConfiguracao([app.nomeDoSegredo],d.env);
     const n = linhas.length;
-    exigir(!somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : conferirPreco ? 4 : 6));
+    exigir(!somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : conferirPreco ? 4 : conferirPausaSimples ? 7 : 6));
     const plano = planoCatalogTeste(linhas);
     const merchantId = id.parse(alvo.merchantId);
     const catalogId = segmentoCatalog.parse(alvo.catalogoId);
@@ -129,7 +130,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     const listarItens = async (categoria:string) => {
       const dados = await ler('itens da categoria',base + '/categories/' + segmentoCatalog.parse(categoria) + '/items');
       if (conferirPausa && categoria === plano.categoriaId) {
-        conferirPausaListaTeste(dados, plano.composto!.grupos[0].opcoes[0].id);
+        conferirPausaListaTeste(dados, plano.composto!.grupos[0].opcoes[0].id,
+          conferirPausaSimples ? plano.simples!.id : undefined);
       }
       return itensCategoriaTeste(dados,categoria,catalogo);
     };
@@ -212,7 +214,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
           for (const item of esperados) {
             const detalhe = await ler('conferir item', base + '/items/' + item.id + '/flat');
             try {
-              const pausa = conferirPausa && item === composto ? {opcaoId:item.grupos[0].opcoes[0].id} : {};
+              const pausa = conferirPausa && item === composto ? {opcaoId:item.grupos[0].opcoes[0].id}
+                : {item:conferirPausaSimples && item === simples};
               conferirItemTeste(merchantId, categoriaId, item, detalhe, pausa, precoBase(item));
             } catch (erro) {
               if (conferirPreco && item === composto) {
@@ -224,7 +227,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
           }
           listaAtual.conferir(detalhes);
           const externo = conferirPausa ? await conferirExclusividadePausa(alvo, composto!, [...listaAtual.itens.keys()],
-            { listarItens, lerItem:lerExterno }) : undefined;
+            { listarItens, lerItem:lerExterno }, conferirPausaSimples ? simples : undefined) : undefined;
           return { lista: listaAtual.itens, detalhes, externo };
         };
         const primeira = await passagem();
@@ -236,6 +239,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         if (conferirSimples) {
           recibo.imagem = imagem;
           recibo.mensagem = 'Item simples confirmado por leitura, sem novo envio.';
+        } else if (conferirPausaSimples) {
+          recibo.mensagem = 'Pausa do item simples confirmada por leitura, sem novo envio.';
         } else if (conferirPausa) {
           recibo.mensagem = 'Pausa do complemento Queijo confirmada por leitura, sem novo envio.';
         } else {
@@ -292,7 +297,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     return {estado:'CONFIRMADO',recibo};
   } catch {
     if (conferirPausa) {
-      recibo.mensagem = 'A pausa do Queijo não foi confirmada por leitura. Confira o histórico e a oferta no Portal. Nenhuma alteração foi reenviada.';
+      const alvoPausa = conferirPausaSimples ? 'item simples' : 'Queijo';
+      recibo.mensagem = 'A pausa do ' + alvoPausa + ' não foi confirmada por leitura. Confira o histórico e a oferta no Portal. Nenhuma alteração foi reenviada.';
       return {estado:'FALHA',recibo};
     }
     if (conferirPreco) {
