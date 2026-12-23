@@ -72,6 +72,7 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, oper
   const router = useRouter();
   const [confirmacao, confirmar] = useState<AcaoCozinhaTest | null>(null);
   const botaoDaAcao = useRef<HTMLButtonElement>(null);
+  const avisoDePrazo = useRef<HTMLParagraphElement>(null);
   const [pendente, iniciar] = useTransition();
   const [resposta, responder] = useState<RespostaDeAcao | null>(null);
   const [relogio, marcar] = useState(0);
@@ -108,7 +109,7 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, oper
   }
 
   return <section aria-label="Operação iFood TEST" className="mb-4 space-y-3 border-b border-linha pb-4">
-    {aguardaAceite && <p className="font-semibold tabular-nums">
+    {aguardaAceite && <p ref={avisoDePrazo} tabIndex={-1} className="font-semibold tabular-nums">
       {expirou ? <span className="text-erro">Prazo de aceite encerrado.</span> :
         <>Aceite até {hora.format(prazo)} · <span className={segundos <= 60 ? 'text-erro' : 'text-atencao'}>Restam {tempo}</span></>}
     </p>}
@@ -134,7 +135,7 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, oper
       Barney como único receptor TEST até {hora.format(operacao.acompanharAte)} ou o encerramento do pedido.
     </p>}
     <BotaoDeAtualizacao {...atualizacao} />
-    <Dialogo aberto={!!confirmacao} aoFechar={() => confirmar(null)} voltarPara={botaoDaAcao} focoNoTitulo sheet
+    <Dialogo aberto={!!confirmacao} aoFechar={() => confirmar(null)} voltarPara={expirou ? avisoDePrazo : botaoDaAcao} focoNoTitulo sheet
       titulo={confirmacao ? `${nomes[confirmacao]}?` : ''}>
       <div className="space-y-4 p-5">
         <p><strong>Pedido {numero}</strong> · {loja}</p>

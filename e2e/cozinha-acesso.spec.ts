@@ -202,6 +202,20 @@ test('somente Barney comanda o pedido TEST e cada etapa espera o evento do iFood
       expect(enviados).toEqual([]);
     }
 
+    // Só o relógio da página avança. O botão some enquanto a confirmação está aberta.
+    await aceitar.click();
+    await expect(dialogo).toBeVisible();
+    await page.clock.setSystemTime(Date.now() + 60 * 60 * 1000);
+    await expect(dialogo.getByRole('button', { name: 'Confirmar no TEST' })).toBeDisabled();
+    await dialogo.getByRole('button', { name: 'Voltar' }).click();
+    await expect(aceitar).toHaveCount(0);
+    await expect(operacao.locator('p').filter({ hasText: 'Prazo de aceite encerrado.' })).toBeFocused();
+    expect(await cliente.comandoCozinhaTest.count()).toBe(0);
+    expect(enviados).toEqual([]);
+    await page.clock.setSystemTime(Date.now());
+    await page.reload();
+    await expect(aceitar).toBeEnabled();
+
     const atualizar = operacao.getByRole('button', { name: 'Atualizar', exact: true });
     for (const [nomeDaAcao, rota, code, fullCode] of [
       ['Aceitar pedido', 'confirm', 'CFM', 'CONFIRMED'],
