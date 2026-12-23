@@ -79,7 +79,8 @@ export default function Portal({
   const [audios, setAudios] = useState<Map<string, 'gravando' | 'pronto'>>(() => new Map());
   const audiosProntos = [...audios.values()].filter((a) => a === 'pronto').length;
   const audiosGravando = [...audios.values()].filter((a) => a === 'gravando').length;
-  const [recuperados, setRecuperados] = useState(0);
+  // Antes da montagem o campo já aparece, mas uma edição ainda não acionaria o salvamento.
+  const [recuperados, setRecuperados] = useState<number | null>(null);
   // Estado de cada cartão, para o retorno visual ficar ao lado do que foi feito.
   const [statusItens, setStatusItens] = useState<Record<string, StatusSalvar>>({});
   const marcarItem = useCallback((itemId: string, s: StatusSalvar) => {
@@ -188,8 +189,9 @@ export default function Portal({
   useEffect(() => {
     let rascunhos: Record<string, unknown> = {};
     try {
-      rascunhos = JSON.parse(localStorage.getItem(chaveDoRascunho(token)) ?? '{}') as Record<string, unknown>;
+      rascunhos = JSON.parse(localStorage.getItem(chaveDoRascunho(token)) ?? '{}') ?? {};
     } catch {
+      setRecuperados(0);
       return;
     }
     const doServidor = Object.fromEntries(
@@ -197,6 +199,7 @@ export default function Portal({
     );
     const voltar = rascunhosParaRecuperar(rascunhos, doServidor, new Set(q.itens.map((i) => i.id)));
     const ids = Object.keys(voltar);
+    setRecuperados(ids.length);
     if (ids.length === 0) {
       try {
         localStorage.removeItem(chaveDoRascunho(token));
@@ -206,7 +209,6 @@ export default function Portal({
       return;
     }
     setTextos((s) => ({ ...s, ...voltar }));
-    setRecuperados(ids.length);
     for (const id of ids) {
       sujos.current.set(id, voltar[id]);
       marcarItem(id, 'salvando');
@@ -300,6 +302,7 @@ export default function Portal({
   const nPerguntas = blocosPergunta.reduce((n, b) => n + b.itens.length, 0);
 
   const props = {
+    podeDigitar: recuperados !== null,
     textos,
     marcacoes,
     arquivos,
@@ -326,7 +329,7 @@ export default function Portal({
         </p>
         <h1 className="mt-3 break-words font-serifa text-3xl font-bold leading-tight sm:text-4xl">{cliente}</h1>
         <p className="mt-2 font-serifa text-lg italic text-footer/70">{q.abertura.tagline}</p>
-        {recuperados > 0 && (
+        {recuperados !== null && recuperados > 0 && (
           <p role="status" className="mt-4 border border-footer/20 bg-papel px-4 py-3 text-sm">
             {recuperados === 1
               ? 'Recuperamos uma resposta que você escreveu sem conexão. Ela está sendo salva.'
@@ -441,6 +444,7 @@ const TOM_DO_SELO = { erro: 'text-realce', forte: 'text-footer', suave: 'text-fo
 
 function CartaoItem({
   item,
+  podeDigitar,
   textos,
   marcacoes,
   arquivos,
@@ -456,6 +460,7 @@ function CartaoItem({
   aoMudarAudio,
 }: {
   item: Item;
+  podeDigitar: boolean;
   textos: Record<string, string>;
   marcacoes: Record<string, Marcacao | null>;
   arquivos: ArquivoTela[];
@@ -491,6 +496,7 @@ function CartaoItem({
 
       <textarea
         id={idCampo}
+        readOnly={!podeDigitar}
         value={textos[item.id] ?? ''}
         onChange={(e) => aoDigitar(item.id, e.target.value)}
         onBlur={() => aoSairDoCampo(item.id)}
