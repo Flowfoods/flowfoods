@@ -1810,9 +1810,10 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     const envio = {...leituraOpcao,etapa:7,tentativa:1,operacao:'PAUSAR_SIMPLES',dados:{}};
     const consulta = {...envio,tentativa:2,operacao:'CONFERIR_PAUSA_SIMPLES'};
     await expect(fila.create({data:consulta})).rejects.toThrow();
+    // A conferência da categoria já vincula o próprio envio ao mesmo usuário.
+    await expect(fila.create({data:{...envio,usuarioId:randomUUID()}})).rejects.toThrow();
     const {id} = await fila.create({data:{...envio,
       ...(caso === 'antes do Queijo' ? {solicitadoEm:new Date(0)} : {}),
-      ...(caso === 'outro usuário' ? {usuarioId:randomUUID()} : {}),
       ...(caso === 'alvo avulso' ? {dados:{id:randomUUID()}} : {}),
     }});
     await iniciar(id);
@@ -1825,14 +1826,15 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     if (caso === 'fora da execução') chamadas[0].inicio=new Date(0).toISOString();
     if (caso === 'tentativa') chamadas[6].tentativa=2;
     const incerta = await fila.update({where:{id},data:{estado:caso === 'falha' ? 'FALHA' : 'INCERTO',
-      concluidoEm:new Date(),recibo:{mensagem:'Resultado incerto. Confira o catálogo e os registros antes de qualquer nova ação.',
+      concluidoEm:new Date(),recibo:{
+        mensagem:caso === 'mensagem' ? 'Outro resultado.' : 'Resultado incerto. Confira o catálogo e os registros antes de qualquer nova ação.',
         chamadas,...(caso === 'duração' ? {duracaoMs:100} : {})}}});
     const pedir = () => solicitarGestaoCatalogTeste(ctx,oferta.id,7,{conferir:true},true,config);
     const proxima = () => solicitarGestaoCatalogTeste(ctx,oferta.id,8,{},true,config);
     return {fila,ctx,oferta,config,iniciar,incerta,comprovante,consulta,pedir,painel,proxima};
   }
 
-  it.each(['antes do Queijo','outro usuário','alvo avulso','sem PATCH','duas alterações','sem retorno',
+  it.each(['antes do Queijo','mensagem','alvo avulso','sem PATCH','duas alterações','sem retorno',
     'ordem','HTTP','fora da execução','tentativa','falha','duração'])(
     'recusa a leitura da pausa do item simples sem as oito chamadas da mesma origem (%s)', async caso => {
       const {fila,consulta,pedir,painel,proxima} = await prepararPausaSimplesIncerta(caso);
