@@ -434,6 +434,13 @@ describe('conferência do composto após um PATCH sem confirmação', () => {
           expect(r.recibo.chamadas).toHaveLength(8);
         });
 
+        it('preserva a herança da raiz quando DEFAULT só definia preço, sem perder o preço do canal',async()=>{
+          const r = await pausar({4:listaEntrega,6:json(pausado),
+            8:json({...pausado,item:{...comBase,status:'UNAVAILABLE'}})});
+          expect(r.estado).toBe('CONFIRMADO');
+          expect(r.recibo.chamadas).toHaveLength(8);
+        });
+
         it('não envia se a entrega já estava pausada antes do PATCH',async()=>{
           const r = await pausar({4:json(listaDepois),6:json(depois)});
           expect(r.estado).toBe('FALHA');
@@ -455,7 +462,7 @@ describe('conferência do composto após um PATCH sem confirmação', () => {
         it.each<[string,number,unknown]>([
           ['raiz e entrega ainda ativas',8,antes],
           ['pausa apenas na raiz',8,{...antes,item:{...antes.item,status:'UNAVAILABLE'}}],
-          ['raiz pausada e entrega sem status',8,{...pausado,item:{...comBase,status:'UNAVAILABLE'}}],
+          ['raiz pausada e remoção do status explícito da entrega',8,{...pausado,item:{...comBase,status:'UNAVAILABLE'}}],
           ['raiz pausada com estoque alterado',8,{...depois,item:{...depois.item,status:'UNAVAILABLE',stock:7}}],
           ['raiz pausada com outra identidade de entrega',8,{...depois,item:{...depois.item,
             status:'UNAVAILABLE',contextModifiers:[{...entrega,itemContextId:id(91)}]}}],

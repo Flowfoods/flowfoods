@@ -28,8 +28,8 @@ const identidadeDaOrigem = referencia.pick({ merchantId:true, categoriaId:true, 
   produtoPrincipalIfoodId:true });
 
 /** O detalhe anterior já foi validado com os dois preços e os complementos. Na entrega,
- * DEFAULT prevalece sobre a raiz. Exigir pausa explícita e nenhuma outra mudança. */
-export function conferirPausaComposto(antes: unknown, depois: unknown): 'entrega' | 'ambos' {
+ * DEFAULT prevalece sobre a raiz. Sem status próprio, o canal herda o da raiz. */
+export function conferirPausaComposto(antes: unknown, depois: unknown): 'entrega' | 'raiz' {
   const canal = z.looseObject({ catalogContext:z.literal('DEFAULT'), status:z.literal('AVAILABLE').optional() });
   const detalhe = z.looseObject({ item:z.looseObject({
     status:z.literal('AVAILABLE'), contextModifiers:z.tuple([canal]),
@@ -39,8 +39,11 @@ export function conferirPausaComposto(antes: unknown, depois: unknown): 'entrega
     contextModifiers:[{ ...item.contextModifiers[0], status:'UNAVAILABLE' }],
   };
   if (isDeepStrictEqual(depois, { ...detalhe, item:entrega })) return 'entrega';
-  exigir(isDeepStrictEqual(depois, { ...detalhe, item:{ ...entrega, status:'UNAVAILABLE' } }));
-  return 'ambos';
+  // Só aceitar herança se o status do canal já era ausente. Não aceitar que desapareça.
+  const herdada = item.contextModifiers[0].status === undefined &&
+    isDeepStrictEqual(depois, { ...detalhe, item:{ ...item, status:'UNAVAILABLE' } });
+  exigir(herdada || isDeepStrictEqual(depois, { ...detalhe, item:{ ...entrega, status:'UNAVAILABLE' } }));
+  return 'raiz';
 }
 
 function conferirOfertaOriginal(origem: z.infer<typeof identidadeDaOrigem>, detalhe: unknown) {
