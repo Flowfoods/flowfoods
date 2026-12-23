@@ -15,7 +15,7 @@ import { processarUmaReleituraStatusMerchantTest } from '@/lib/integracoes/ifood
 import { processarUmaRodadaJanelaEventsTest } from '@/lib/integracoes/ifood/worker-janela-events-test';
 import { processarUmaImportacaoJanelaTest } from '@/lib/integracoes/ifood/worker-importacao-janela-test';
 import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
-import { abrir, dados } from './apoio';
+import { abrir, dados, fecharAjudaQuandoAbrir } from './apoio';
 
 const rota = '/erp/fichas/ofertas-ifood';
 const produtoNome = 'Produto da cozinha';
@@ -34,6 +34,7 @@ async function entrar(page: Page, email: string, senha: string, barney = false) 
 }
 
 test('oferta da loja exige escolha explícita, confere alterações concorrentes e preserva histórico no ERP e Barney', async ({ page, browser, baseURL }) => {
+  await fecharAjudaQuandoAbrir(page);
   for (const url of [process.env.DATABASE_URL, baseURL]) {
     if (!url || !['localhost', '127.0.0.1'].includes(new URL(url).hostname)) throw new Error('Use o ERP e o banco locais.');
   }
@@ -106,7 +107,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await escolha.selectOption(produto.id);
     const vincular = page.getByRole('button', { name: 'Vincular produto' });
     await vincular.click();
-    const dialogo = page.getByRole('dialog');
+    const dialogo = page.getByRole('dialog', { name: 'Vincular a este produto?' });
     await expect(dialogo).toContainText(ofertaNome);
     await expect(dialogo).toContainText(produtoNome);
     await dialogo.getByRole('button', { name: 'Cancelar' }).click();
@@ -133,6 +134,7 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
       await expect(page.getByRole('heading', { name: 'Ofertas do iFood' })).toHaveCount(0);
     }
     const admin = await barney.newPage();
+    await fecharAjudaQuandoAbrir(admin);
     await entrar(admin, email, senhaDaAdministracao, true);
     const fichasBarney = `/rodolfo/erp/${slug}/fichas`;
     await admin.goto(fichasBarney);
@@ -259,8 +261,18 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await cliente.produtoVenda.update({ where: { id: produto.id }, data: { ativo: false } });
     await admin.reload();
     await expect(admin.getByText(/o produto vinculado deixou de ser elegível/i)).toBeVisible();
-    await admin.getByRole('button', { name: 'Remover vínculo' }).click();
-    await admin.getByRole('dialog').getByRole('button', { name: 'Confirmar remoção' }).click();
+    const remover = admin.getByRole('button', { name: 'Remover vínculo', exact: true });
+    const remocao = admin.getByRole('dialog', { name: 'Remover vínculo da oferta?' });
+    await remover.click();
+    await expect(remocao).toBeVisible();
+    await admin.keyboard.press('Escape');
+    await expect(remocao).toBeHidden();
+    await expect(remover).toBeFocused();
+    expect(await cliente.ofertaCatalogFicha.findFirstOrThrow({
+      where: { id: ofertaId }, select: { produtoId: true, fichaId: true },
+    })).toEqual({ produtoId: produto.id, fichaId: ficha.id });
+    await remover.click();
+    await remocao.getByRole('button', { name: 'Confirmar remoção' }).click();
     await expect(admin.getByText('Vínculo removido.', { exact: true })).toBeVisible();
     await page.goto(detalhe);
     await expect(page.getByText(`${produtoNome} → Sem vínculo`)).toBeVisible();
