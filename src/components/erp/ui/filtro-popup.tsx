@@ -44,7 +44,8 @@ export function BotaoFiltro({ id, titulo = 'Filtros', fecharAoMudar = '', childr
       >
         Filtro
       </button>
-      <Dialogo id={id} aberto={aberto} aoFechar={fechar} titulo={titulo} voltarPara={botao} className="w-[min(36rem,calc(100vw-2rem))]">
+      {/* Ao avançar com Tab, reserve a altura do rodapé de ações e uma folga para o anel de foco. */}
+      <Dialogo id={id} aberto={aberto} aoFechar={fechar} titulo={titulo} voltarPara={botao} className="w-[min(36rem,calc(100vw-2rem))] scroll-pb-20">
         <FecharFiltro.Provider value={fechar}>{children}</FecharFiltro.Provider>
       </Dialogo>
     </>

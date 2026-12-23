@@ -356,7 +356,7 @@ export function FiltrosAtivos({ base, filtros: f, categorias }: { base: string; 
   if (f.semPreco) itens.push({ chave: 'preco', rotulo: 'Só sem custo', sem: { semPreco: false } });
   if (f.incompleto) itens.push({ chave: 'incompleto', rotulo: 'Cadastro incompleto', sem: { incompleto: false } });
   return (
-    <div className="flex flex-wrap items-center gap-2" aria-label="Filtros ativos" role="group">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 [overflow-wrap:anywhere]" aria-label="Filtros ativos" role="group">
       <span className="text-[13px] text-suave">Filtros ativos:</span>
       <ul className="flex flex-wrap gap-2">
         {itens.map((x) => (

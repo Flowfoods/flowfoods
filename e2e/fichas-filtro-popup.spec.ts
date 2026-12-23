@@ -152,6 +152,25 @@ test.describe('Dono · filtros da lista de fichas', () => {
         const caixa = el.getBoundingClientRect();
         return caixa.left >= 0 && caixa.right <= innerWidth && [el, ...el.querySelectorAll('form')].every(x => x.scrollWidth <= x.clientWidth);
       }), width + ' px, janela e formulário').toBe(true);
+      // Um controle pode ter foco e ainda estar atrás do rodapé fixo. Use Tab sem rolar até o alvo pelo Playwright.
+      const resumos = p.locator('#fichas-mais-filtros summary');
+      await expect(resumos).toHaveCount(2);
+      for (const resumo of await resumos.all()) await resumo.press('Enter');
+      await expect(p.locator('#fichas-mais-filtros details[open]')).toHaveCount(2);
+      await resumos.first().focus();
+      const passos = p.locator('#fichas-mais-filtros details[open] :is(summary, input[type="checkbox"])');
+      const total = await passos.count();
+      expect(total).toBeGreaterThan(2);
+      for (let i = 1; i < total; i++) {
+        await page.keyboard.press('Tab');
+        const campo = passos.nth(i);
+        await expect(campo).toBeFocused();
+        expect(await campo.evaluate(el => {
+          const caixa = el.getBoundingClientRect();
+          const centro = document.elementFromPoint(caixa.left + caixa.width / 2, caixa.top + caixa.height / 2);
+          return centro !== null && el.contains(centro);
+        }), `${width} px, foco visível no passo ${i}`).toBe(true);
+      }
       await page.keyboard.press('Escape');
       await expect(p).toBeHidden();
     }
