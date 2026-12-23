@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition, type FormEvent } from 'react';
+import { useRef, useState, useTransition, type FormEvent } from 'react';
 import { Campo, CAMPO } from '@/components/erp/ui/campos';
 import { Dialogo } from '@/components/erp/ui/Dialogo';
 import { MensagemDeResposta, type RespostaDeAcao } from '@/components/erp/ui/botoes';
@@ -13,13 +13,17 @@ export function EditorDeVinculo({ oferta, produtos, atual, salvar }: {
   oferta: string; produtos: Produto[]; atual: string | null; salvar: Salvar;
 }) {
   const [escolha, setEscolha] = useState<{ id: string | null; nome: string; salvar: Salvar } | null>(null);
+  const botaoDeOrigem = useRef<HTMLElement>(null);
   const [resposta, setResposta] = useState<RespostaDeAcao | null>(null);
   const [pendente, iniciar] = useTransition();
   function selecionar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     const id = new FormData(evento.currentTarget).get('produtoId');
     const p = produtos.find(item => item.id === id);
-    if (p && !pendente) setEscolha({ id: p.id, nome: `${p.nome} · ${p.fichaNome}`, salvar });
+    if (p && !pendente) {
+      botaoDeOrigem.current = (evento.nativeEvent as SubmitEvent).submitter;
+      setEscolha({ id: p.id, nome: `${p.nome} · ${p.fichaNome}`, salvar });
+    }
   }
   function confirmar() {
     if (!escolha) return;
@@ -45,10 +49,13 @@ export function EditorDeVinculo({ oferta, produtos, atual, salvar }: {
       <button type="submit" disabled={pendente} className={classeDeBotao('primario')}>{atual ? 'Alterar vínculo' : 'Vincular produto'}</button>
     </form>}
     {atual && <button type="button" className={classeDeBotao('perigo')} disabled={pendente}
-      onClick={() => setEscolha({ id: null, nome: atual, salvar })}>Remover vínculo</button>}
+      onClick={(evento) => {
+        botaoDeOrigem.current = evento.currentTarget;
+        setEscolha({ id: null, nome: atual, salvar });
+      }}>Remover vínculo</button>}
     {pendente && <p role="status">Salvando vínculo…</p>}
     <MensagemDeResposta resposta={resposta} />
-    <Dialogo aberto={!!escolha} aoFechar={() => setEscolha(null)} focoNoTitulo sheet
+    <Dialogo aberto={!!escolha} aoFechar={() => setEscolha(null)} voltarPara={botaoDeOrigem} focoNoTitulo sheet
       titulo={escolha?.id === null ? 'Remover vínculo da oferta?' : 'Vincular a este produto?'}>
       <div className="space-y-4 p-5">
         <p className="break-words"><strong>{oferta}</strong> {escolha?.id === null ? 'deixará de estar vinculada a' : 'ficará vinculada a'} <strong>{escolha?.nome}</strong>.</p>

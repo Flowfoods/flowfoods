@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Dialogo } from '@/components/erp/ui/Dialogo';
 import type { RespostaDeAcao } from '@/components/erp/ui/botoes';
@@ -71,6 +71,8 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, oper
 }) {
   const router = useRouter();
   const [confirmacao, confirmar] = useState<AcaoCozinhaTest | null>(null);
+  const botaoDaAcao = useRef<HTMLButtonElement>(null);
+  const avisoDePrazo = useRef<HTMLParagraphElement>(null);
   const [pendente, iniciar] = useTransition();
   const [resposta, responder] = useState<RespostaDeAcao | null>(null);
   const [relogio, marcar] = useState(0);
@@ -107,7 +109,7 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, oper
   }
 
   return <section aria-label="Operação iFood TEST" className="mb-4 space-y-3 border-b border-linha pb-4">
-    {aguardaAceite && <p className="font-semibold tabular-nums">
+    {aguardaAceite && <p ref={avisoDePrazo} tabIndex={-1} className="font-semibold tabular-nums">
       {expirou ? <span className="text-erro">Prazo de aceite encerrado.</span> :
         <>Aceite até {hora.format(prazo)} · <span className={segundos <= 60 ? 'text-erro' : 'text-atencao'}>Restam {tempo}</span></>}
     </p>}
@@ -118,7 +120,12 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, oper
     {!encerrado && !expirou && operacao?.aviso && <p role="status" className="text-sm text-atencao">{operacao.aviso}</p>}
     {!expirou && acoes.length > 0 && <div className="flex flex-wrap gap-2">{acoes.map((acao, indice) =>
       <button key={acao} type="button" aria-haspopup="dialog" className={classeDeBotaoDaCozinha(indice ? 'secundario' : 'primario', 'grow')}
-        disabled={pendente || atualizacao.atualizando || resposta?.ok} onClick={() => { responder(null); confirmar(acao); }}>
+        disabled={pendente || atualizacao.atualizando || resposta?.ok} onClick={(evento) => {
+          // No Safari, o toque pode abrir o diálogo sem antes focar o botão.
+          botaoDaAcao.current = evento.currentTarget;
+          responder(null);
+          confirmar(acao);
+        }}>
         {nomes[acao]}
       </button>)}</div>}
     {pendente ? <p role="status">Registrando solicitação…</p> : resposta &&
@@ -128,7 +135,7 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, oper
       Barney como único receptor TEST até {hora.format(operacao.acompanharAte)} ou o encerramento do pedido.
     </p>}
     <BotaoDeAtualizacao {...atualizacao} />
-    <Dialogo aberto={!!confirmacao} aoFechar={() => confirmar(null)} focoNoTitulo sheet
+    <Dialogo aberto={!!confirmacao} aoFechar={() => confirmar(null)} voltarPara={expirou ? avisoDePrazo : botaoDaAcao} focoNoTitulo sheet
       titulo={confirmacao ? `${nomes[confirmacao]}?` : ''}>
       <div className="space-y-4 p-5">
         <p><strong>Pedido {numero}</strong> · {loja}</p>

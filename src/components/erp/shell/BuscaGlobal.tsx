@@ -116,7 +116,11 @@ export function BuscaGlobal({
     <>
       <button
         type="button"
-        onClick={() => setAberta(true)}
+        onClick={(evento) => {
+          // O Safari não foca o botão ao toque. Para os atalhos, volta a quem já tinha o foco.
+          evento.currentTarget.focus({ preventScroll: true });
+          setAberta(true);
+        }}
         aria-label={`Buscar (${atalho})`}
         aria-haspopup="dialog"
         // No computador, o campo de busca da Apple (decisão 530): preenchido, texto e atalho na cor do texto (sobre a barra
