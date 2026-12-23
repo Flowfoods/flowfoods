@@ -1,6 +1,6 @@
 /** Decisão 551 · botão Filtro em Produção e Etiquetas (histórico da produção, indicadores e histórico de impressões). Somente massa local. */
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { abrir, dados, sessaoDe } from './apoio';
+import { abrir, dados, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 
 const filtro = (page: Page) => page.getByRole('button', { name: 'Filtro', exact: true });
 const janela = (page: Page) => page.getByRole('dialog', { name: 'Filtros', exact: true });
@@ -9,9 +9,7 @@ const limpar = (p: Locator) => p.getByRole('link', { name: 'Limpar os filtros', 
 
 test.beforeEach(async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 700 });
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async (card) => {
-    await card.getByRole('button', { name: /^Fechar/ }).first().click();
-  });
+  await fecharAjudaQuandoAbrir(page);
 });
 
 async function abrirFiltros(page: Page) {

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Page } from '@playwright/test';
 import { limparParceiros, perfilDoBanco } from '../tests/erp-db-apoio';
-import { abrir, dados, recusadaNoServidor, sessaoDe } from './apoio';
+import { abrir, dados, fecharAjudaQuandoAbrir, recusadaNoServidor, sessaoDe } from './apoio';
 import { entrarNoBarney, prepararOperador, prepararOrigem } from './voz-do-cliente-apoio';
 
 const filtro = (page: Page) => page.getByRole('button', { name: 'Filtro', exact: true });
@@ -12,9 +12,7 @@ const aplicar = (page: Page) => dialogo(page).getByRole('button', { name: 'Aplic
 
 test.beforeEach(async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 700 });
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async cartao => {
-    await cartao.getByRole('button', { name: /^Fechar/ }).first().click();
-  }, { noWaitAfter: true });
+  await fecharAjudaQuandoAbrir(page);
 });
 
 async function abrirFiltro(page: Page) {

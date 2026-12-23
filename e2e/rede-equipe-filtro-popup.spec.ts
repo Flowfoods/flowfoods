@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { abrir, sessaoDe } from './apoio';
+import { abrir, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 import { entrarNoBarney, prepararOperador } from './voz-do-cliente-apoio';
 
 const janela = (page: Page) => page.getByRole('dialog', { name: 'Filtros', exact: true });
@@ -11,9 +11,7 @@ const limpar = (p: Locator) => p.getByRole('link', { name: 'Limpar os filtros', 
 
 test.beforeEach(async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 700 });
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async (card) => {
-    await card.getByRole('button', { name: /^Fechar/ }).first().click();
-  });
+  await fecharAjudaQuandoAbrir(page);
 });
 
 /** Abre o pop-up pelo botão Filtro de `onde` (a página ou a janela de módulo) e confere foco, largura e alvos de toque. */

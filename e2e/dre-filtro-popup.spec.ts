@@ -1,7 +1,7 @@
 /** Decisão 551. A seleção do filtro não salva despesas ou metas. */
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Page } from '@playwright/test';
-import { abrir, dados, recusadaNoServidor, sessaoDe } from './apoio';
+import { abrir, dados, fecharAjudaQuandoAbrir, recusadaNoServidor, sessaoDe } from './apoio';
 import { entrarNoBarney, prepararOperador } from './voz-do-cliente-apoio';
 
 const filtro = (page: Page) => page.getByRole('button', { name: 'Filtro', exact: true });
@@ -10,9 +10,7 @@ const aplicar = (page: Page) => dialogo(page).getByRole('button', { name: 'Aplic
 
 test.beforeEach(async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 700 });
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async cartao => {
-    await cartao.getByRole('button', { name: /^Fechar/ }).first().click();
-  }, { noWaitAfter: true });
+  await fecharAjudaQuandoAbrir(page);
 });
 
 async function abrirFiltro(page: Page) {

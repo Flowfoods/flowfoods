@@ -1,7 +1,7 @@
 /** Decisão 551 · filtros das listas e dos relatórios. Somente massa local. */
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { abrir, dados, sessaoDe } from './apoio';
+import { abrir, dados, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 import { identidades, limparCompra, prepararCompra } from './compras-recebimento-apoio';
 
 const compras = '/erp/compras';
@@ -13,9 +13,7 @@ const limpar = (p: Locator) => p.getByRole('link', { name: 'Limpar os filtros', 
 
 test.beforeEach(async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 700 });
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async card => {
-    await card.getByRole('button', { name: /^Fechar/ }).first().click();
-  });
+  await fecharAjudaQuandoAbrir(page);
 });
 
 async function abrirFiltros(page: Page) {

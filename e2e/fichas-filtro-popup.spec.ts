@@ -1,6 +1,6 @@
 /** Ficha Técnica · a busca e o pop-up compartilham só os filtros aplicados na URL. */
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { abrir, dados, sessaoDe } from './apoio';
+import { abrir, dados, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 
 const lista = '/erp/fichas';
 const filtro = (page: Page) => page.getByRole('button', { name: 'Filtro', exact: true });
@@ -12,9 +12,7 @@ const aplicar = (p: Locator) => p.getByRole('button', { name: 'Aplicar filtros',
 const mais = (p: Locator) => p.getByRole('button', { name: /^Mais filtros/ });
 
 test.beforeEach(async ({ page }) => {
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async card => {
-    await card.getByRole('button', { name: /^Fechar/ }).first().click();
-  });
+  await fecharAjudaQuandoAbrir(page);
 });
 
 async function abrirFiltros(page: Page) {

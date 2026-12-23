@@ -11,15 +11,9 @@
  */
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { abrir, sessaoDe } from './apoio';
+import { abrir, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 
 test.use({ storageState: sessaoDe('dono') });
-
-/** O card "Como funciona esta tela" abre sozinho na primeira visita e, no celular, cobre a busca: a pessoa o fecha. */
-const fecharAjudaQuandoAbrir = (page: Page) =>
-  page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async (card) => {
-    await card.getByRole('button', { name: /^Fechar/ }).first().click();
-  });
 
 const busca = (page: Page) => page.locator('form[role="search"][action="/erp/insumos"]');
 const botaoFiltro = (page: Page) => page.getByRole('button', { name: 'Filtro', exact: true });
