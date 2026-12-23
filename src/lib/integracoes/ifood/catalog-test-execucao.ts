@@ -52,6 +52,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     const n = linhas.length;
     exigir(!somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : conferirPreco ? 4 : conferirPausaSimples ? 7 : 6));
     const plano = planoCatalogTeste(linhas);
+    const pausaSimplesLida = linhas[6]?.operacao === 'CONFERIR_PAUSA_SIMPLES';
     const merchantId = id.parse(alvo.merchantId);
     const catalogId = segmentoCatalog.parse(alvo.catalogoId);
     const catalogo = {merchantId,catalogId};
@@ -129,9 +130,9 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     if (conferirPausa) exigir(antes.every(c=>c.status === 'AVAILABLE' && (c.template == null || c.template === 'DEFAULT')));
     const listarItens = async (categoria:string) => {
       const dados = await ler('itens da categoria',base + '/categories/' + segmentoCatalog.parse(categoria) + '/items');
-      if (conferirPausa && categoria === plano.categoriaId) {
+      if ((conferirPausa || pausaSimplesLida) && categoria === plano.categoriaId) {
         conferirPausaListaTeste(dados, plano.composto!.grupos[0].opcoes[0].id,
-          conferirPausaSimples ? plano.simples!.id : undefined);
+          pausaSimplesLida ? plano.simples!.id : undefined);
       }
       return itensCategoriaTeste(dados,categoria,catalogo);
     };
@@ -215,7 +216,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
             const detalhe = await ler('conferir item', base + '/items/' + item.id + '/flat');
             try {
               const pausa = conferirPausa && item === composto ? {opcaoId:item.grupos[0].opcoes[0].id}
-                : {item:conferirPausaSimples && item === simples};
+                : conferirPausaSimples && item === simples ? {item:true,entregaSimples:true as const} : {};
               conferirItemTeste(merchantId, categoriaId, item, detalhe, pausa, precoBase(item));
             } catch (erro) {
               if (conferirPreco && item === composto) {
@@ -256,7 +257,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const conferir = async (item:EntradaItemTeste, apos:number) => {
         const dados = await ler('conferir item',base + '/items/' + item.id + '/flat');
         const opcaoId = item === composto && apos >= 6 ? item.grupos[0].opcoes[0].id : undefined;
-        conferirItemTeste(merchantId,categoriaId,item,dados,{item:apos >= (item === simples ? 7 : 8),opcaoId},precoBase(item));
+        conferirItemTeste(merchantId,categoriaId,item,dados,{item:apos >= (item === simples ? 7 : 8),opcaoId,
+          entregaSimples:pausaSimplesLida && item === simples ? true : undefined},precoBase(item));
         return dados;
       };
       exigir(alvoItem.id !== alvo.itemId && anteriores.every(a=>a.id !== alvo.itemId));

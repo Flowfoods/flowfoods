@@ -63,7 +63,9 @@ export function conferirPausaListaTeste(dados: unknown, opcaoId: string, simples
   venda.parse(indexar(options).get(opcaoId));
   if (simplesId) {
     const { items } = z.object({ items:z.array(vinculo) }).parse(dados);
-    venda.parse(indexar(items).get(simplesId));
+    // No item simples, DEFAULT pode sobrescrever uma raiz que continua ativa.
+    // A opção continua exigindo pausa nos dois níveis.
+    venda.extend({ status: statusCatalog }).parse(indexar(items).get(simplesId));
   }
 }
 
