@@ -47,8 +47,11 @@
 .ff-cabecalho-marca { width: 100%; max-width: 320px; min-width: 0; justify-self: center; }
 .ff-marca-selecionada { display: flex; position: relative; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 7px 36px 7px 7px; border: 1px solid var(--ff-linha); border-radius: 12px; background: rgb(var(--ff-painel)); text-align: left; }
 .ff-marca-selecionada:hover, .ff-marca-selecionada[aria-expanded='true'] { background: rgb(var(--ff-forte)); border-color: var(--ff-linha-forte); }
+/* No Barney a marca chega depois da página: o aviso já ocupa a altura do seletor, para a página não descer quando ele aparece. */
+.ff-marca-carregando { display: flex; align-items: center; justify-content: center; min-height: 52px; }
 .ff-marca-imagem { display: grid; flex: none; place-items: center; width: 72px; height: 36px; overflow: hidden; border-radius: 8px; background: rgb(var(--ff-forte)); font-size: 15px; font-weight: 600; }
-.ff-marca-nome { min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; line-height: 1.3; }
+/* O nome completo permanece no nome acessível e na lista de marcas. */
+.ff-marca-nome { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; line-height: 1.3; }
 .ff-marca-seta { position: absolute; right: 12px; top: calc(50% - 7.5px); }
 .ff-cabecalho-conta { justify-self: end; min-width: 0; }
 .ff-cabecalho-conta .ff-conta-foto { width: 42px; height: 42px; }
@@ -69,6 +72,7 @@
   .ff-cabecalho-marca { grid-column: 1 / -1; grid-row: 2; max-width: none; }
   .ff-marca-selecionada { min-height: 44px; padding: 8px 40px 8px 14px; border-color: transparent; border-radius: 10px; background: var(--ff-preenchimento); }
   .ff-marca-selecionada:hover, .ff-marca-selecionada[aria-expanded='true'] { background: var(--ff-preenchimento-forte); border-color: transparent; }
+  .ff-marca-carregando { min-height: 44px; }
   .ff-marca-imagem { display: none; }
   .ff-marca-nome { font-size: 15px; }
 }

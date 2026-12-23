@@ -4,14 +4,12 @@
  * Cores forçadas no Chromium complementam a conferência no aparelho.
  */
 import { expect, test, type Locator } from '@playwright/test';
-import { abrir, sessaoDe } from './apoio';
+import { abrir, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 
 test.use({ storageState: sessaoDe('dono'), forcedColors: 'active', reducedMotion: 'reduce' });
 
 test.beforeEach(async ({ page }) => {
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async (card) => {
-    await card.getByRole('button', { name: /^Fechar/ }).first().click();
-  });
+  await fecharAjudaQuandoAbrir(page);
   await abrir(page, '/erp/fichas');
   expect(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
 });

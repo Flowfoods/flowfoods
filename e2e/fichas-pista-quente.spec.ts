@@ -1,13 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { abrir, sessaoDe } from './apoio';
+import { abrir, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 
 test.use({ storageState: sessaoDe('dono') });
 
 test('nova ficha permite Pista quente em horas como principal e não exibe a coluna Fator', async ({ page }, info) => {
   if (info.project.name === 'celular') await page.setViewportSize({ width: 375, height: 812 });
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async (card) => {
-    await card.getByRole('button', { name: /^Fechar/ }).first().click();
-  });
+  await fecharAjudaQuandoAbrir(page);
   await abrir(page, '/erp/fichas/nova');
 
   const pista = page.getByRole('switch', { name: 'Pista quente', exact: true });

@@ -9,7 +9,7 @@
  * (`ehVersaoNova`, INS-SALVAR-CONFIRMACAO), conferido contra a classe real do Next nos testes.
  */
 
-import { ehVersaoNova } from '@/components/erp/telas/cadastro/anuncio';
+import { ehVersaoNova } from '@/components/erp/telas/cadastro/versao-nova';
 
 export { ehVersaoNova };
 

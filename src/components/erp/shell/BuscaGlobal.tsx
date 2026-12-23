@@ -16,6 +16,7 @@ import { Dialogo } from '../ui/Dialogo';
 import { filtrarLocais } from '@/lib/erp/busca-local';
 import type { ResultadoDaBusca } from './tipos';
 import { BOTAO_ICONE } from './Popover';
+import { podeNavegarSemLink } from './saida-da-tela';
 
 const ROTULO_DO_TIPO: Record<ResultadoDaBusca['tipo'], string> = {
   tela: 'Tela',
@@ -108,7 +109,7 @@ export function BuscaGlobal({
   function abrir(r: ResultadoDaBusca | undefined) {
     if (!r) return;
     setAberta(false);
-    router.push(r.href);
+    if (podeNavegarSemLink(r.href)) router.push(r.href);
   }
 
   return (

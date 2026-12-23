@@ -25,6 +25,8 @@ vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NOT_FOUND');
   },
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: () => {} }),
   usePathname: () => '/erp/producao/lista',
 }));
 vi.mock('@/lib/erp/contexto', async () => {

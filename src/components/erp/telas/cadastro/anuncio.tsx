@@ -17,6 +17,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useFormStatus } from 'react-dom';
 import type { AcaoDeCadastro, EstadoCadastro } from './estado';
+import { ehVersaoNova } from './versao-nova';
+
+export { ehVersaoNova };
 
 export function SalvandoAnunciado({ texto = 'Salvando…' }: { texto?: string }) {
   const { pending } = useFormStatus();
@@ -75,15 +78,6 @@ export const FRASE_ENVIO_ANTERIOR_RECONHECIDO = 'Um envio anterior pode ter sido
 /** O redirecionamento do Next é uma exceção de controle: nunca vira mensagem de erro. */
 function ehRedirecionamento(e: unknown): boolean {
   return typeof e === 'object' && e !== null && typeof (e as { digest?: unknown }).digest === 'string' && (e as { digest: string }).digest.startsWith('NEXT_REDIRECT');
-}
-
-/**
- * A ação desta tela não existe no servidor: o cliente e o servidor são de deploys diferentes. O Next 16 lança
- * `UnrecognizedActionError` (resposta com `x-nextjs-action-not-found`) e diz que só recarregar resolve. Pelo nome que o
- * próprio Next dá ao erro, sem importar de `next/navigation` (um teste com a classe real confere que os dois concordam).
- */
-export function ehVersaoNova(e: unknown): boolean {
-  return e instanceof Error && e.name === 'UnrecognizedActionError';
 }
 
 /**

@@ -8,19 +8,20 @@
  * servidor (`planejamentoDoCiclo`).
  */
 
-import type { PlanejamentoDoCiclo } from '@/lib/erp/contagem';
+import type { FiltroDoPlanejamento, PlanejamentoDoCiclo } from '@/lib/erp/contagem';
 import { ROTULO_DA_CLASSE, ROTULO_DE_QUAIS, type Quais } from '@/lib/erp/contagem-campos';
 import { CONSERVACOES, ORDEM_DAS_CONSERVACOES, type Conservacao } from '@/lib/erp/validade';
 import { COR } from '@/lib/erp/modulos';
 import { formatarData } from '@/lib/erp/compra-campos';
 import { formatarDinheiro, formatarQuantidade } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
-import { FiltroEmLinks } from '../../ui/filtros';
+import { BotaoFiltro } from '../../ui/filtro-popup';
+import { RodapeDoFiltro } from '../../ui/filtros';
 import { Aviso } from '../../ui/superficies';
 import { TrilhaDaPagina } from '../../shell/trilha';
 import { Voltar } from '../cadastro/partes';
 import type { AcaoDeEstoque } from './estado';
-import { FormPlanejarCiclo, type LinhaParaPlanejar } from './planejar-form';
+import { CamposDoPlanejamento, FormPlanejarCiclo, type LinhaParaPlanejar } from './planejar-form';
 
 export function lerFiltroDoPlanejamento(sp: Record<string, string | string[] | undefined>): { conservacao: Conservacao | ''; quais: Quais; insumo?: string } {
   const um = (k: string) => (typeof sp[k] === 'string' ? (sp[k] as string) : '');
@@ -46,6 +47,24 @@ function apoio(l: PlanejamentoDoCiclo['linhas'][number]): string {
   return partes.join(' · ');
 }
 
+export function FiltrosDoPlanejamento({ caminho, filtro, verValores }: { caminho: string; filtro: FiltroDoPlanejamento; verValores: boolean }) {
+  const padrao = verValores ? 'vencidos' : 'manual';
+  const ativo = filtro.conservacao || filtro.insumo || filtro.quais !== padrao;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-3">
+      <BotaoFiltro id="contagem-filtro">
+        <form action={caminho}>
+          <CamposDoPlanejamento filtro={filtro} verValores={verValores} />
+          <RodapeDoFiltro limparHref={ativo ? caminho : undefined} />
+        </form>
+      </BotaoFiltro>
+      <p className="min-w-0 text-[13px] text-suave">
+        {filtro.conservacao ? CONSERVACOES[filtro.conservacao] : 'Todos os lugares'} · {filtro.insumo ? 'Insumo da recontagem' : ROTULO_DE_QUAIS[filtro.quais]}
+      </p>
+    </div>
+  );
+}
+
 export function TelaPlanejarCiclo({
   p,
   base,
@@ -65,14 +84,6 @@ export function TelaPlanejarCiclo({
   // A URL não concede acesso a filtros derivados de custo; o domínio devolve o filtro efetivo.
   const filtro = p.filtro;
   const aqui = `${base}/${p.loja.id}`;
-  const href = (muda: Partial<{ conservacao: Conservacao | ''; quais: Quais }>) => {
-    const g = { conservacao: filtro.conservacao, quais: filtro.quais, ...muda };
-    const q = new URLSearchParams();
-    if (g.conservacao) q.set('lugar', g.conservacao);
-    if (g.quais !== 'vencidos') q.set('quais', g.quais);
-    const s = q.toString();
-    return `${aqui}/contagens/nova${s ? `?${s}` : ''}`;
-  };
   const vencidos = p.linhas.filter((l) => l.situacao !== 'em-dia').length;
   const linhas: LinhaParaPlanejar[] = p.linhas.map((l) => ({
     insumoId: l.insumoId,
@@ -103,19 +114,7 @@ export function TelaPlanejarCiclo({
       <p className="max-w-3xl text-sm text-suave">
         {p.regras ? <>Conte um pedaço por vez, pelo lugar. O que mais pesa em valor volta mais vezes: os mais caros (A) a cada {p.regras.freqADias} dias, os médios (B) a cada {p.regras.freqBDias}, os menores (C) a cada {p.regras.freqCDias}. Vencido = passou desse prazo desde a última contagem.</> : 'Conte um pedaço por vez, pelo lugar. Marque os insumos que deseja contar ou marque o lugar todo.'}
       </p>
-      <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:flex-wrap">
-        <FiltroEmLinks
-          rotulo="Onde contar"
-          opcoes={[
-            { href: href({ conservacao: '' }), rotulo: 'Todos os lugares', ativo: !filtro.conservacao },
-            ...ORDEM_DAS_CONSERVACOES.map((c) => ({ href: href({ conservacao: c }), rotulo: CONSERVACOES[c], ativo: filtro.conservacao === c })),
-          ]}
-        />
-        <FiltroEmLinks
-          rotulo="Quais insumos vêm marcados"
-          opcoes={(p.verValores ? ['vencidos', 'todos', 'A'] as const : ['manual', 'todos'] as const).map((q) => ({ href: href({ quais: q }), rotulo: ROTULO_DE_QUAIS[q], ativo: filtro.quais === q && !filtro.insumo }))}
-        />
-      </div>
+      <FiltrosDoPlanejamento caminho={`${aqui}/contagens/nova`} filtro={filtro} verValores={p.verValores} />
       <FormPlanejarCiclo
         key={`${filtro.conservacao}|${filtro.quais}|${filtro.insumo ?? ''}`}
         linhas={linhas}

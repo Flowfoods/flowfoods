@@ -30,11 +30,12 @@ import {
 } from '@/lib/erp/insumo-campos';
 import { faixaDaPagina } from '@/lib/erp/paginacao';
 import { UNIDADES, formatarDinheiro, formatarFracao, formatarQuantidade, valorDoCusto } from '@/lib/erp/unidades';
-import { CAMPO, MARCAR } from '../../ui/campos';
+import { CAMPO, MARCAR, ROTULO } from '../../ui/campos';
 import { classeDeBotao, LINK_DE_TEXTO } from '../../ui/estilos';
-import { FiltrosRecolhiveis } from './filtros-recolhiveis';
 import { MarcarTodosDaPagina } from './barra-categoria';
 import { FORM_DA_SELECAO } from './selecao';
+import { BotaoFiltro } from '../../ui/filtro-popup';
+import { RodapeDoFiltro } from '../../ui/filtros';
 import { PaginacaoNumerada } from '../../ui/paginacao-numerada';
 import { Painel, Selo, Vazio } from '../../ui/superficies';
 
@@ -142,10 +143,56 @@ function CategoriaDaLinha({ i }: { i: LinhaDeInsumo }) {
   return <span className={`block ${i.categoria.ativa ? 'text-texto' : 'text-suave'}`}>{i.categoria.nome}{i.categoria.ativa ? '' : ' (desativada)'}</span>;
 }
 
-// Curtos: cabem em meia largura de 390 px sem cortar (o rótulo completo vai para o leitor de tela).
+// Curtos: o nome "Situação" fica no rótulo acima do campo, no pop-up do Filtro.
 const ROTULO_DA_SITUACAO = { ativos: 'Ativos', desativados: 'Desativados', todos: 'Todos' } as const;
 
-/** Barra de busca e filtros (GET: o estado vai para a URL). Mudar qualquer filtro volta à primeira página; o tamanho da página e a ordem ficam. */
+/** A ordem e o tamanho da página atravessam a busca e o pop-up (mudar um filtro volta à primeira página). */
+function OcultosDaOrdem({ f }: { f: FiltrosDeInsumo }) {
+  return (
+    <>
+      {f.ordem !== 'nome' && <input type="hidden" name="ordem" value={f.ordem} />}
+      {f.direcao !== 'asc' && <input type="hidden" name="dir" value={f.direcao} />}
+      {f.porPagina !== POR_PAGINA_PADRAO && <input type="hidden" name="por" value={f.porPagina} />}
+    </>
+  );
+}
+
+/** Os filtros do pop-up que estão valendo, para a busca (fora dele) não os perder. */
+function OcultosDoPopup({ f }: { f: FiltrosDeInsumo }) {
+  return (
+    <>
+      {f.categoria && <input type="hidden" name="categoria" value={f.categoria} />}
+      {f.conservacao && <input type="hidden" name="conservacao" value={f.conservacao} />}
+      {f.tipo && <input type="hidden" name="tipo" value={f.tipo} />}
+      {f.situacao !== 'ativos' && <input type="hidden" name="situacao" value={f.situacao} />}
+      {f.marca && <input type="hidden" name="marca" value={f.marca} />}
+      {f.semPreco && <input type="hidden" name="preco" value="sem" />}
+      {f.incompleto && <input type="hidden" name="incompleto" value="1" />}
+    </>
+  );
+}
+
+/** Os filtros do pop-up sem nada escolhido; a busca, a ordem e o tamanho da página ficam. */
+const SEM_FILTROS_DO_POPUP: Partial<FiltrosDeInsumo> = {
+  categoria: null,
+  conservacao: null,
+  tipo: null,
+  situacao: 'ativos',
+  marca: null,
+  semPreco: false,
+  incompleto: false,
+};
+
+/** Algum filtro do pop-up está valendo (a busca não conta: ela fica fora dele)? */
+function temFiltroDoPopup(f: FiltrosDeInsumo): boolean {
+  return temFiltro({ ...f, q: '' });
+}
+
+/**
+ * Busca à vista e filtros no pop-up do botão "Filtro" (FILTRO-POPUP, decisão 551). Os dois são formulários GET: o estado
+ * vai para a URL. A busca leva junto os filtros que estão valendo; o pop-up leva junto a busca. Mudar qualquer um volta à
+ * primeira página; a ordem e o tamanho da página ficam.
+ */
 export function FiltrosDaLista({
   base,
   filtros: f,
@@ -159,18 +206,21 @@ export function FiltrosDaLista({
   marcas?: readonly { marca: string; n: number }[];
 }) {
   const SELECT = `${CAMPO} pr-8`;
-  // Quantos filtros (fora a busca, que fica à vista) estão valendo: o número do botão "Filtros (n)" do celular.
-  const filtrosAtivos = [f.categoria, f.tipo, f.conservacao, f.situacao !== 'ativos', f.marca, f.semPreco, f.incompleto].filter(Boolean).length;
   // A marca do filtro pode não estar entre as 100 mais usadas (link antigo): ela continua escolhível, para o filtro não "sumir".
-  const marcaForaDaLista = f.marca && f.marca !== FILTRO_SEM_MARCA && !marcas.some((m) => m.marca.toLowerCase() === f.marca!.toLowerCase());
+  // A consulta ignora maiúsculas, mas o select exige o valor exato da opção.
+  const marcaAtiva = f.marca && f.marca !== FILTRO_SEM_MARCA ? f.marca : null;
+  const opcaoAtiva = marcaAtiva && marcas.find((m) => m.marca.toLowerCase() === marcaAtiva.toLowerCase());
+  // A busca relê os valores da URL e o diálogo fecha ao trocar os filtros. O botão precisa ficar
+  // montado para receber o foco depois de Limpar, inclusive quando a lista já tiver mudado.
+  const chave = queryDosFiltros(f);
+  // A busca não encolhe abaixo de 20rem: onde a linha não comporta busca, "Buscar" e "Filtro" (no celular, abaixo de 430 px), o
+  // Filtro desce para a linha de baixo, como o antigo "Filtros" do celular, e o texto de exemplo da busca aparece inteiro a
+  // partir de 360 px. Sem isso, ele saía cortado no celular ("Buscar ı" em 320 px).
   return (
-    // `key` = os filtros de agora: depois de um link que muda o filtro sem recarregar ("Ver quais são" no aviso), os campos nascem de novo
-    // com o valor da URL (um <select defaultValue> não acompanha a mudança sozinho).
-    <form key={queryDosFiltros(f)} role="search" action={base} className="space-y-2">
-      {f.ordem !== 'nome' && <input type="hidden" name="ordem" value={f.ordem} />}
-      {f.direcao !== 'asc' && <input type="hidden" name="dir" value={f.direcao} />}
-      {f.porPagina !== POR_PAGINA_PADRAO && <input type="hidden" name="por" value={f.porPagina} />}
-      <div className="flex gap-2">
+    <div className="flex flex-wrap items-start gap-2">
+      <form key={chave} role="search" action={base} className="flex min-w-[min(20rem,100%)] flex-1 gap-2">
+        <OcultosDaOrdem f={f} />
+        <OcultosDoPopup f={f} />
         <label htmlFor="insumos-q" className="sr-only">
           Buscar insumo pelo nome ou pela marca
         </label>
@@ -183,98 +233,100 @@ export function FiltrosDaLista({
           className={`${CAMPO} min-w-0 flex-1`}
         />
         <button type="submit" className={classeDeBotao('secundario', 'shrink-0')}>
-          Filtrar
+          Buscar
         </button>
-        {temFiltro(f) && (
-          <Link href={hrefLimpo(base, f)} className={classeDeBotao('fantasma', 'shrink-0 px-3')}>
-            Limpar
-          </Link>
-        )}
-      </div>
-      <FiltrosRecolhiveis ativos={filtrosAtivos}>
-      <div className="col-span-2 lg:col-span-1">
-        <label htmlFor="insumos-categoria" className="sr-only">
-          Categoria
-        </label>
-        <select id="insumos-categoria" name="categoria" defaultValue={f.categoria ?? ''} className={SELECT}>
-          <option value="">Todas as categorias</option>
-          <option value="sem">Sem categoria</option>
-          <option value="revisar">A revisar (sem categoria ou Outros)</option>
-          {categorias.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.nome}
-              {c.ativa ? '' : ' (desativada)'}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="col-span-2 lg:col-span-1">
-        <label htmlFor="insumos-conservacao" className="sr-only">
-          Conservação
-        </label>
-        <select id="insumos-conservacao" name="conservacao" defaultValue={f.conservacao ?? ''} className={SELECT}>
-          <option value="">Todas as conservações</option>
-          {(Object.keys(CONSERVACOES) as (keyof typeof CONSERVACOES)[]).map((k) => (
-            <option key={k} value={k}>
-              {ROTULO_DA_OPCAO[k]}
-            </option>
-          ))}
-          <option value={FILTRO_A_CONFIRMAR}>Conservação a confirmar</option>
-        </select>
-      </div>
-      <div>
-        <label htmlFor="insumos-tipo" className="sr-only">
-          Tipo
-        </label>
-        <select id="insumos-tipo" name="tipo" defaultValue={f.tipo ?? ''} className={SELECT}>
-          <option value="">Todos os tipos</option>
-          {Object.entries(TIPOS).map(([k, r]) => (
-            <option key={k} value={k}>
-              {r}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div>
-        <label htmlFor="insumos-situacao" className="sr-only">
-          Situação
-        </label>
-        <select id="insumos-situacao" name="situacao" defaultValue={f.situacao} className={SELECT}>
-          {(Object.keys(ROTULO_DA_SITUACAO) as (keyof typeof ROTULO_DA_SITUACAO)[]).map((k) => (
-            <option key={k} value={k}>
-              {ROTULO_DA_SITUACAO[k]}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="col-span-2 lg:col-span-1">
-        <label htmlFor="insumos-marca" className="sr-only">
-          Marca de referência
-        </label>
-        <select id="insumos-marca" name="marca" defaultValue={f.marca ?? ''} className={SELECT}>
-          <option value="">Todas as marcas</option>
-          <option value={FILTRO_SEM_MARCA}>Sem marca informada</option>
-          {marcaForaDaLista && <option value={f.marca!}>{f.marca}</option>}
-          {marcas.map((m) => (
-            <option key={m.marca} value={m.marca}>
-              {m.marca} ({m.n})
-            </option>
-          ))}
-        </select>
-      </div>
-      <label className="col-span-2 flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[7px] border border-linha-forte bg-campo px-3 text-sm text-texto sm:min-h-[42px] lg:col-span-1">
-        <input type="checkbox" name="preco" value="sem" defaultChecked={f.semPreco} className={MARCAR} />
-        <span className="whitespace-nowrap">Só sem custo</span>
-      </label>
-      <label className="col-span-2 flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[7px] border border-linha-forte bg-campo px-3 text-sm text-texto sm:min-h-[42px] lg:col-span-1">
-        <input type="checkbox" name="incompleto" value="1" defaultChecked={f.incompleto} className={MARCAR} aria-describedby="insumos-incompleto-ajuda" />
-        <span className="whitespace-nowrap">Cadastro incompleto</span>
-      </label>
-      <p id="insumos-incompleto-ajuda" className="col-span-2 text-[12px] text-suave lg:col-span-2 xl:col-span-3">
-        Cadastro incompleto: sem categoria, em “Outros / a classificar”, com a conservação a confirmar ou, no pré-preparo, sem validade na ficha. Custo não informado é outra coisa: use “Só sem custo”.
-      </p>
-      </FiltrosRecolhiveis>
-    </form>
+      </form>
+      <BotaoFiltro id="insumos-filtro" fecharAoMudar={chave}>
+        <form action={base}>
+          <OcultosDaOrdem f={f} />
+          {f.q && <input type="hidden" name="q" value={f.q} />}
+          <div className="grid gap-x-3 gap-y-4 p-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="insumos-categoria" className={ROTULO}>
+                Categoria
+              </label>
+              <select id="insumos-categoria" name="categoria" defaultValue={f.categoria ?? ''} className={SELECT}>
+                <option value="">Todas as categorias</option>
+                <option value="sem">Sem categoria</option>
+                <option value="revisar">A revisar (sem categoria ou Outros)</option>
+                {categorias.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nome}
+                    {c.ativa ? '' : ' (desativada)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="insumos-conservacao" className={ROTULO}>
+                Conservação
+              </label>
+              <select id="insumos-conservacao" name="conservacao" defaultValue={f.conservacao ?? ''} className={SELECT}>
+                <option value="">Todas as conservações</option>
+                {(Object.keys(CONSERVACOES) as (keyof typeof CONSERVACOES)[]).map((k) => (
+                  <option key={k} value={k}>
+                    {ROTULO_DA_OPCAO[k]}
+                  </option>
+                ))}
+                <option value={FILTRO_A_CONFIRMAR}>Conservação a confirmar</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="insumos-tipo" className={ROTULO}>
+                Tipo
+              </label>
+              <select id="insumos-tipo" name="tipo" defaultValue={f.tipo ?? ''} className={SELECT}>
+                <option value="">Todos os tipos</option>
+                {Object.entries(TIPOS).map(([k, r]) => (
+                  <option key={k} value={k}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="insumos-situacao" className={ROTULO}>
+                Situação
+              </label>
+              <select id="insumos-situacao" name="situacao" defaultValue={f.situacao} className={SELECT}>
+                {(Object.keys(ROTULO_DA_SITUACAO) as (keyof typeof ROTULO_DA_SITUACAO)[]).map((k) => (
+                  <option key={k} value={k}>
+                    {ROTULO_DA_SITUACAO[k]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="insumos-marca" className={ROTULO}>
+                Marca de referência
+              </label>
+              <select id="insumos-marca" name="marca" defaultValue={opcaoAtiva ? opcaoAtiva.marca : f.marca ?? ''} className={SELECT}>
+                <option value="">Todas as marcas</option>
+                <option value={FILTRO_SEM_MARCA}>Sem marca informada</option>
+                {marcaAtiva && !opcaoAtiva && <option value={marcaAtiva}>{marcaAtiva}</option>}
+                {marcas.map((m) => (
+                  <option key={m.marca} value={m.marca}>
+                    {m.marca} ({m.n})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[7px] border border-linha-forte bg-campo px-3 text-sm text-texto sm:min-h-[42px]">
+              <input type="checkbox" name="preco" value="sem" defaultChecked={f.semPreco} className={MARCAR} />
+              <span>Só sem custo</span>
+            </label>
+            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[7px] border border-linha-forte bg-campo px-3 text-sm text-texto sm:min-h-[42px]">
+              <input type="checkbox" name="incompleto" value="1" defaultChecked={f.incompleto} className={MARCAR} aria-describedby="insumos-incompleto-ajuda" />
+              <span>Cadastro incompleto</span>
+            </label>
+            <p id="insumos-incompleto-ajuda" className="text-[12px] text-suave sm:col-span-2">
+              Cadastro incompleto: sem categoria, em “Outros / a classificar”, com a conservação a confirmar ou, no pré-preparo, sem validade na ficha. Custo não informado é outra coisa: use “Só sem custo”.
+            </p>
+          </div>
+          <RodapeDoFiltro limparHref={temFiltroDoPopup(f) ? hrefCom(base, f, SEM_FILTROS_DO_POPUP) : undefined} />
+        </form>
+      </BotaoFiltro>
+    </div>
   );
 }
 
@@ -304,17 +356,17 @@ export function FiltrosAtivos({ base, filtros: f, categorias }: { base: string; 
   if (f.semPreco) itens.push({ chave: 'preco', rotulo: 'Só sem custo', sem: { semPreco: false } });
   if (f.incompleto) itens.push({ chave: 'incompleto', rotulo: 'Cadastro incompleto', sem: { incompleto: false } });
   return (
-    <div className="flex flex-wrap items-center gap-2" aria-label="Filtros ativos" role="group">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 [overflow-wrap:anywhere]" aria-label="Filtros ativos" role="group">
       <span className="text-[13px] text-suave">Filtros ativos:</span>
       <ul className="flex flex-wrap gap-2">
         {itens.map((x) => (
           <li key={x.chave}>
             <Link
               href={hrefCom(base, f, x.sem)}
-              className="ff-transicao inline-flex min-h-9 items-center gap-1.5 rounded-full border border-linha-forte px-3 text-[13px] text-texto hover:border-texto/35 hover:bg-texto/5 [@media(pointer:coarse)]:min-h-11"
+              className="ff-transicao inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-[1.375rem] border border-linha-forte px-3 py-1.5 text-[13px] text-texto hover:border-texto/35 hover:bg-texto/5 [@media(pointer:coarse)]:min-h-11"
             >
               <span>{x.rotulo}</span>
-              <span aria-hidden>×</span>
+              <span aria-hidden className="shrink-0">×</span>
               <span className="sr-only">. Tirar este filtro</span>
             </Link>
           </li>
@@ -502,9 +554,9 @@ export function TelaListaInsumos({
       {resumo}
       <Painel semRespiro>
         {selecionar && (
-          <div className="flex items-center justify-between gap-2 border-b border-linha px-2 py-1 sm:px-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-linha px-2 py-1 sm:px-3">
             <MarcarTodosDaPagina />
-            <span className="pr-2 text-[12px] text-suave">Marque para mudar a categoria de vários de uma vez.</span>
+            <span className="flex-[1_1_6rem] pr-2 text-[12px] text-suave sm:flex-initial">Marque para mudar a categoria de vários de uma vez.</span>
           </div>
         )}
         {/* Celular: lista agrupada da Apple (decisão 533) com linhas que abrem o detalhe; as ações ficam numa linha própria (nada

@@ -46,6 +46,24 @@ export async function abrir(page: Page, caminho: string) {
 }
 
 /**
+ * Na primeira visita, a ajuda da tela abre sozinha 1,2 s depois de a página montar. Com a máquina ou a rede lenta, isso cai no
+ * meio do cenário. O X do cartão passa à próxima dica ou leva o foco ao botão da ajuda; Escape encerra a ajuda inteira e deixa
+ * o foco onde a pessoa estava.
+ */
+export async function fecharAjudaQuandoAbrir(page: Page) {
+  // A ajuda ignora Escape enquanto há um diálogo por cima. Nesse caso a tecla fecharia o próprio filtro.
+  const ajuda = page.locator('body:not(:has(dialog[open])) [data-ponto-de-ajuda]');
+  await page.addLocatorHandler(ajuda, async (cartao) => {
+    // O cartão pode ficar visível um instante antes de escutar o teclado.
+    await expect(async () => {
+      if (!(await cartao.isVisible())) return;
+      await page.keyboard.press('Escape');
+      await expect(cartao).toBeHidden({ timeout: 500 });
+    }).toPass({ timeout: 5_000 });
+  });
+}
+
+/**
  * URL direta para uma tela sem permissão: o SERVIDOR recusa (a primeira resposta já é o redirecionamento, sem a tela) e a
  * pessoa volta ao Início (`/erp`) com o aviso do motivo esperado: `sem-acesso` (falta permissão) ou `sem-modulo` (módulo não
  * liberado para o parceiro). Aceitar os dois esconderia a falta de uma das travas.

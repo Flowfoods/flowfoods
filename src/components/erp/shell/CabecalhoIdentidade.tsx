@@ -122,7 +122,7 @@ export function CabecalhoIdentidade({ props, slug, inicio, menuRecolhido }: { pr
             </button>}
             {dados.perfilHref && <Link onClick={fechar} href={dados.perfilHref} className={`block rounded-botao px-3 py-3 text-[13px] hover:bg-texto/5 ${dados.logoBase && marca ? '' : 'mt-2 border-t border-linha'}`}>Identidade visual das marcas</Link>}
             {dados.marcas.length === 0 && <p className="px-3 py-2 text-[13px] text-suave">Nenhuma marca cadastrada.</p>}
-          </div>}</Popover> : <p className="text-center text-[12px] text-suave">{slug && carregar ? 'Carregando marca…' : 'FlowFoods'}</p>}
+          </div>}</Popover> : slug && carregar ? <p className="ff-marca-carregando text-[12px] text-suave">Carregando marca…</p> : <p className="text-center text-[12px] text-suave">FlowFoods</p>}
           {falha && <p role="alert" className="mt-2 text-center text-[12px] text-erro">{falha}</p>}
         </div>
         <div className="ff-cabecalho-conta"><MenuUsuario usuario={props.usuario} tema={props.tema} links={props.links} sair={props.sair} /></div>

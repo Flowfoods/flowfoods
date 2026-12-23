@@ -85,6 +85,16 @@ describe('cabeçalho · marca do cliente', () => {
   });
 });
 
+describe('cabeçalho · enquanto a marca carrega (nível 1)', () => {
+  it('o aviso ocupa a altura do seletor em todas as larguras: a página não desce quando a marca chega', () => {
+    const celular = css.indexOf('@container (max-width: 639px) {');
+    const alturas = (classe: string) => [css.slice(0, celular), css.slice(celular)].map((parte) => new RegExp(`\\.${classe} \\{[^}]*min-height: (\\d+)px;`).exec(parte)?.[1]);
+    expect(alturas('ff-marca-selecionada')).toEqual(['52', '44']);
+    expect(alturas('ff-marca-carregando')).toEqual(alturas('ff-marca-selecionada'));
+    expect(tsx).toContain('<p className="ff-marca-carregando text-[12px] text-suave">Carregando marca…</p>');
+  });
+});
+
 describe('cabeçalho · "Trocar logo da marca" (decisão 536)', () => {
   it('atalho separado da troca de marca, só com `logoBase`, que abre o MESMO editor da Identidade visual na rota da marca', () => {
     expect(tsx).toMatch(/\{dados\.logoBase && marca && <button\s+type="button"\s+aria-haspopup="dialog"/);

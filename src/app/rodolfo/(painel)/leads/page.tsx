@@ -10,11 +10,13 @@ import { prisma } from '@/lib/db';
 import { Canal, LeadStatus, type Prisma } from '@prisma/client';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
-import { BuscaEmFormulario, FiltroEmLinks } from '@/components/erp/ui/filtros';
+import { BuscaEmFormulario, RodapeDoFiltro } from '@/components/erp/ui/filtros';
+import { BotaoFiltro } from '@/components/erp/ui/filtro-popup';
+import { CAMPO, ROTULO } from '@/components/erp/ui/campos';
 import { Contagem, Metrica, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { classeDeBotao, LINK_DE_TEXTO } from '@/components/erp/ui/estilos';
 import { exigirNivel1 } from '@/lib/erp/contexto';
-import { ROTULO_DO_LEAD, rotulo } from '@/lib/rodolfo/rotulos';
+import { ROTULO_DO_CANAL, ROTULO_DO_LEAD, rotulo } from '@/lib/rodolfo/rotulos';
 import { NA_LISTA_DE_VISITA } from '@/lib/rodolfo/visitas';
 
 export const dynamic = 'force-dynamic';
@@ -44,11 +46,12 @@ const FILTROS = [
 export default async function LeadsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; q?: string; canal?: string }>;
+  searchParams: Promise<{ status?: string; q?: string | string[]; canal?: string }>;
 }) {
   // O middleware já exige a sessão; a página confere de novo (o layout não substitui a checagem).
   await exigirNivel1();
-  const params = await searchParams;
+  const lidos = await searchParams;
+  const params = { ...lidos, q: typeof lidos.q === 'string' ? lidos.q : undefined };
 
   // Só valores conhecidos chegam ao banco: um status inventado na URL derrubava a página (o Prisma recusa o enum).
   const status = params.status && (Object.values(LeadStatus) as string[]).includes(params.status) ? (params.status as LeadStatus) : undefined;
@@ -94,13 +97,15 @@ export default async function LeadsPage({
 
   const conta = (s: string) => porStatus.find((p) => p.status === s)?._count ?? 0;
 
-  const hrefDo = (status: string) => {
-    const q = new URLSearchParams();
-    if (status) q.set('status', status);
-    if (params.q) q.set('q', params.q);
-    const t = q.toString();
-    return t ? `/rodolfo/leads?${t}` : '/rodolfo/leads';
-  };
+  // Preserva inclusive a situação de links antigos que não tinham atalho na lista.
+  const opcoes = status && !FILTROS.some(f => f.chave === status)
+    ? [...FILTROS, { chave: status, rotulo: rotulo(ROTULO_DO_LEAD, status) }]
+    : FILTROS;
+  const limpar = params.q ? '/rodolfo/leads?' + new URLSearchParams({ q: params.q }) : '/rodolfo/leads';
+  const filtrosAtivos = [status && rotulo(ROTULO_DO_LEAD, status), canal && rotulo(ROTULO_DO_CANAL, canal)].filter(Boolean);
+  const semBusca = new URLSearchParams();
+  if (status) semBusca.set('status', status);
+  if (canal) semBusca.set('canal', canal);
 
   return (
     <div className="space-y-6">
@@ -108,28 +113,43 @@ export default async function LeadsPage({
         icone="leads"
         cor={COR.comercial}
         titulo="Leads"
-        subtitulo={`${total} resultado${total === 1 ? '' : 's'}${params.q ? ` para “${params.q}”` : ''}`}
+        subtitulo={`${total} resultado${total === 1 ? '' : 's'}${params.q ? ` para “${params.q}”` : ''}${filtrosAtivos.length ? ' · ' + filtrosAtivos.join(' · ') : ''}`}
         acao={
           <Link href="/rodolfo/leads/importar" className={classeDeBotao('primario')}>
             Importar leads
           </Link>
         }
       >
-        <div className="flex flex-col gap-3">
-          <BuscaEmFormulario
-            valor={params.q}
-            placeholder="Nome, bairro ou telefone"
-            rotulo="Buscar leads"
-            ocultos={{ status }}
-          />
-          <FiltroEmLinks
-            rotulo="Filtrar por situação"
-            opcoes={FILTROS.map((f) => ({
-              href: hrefDo(f.chave),
-              rotulo: f.rotulo,
-              ativo: (status ?? '') === f.chave,
-            }))}
-          />
+        <div className="flex min-w-0 flex-wrap items-end gap-2">
+          <div className="min-w-[min(18rem,100%)] max-w-xl flex-1">
+            <BuscaEmFormulario
+              valor={params.q}
+              placeholder="Nome, bairro ou telefone"
+              rotulo="Buscar leads"
+              ocultos={{ status, canal }}
+            />
+          </div>
+          <BotaoFiltro id="leads-filtro" fecharAoMudar={JSON.stringify([status, canal, params.q])}>
+            <form action="/rodolfo/leads" method="get">
+              {params.q && <input type="hidden" name="q" value={params.q} />}
+              <div className="grid min-w-0 gap-4 p-4 sm:grid-cols-2">
+                <div className="min-w-0">
+                  <label htmlFor="leads-status" className={ROTULO}>Situação</label>
+                  <select id="leads-status" name="status" defaultValue={status ?? ''} className={CAMPO + ' sm:!min-h-11'}>
+                    {opcoes.map(f => <option key={f.chave} value={f.chave}>{f.rotulo}</option>)}
+                  </select>
+                </div>
+                <div className="min-w-0">
+                  <label htmlFor="leads-canal" className={ROTULO}>Canal</label>
+                  <select id="leads-canal" name="canal" defaultValue={canal ?? ''} className={CAMPO + ' sm:!min-h-11'}>
+                    <option value="">Todos</option>
+                    {Object.values(Canal).map(c => <option key={c} value={c}>{rotulo(ROTULO_DO_CANAL, c)}</option>)}
+                  </select>
+                </div>
+              </div>
+              <RodapeDoFiltro limparHref={status || canal ? limpar : undefined} />
+            </form>
+          </BotaoFiltro>
         </div>
       </PageHeader>
 
@@ -151,7 +171,7 @@ export default async function LeadsPage({
             <Vazio
               titulo={params.q ? `Nada para “${params.q}”.` : 'Nenhum lead nesta situação.'}
               acao={
-                <Link href="/rodolfo/leads" className={`${LINK_DE_TEXTO} ff-toque`}>
+                <Link href={params.q && semBusca.size ? '/rodolfo/leads?' + semBusca : '/rodolfo/leads'} className={`${LINK_DE_TEXTO} ff-toque`}>
                   {params.q ? 'Limpar a busca' : 'Ver todos os leads'}
                 </Link>
               }

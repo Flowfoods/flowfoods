@@ -150,6 +150,8 @@ export function FormPessoa({
         onSubmit={(e) => {
           if (tiraEquipe && !confirmado.current) {
             e.preventDefault();
+            // A tela só deve registrar o segundo envio, depois de confirmar.
+            e.stopPropagation();
             setPedindo(true);
           }
         }}
