@@ -480,6 +480,65 @@ describe('conferência do item simples já cadastrado', () => {
   const contexto = { ...precoIncerto, conferencia:true, estado:'FALHA', http:Array(6).fill(200) };
   const aposDivergencia = [...atePreco,contexto];
 
+  const precoConferido = {...contexto, reconferencia:true, estado:'CONFIRMADO', http:Array(10).fill(200)};
+  const valorQueijo = {...painel(5).historico[4], http:Array(12).fill(200)};
+  const pausa = {...painel(6).historico[5], estado:'INCERTO', http:Array(12).fill(200), duracaoMs:null};
+  const antesDaPausa = [...aposDivergencia, precoConferido, valorQueijo];
+  const pausaIncerta = {...painel(5), precoQueijo:400, precoComposto:2490, precoBaseComposto:2390,
+    historico:[...antesDaPausa, pausa]};
+
+  it('oferece só uma consulta para a pausa incerta identificada pelo servidor', async () => {
+    const dados = {...pausaIncerta, conferenciaPausa:true};
+    const html = await tela(dados);
+    expect(html.match(/<input[^>]*>/g)).toHaveLength(1);
+    for (const texto of ['5 de 8', 'Etapa 6 · Conferir a pausa do Queijo', 'value="conferir-pausa"',
+      'Conferir pausa no iFood TEST', 'sem reenviar a pausa', 'preserva o envio original', '4,00']) {
+      expect(html).toContain(texto);
+    }
+    expect(html).not.toMatch(/Enviar ao iFood TEST|ficará indisponível|Etapa 7 ·|name="preco"/);
+    for (const erro of [{conferenciaPausa:false}, {conferenciaPreco:true}, {categoria:null}, {composto:null},
+      {precoQueijo:null}, {historico:antesDaPausa}, {historico:[...antesDaPausa,{...pausa,http:[200]}]},
+      {historico:[...antesDaPausa,{...pausa,estado:'FALHA'}]}]) {
+      expect(await tela({...dados,...erro})).not.toContain('<form');
+    }
+  });
+
+  it('preserva a pausa original e conta uma única etapa após a confirmação por leitura', async () => {
+    const consultaPausa = {...pausa, conferencia:true, http:Array(15).fill(200)};
+    for (const estado of ['FALHA','INCERTO','PENDENTE','EM_EXECUCAO']) {
+      const html = await tela({...pausaIncerta,historico:[...pausaIncerta.historico,{...consultaPausa,estado}]});
+      expect(html).toContain('5 de 8');
+      expect(html).not.toMatch(/<form|· Pausado/);
+    }
+    for (let n=6;n<=8;n++) {
+      const historico = [...pausaIncerta.historico,{...consultaPausa,estado:'CONFIRMADO'},...painel(n).historico.slice(6)];
+      const html = await tela({...pausaIncerta,historico});
+      for (const texto of [n+' de 8','6. Pausar o complemento Queijo','6. Conferência da pausa do Queijo por leitura',
+        'Sem confirmação','· Pausado']) expect(html).toContain(texto);
+      expect(html).not.toContain('value="conferir-pausa"');
+      if (n<8) expect(html).toContain('Etapa '+(n+1)+' · ');
+      else expect(html).not.toContain('<form');
+    }
+  });
+
+  it('limita a confirmação da pausa à etapa 6, sem campos extras ou duplicados', async () => {
+    const dados = new FormData();
+    dados.set('confirmado','conferir-pausa');
+    for (const etapa of [1,2,3,4,5,7,8]) expect((await enviar(etapa,dados)).ok).toBe(false);
+    for (const campo of ['confirmado','retomar','ofertaId','merchantId','opcaoId','status','foto','fotoExemplo','preco']) {
+      dados.append(campo,'sim');
+      expect((await enviar(6,dados)).ok).toBe(false);
+      dados.delete(campo);
+      dados.set('confirmado','conferir-pausa');
+    }
+    dados.set('confirmado',' conferir-pausa ');
+    expect((await enviar(6,dados)).ok).toBe(false);
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    dados.set('confirmado','conferir-pausa');
+    expect((await enviar(6,dados)).ok).toBe(true);
+    expect(solicitarGestaoCatalogTeste).toHaveBeenCalledExactlyOnceWith(ctx,ofertaId,6,{conferir:true},true);
+  });
+
   it('mostra os dois preços esperados sem oferecer escrita após a divergência autorizada', async () => {
     const dados = {...painel(3), historico:aposDivergencia, reconferenciaPreco:true, precoParaConferir:2490};
     const html = await tela(dados);

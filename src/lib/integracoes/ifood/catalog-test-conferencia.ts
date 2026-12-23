@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { conferirItemFlat, conferirPresencaVendavel } from './catalog-item';
 import { segmentoCatalog, type conferirCategoriasCatalog } from './catalog-listagem';
 import { inventarioTeste } from './catalog-test-inventario';
+import type { EntradaItemTeste } from './catalog-test-item';
 import { hashConteudoOferta } from './oferta-ficha';
 
 const referencia = z.object({
@@ -21,6 +22,31 @@ type Leituras = {
 
 function exigir(ok: unknown): asserts ok {
   if (!ok) throw new Error('Categoria não confirmada por leitura.');
+}
+
+const identidadeDaOrigem = referencia.pick({ merchantId:true, categoriaId:true, itemId:true, itemContextoId:true,
+  produtoPrincipalIfoodId:true });
+
+function conferirOfertaOriginal(origem: z.infer<typeof identidadeDaOrigem>, detalhe: unknown) {
+  const item = conferirItemFlat(origem.merchantId, origem.itemId, detalhe);
+  exigir(item.categoryId === origem.categoriaId && item.contexto.itemContextId === origem.itemContextoId &&
+    item.produtoPrincipal?.id === origem.produtoPrincipalIfoodId &&
+    item.status === 'AVAILABLE' && item.contexto.status === 'AVAILABLE');
+  return item;
+}
+
+/** A categoria de origem tinha uma única oferta. Não seguir um ID estranho nem
+ * aceitar a pausa se o complemento tiver passado a ser compartilhado. */
+export async function conferirExclusividadePausa(
+  alvo: unknown, composto: EntradaItemTeste, proprios: string[], ler: Pick<Leituras,'listarItens'|'lerItem'>,
+) {
+  const origem = identidadeDaOrigem.parse(alvo);
+  return inventarioTeste([{ id:origem.categoriaId }], origem.itemId, 2, ler.listarItens, async id => {
+    exigir(id === origem.itemId);
+    const detalhe = await ler.lerItem(id);
+    conferirOfertaOriginal(origem, detalhe);
+    return detalhe;
+  }, { proprios, composto });
 }
 
 /** A tentativa com HTTP 201 só comprovou o envio. O histórico exige uma categoria
@@ -46,10 +72,7 @@ export async function conferirCategoriaCriada(
       detalhe = await ler.lerItem(id);
       return detalhe;
     });
-    const item = conferirItemFlat(origem.merchantId, origem.itemId, detalhe);
-    exigir(item.categoryId === origem.categoriaId && item.contexto.itemContextId === origem.itemContextoId &&
-      item.produtoPrincipal?.id === origem.produtoPrincipalIfoodId &&
-      item.status === 'AVAILABLE' && item.contexto.status === 'AVAILABLE');
+    const item = conferirOfertaOriginal(origem, detalhe);
     const vendaveis = await ler.vendaveis();
     const venda = conferirPresencaVendavel(origem.merchantId, item, vendaveis);
     const unico = z.array(z.unknown()).length(1);

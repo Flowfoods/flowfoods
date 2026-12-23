@@ -25,7 +25,8 @@ function Historico({ linhas }: { linhas: Gestao['historico'] }) {
       {linhas.map((l, i) => <li key={`${l.etapa}/${i}`} className="space-y-1 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>{l.etapa}. {l.conferencia
-            ? (l.etapa === 4 ? (l.reconferencia ? 'Reconferência dos preços por contexto' : 'Conferência do preço por leitura')
+            ? (l.etapa === 6 ? 'Conferência da pausa do Queijo por leitura'
+              : l.etapa === 4 ? (l.reconferencia ? 'Reconferência dos preços por contexto' : 'Conferência do preço por leitura')
               : l.reconferencia ? 'Nova conferência do item e da foto'
               : l.etapa === 2 ? 'Conferência por leitura do item simples' : 'Conferência por leitura')
             : etapasCatalog[l.etapa - 1]?.[1]}
@@ -91,16 +92,27 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
   const novaConsulta = divergente && cadastro[5]?.etapa === 4 && cadastro[5].conferencia && cadastro[5].reconferencia;
   // A etapa conta só uma vez. O histórico abaixo preserva o envio e todas as consultas.
   const inicioPreco = reconferenciaPreco || novaConsulta ? 5 : conferenciaPreco || precoLido ? 4 : 3;
-  const sequencia = [...cadastro.slice(0, 3), ...cadastro.slice(inicioPreco)];
+  const comPreco = [...cadastro.slice(0, 3), ...cadastro.slice(inicioPreco)];
+  const pausa = comPreco[5];
+  const pausaIncerta = novaConsulta && comPreco[3].estado === 'CONFIRMADO' &&
+    comPreco[4]?.etapa === 5 && comPreco[4].estado === 'CONFIRMADO' &&
+    pausa?.etapa === 6 && !pausa.conferencia && pausa.estado === 'INCERTO' &&
+    pausa.http.length === 12 && pausa.http.every(h => h === 200) && pausa.duracaoMs === null;
+  const conferenciaPausa = dados.conferenciaPausa === true && pausaIncerta && comPreco.length === 6 &&
+    !!categoria && !!composto && !!precoQueijo;
+  const pausaLida = pausaIncerta && comPreco[6]?.etapa === 6 && comPreco[6].conferencia;
+  const sequencia = conferenciaPausa || pausaLida ? [...comPreco.slice(0, 5), ...comPreco.slice(6)] : comPreco;
   const confirmadas = sequencia.filter(l => l.estado === 'CONFIRMADO').length;
   const emOrdem = (!dados.retomada || retomada) && (!dados.conferencia || conferencia) &&
     (!dados.conferenciaSimples || conferenciaSimples) && (!dados.reconferenciaSimples || reconferencia) &&
     (!dados.conferenciaPreco || conferenciaPreco) && (!dados.reconferenciaPreco || reconferenciaPreco) &&
+    (!dados.conferenciaPausa || conferenciaPausa) &&
     sequencia.every((l, i) => l.etapa === i + 1 && l.estado === 'CONFIRMADO');
   const etapa = sequencia.length + 1;
-  const leitura = reconferenciaPreco ? 'contexto' : conferenciaPreco ? 'preco' : conferencia ? 'categoria'
+  const leitura = conferenciaPausa ? 'pausa' : reconferenciaPreco ? 'contexto' : conferenciaPreco ? 'preco' : conferencia ? 'categoria'
     : reconferencia ? 'foto' : conferenciaSimples ? 'simples' : null;
   const acao = emOrdem && (conferencia ? 'Conferir categoria já criada'
+    : conferenciaPausa ? 'Conferir a pausa do Queijo'
     : reconferenciaPreco ? 'Reconferir preço-base e preço de entrega'
     : conferenciaPreco ? 'Conferir preço do item por leitura'
     : reconferencia ? 'Conferir novamente o item e a foto'
@@ -120,7 +132,8 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
             <dd>{composto} · {dados.precoBaseComposto !== undefined
               ? <>Base {preco(dados.precoBaseComposto)} · Entrega (DEFAULT) {preco(precoComposto)}</>
               : preco(precoComposto)}</dd></div>
-          <div><dt className="text-suave">Complemento Queijo</dt><dd>{preco(precoQueijo)}</dd></div>
+          <div><dt className="text-suave">Complemento Queijo</dt><dd>{preco(precoQueijo)}
+            {sequencia[5]?.etapa === 6 && sequencia[5].estado === 'CONFIRMADO' && ' · Pausado'}</dd></div>
         </>}
       </dl>}
       {acao ? <>
@@ -149,7 +162,9 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
             O ERP vai consultar o catálogo sem reenviar a alteração. Essa consulta não mede o prazo da mudança anterior.</p>}
           {etapa === 4 && !leitura && <p>Você vai alterar o preço de <strong>{composto}</strong>, hoje em {preco(precoComposto)}.</p>}
           {etapa === 5 && <p>Você vai alterar o preço de <strong>Queijo</strong> em {composto}, hoje em {preco(precoQueijo)}.</p>}
-          {etapa === 6 && <p>O complemento <strong>Queijo</strong> ficará indisponível em {composto}.</p>}
+          {conferenciaPausa && <p>O ERP vai conferir se o <strong>Queijo</strong> de {composto} está pausado na lista
+            e no detalhe do item, inclusive na entrega (DEFAULT). A consulta gera um novo recibo e preserva o envio original.</p>}
+          {etapa === 6 && !leitura && <p>O complemento <strong>Queijo</strong> ficará indisponível em {composto}.</p>}
           {etapa >= 7 && <p>O item <strong>{etapa === 7 ? simples : composto}</strong> ficará indisponível no iFood TEST.</p>}
         </div>
         <FormularioGestao key={`${slug}/${ofertaId}/${etapa}/${retomada}/${leitura}`} etapa={etapa} acao={acao} precoAtual={atual}
