@@ -1,13 +1,14 @@
 'use client';
 
 /**
- * A janela do Barney intercepta links para verificar rascunhos antes de navegar. Dentro dela o filtro segue
- * esse mesmo caminho. Na página, a navegação interna conserva o formulário Nova pessoa e o link recém-gerado.
+ * No Barney, a janela de módulo e a tela inteira interceptam links para verificar rascunhos antes de navegar. Lá o filtro
+ * segue esse mesmo caminho. No ERP, a navegação interna conserva o formulário Nova pessoa e o link recém-gerado.
  */
 
 import { useContext, useEffect, useRef, type ReactNode, type SyntheticEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { destinoDoClique } from '../../shell/MolduraDaJanela';
+import { telaDaJanela } from '@/lib/erp/janela';
+import { destinoDoClique } from '../../shell/saida-da-tela';
 import { BotaoFiltro } from '../../ui/filtro-popup';
 import { FecharFiltro } from '../../ui/limpar-filtro';
 
@@ -36,6 +37,12 @@ export function destinoDoFiltro(acao: string, dados: FormData) {
   return q.size ? `${acao}?${q}` : acao;
 }
 
+/** Os campos já são os do endereço: aplicar só fecha o pop-up. A aba (`?ver=`) não é do filtro e não conta. */
+export function mesmaSelecao(acao: string, dados: FormData, atual: { pathname: string; search: string }) {
+  const q = new URLSearchParams(atual.search);
+  return atual.pathname === acao && [...dados].every(([campo, valor]) => valor === (q.get(campo) ?? ''));
+}
+
 export function FiltroDaRede({ id, acao, children, podeSumir = false }: { id: string; acao: string; children: ReactNode; podeSumir?: boolean }) {
   const busca = useSearchParams()?.toString() ?? '';
   return (
@@ -55,8 +62,7 @@ function FormularioDoFiltro({ acao, children }: { acao: string; children: ReactN
 
   useEffect(() => {
     const form = formulario.current;
-    if (!form?.closest('dialog.ff-janela')) return;
-    // Quando a janela intercepta Limpar, o clique já está cancelado e o Link não o recebe. Mesmo quando a URL não
+    // Quando o Barney intercepta Limpar, o clique já está cancelado e o Link não o recebe. Mesmo quando a URL não
     // muda, o aviso de alteração não salva tem de ficar acessível. Preserva abrir em outra aba.
     function aoClicar(e: MouseEvent) {
       if (e.defaultPrevented && e.target instanceof Element && form?.contains(e.target) && destinoDoClique(e)) fechar?.();
@@ -73,11 +79,11 @@ function FormularioDoFiltro({ acao, children }: { acao: string; children: ReactN
       data-filtro=""
       onSubmit={(e) => {
         e.preventDefault();
-        const form = e.currentTarget;
-        const destino = destinoDoFiltro(acao, new FormData(form));
+        const dados = new FormData(e.currentTarget);
+        const destino = destinoDoFiltro(acao, dados);
         fechar?.();
-        if (destino === window.location.pathname + window.location.search) return;
-        if (form.closest('dialog.ff-janela')) {
+        if (mesmaSelecao(acao, dados, window.location)) return;
+        if (telaDaJanela(acao)) {
           link.current?.setAttribute('href', destino);
           link.current?.click();
         } else {

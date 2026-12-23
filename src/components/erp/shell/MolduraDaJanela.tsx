@@ -8,7 +8,7 @@
  *   própria tela repetiria a tela, com os mesmos ids atrás e na frente;
  * - o destino é uma tela da janela de outro parceiro: carrega a tela inteira (a interceptação guardaria o parceiro de trás).
  * Links são tratados antes de navegar, sem piscar. Uma navegação sem link (a busca) que chegue assim não mostra a janela e
- * recarrega o endereço.
+ * recarrega o endereço. Na tela inteira, `SaidaDaTelaInteira` pergunta antes, se há alteração não salva.
  *
  * Também diz à janela qual é a página de trás: Fechar volta o histórico até ela e, se o histórico não chegar lá, vai para ela.
  */
@@ -16,6 +16,8 @@
 import { usePathname, useSearchParams, useSelectedLayoutSegments } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { caminhoDe, caminhoDoFundo, destinoViraTelaInteira, telaAbertaNaJanela, telaDaJanela } from '@/lib/erp/janela';
+import { destinoDoClique } from './saida-da-tela';
+import { SaidaDaTelaInteira } from './SaidaDaTelaInteira';
 
 interface Moldura {
   /** `/rodolfo/erp/<slug>`. */
@@ -30,24 +32,6 @@ const ContextoDaMoldura = createContext<Moldura | null>(null);
 
 export function useMolduraDaJanela(): Moldura | null {
   return useContext(ContextoDaMoldura);
-}
-
-/** O destino de um clique num link interno (botão principal, sem tecla modificadora, na mesma aba); `null` nos outros. */
-export function destinoDoClique(e: Pick<MouseEvent, 'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'target'>): URL | null {
-  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return null;
-  const a = (e.target as Element | null)?.closest?.('a[href]');
-  if (!(a instanceof HTMLAnchorElement)) return null;
-  if ((a.target && a.target !== '_self') || a.hasAttribute('download')) return null;
-  const href = a.getAttribute('href') ?? '';
-  if (href.startsWith('#')) return null;
-  let destino: URL;
-  try {
-    destino = new URL(href, window.location.href);
-  } catch {
-    return null;
-  }
-  if (destino.origin !== window.location.origin || !['http:', 'https:'].includes(destino.protocol)) return null;
-  return destino;
 }
 
 export function MolduraDaJanela({ base, children }: { base: string; children: ReactNode }) {
@@ -91,6 +75,10 @@ export function MolduraDaJanela({ base, children }: { base: string; children: Re
     return ultimo && caminhoDe(ultimo) === fundoDaPagina ? ultimo : fundoDaPagina;
   }, [fundoDaPagina]);
   const valor = useMemo(() => ({ base, fundo: fundoDaPagina, enderecoDoFundo }), [base, fundoDaPagina, enderecoDoFundo]);
-  if (vira) return null;
-  return <ContextoDaMoldura.Provider value={valor}>{children}</ContextoDaMoldura.Provider>;
+  return (
+    <>
+      {telaDaJanela(fundoDaPagina) && <SaidaDaTelaInteira endereco={enderecoDoFundo} />}
+      {!vira && <ContextoDaMoldura.Provider value={valor}>{children}</ContextoDaMoldura.Provider>}
+    </>
+  );
 }

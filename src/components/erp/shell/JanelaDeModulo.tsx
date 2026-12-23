@@ -28,21 +28,18 @@ import { createPortal } from 'react-dom';
 import { ArrowLeft, Maximize2, Minimize2, Minus, X } from 'lucide-react';
 import {
   caminhoDe,
-  contaComoRascunho,
   ehDaJanela,
-  formularioComRascunho,
-  fotografiaDosCampos,
   ID_DA_JANELA_NA_BARRA,
   ID_DA_JANELA_NO_CONTEUDO,
   PASSOS_MAXIMOS_AO_FECHAR,
   proximaPilha,
   type AreaDaJanela,
-  type CampoDoRascunho,
 } from '@/lib/erp/janela';
 import { IconeDoModulo } from '../ui/cabecalho';
 import { ContextoDaCaixa } from '../ui/caixa-da-tela';
 import { classeDeBotao } from '../ui/estilos';
-import { destinoDoClique, useMolduraDaJanela } from './MolduraDaJanela';
+import { useMolduraDaJanela } from './MolduraDaJanela';
+import { campoComRascunho, destinoDoClique, devolverFoco, registrarEnvio, type EnviosDaTela } from './saida-da-tela';
 
 type Pedido =
   | { tipo: 'fechar' }
@@ -56,31 +53,12 @@ const ESPERA_AO_FECHAR_MS = 1500;
 const BOTAO =
   'ff-transicao inline-grid h-11 w-11 shrink-0 place-items-center rounded-botao text-suave hover:bg-texto/5 hover:text-texto disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent';
 
-/** Erro que a tela mostra depois de um envio: campo marcado como inválido, alerta ou o texto de erro do kit. */
-const ERRO_NA_TELA = '[aria-invalid="true"], [role="alert"], p.text-erro, span.text-erro';
-
 const DESCRICAO_DO_PEDIDO: Record<Pedido['tipo'], { texto: string; rotulo: string }> = {
   fechar: { texto: 'Fechar descarta o que foi digitado.', rotulo: 'Descartar e fechar' },
   voltar: { texto: 'Voltar descarta o que foi digitado.', rotulo: 'Descartar e voltar' },
   ir: { texto: 'Sair desta tela descarta o que foi digitado.', rotulo: 'Descartar e sair' },
   busca: { texto: 'A busca pode levar a outra tela e descartar o que foi digitado.', rotulo: 'Abrir a busca mesmo assim' },
 };
-
-/** Devolve o foco a quem abriu a janela; se ele sumiu (o menu do celular), ao título da página de trás. */
-function devolverFoco(alvo: HTMLElement | null) {
-  const visivel = (x: HTMLElement) => x.isConnected && x.getClientRects().length > 0 && !x.closest('[inert], dialog:not([open])');
-  if (alvo && visivel(alvo)) {
-    alvo.focus({ preventScroll: true });
-    return;
-  }
-  const titulo = document.querySelector<HTMLElement>('#conteudo h1');
-  if (!titulo) return;
-  if (!titulo.hasAttribute('tabindex')) {
-    titulo.setAttribute('tabindex', '-1');
-    titulo.addEventListener('blur', () => titulo.removeAttribute('tabindex'), { once: true });
-  }
-  titulo.focus({ preventScroll: true });
-}
 
 export function JanelaDeModulo({
   base,
@@ -123,7 +101,7 @@ export function JanelaDeModulo({
   const fechando = useRef<{ passos: number } | null>(null);
   const espera = useRef<number | null>(null);
   const origem = useRef<HTMLElement | null | undefined>(undefined);
-  const envios = useRef(new WeakMap<HTMLFormElement, string>());
+  const envios = useRef<EnviosDaTela>(new WeakMap());
   const liberarAtalho = useRef(false);
   const voltarComFoco = useRef(false);
   const fundoAtual = useRef(fundo);
@@ -135,19 +113,7 @@ export function JanelaDeModulo({
   const caminhoAnterior = useRef(caminho);
 
   /** Se algum formulário da janela guarda alteração não salva (avaliado na hora: ver `formularioComRascunho`). */
-  const temRascunho = useCallback((): boolean => {
-    const d = ref.current;
-    if (!d) return false;
-    return Array.from(d.querySelectorAll('form')).some((form) => {
-      const conta = contaComoRascunho({ metodo: form.getAttribute('method'), papel: form.getAttribute('role'), filtro: form.hasAttribute('data-filtro') });
-      if (!conta) return false;
-      return formularioComRascunho({
-        campos: form.elements as unknown as ArrayLike<CampoDoRascunho>,
-        enviado: envios.current.get(form) ?? null,
-        comErro: form.querySelector(ERRO_NA_TELA) !== null,
-      });
-    });
-  }, []);
+  const temRascunho = useCallback(() => campoComRascunho(ref.current, envios.current) !== null, []);
 
   // Abre ao montar, com o foco no nome da janela (o leitor de tela lê onde está). Guarda quem abriu, para devolver o foco.
   useEffect(() => {
@@ -488,11 +454,7 @@ export function JanelaDeModulo({
             ir(alvo);
           }
         }}
-        onSubmitCapture={(e) => {
-          // O que foi enviado fica registrado: o mesmo conteúdo sem erro na tela não pergunta de novo (ver a regra).
-          const form = e.target;
-          if (form instanceof HTMLFormElement) envios.current.set(form, fotografiaDosCampos(form.elements as unknown as ArrayLike<CampoDoRascunho>));
-        }}
+        onSubmitCapture={(e) => registrarEnvio(envios.current, e.target)}
       >
         <div className="flex h-full min-h-0 flex-col">
           <header className="flex shrink-0 items-center gap-2 border-b border-linha py-2 pl-4 pr-2">

@@ -5,7 +5,7 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { destinoDoFiltro, FiltroDaRede } from '@/components/erp/telas/historico/filtro-da-rede';
+import { destinoDoFiltro, FiltroDaRede, mesmaSelecao } from '@/components/erp/telas/historico/filtro-da-rede';
 import { TelaHistorico } from '@/components/erp/telas/historico/tela-historico';
 import { TelaEquipe } from '@/components/erp/telas/equipe/tela-equipe';
 import type { LinhaDeAcesso } from '@/lib/erp/credenciais';
@@ -24,6 +24,22 @@ describe('Filtro da rede', () => {
     expect(destinoDoFiltro('/erp/equipe', dados)).toBe('/erp/equipe');
     dados.set('entidade', 'Nota & entrada');
     expect(destinoDoFiltro('/erp/historico', dados)).toBe('/erp/historico?entidade=Nota+%26+entrada');
+  });
+
+  it('a mesma seleção não navega: compara os campos do filtro, sem contar a aba; valor inválido no endereço é outra seleção', () => {
+    const dados = new FormData();
+    const igual = (setor: string, search: string, pathname = '/erp/equipe') => {
+      dados.set('setor', setor);
+      return mesmaSelecao('/erp/equipe', dados, { pathname, search });
+    };
+    expect(igual('COZINHA', '?setor=COZINHA')).toBe(true);
+    expect(igual('COZINHA', '?ver=pessoas&setor=COZINHA')).toBe(true);
+    expect(igual('', '')).toBe(true);
+    expect(igual('', '?ver=pessoas')).toBe(true);
+    expect(igual('COZINHA', '?setor=SALAO')).toBe(false);
+    expect(igual('COZINHA', '')).toBe(false);
+    expect(igual('', '?setor=INVALIDO')).toBe(false);
+    expect(igual('COZINHA', '?setor=COZINHA', '/erp/historico')).toBe(false);
   });
 
   // A navegação está simulada. Inspecionamos o limite do pop-up antes que o HTML perca os eventos do React.
