@@ -41,7 +41,9 @@ export async function processarGestaoCatalogTeste(parceiroId:string,d:Dependenci
     return concluir('FALHA',{mensagem:'O histórico da oferta não pôde ser confirmado.',chamadas:[]});
   }
   const confirmar = async ()=>{
-    if (linhas.length !== tarefa.etapa || linhas.at(-1)?.id !== tarefa.id ||
+    const ultima = linhas.at(-1);
+    if (linhas.length !== tarefa.etapa || ultima?.id !== tarefa.id || ultima.operacao !== tarefa.operacao ||
+        ultima.tentativa !== tarefa.tentativa ||
         !destinoCatalogTeste(d.env,parceiroId,ofertaId,origem,usuarioId) || !integracaoIfoodAtiva(d.env) ||
         d.env.SERVICO_DA_INTEGRACAO !== '1') return false;
     const usuario = await (banco ?? prisma).user.findFirst({where:{id:usuarioId,role:'ADMIN'},select:{id:true}});

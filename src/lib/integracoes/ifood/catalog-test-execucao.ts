@@ -12,7 +12,7 @@ import { CAMINHO_DAS_LOJAS } from './leitura-test';
 import { Limitador } from './limitador';
 import type { Transporte } from './transporte';
 import { montarAlteracaoTeste, montarUploadTeste, conferirUploadTeste } from './catalog-test-alteracao';
-import { montarItemTeste, conferirItemTeste, type EntradaItemTeste } from './catalog-test-item';
+import { montarItemTeste, conferirItemTeste, divergenciaPrecoTeste, type EntradaItemTeste } from './catalog-test-item';
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
@@ -35,7 +35,9 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
   const recibo:Recibo = {mensagem:'',chamadas:[]};
   const conferirCategoria = linhas.at(-1)?.operacao === 'CONFERIR_CATEGORIA';
   const conferirSimples = linhas.at(-1)?.operacao === 'CONFERIR_SIMPLES';
-  const somenteLeitura = conferirCategoria || conferirSimples;
+  const conferirPreco = linhas.at(-1)?.operacao === 'CONFERIR_PRECO_ITEM';
+  const somenteLeitura = conferirCategoria || conferirSimples || conferirPreco;
+  let divergenciaPreco: string | undefined;
   let enviado = false, etapa = 'origem', inicio = 0;
   const agora = d.agora ?? Date.now;
   try {
@@ -45,7 +47,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       !segredoCombinaComAmbiente('TEST',app.nomeDoSegredo)) throw new Error('App inválido.');
     exigirConfiguracao([app.nomeDoSegredo],d.env);
     const n = linhas.length;
-    exigir(!somenteLeitura || n === (conferirCategoria ? 1 : 2));
+    exigir(!somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : 4));
     const plano = planoCatalogTeste(linhas);
     const merchantId = id.parse(alvo.merchantId);
     const catalogId = segmentoCatalog.parse(alvo.catalogoId);
@@ -175,28 +177,46 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const simples = plano.simples!;
       const composto = plano.composto;
       const alvoItem = n === 2 || n === 7 ? simples : composto!;
-      // A conferência é uma tarefa distinta. A foto e os identificadores já foram
-      // emitidos pela criação original. Não repetir o upload nem substituir o item.
-      if (conferirSimples) {
+      // As duas conferências comparam o conteúdo completo da categoria em duas
+      // passagens. Não repetem o upload, a criação do produto ou a mudança de preço.
+      if (conferirSimples || conferirPreco) {
         const imagem = conferirUploadTeste(merchantId, { imagePath: simples.imagem });
-        exigir(!plano.foto && simples.id !== alvo.itemId && simples.produtoId !== alvo.produtoPrincipalIfoodId &&
+        const esperados = conferirSimples ? [simples] : [simples, composto!];
+        exigir(!plano.foto && !plano.alteracao &&
+          esperados.every(item => item.id !== alvo.itemId && item.produtoId !== alvo.produtoPrincipalIfoodId) &&
           categoriaId !== alvo.categoriaId && antes.length === 2 && antes.some(c => c.id === alvo.categoriaId) &&
           catalogoAtual.groupId === alvo.grupoId);
         const passagem = async () => {
           const listaAtual = await listarItens(categoriaId);
-          exigir(listaAtual.itens.size === 1 && listaAtual.itens.has(simples.id));
-          const detalhe = await ler('conferir item', base + '/items/' + simples.id + '/flat');
-          conferirItemTeste(merchantId, categoriaId, simples, detalhe);
-          listaAtual.conferir([detalhe]);
-          return { lista: listaAtual.itens, detalhe };
+          exigir(listaAtual.itens.size === esperados.length && esperados.every(item => listaAtual.itens.has(item.id)));
+          const detalhes: unknown[] = [];
+          for (const item of esperados) {
+            const detalhe = await ler('conferir item', base + '/items/' + item.id + '/flat');
+            try {
+              conferirItemTeste(merchantId, categoriaId, item, detalhe);
+            } catch (erro) {
+              if (conferirPreco && item === composto) {
+                divergenciaPreco = divergenciaPrecoTeste(merchantId, categoriaId, item, detalhe);
+              }
+              throw erro;
+            }
+            detalhes.push(detalhe);
+          }
+          listaAtual.conferir(detalhes);
+          return { lista: listaAtual.itens, detalhes };
         };
         const primeira = await passagem();
         exigir(await aindaAutorizado());
         exigir(isDeepStrictEqual(primeira, await passagem()));
         await revalidar(true);
         exigir(await aindaAutorizado());
-        recibo.imagem = imagem;
-        recibo.mensagem = 'Item simples confirmado por leitura, sem novo envio.';
+        if (conferirSimples) {
+          recibo.imagem = imagem;
+          recibo.mensagem = 'Item simples confirmado por leitura, sem novo envio.';
+        } else {
+          // O tempo desta leitura não mede a propagação do PATCH original.
+          recibo.mensagem = 'Preço do item confirmado por leitura, sem novo envio.';
+        }
         return {estado:'CONFIRMADO',recibo};
       }
       const anteriores = n === 2 ? [] : n === 3 ? [simples] : [simples,composto!];
@@ -248,6 +268,11 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       : 'Etapa confirmada por nova consulta ao catálogo TEST.';
     return {estado:'CONFIRMADO',recibo};
   } catch {
+    if (conferirPreco) {
+      recibo.mensagem = (divergenciaPreco ?? 'O preço não foi confirmado por leitura. Confira o histórico e a oferta no Portal.') +
+        ' Nenhuma alteração foi reenviada.';
+      return {estado:'FALHA',recibo};
+    }
     if (conferirSimples) {
       recibo.mensagem = 'O item não foi confirmado por leitura. Confira o histórico e a oferta no Portal. Nenhum produto foi reenviado.';
       return {estado:'FALHA',recibo};
