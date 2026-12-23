@@ -28,17 +28,19 @@ const identidadeDaOrigem = referencia.pick({ merchantId:true, categoriaId:true, 
   produtoPrincipalIfoodId:true });
 
 /** O detalhe anterior já foi validado com os dois preços e os complementos. Na entrega,
- * DEFAULT prevalece sobre a raiz. Só admitir a mudança desse único status. */
-export function mudouSomentePausaDaEntrega(antes: unknown, depois: unknown) {
+ * DEFAULT prevalece sobre a raiz. Exigir pausa explícita e nenhuma outra mudança. */
+export function conferirPausaComposto(antes: unknown, depois: unknown): 'entrega' | 'ambos' {
   const canal = z.looseObject({ catalogContext:z.literal('DEFAULT'), status:z.literal('AVAILABLE').optional() });
   const detalhe = z.looseObject({ item:z.looseObject({
     status:z.literal('AVAILABLE'), contextModifiers:z.tuple([canal]),
-  }) }).safeParse(antes);
-  if (!detalhe.success) return false;
-  const { item } = detalhe.data;
-  return isDeepStrictEqual(depois, { ...detalhe.data, item:{ ...item,
+  }) }).parse(antes);
+  const { item } = detalhe;
+  const entrega = { ...item,
     contextModifiers:[{ ...item.contextModifiers[0], status:'UNAVAILABLE' }],
-  } });
+  };
+  if (isDeepStrictEqual(depois, { ...detalhe, item:entrega })) return 'entrega';
+  exigir(isDeepStrictEqual(depois, { ...detalhe, item:{ ...entrega, status:'UNAVAILABLE' } }));
+  return 'ambos';
 }
 
 function conferirOfertaOriginal(origem: z.infer<typeof identidadeDaOrigem>, detalhe: unknown) {

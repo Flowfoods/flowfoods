@@ -17,7 +17,7 @@ import { montarItemTeste, conferirItemTeste, conferirPrecoListaTeste, divergenci
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { conferirPausaListaTeste, inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
-import { conferirCategoriaCriada, conferirExclusividadePausa, mudouSomentePausaDaEntrega } from './catalog-test-conferencia';
+import { conferirCategoriaCriada, conferirExclusividadePausa, conferirPausaComposto } from './catalog-test-conferencia';
 
 type Registro = { metodo:string; etapa:string; http:number|null; tentativa:number; inicio:string; ms:number; requestId:string|null };
 type Recibo = { mensagem:string; chamadas:Registro[]; categoriaId?:string; imagem?:string; duracaoMs?:number };
@@ -53,6 +53,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     exigir(!somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : conferirPreco ? 4 : conferirPausaSimples ? 7 : 6));
     const plano = planoCatalogTeste(linhas);
     const pausaSimplesLida = linhas[6]?.operacao === 'CONFERIR_PAUSA_SIMPLES';
+    const pausaFinal = n === 8 && pausaSimplesLida;
+    if (pausaFinal) exigir(linhas[7].tentativa === 1 && linhas[7].recibo === null);
     const merchantId = id.parse(alvo.merchantId);
     const catalogId = segmentoCatalog.parse(alvo.catalogoId);
     const catalogo = {merchantId,catalogId};
@@ -109,7 +111,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     exigir(lojas.filter(l=>l.id === merchantId).length === 1);
     const catalogos = await consultar('catálogos',chamadaDaListagemCatalog({merchantId}));
     const catalogoAtual = conferirGrupoCatalog(catalogo,catalogos);
-    if (conferirPausa) exigir(catalogoAtual.groupId === alvo.grupoId);
+    if (conferirPausa || pausaFinal) exigir(catalogoAtual.groupId === alvo.grupoId);
     // Os PATCH abaixo são globais. Não inferir que outro canal deve herdar o preço.
     exigir(catalogoAtual.status === 'AVAILABLE');
     const unico = z.tuple([z.object({catalogId:z.literal(catalogId), context:z.tuple([z.literal('DEFAULT')]),
@@ -127,7 +129,9 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       return conferirCategoriasCatalog(catalogo,dados).categorias;
     };
     const antes = await lista();
-    if (conferirPausa) exigir(antes.every(c=>c.status === 'AVAILABLE' && (c.template == null || c.template === 'DEFAULT')));
+    if (conferirPausa || pausaFinal) exigir(antes.every(c=>c.status === 'AVAILABLE' && (c.template == null || c.template === 'DEFAULT')));
+    if (pausaFinal) exigir(plano.categoriaId !== alvo.categoriaId && antes.length === 2 &&
+      antes.some(c => c.id === alvo.categoriaId));
     const listarItens = async (categoria:string) => {
       const dados = await ler('itens da categoria',base + '/categories/' + segmentoCatalog.parse(categoria) + '/items');
       if ((conferirPausa || pausaSimplesLida) && categoria === plano.categoriaId) {
@@ -291,11 +295,10 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         }
       }
       const depois = await lerDetalhe(alvoItem);
-      if (n === 8 && pausaSimplesLida && linhas[7].tentativa === 1 && mudouSomentePausaDaEntrega(detalhes[1],depois)) {
+      if (pausaFinal) exigir(enviado && await aindaAutorizado());
+      if (pausaFinal && conferirPausaComposto(detalhes[1],depois) === 'entrega') {
         // A categoria deve continuar completa, inclusive o simples e a opção já pausados.
         // Comparar com a prévia e repetir só as leituras. Qualquer divergência deixa o envio incerto.
-        exigir(enviado && catalogoAtual.groupId === alvo.grupoId && categoriaId !== alvo.categoriaId &&
-          antes.length === 2 && antes.some(c => c.id === alvo.categoriaId) && await aindaAutorizado());
         const conferirLista = async () => {
           const atual = await listarProprios();
           atual.conferir([detalhes[0],depois]);

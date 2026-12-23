@@ -441,8 +441,24 @@ describe('conferência do composto após um PATCH sem confirmação', () => {
         });
 
         it.each<[string,number,unknown]>([
+          ['grupo',2,[{...catalogo,groupId:'outro'}]],
+          ['categoria de origem',3,[{...anterior,id:id(99)},categoria]],
+          ['quantidade de categorias',3,[categoria]],
+          ['estado da categoria original',3,[{...anterior,status:'UNAVAILABLE'},categoria]],
+        ])('não envia com divergência de %s na prévia',async(_,n,dados)=>{
+          const ambos = {...depois,item:{...depois.item,status:'UNAVAILABLE'}};
+          const r = await pausar({[n]:json(dados),8:json(ambos)});
+          expect(r.estado).toBe('FALHA');
+          expect(r.recibo.chamadas).toHaveLength(n);
+        });
+
+        it.each<[string,number,unknown]>([
           ['raiz e entrega ainda ativas',8,antes],
           ['pausa apenas na raiz',8,{...antes,item:{...antes.item,status:'UNAVAILABLE'}}],
+          ['raiz pausada e entrega sem status',8,{...pausado,item:{...comBase,status:'UNAVAILABLE'}}],
+          ['raiz pausada com estoque alterado',8,{...depois,item:{...depois.item,status:'UNAVAILABLE',stock:7}}],
+          ['raiz pausada com outra identidade de entrega',8,{...depois,item:{...depois.item,
+            status:'UNAVAILABLE',contextModifiers:[{...entrega,itemContextId:id(91)}]}}],
           ['outro contexto',8,{...depois,item:{...depois.item,contextModifiers:[{...entrega,catalogContext:'OUTRO'}]}}],
           ['preço de entrega alterado',8,{...depois,item:{...depois.item,contextModifiers:[{...entrega,price:{value:23.9}}]}}],
           ['identidade alterada',8,{...depois,item:{...depois.item,productId:id(90)}}],
