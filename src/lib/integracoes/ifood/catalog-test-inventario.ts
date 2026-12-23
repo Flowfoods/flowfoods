@@ -54,13 +54,19 @@ const relacionadas = z.object({
 });
 const detalhe = relacionadas.extend({ item: vinculo });
 
-/** Uma lista reduzida não comprova a pausa. Exigir a opção identificada com os dois
- * estados explícitos. compararColecoes exige a mesma venda completa no detalhe. */
-export function conferirPausaListaTeste(dados: unknown, opcaoId: string) {
+/** Uma lista reduzida não comprova a pausa. Cada venda pausada precisa apresentar
+ * os dois estados explícitos. compararColecoes exige as mesmas vendas no detalhe. */
+export function conferirPausaListaTeste(dados: unknown, opcaoId: string, simplesId?: string) {
   const { options } = relacionadas.parse(dados);
-  const alvo = indexar(options).get(opcaoId);
-  exigir(alvo?.status === 'UNAVAILABLE');
-  z.tuple([contexto.extend({ status: z.literal('UNAVAILABLE') })]).parse(alvo?.contextModifiers);
+  const pausado = z.literal('UNAVAILABLE');
+  const venda = vinculo.extend({ status: pausado, contextModifiers: z.tuple([contexto.extend({ status: pausado })]) });
+  venda.parse(indexar(options).get(opcaoId));
+  if (simplesId) {
+    const { items } = z.object({ items:z.array(vinculo) }).parse(dados);
+    // No item simples, DEFAULT pode sobrescrever uma raiz que continua ativa.
+    // A opção continua exigindo pausa nos dois níveis.
+    venda.extend({ status: statusCatalog }).parse(indexar(items).get(simplesId));
+  }
 }
 
 /** O GET por categoria pode reunir as relações de todos os itens. Validar a união dos
@@ -131,16 +137,19 @@ function indexar<T extends { id: string }>(lista: T[]) {
   return mapa;
 }
 
-function conferirExclusividade(dados: unknown, composto: EntradaItemTeste) {
+function conferirExclusividade(dados: unknown, composto: EntradaItemTeste, simples?: EntradaItemTeste) {
   const adicionais = composto.grupos[0];
   const queijo = adicionais.opcoes[0];
   // O PATCH vale para a loja inteira. Recusar também uma referência fora
   // dos campos conhecidos até que a relação seja esclarecida.
   const corpo = JSON.stringify(dados).toLowerCase();
-  exigir([composto.produtoId, adicionais.id, queijo.produtoId, queijo.id].every(chave => !corpo.includes(chave)));
+  const reservados = [composto.produtoId, adicionais.id, queijo.produtoId, queijo.id];
+  if (simples) reservados.push(simples.id, simples.produtoId);
+  exigir(reservados.every(chave => !corpo.includes(chave)));
 }
 
-export function conferirExternoTeste(dados: unknown, itemId: string, categoriaId: string, composto?: EntradaItemTeste) {
+export function conferirExternoTeste(dados: unknown, itemId: string, categoriaId: string, composto?: EntradaItemTeste,
+  simples?: EntradaItemTeste) {
   exigirCompleto(dados);
   const flat = respostaFlat.parse(dados);
   exigir(flat.item.id === itemId && flat.item.categoryId === categoriaId);
@@ -173,7 +182,7 @@ export function conferirExternoTeste(dados: unknown, itemId: string, categoriaId
     }
   }
   exigir(produtos.size === idsProdutos.size && grupos.size === idsGrupos.size && opcoes.size === idsOpcoes.size);
-  if (composto) conferirExclusividade(dados, composto);
+  if (composto) conferirExclusividade(dados, composto, simples);
   for (const p of produtos.values()) p.optionGroups?.sort((a,b) => a.id.localeCompare(b.id));
   for (const g of grupos.values()) g.optionIds.sort();
   return { ...flat, products: produtos, optionGroups: grupos, options: opcoes };
@@ -184,7 +193,7 @@ export async function inventarioTeste(
   categorias: { id: string }[], referencia: string, limite: number,
   listar: (categoriaId: string) => Promise<ReturnType<typeof itensCategoriaTeste>>,
   lerFlat: (itemId: string) => Promise<unknown>,
-  exclusividade?: { proprios: string[]; composto: EntradaItemTeste },
+  exclusividade?: { proprios: string[]; composto: EntradaItemTeste; simples?: EntradaItemTeste },
 ) {
   const itens = new Map<string, unknown>();
   exigir(categorias.length <= limite);
@@ -194,10 +203,10 @@ export async function inventarioTeste(
     exigir(categorias.length + itens.size + lista.size <= limite);
     for (const [itemId, linha] of lista) {
       exigir(!itens.has(itemId) && !exclusividade?.proprios.includes(itemId));
-      if (exclusividade) conferirExclusividade(linha, exclusividade.composto);
+      if (exclusividade) conferirExclusividade(linha, exclusividade.composto, exclusividade.simples);
       const listado = origemListada.parse(linha);
       const dados = await lerFlat(itemId);
-      const flat = conferirExternoTeste(dados, itemId, categoria.id, exclusividade?.composto);
+      const flat = conferirExternoTeste(dados, itemId, categoria.id, exclusividade?.composto, exclusividade?.simples);
       detalhes.push(dados);
       exigir([listado.productId, listado.item?.productId].every(p => p === undefined || p === flat.item.productId));
       itens.set(itemId, { linha, flat });
