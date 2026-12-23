@@ -339,7 +339,7 @@ describe('conferência do composto após um PATCH sem confirmação', () => {
   const detalhe = json({ ...composto, item:comBase });
   const provas = { 4:listagem, 6:detalhe, 7:listagem, 9:detalhe };
 
-  describe('reconferência da pausa do Queijo por leitura', () => {
+  describe('reconferência das pausas por leitura', () => {
     const etapas: LinhaCatalog[] = [
       ...terceira.slice(0,3), {...terceira[3],estado:'CONFIRMADO',recibo:{}},
       { etapa:5, tentativa:1, operacao:'PRECO_OPCAO', estado:'CONFIRMADO', dados:{centavos:400}, recibo:{} },
@@ -361,6 +361,133 @@ describe('conferência do composto após um PATCH sem confirmação', () => {
     ];
     const verificar = (trocar:Record<number,RespostaHttp> = {}, linhas = etapas, revogarDepois = Infinity) =>
       conferir(trocar,linhas,revogarDepois,roteiro);
+
+    describe('pausa do item simples após conferir a pausa do Queijo', () => {
+      const etapasBolo: LinhaCatalog[] = [
+        ...etapas.slice(0,5), {...etapas[5],estado:'CONFIRMADO',recibo:{}},
+        { etapa:7, tentativa:2, operacao:'CONFERIR_PAUSA_SIMPLES', estado:'EM_EXECUCAO', dados:{}, recibo:null },
+      ];
+      const contexto = {catalogContext:'DEFAULT',status:'UNAVAILABLE',price:{value:24.5}};
+      const indisponivel = {...bolo.item,status:'UNAVAILABLE',contextModifiers:[contexto]};
+      const detalheBolo = {...bolo,item:indisponivel};
+      const listaBolo = {...propria,items:[indisponivel,comBase]};
+      const confirmar = (trocar:Record<number,RespostaHttp> = {}, linhas = etapasBolo, revogarDepois = Infinity) =>
+        verificar({4:json(listaBolo),5:json(detalheBolo),9:json(listaBolo),10:json(detalheBolo),...trocar},
+          linhas,revogarDepois);
+      const soEntrega = {...indisponivel,status:'AVAILABLE'};
+      const listaEntrega = json({...listaBolo,items:[soEntrega,comBase]});
+      const detalheEntrega = json({...bolo,item:soEntrega});
+      const leituraEntrega = {4:listaEntrega,5:detalheEntrega,9:listaEntrega,10:detalheEntrega};
+
+      it('aceita a pausa explícita em DEFAULT com a raiz ativa nas duas passagens',async()=>{
+        const r = await confirmar(leituraEntrega);
+        expect(r.estado).toBe('CONFIRMADO');
+        expect(r.recibo.chamadas).toHaveLength(15);
+        const proximas: LinhaCatalog[] = [...etapasBolo.slice(0,6),{...etapasBolo[6],estado:'CONFIRMADO',recibo:r.recibo},
+          {etapa:8,tentativa:1,operacao:'PAUSAR_COMPOSTO',estado:'EM_EXECUCAO',dados:{},recibo:null}];
+        // O item simples continua válido na prévia seguinte. Revogar antes de qualquer alteração.
+        const previa = await confirmar(leituraEntrega,proximas,6);
+        expect(previa.estado).toBe('FALHA');
+        expect(previa.recibo.chamadas).toHaveLength(6);
+        expect((await confirmar({...leituraEntrega,4:json(listaBolo.items)},proximas,6)).recibo.chamadas).toHaveLength(4);
+      });
+
+      it.each([
+        ['status da raiz divergente entre lista e detalhe',{4:listaEntrega,9:listaEntrega}],
+        ['status da raiz alterado entre passagens',{9:listaEntrega,10:detalheEntrega}],
+        ['preço da entrega diferente',{...leituraEntrega,5:json({...bolo,item:{...soEntrega,
+          contextModifiers:[{...contexto,price:{value:1}}]}})}],
+        ['raiz do Queijo ativa',{...leituraEntrega,4:json({...listaBolo,items:[soEntrega,comBase],
+          options:[{...queijo,status:'AVAILABLE'},...opcoes.slice(1)]})}],
+      ] as const)('não confirma com %s',async(_,trocar)=>{
+        expect((await confirmar(trocar)).estado).toBe('FALHA');
+      });
+
+      it('registra apenas os 15 GETs e libera o alvo correto só em uma nova etapa',async()=>{
+        const plano = planoCatalogTeste(etapasBolo);
+        expect(plano.alteracao).toBeUndefined();
+        expect(plano.foto).toBeUndefined();
+        const r = await confirmar();
+        expect(r.estado).toBe('CONFIRMADO');
+        expect(r.recibo).toEqual({
+          mensagem:'Pausa do item simples confirmada por leitura, sem novo envio.',
+          chamadas:roteiro.map(([etapa])=>expect.objectContaining({metodo:'GET',etapa,http:200,tentativa:1})),
+        });
+        const oitava: LinhaCatalog = {etapa:8,tentativa:1,operacao:'PAUSAR_COMPOSTO',estado:'EM_EXECUCAO',dados:{},recibo:null};
+        expect(()=>planoCatalogTeste([...etapasBolo,oitava])).toThrow();
+        const proximas: LinhaCatalog[] = [...etapasBolo.slice(0,6),{...etapasBolo[6],estado:'CONFIRMADO',recibo:r.recibo},oitava];
+        expect(planoCatalogTeste(proximas).alteracao).toEqual({
+          campo:'status',status:'UNAVAILABLE',alvo:'item',id:composto.item.id,
+        });
+      });
+
+      it.each<[number,Partial<LinhaCatalog>]>([
+        [4,{tentativa:2}], [5,{dados:{centavos:350}}], [6,{operacao:'PAUSAR_OPCAO',tentativa:1}],
+        [6,{estado:'INCERTO'}], [6,{tentativa:1}], [7,{tentativa:1}], [7,{tentativa:3}],
+        [7,{operacao:'PAUSAR_SIMPLES'}], [7,{dados:{id:bolo.item.id}}], [7,{dados:{status:'AVAILABLE'}}],
+        [7,{recibo:{}}], [7,{estado:'CONFIRMADO'}], [7,{etapa:8}],
+      ])('recusa sequência incompatível na etapa %i (%o) antes de chamar o iFood',async(n,alteracao)=>{
+        const r = await confirmar({},etapasBolo.map(l=>l.etapa === n ? {...l,...alteracao} : l));
+        expect(r.estado).toBe('FALHA');
+        expect(r.recibo.chamadas).toEqual([]);
+      });
+
+      it.each<[string,number,unknown,number?]>([
+        ['outro catálogo',2,[{...catalogo,groupId:'outro'}]],
+        ['categoria renomeada',3,[anterior,{...categoria,name:'diferente'}]],
+        ['lista reduzida do item pausado',4,listaBolo.items],
+        ['lista parcial',4,{...listaBolo,items:[indisponivel]}],
+        ['bolo ativo no detalhe',5,bolo],
+        ['foto diferente',5,{...detalheBolo,products:[{...bolo.products[0],imagePath:pratos+outraImagem}]}],
+        ['erro de negócio',5,{...detalheBolo,error:privado}],
+        ['sanduíche pausado',6,{...pausado,item:{...comBase,status:'UNAVAILABLE'}}],
+        ['outro preço do sanduíche',6,{...pausado,item}],
+        ['Queijo reativado',6,{...pausado,options:[venda(10,4),...opcoes.slice(1)]}],
+        ['referência ao bolo na lista anterior',7,{...listaAnterior,items:[{...listaAnterior.items[0],vinculo:bolo.item.id}]}],
+        ['outro produto no inventário',8,{...externo,item:{...externo.item,productId:bolo.item.productId}}],
+        ['Queijo ausente na segunda lista',9,{...listaBolo,options:opcoes.slice(1)}],
+        ['alteração na entrega da segunda leitura',10,{...bolo,item:{...indisponivel,contextModifiers:[{...contexto,status:'AVAILABLE'}]}}],
+        ['estado omitido apenas no detalhe',10,{...bolo,item:{...indisponivel,contextModifiers:[]}}],
+        ['outra loja no detalhe',10,{...detalheBolo,merchantId:outra}],
+        ['mudança da versão',10,{...detalheBolo,versao:2},13],
+        ['mudança do Molho da casa',11,{...pausado,options:[...opcoes.slice(0,2),{...opcoes[2],price:{value:1}}]}],
+        ['vínculo ao produto do bolo no inventário',13,{...externo,vinculo:bolo.item.productId}],
+        ['categoria pausada no final',14,[anterior,{...categoria,status:'UNAVAILABLE'}]],
+        ['catálogo alterado',15,[{...catalogo,modifiedAt:2}]],
+      ])('interrompe sem reenviar quando há %s',async(_,n,dados,total)=>{
+        const r = await confirmar({[n]:json(dados)});
+        expect(r.estado).toBe('FALHA');
+        expect(r.recibo.mensagem).toBe('A pausa do item simples não foi confirmada por leitura. Confira o histórico e a oferta no Portal. Nenhuma alteração foi reenviada.');
+        expect(r.recibo.chamadas).toHaveLength(total ?? n);
+      });
+
+      it.each([
+        ['raiz ausente',{status:undefined}],
+        ['raiz desconhecida',{status:'OUTRO'}],
+        ['raiz e DEFAULT disponíveis',{status:'AVAILABLE',contextModifiers:[{...contexto,status:'AVAILABLE'}]}],
+        ['sem contexto',{contextModifiers:[]}],
+        ['contexto repetido',{contextModifiers:[contexto,contexto]}],
+        ['DEFAULT sem status',{contextModifiers:[{catalogContext:'DEFAULT'}]}],
+        ['contexto diferente',{contextModifiers:[{...contexto,catalogContext:'OUTRO'}]}],
+        ['DEFAULT disponível',{contextModifiers:[{...contexto,status:'AVAILABLE'}]}],
+      ] as const)('recusa %s mesmo se lista e detalhe coincidirem',async(_,campos)=>{
+        const item = {...indisponivel,...campos};
+        const r = await confirmar({4:json({...listaBolo,items:[item,comBase]}),5:json({...bolo,item})});
+        expect(r.estado).toBe('FALHA');
+        expect(r.recibo.chamadas).toHaveLength(4);
+      });
+
+      it('respeita a recusa do provedor e revogação da autorização nas duas leituras',async()=>{
+        const r = await confirmar({5:json({},403)});
+        expect(r.estado).toBe('FALHA');
+        expect(r.recibo.chamadas).toHaveLength(5);
+        for (const n of [0,8,15]) {
+          const revogado = await confirmar({},etapasBolo,n);
+          expect(revogado.estado).toBe('FALHA');
+          expect(revogado.recibo.chamadas).toHaveLength(n);
+        }
+      });
+    });
 
     it('faz duas passagens completas, preserva os preços e só permite prosseguir com o recibo confirmado',async()=>{
       const plano = planoCatalogTeste(etapas);

@@ -39,6 +39,7 @@ function conferirOfertaOriginal(origem: z.infer<typeof identidadeDaOrigem>, deta
  * aceitar a pausa se o complemento tiver passado a ser compartilhado. */
 export async function conferirExclusividadePausa(
   alvo: unknown, composto: EntradaItemTeste, proprios: string[], ler: Pick<Leituras,'listarItens'|'lerItem'>,
+  simples?: EntradaItemTeste,
 ) {
   const origem = identidadeDaOrigem.parse(alvo);
   return inventarioTeste([{ id:origem.categoriaId }], origem.itemId, 2, ler.listarItens, async id => {
@@ -46,7 +47,7 @@ export async function conferirExclusividadePausa(
     const detalhe = await ler.lerItem(id);
     conferirOfertaOriginal(origem, detalhe);
     return detalhe;
-  }, { proprios, composto });
+  }, { proprios, composto, simples });
 }
 
 /** A tentativa com HTTP 201 só comprovou o envio. O histórico exige uma categoria

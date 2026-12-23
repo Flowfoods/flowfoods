@@ -155,15 +155,16 @@ const compostoConfirmado = z.object({
     ]),
   }),
 });
+const alteracaoDeItemIncerta = z.strictObject({
+  mensagem: resultadoIncerto,
+  chamadas: z.tuple([
+    ...inicioDoItem, ...lerItens, leitura('alterar item').extend({ metodo: z.literal('PATCH') }), leitura('conferir item'),
+  ]),
+});
 const precoIncerto = z.object({
   etapa: z.literal(4), tentativa: z.literal(1), operacao: z.literal('PRECO_ITEM'), estado: z.literal('INCERTO'),
   iniciadoEm: z.date(), concluidoEm: z.date(), dados: alterarPrecoCatalogTeste,
-  recibo: z.strictObject({
-    mensagem: resultadoIncerto,
-    chamadas: z.tuple([
-      ...inicioDoItem, ...lerItens, leitura('alterar item').extend({ metodo: z.literal('PATCH') }), leitura('conferir item'),
-    ]),
-  }),
+  recibo: alteracaoDeItemIncerta,
 });
 const provaPreco = z.strictObject({
   mensagem: z.literal('Preço do item confirmado por leitura, sem novo envio.'),
@@ -245,12 +246,32 @@ const pausaIncerta = concluida.extend({
   dados: z.strictObject({}),
   recibo: z.strictObject({ mensagem: resultadoIncerto, chamadas: chamadasDaAlteracao }),
 }).refine(periodoValido);
-const provaPausa = concluida.extend({
+const pausaSimplesIncerta = concluida.extend({
+  etapa: z.literal(7), tentativa: z.literal(1), operacao: z.literal('PAUSAR_SIMPLES'), estado: z.literal('INCERTO'),
+  dados: z.strictObject({}), recibo: alteracaoDeItemIncerta,
+}).refine(periodoValido);
+const provaDePausa = (mensagem: string) => concluida.extend({
   recibo: z.strictObject({
-    mensagem: z.literal('Pausa do complemento Queijo confirmada por leitura, sem novo envio.'),
+    mensagem: z.literal(mensagem),
     chamadas: z.tuple([...inicioDoItem, ...passagemOpcao, ...passagemOpcao, leitura('categorias'), leitura('revalidar catálogo')]),
   }),
 }).refine(periodoValido);
+const provaPausa = provaDePausa('Pausa do complemento Queijo confirmada por leitura, sem novo envio.');
+const provaPausaSimples = provaDePausa('Pausa do item simples confirmada por leitura, sem novo envio.');
+
+function leituraDePausaValida(leitura: GestaoCatalogTest, original: GestaoCatalogTest,
+  ultima: boolean, prova: typeof provaPausa) {
+  if (leitura.tentativa !== 2 || !isDeepStrictEqual(leitura.dados, {}) || !original.concluidoEm ||
+      !(leitura.solicitadoEm >= original.concluidoEm)) return false;
+  if (leitura.estado === 'CONFIRMADO') return prova.safeParse(leitura).success;
+  if (!ultima) return false;
+  if (leitura.estado === 'PENDENTE' || leitura.estado === 'EM_EXECUCAO') {
+    return leitura.recibo === null && leitura.concluidoEm === null &&
+      (leitura.estado === 'PENDENTE' ? leitura.iniciadoEm === null :
+        !!leitura.iniciadoEm && leitura.iniciadoEm >= leitura.solicitadoEm);
+  }
+  return leitura.estado === 'FALHA' || leitura.estado === 'INCERTO';
+}
 
 /** As quatro primeiras etapas já foram agrupadas e validadas, inclusive os dois preços do item. */
 function pausaParaLeitura(linhas: GestaoCatalogTest[]) {
@@ -267,6 +288,21 @@ export function dadosParaConferenciaPausa(historico: GestaoCatalogTest[], mercha
   if (historico.length !== 12 || new Set(historico.map(l => l.id)).size !== 12) return;
   const linhas = etapasVigentesCatalogTeste(historico, merchantId);
   if (linhas) return pausaParaLeitura(linhas);
+}
+
+function pausaSimplesParaLeitura(linhas: GestaoCatalogTest[]) {
+  const queijo = linhas[5];
+  if (linhas.length !== 7 || queijo.operacao !== 'CONFERIR_PAUSA_OPCAO' || queijo.tentativa !== 2 ||
+      queijo.estado !== 'CONFIRMADO' || !queijo.concluidoEm) return;
+  const original = pausaSimplesIncerta.safeParse(linhas[6]).data;
+  if (original && queijo.concluidoEm <= original.solicitadoEm) return original.dados;
+}
+
+/** A pausa do item simples só pode ser consultada uma vez, após a leitura confirmada do Queijo. */
+export function dadosParaConferenciaPausaSimples(historico: GestaoCatalogTest[], merchantId: string) {
+  if (historico.length !== 14) return;
+  const linhas = etapasVigentesCatalogTeste(historico, merchantId);
+  if (linhas) return pausaSimplesParaLeitura(linhas);
 }
 
 /** Uma linha por etapa no plano. Todos os recibos continuam disponíveis no histórico. */
@@ -327,21 +363,18 @@ export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merch
   }
   const leituraPausa = historico[12];
   if (leituraPausa?.operacao === 'CONFERIR_PAUSA_OPCAO') {
-    if (linhas[6] !== leituraPausa || leituraPausa.etapa !== 6 || leituraPausa.tentativa !== 2 ||
+    if (linhas[6] !== leituraPausa || leituraPausa.etapa !== 6 ||
         new Set(historico.map(l => l.id)).size !== historico.length ||
-        !pausaParaLeitura(linhas.slice(0, 6)) || !isDeepStrictEqual(leituraPausa.dados, {}) ||
-        !linhas[5].concluidoEm || !(leituraPausa.solicitadoEm >= linhas[5].concluidoEm)) return null;
-    if (leituraPausa.estado === 'CONFIRMADO') {
-      if (!provaPausa.safeParse(leituraPausa).success) return null;
-    } else {
-      if (historico.length !== 13) return null;
-      if (leituraPausa.estado === 'PENDENTE' || leituraPausa.estado === 'EM_EXECUCAO') {
-        if (leituraPausa.recibo !== null || leituraPausa.concluidoEm !== null ||
-            (leituraPausa.estado === 'PENDENTE' ? leituraPausa.iniciadoEm !== null :
-              !leituraPausa.iniciadoEm || !(leituraPausa.iniciadoEm >= leituraPausa.solicitadoEm))) return null;
-      } else if (leituraPausa.estado !== 'FALHA' && leituraPausa.estado !== 'INCERTO') return null;
-    }
+        !pausaParaLeitura(linhas.slice(0, 6)) ||
+        !leituraDePausaValida(leituraPausa, linhas[5], historico.length === 13, provaPausa)) return null;
     linhas.splice(5, 1);
+  }
+  const leituraSimples = historico[14];
+  if (leituraSimples?.operacao === 'CONFERIR_PAUSA_SIMPLES') {
+    if (linhas[7] !== leituraSimples || leituraSimples.etapa !== 7 || linhas[5] !== leituraPausa ||
+        !pausaSimplesParaLeitura(linhas.slice(0, 7)) ||
+        !leituraDePausaValida(leituraSimples, linhas[6], historico.length === 15, provaPausaSimples)) return null;
+    linhas.splice(6, 1);
   }
   return linhas.every((l, i) => {
     if (l.etapa !== i + 1 || (i < linhas.length - 1 && l.estado !== 'CONFIRMADO')) return false;
@@ -349,6 +382,7 @@ export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merch
     if (l.operacao === 'CONFERIR_SIMPLES') return i === 1 && consulta?.operacao === l.operacao && l.id === consulta.id;
     if (l.operacao === 'CONFERIR_PRECO_ITEM') return i === 3 && l === leituraPreco;
     if (l.operacao === 'CONFERIR_PAUSA_OPCAO') return i === 5 && l === leituraPausa;
+    if (l.operacao === 'CONFERIR_PAUSA_SIMPLES') return i === 6 && l === leituraSimples;
     return l.tentativa === (i === 0 ? inicio + 1 : 1) && l.operacao === etapasCatalog[i]?.[0];
   }) ? linhas : null;
 }

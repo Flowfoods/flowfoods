@@ -682,6 +682,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     { caso:'fluxo completo após conferência do preço sem repetir o PATCH', bloqueio:0 },
     { caso:'fluxo completo após reconferência do preço em DEFAULT', bloqueio:0 },
     { caso:'fluxo completo após conferência da pausa sem repetir o PATCH', bloqueio:0 },
+    { caso:'fluxo completo após conferência da pausa do item simples sem repetir o PATCH', bloqueio:0 },
     { caso:'grupo independente no produto anterior', bloqueio:0 },
     { caso:'opção compartilhada', bloqueio:5 },
     { caso:'opção compartilhada', bloqueio:6 },
@@ -696,7 +697,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     { caso:'Queijo apenas na listagem externa', bloqueio:6 },
     { caso:'outra opção com o produto do Queijo', bloqueio:6 },
   ])('confere fila e transporte simulado sem repetir efeitos, $caso, bloqueio na etapa $bloqueio', async ({ caso, bloqueio }) => {
-    const conferirPausa = caso === 'fluxo completo após conferência da pausa sem repetir o PATCH';
+    const conferirPausaSimples = caso === 'fluxo completo após conferência da pausa do item simples sem repetir o PATCH';
+    const conferirPausa = conferirPausaSimples || caso === 'fluxo completo após conferência da pausa sem repetir o PATCH';
     const precoBase = conferirPausa ? 2390 : 2550;
     const precoEntrega = conferirPausa ? 2490 : 2850;
     const precoQueijo = conferirPausa ? 400 : 450;
@@ -846,6 +848,11 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         Object.assign(recurso,{contextModifiers:[{catalogContext:'DEFAULT',status:dados.status}]});
         detalhesInconclusivos = 1;
       }
+      if (conferirPausaSimples && etapa === 7 && item && dados.status === 'UNAVAILABLE') {
+        // A gravação ocorreu, só a consulta imediata é inconclusiva.
+        Object.assign(recurso,{contextModifiers:[{catalogContext:'DEFAULT',status:dados.status,price:recurso.price}]});
+        detalhesInconclusivos = 1;
+      }
       return json(null);
     };
     const rodar = ()=>processarGestaoCatalogTeste(cliente.parceiroId,{
@@ -989,6 +996,36 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
           {estado:'CONFIRMADO',conferencia:true,http:Array(15).fill(200),duracaoMs:null},
         ]);
       }
+      if (conferirPausaSimples && etapa === 7) {
+        const incerta = linha;
+        const antes = [...gravacoes];
+        const [simples,composto] = [...itens.keys()];
+        expect(antes.filter(c=>c==='PATCH /items/' + simples)).toHaveLength(1);
+        expect(incerta).toMatchObject({estado:'INCERTO',operacao:'PAUSAR_SIMPLES',recibo:{
+          chamadas:envioPausaSimples.map(passo=>({etapa:passo,metodo:passo === 'alterar item' ? 'PATCH' : 'GET',http:200})),
+        }});
+        expect(await lerGestaoCatalogTeste(ctx,oferta.id,config)).toMatchObject({conferenciaPausaSimples:true});
+        expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,7,{},true,config)).ok).toBe(false);
+        expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,8,{},true,config)).ok).toBe(false);
+        const pedir = () => solicitarGestaoCatalogTeste(ctx,oferta.id,7,{conferir:true},true,config);
+        const cliques = await Promise.all([pedir(),pedir()]);
+        expect(cliques.filter(c=>c.ok)).toHaveLength(1);
+        await Promise.all([rodar(),rodar()]);
+        linha = await fila.findFirstOrThrow({where:{etapa:7,tentativa:2}});
+        expect(linha).toMatchObject({operacao:'CONFERIR_PAUSA_SIMPLES',estado:'CONFIRMADO',dados:{},
+          recibo:{mensagem:pausaSimplesConfirmada,chamadas:leiturasPausa.map(passo=>({etapa:passo,metodo:'GET',http:200}))}});
+        expect(linha.recibo).not.toHaveProperty('duracaoMs');
+        expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
+        expect(gravacoes).toEqual(antes);
+        expect(itens.get(simples)?.item.status).toBe('UNAVAILABLE');
+        expect(itens.get(composto)?.item.status).toBe('AVAILABLE');
+        expect(opcaoQueijo()).toMatchObject({status:'UNAVAILABLE',price:{value:4}});
+        expect((await pedir()).ok).toBe(false);
+        expect((await lerGestaoCatalogTeste(ctx,oferta.id,config))?.historico.filter(t=>t.etapa===7)).toMatchObject([
+          {estado:'INCERTO',http:Array(8).fill(200),duracaoMs:null},
+          {estado:'CONFIRMADO',conferencia:true,http:Array(15).fill(200),duracaoMs:null},
+        ]);
+      }
       for (const privado of ['fixture-local',alvo.merchant,oferta.itemId,produtoAnterior.id,grupoExterno,opcaoExterna,produtoExterno]) {
         // A imagem gravada no recibo interno tem como pasta o merchant. O painel omite esse caminho.
         const recibo = JSON.stringify(linha.recibo);
@@ -1035,7 +1072,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       expect(painel?.retomada).toBeUndefined();
       expect(painel?.historico.map(t=>t.etapa)).toEqual([
         1,1,...(conferir ? [1] : []),2,...(conferirSimples ? [2] : []),...(reconferir ? [2] : []),
-        3,4,...(conferirPreco ? [4] : []),...(reconferirPreco ? [4] : []),5,6,...(conferirPausa ? [6] : []),7,8,
+        3,4,...(conferirPreco ? [4] : []),...(reconferirPreco ? [4] : []),5,6,...(conferirPausa ? [6] : []),
+        7,...(conferirPausaSimples ? [7] : []),8,
       ]);
       expect(painel?.historico.filter(t=>t.etapa===1).map(t=>t.estado)).toEqual(
         conferir ? ['FALHA','INCERTO','CONFIRMADO'] : ['FALHA','CONFIRMADO']);
@@ -1158,6 +1196,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   const envioOpcao = [...leiturasIniciais.slice(0,3),...passagemOpcao,'categorias','revalidar catálogo','alterar opcao','conferir item'];
   const leiturasPausa = [...leiturasIniciais.slice(0,3),...passagemOpcao,...passagemOpcao,'categorias','revalidar catálogo'];
   const pausaConfirmada = 'Pausa do complemento Queijo confirmada por leitura, sem novo envio.';
+  const envioPausaSimples = [...leiturasIniciais,'conferir item','conferir item','alterar item','conferir item'];
+  const pausaSimplesConfirmada = 'Pausa do item simples confirmada por leitura, sem novo envio.';
   const falhaContexto = 'O preço do contexto DEFAULT diverge do preço do item. Nenhuma alteração foi reenviada.';
   const falhaFoto = 'O item não foi confirmado por leitura. Confira o histórico e a oferta no Portal. Nenhum produto foi reenviado.';
   const chamadasConsulta = [...leiturasIniciais,'conferir inventário','vendáveis','itens da categoria',
@@ -1757,6 +1797,116 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     await expect(fila.create({data:{...consulta,tentativa:3}})).rejects.toThrow();
     await expect(fila.create({data:{...consulta,operacao:'PAUSAR_OPCAO',tentativa:3}})).rejects.toThrow();
     expect(await fila.count({where:{etapa:6}})).toBe(2);
+    expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
+  });
+
+  async function prepararPausaSimplesIncerta(caso = '') {
+    const {fila,ctx,oferta,config,iniciar,consulta:leituraOpcao,painel} = await prepararPausaIncerta();
+    const opcao = await fila.create({data:leituraOpcao});
+    await iniciar(opcao.id);
+    const chamadasOpcao = registros(leiturasPausa);
+    const comprovante = await fila.update({where:{id:opcao.id},data:{estado:'CONFIRMADO',concluidoEm:new Date(),
+      recibo:{mensagem:pausaConfirmada,chamadas:chamadasOpcao}}});
+    const envio = {...leituraOpcao,etapa:7,tentativa:1,operacao:'PAUSAR_SIMPLES',dados:{}};
+    const consulta = {...envio,tentativa:2,operacao:'CONFERIR_PAUSA_SIMPLES'};
+    await expect(fila.create({data:consulta})).rejects.toThrow();
+    // A conferência da categoria já vincula o próprio envio ao mesmo usuário.
+    await expect(fila.create({data:{...envio,usuarioId:randomUUID()}})).rejects.toThrow();
+    const {id} = await fila.create({data:{...envio,
+      ...(caso === 'antes do Queijo' ? {solicitadoEm:new Date(0)} : {}),
+      ...(caso === 'alvo avulso' ? {dados:{id:randomUUID()}} : {}),
+    }});
+    await iniciar(id);
+    const chamadas = registros(envioPausaSimples);
+    chamadas[6].metodo = caso === 'sem PATCH' ? 'GET' : 'PATCH';
+    if (caso === 'duas alterações') chamadas[5].metodo='PATCH';
+    if (caso === 'sem retorno') chamadas.pop();
+    if (caso === 'ordem') chamadas.reverse();
+    if (caso === 'HTTP') chamadas[6].http=202;
+    if (caso === 'fora da execução') chamadas[0].inicio=new Date(0).toISOString();
+    if (caso === 'tentativa') chamadas[6].tentativa=2;
+    const incerta = await fila.update({where:{id},data:{estado:caso === 'falha' ? 'FALHA' : 'INCERTO',
+      concluidoEm:new Date(),recibo:{
+        mensagem:caso === 'mensagem' ? 'Outro resultado.' : 'Resultado incerto. Confira o catálogo e os registros antes de qualquer nova ação.',
+        chamadas,...(caso === 'duração' ? {duracaoMs:100} : {})}}});
+    const pedir = () => solicitarGestaoCatalogTeste(ctx,oferta.id,7,{conferir:true},true,config);
+    const proxima = () => solicitarGestaoCatalogTeste(ctx,oferta.id,8,{},true,config);
+    return {fila,ctx,oferta,config,iniciar,incerta,comprovante,consulta,pedir,painel,proxima};
+  }
+
+  it.each(['antes do Queijo','mensagem','alvo avulso','sem PATCH','duas alterações','sem retorno',
+    'ordem','HTTP','fora da execução','tentativa','falha','duração'])(
+    'recusa a leitura da pausa do item simples sem as oito chamadas da mesma origem (%s)', async caso => {
+      const {fila,consulta,pedir,painel,proxima} = await prepararPausaSimplesIncerta(caso);
+      expect((await painel())?.conferenciaPausaSimples).toBeUndefined();
+      expect((await pedir()).ok).toBe(false);
+      await expect(fila.create({data:consulta})).rejects.toThrow();
+      expect((await proxima()).ok).toBe(false);
+      expect(await fila.count({where:{etapa:7}})).toBe(1);
+    });
+
+  it('isola a leitura da pausa do item simples e libera a etapa 8 somente após os quinze GETs', async () => {
+    const {fila,ctx,oferta,config,iniciar,incerta,comprovante,consulta,pedir,painel,proxima} =
+      await prepararPausaSimplesIncerta();
+    expect((await painel())?.conferenciaPausaSimples).toBe(true);
+    const entrada = {conferir:true};
+    expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,7,entrada,false,config)).ok).toBe(false);
+    expect((await solicitarGestaoCatalogTeste({...ctx,podeEscrever:false},oferta.id,7,entrada,true,config)).ok).toBe(false);
+    expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,7,entrada,true,{IFOOD_CATALOG_TEST_ALVO:'outro'})).ok).toBe(false);
+    for (const invalida of [{},{reconferir:true},{...entrada,id:randomUUID()},{...entrada,status:'AVAILABLE'}]) {
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,7,invalida,true,config)).ok).toBe(false);
+    }
+    for (const erro of [{usuarioId:randomUUID()},{conexaoId:randomUUID()},{consultaSha256:'0'.repeat(64)},
+      {tentativa:3},{operacao:'PAUSAR_SIMPLES'},{etapa:8},{dados:{status:'AVAILABLE'}},{solicitadoEm:new Date(0)}]) {
+      await expect(fila.create({data:{...consulta,...erro}})).rejects.toThrow();
+    }
+    const composto = {...consulta,etapa:8,tentativa:1,operacao:'PAUSAR_COMPOSTO'};
+    await expect(fila.create({data:composto})).rejects.toThrow();
+    expect((await pedir()).ok).toBe(true);
+    const leitura = await fila.findFirstOrThrow({where:{etapa:7,tentativa:2}});
+    expect(leitura).toMatchObject({...consulta,estado:'PENDENTE',recibo:null});
+    const where = {id:leitura.id};
+    const outro = await parceiro();
+    expect(await outro.gestaoCatalogTest.findFirst({where})).toBeNull();
+    if (perfil.rls) expect(await outro.sql`SELECT id FROM "GestaoCatalogTest" WHERE id=${leitura.id}`).toEqual([]);
+    expect((await proxima()).ok).toBe(false);
+    await iniciar(leitura.id);
+    const chamadas = registros(leiturasPausa);
+    const recibo = {mensagem:pausaSimplesConfirmada,chamadas};
+    const confirmar = (prova:Prisma.InputJsonObject) =>
+      fila.update({where,data:{estado:'CONFIRMADO',concluidoEm:new Date(),recibo:prova}});
+    for (const divergente of [
+      {...recibo,duracaoMs:10},{...recibo,mensagem:pausaConfirmada},{...recibo,chamadas:chamadas.slice(0,14)},
+      {...recibo,chamadas:[...chamadas].reverse()},
+      ...[{metodo:'PATCH'},{http:204},{tentativa:2},{inicio:new Date(0).toISOString()},{ms:-1},{requestId:'inválido'},{extra:true}]
+        .map(erro=>({...recibo,chamadas:[{...chamadas[0],...erro},...chamadas.slice(1)]})),
+    ]) await expect(confirmar(divergente)).rejects.toThrow();
+    expect((await proxima()).ok).toBe(false);
+    await confirmar(recibo);
+    await expect(confirmar(recibo)).rejects.toThrow();
+    await expect(fila.create({data:consulta})).rejects.toThrow();
+    expect((await pedir()).ok).toBe(false);
+    expect((await painel())?.conferenciaPausaSimples).toBeUndefined();
+    expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
+    expect(await fila.findFirst({where:{id:comprovante.id}})).toEqual(comprovante);
+    expect((await proxima()).ok).toBe(true);
+  },30000);
+
+  it.each(['FALHA','INCERTO'])('não repete a pausa do item simples nem libera o composto após leitura em %s', async estado => {
+    const {fila,iniciar,incerta,consulta,pedir,proxima} = await prepararPausaSimplesIncerta();
+    const {id} = await fila.create({data:consulta});
+    await iniciar(id);
+    const encerrar = (metodo:string) => fila.update({where:{id},data:{estado,concluidoEm:new Date(),
+      recibo:{mensagem:'Leitura inconclusiva',chamadas:[{...registros(['lojas'])[0],metodo}]}}});
+    await expect(encerrar('PATCH')).rejects.toThrow();
+    await encerrar('GET');
+    expect((await pedir()).ok).toBe(false);
+    expect((await proxima()).ok).toBe(false);
+    await expect(fila.create({data:consulta})).rejects.toThrow();
+    await expect(fila.create({data:{...consulta,tentativa:3}})).rejects.toThrow();
+    await expect(fila.create({data:{...consulta,operacao:'PAUSAR_SIMPLES',tentativa:3}})).rejects.toThrow();
+    await expect(fila.create({data:{...consulta,operacao:'PAUSAR_COMPOSTO',etapa:8,tentativa:1}})).rejects.toThrow();
+    expect(await fila.count({where:{etapa:7}})).toBe(2);
     expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
   });
 

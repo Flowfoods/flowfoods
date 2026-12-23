@@ -80,8 +80,10 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
         linhas[0].operacao === 'CONFERIR_CATEGORIA' && linhas[0].tentativa === 3 &&
         linhas[1].operacao === 'CONFERIR_SIMPLES' && linhas[1].tentativa === 3 && linhas[2].tentativa === 1) &&
       !(i === 5 && l.operacao === 'CONFERIR_PAUSA_OPCAO' && l.tentativa === 2 &&
-        linhas[3].operacao === 'CONFERIR_PRECO_ITEM' && linhas[3].tentativa === 3 && linhas[4].tentativa === 1)) ||
-    ((l.operacao === 'PRECO_ITEM' || l.operacao === 'PAUSAR_OPCAO') && l.tentativa !== undefined && l.tentativa !== 1) ||
+        linhas[3].operacao === 'CONFERIR_PRECO_ITEM' && linhas[3].tentativa === 3 && linhas[4].tentativa === 1) &&
+      !(i === 6 && l.operacao === 'CONFERIR_PAUSA_SIMPLES' && l.tentativa === 2 &&
+        linhas[5].operacao === 'CONFERIR_PAUSA_OPCAO' && linhas[5].tentativa === 2)) ||
+    (['PRECO_ITEM','PAUSAR_OPCAO','PAUSAR_SIMPLES'].includes(l.operacao) && l.tentativa !== undefined && l.tentativa !== 1) ||
     (i < n - 1 ? l.estado !== 'CONFIRMADO' : l.estado !== 'EM_EXECUCAO'))) {
     throw new Error('Sequência não confirmada.');
   }
@@ -117,6 +119,14 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
     }
     // A leitura da etapa 6 nunca produz uma alteração, nem mesmo para a opção já pausada.
     if (n === 6) return plano;
+  }
+  if (linhas[6]?.operacao === 'CONFERIR_PAUSA_SIMPLES') {
+    vazio.parse(linhas[6].dados);
+    // A conferência usa apenas o item simples da criação. O PATCH da etapa 8 continua separado.
+    if (n === 7) {
+      if (linhas[6].recibo !== null) throw new Error('Conferência do item simples inválida.');
+      return plano;
+    }
   }
   if (n === 4 || n === 5) {
     const { centavos } = alterar.parse(linhas[n - 1].dados);

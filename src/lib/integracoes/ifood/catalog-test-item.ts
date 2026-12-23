@@ -24,7 +24,7 @@ export type EntradaItemTeste = z.infer<typeof entradaItem>;
 
 const parametros = z.strictObject({
   merchantId: uuid, categoriaId: segmentoCatalog, entrada: entradaItem,
-  pausa: z.strictObject({ item: z.boolean().optional(), opcaoId: novoId.optional() }),
+  pausa: z.strictObject({ item: z.boolean().optional(), opcaoId: novoId.optional(), entregaSimples: z.literal(true).optional() }),
 });
 type Pausa = z.input<typeof parametros>['pausa'];
 const parametrosInvalidos = () => new ErroContratoCatalog('PARAMETROS', 'Dados inválidos para o item do catálogo TEST.');
@@ -34,6 +34,7 @@ function validar(merchantId: string, categoriaId: string, entrada: EntradaItemTe
   if (!resultado.success) throw parametrosInvalidos();
   const { merchantId: loja, entrada: item, pausa: estado } = resultado.data;
   const opcoes = item.grupos.flatMap(g => g.opcoes);
+  if (estado.entregaSimples && (!estado.item || item.grupos.length !== 0)) throw parametrosInvalidos();
   if (estado.opcaoId && !opcoes.some(o => o.id === estado.opcaoId)) throw parametrosInvalidos();
   const ids = [item.id, item.produtoId, ...item.grupos.map(g => g.id), ...opcoes.flatMap(o => [o.id, o.produtoId])];
   if (new Set(ids).size !== ids.length || ids.includes(loja) || ids.includes(categoriaId.toLowerCase())) throw parametrosInvalidos();
@@ -191,9 +192,15 @@ export function conferirItemTeste(
     }
     exigir(venda.id === esperada.id && venda.productId === p.id && venda.externalCode === esperada.id);
     exigir(venda.name === undefined || mesmoNome(venda.name, p.name));
-    exigir(venda.status === (pausada ? 'UNAVAILABLE' : 'AVAILABLE'));
-    // Uma alteração no contexto muda a oferta efetiva mesmo se a raiz aparenta estar correta.
     const contexto = venda.contextModifiers?.[0];
+    // Catalog v2 / workflow: o status de DEFAULT prevalece sobre o da raiz para a entrega.
+    // Só na releitura do simples com lista completa, exigindo pausa explícita no canal.
+    if (estado.entregaSimples && esperada === item) {
+      exigir(contexto?.status === 'UNAVAILABLE');
+    } else {
+      exigir(venda.status === (pausada ? 'UNAVAILABLE' : 'AVAILABLE'));
+      exigir(contexto?.status === undefined || contexto.status === venda.status);
+    }
     if (esperada === item && precoBase !== undefined) {
       exigir(item.grupos.length === 2 && centavos.positive().safeParse(precoBase).success && precoBase !== item.precoCentavos);
       exigir(venda.price.value === precoBase / 100 && contexto?.price?.value === item.precoCentavos / 100);
@@ -201,7 +208,6 @@ export function conferirItemTeste(
       exigir(venda.price.value === esperada.precoCentavos / 100);
       exigir(contexto?.price === undefined || contexto.price.value === venda.price.value);
     }
-    exigir(contexto?.status === undefined || contexto.status === venda.status);
     exigir(contexto?.externalCode === undefined || contexto.externalCode === venda.externalCode);
   }
 

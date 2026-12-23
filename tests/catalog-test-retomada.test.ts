@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { GestaoCatalogTest } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { dadosParaConferencia, dadosParaConferenciaPausa, dadosParaConferenciaPreco, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
+import { dadosParaConferencia, dadosParaConferenciaPausa, dadosParaConferenciaPausaSimples,
+  dadosParaConferenciaPreco, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
   dadosParaReconferenciaPreco, etapasVigentesCatalogTeste } from '@/lib/integracoes/core/retomada-catalog-test';
 import { planoCatalogTeste } from '@/lib/integracoes/ifood/catalog-test-plano';
 import { PNG_LIMPO } from './erp-fotos-teste';
@@ -204,6 +205,88 @@ describe('conferência de categoria por leitura após o HTTP 201', () => {
           expect(dadosParaConferenciaPausa(h,loja)).toBeUndefined();
           expect(etapasVigentesCatalogTeste([...h,lida],loja)).toBeNull();
         };
+
+        describe('conferência da pausa do item simples depois da pausa do Queijo', () => {
+          const envioItem = [...inicioEtapa,...detalhes,{...get('alterar item'),metodo:'PATCH'},get('conferir item')];
+          const incertaItem = {...sete,estado:'INCERTO',concluidoEm:new Date(inicio),
+            recibo:{mensagem:incerta.recibo.mensagem,chamadas:envioItem}};
+          const anterioresItem = [...base,lida,incertaItem];
+          const provaItem = {mensagem:'Pausa do item simples confirmada por leitura, sem novo envio.',chamadas:consultas};
+          const lidaItem = {...incertaItem,id:randomUUID(),operacao:'CONFERIR_PAUSA_SIMPLES',tentativa:2,
+            estado:'CONFIRMADO',recibo:provaItem};
+          const emLeitura = {...lidaItem,estado:'EM_EXECUCAO',concluidoEm:null,recibo:null};
+          const naFila = {...emLeitura,estado:'PENDENTE',iniciadoEm:null};
+          const oito = {...sete,id:randomUUID(),etapa:8,operacao:'PAUSAR_COMPOSTO'};
+          const vigentesItem = (...linhas:GestaoCatalogTest[]) => agrupar(lida,incertaItem,...linhas);
+          const bloquear = (h:GestaoCatalogTest[]) => {
+            expect(dadosParaConferenciaPausaSimples(h,loja)).toBeUndefined();
+            expect(etapasVigentesCatalogTeste([...h,lidaItem],loja)).toBeNull();
+          };
+
+          it('mantém os dois recibos de cada pausa e só libera a próxima etapa após a segunda prova', () => {
+            const antes = structuredClone(anterioresItem);
+            expect(dadosParaConferenciaPausaSimples(anterioresItem,loja)).toEqual({});
+            expect(dadosParaConferenciaPausa(anterioresItem,loja)).toBeUndefined();
+            expect(vigentesItem()).toEqual([...confirmadas,lida,incertaItem]);
+            expect(vigentesItem(oito)).toBeNull();
+            for (const atual of [naFila,emLeitura,lidaItem,...['FALHA','INCERTO'].map(estado=>({...lidaItem,estado,
+              recibo:{mensagem:'Sem confirmação.',chamadas:[]}}))]) {
+              expect(vigentesItem(atual)).toEqual([...confirmadas,lida,atual]);
+              expect(dadosParaConferenciaPausaSimples([...anterioresItem,atual],loja)).toBeUndefined();
+              expect(vigentesItem(atual,{...lidaItem,id:randomUUID(),tentativa:3})).toBeNull();
+              if (atual.estado !== 'CONFIRMADO') expect(vigentesItem(atual,oito)).toBeNull();
+            }
+            expect(vigentesItem(lidaItem,oito)).toEqual([...confirmadas,lida,lidaItem,oito]);
+            expect(anterioresItem).toEqual(antes);
+          });
+
+          it('exige a mesma origem e a cadeia completa de 14 registros, inclusive a conferência do Queijo', () => {
+            expect(dadosParaConferenciaPausaSimples(anterioresItem,randomUUID())).toBeUndefined();
+            expect(etapasVigentesCatalogTeste([...anterioresItem,lidaItem])).toBeNull();
+            expect(etapasVigentesCatalogTeste([...anterioresItem,lidaItem],randomUUID())).toBeNull();
+            for (const i of anterioresItem.keys()) {
+              bloquear(anterioresItem.filter((_,j)=>i!==j));
+              bloquear(anterioresItem.map((r,j)=>i===j?{...r,ofertaId:randomUUID()}:r));
+            }
+            for (const mudanca of [{estado:'FALHA'},{estado:'INCERTO'},{operacao:'PAUSAR_OPCAO'},
+              {tentativa:1},{recibo:provaItem},{recibo:{...prova,chamadas:consultas.slice(1)}}]) {
+              bloquear([...base,{...lida,...mudanca},incertaItem]);
+            }
+            bloquear([...base.slice(0,-1),{...pausa,estado:'CONFIRMADO'},incertaItem]);
+          });
+
+          it('rejeita identidade, dados, estado e datas incompatíveis em qualquer recibo da etapa 7', () => {
+            for (const mudanca of [{id:lida.id},{parceiroId:randomUUID()},{ofertaId:randomUUID()},{usuarioId:randomUUID()},
+              {conexaoId:randomUUID()},{consultaSha256:'b'.repeat(64)},{etapa:8},{tentativa:3},{dados:{itemId:randomUUID()}},
+              {dados:null},{estado:'OUTRO'},{recibo:null},{solicitadoEm:new Date(0)},{iniciadoEm:new Date(0)},
+              {concluidoEm:new Date(0)},{iniciadoEm:null},{concluidoEm:null}]) {
+              bloquear([...base,lida,{...incertaItem,...mudanca}]);
+              expect(vigentesItem({...lidaItem,...mudanca})).toBeNull();
+            }
+            for (const mudanca of [{estado:'CONFIRMADO'},{estado:'FALHA'},{operacao:'PRECO_ITEM'},{tentativa:2},
+              {recibo:{...incertaItem.recibo,duracaoMs:1}},{recibo:{...incertaItem.recibo,mensagem:'Outra'}}]) {
+              bloquear([...base,lida,{...incertaItem,...mudanca}]);
+            }
+            for (const invalida of [{...lidaItem,tentativa:1},{...lidaItem,id:incertaItem.id},{...lidaItem,recibo:prova},
+              {...lidaItem,recibo:{...provaItem,duracaoMs:1}},{...naFila,iniciadoEm:new Date(inicio)},
+              {...naFila,recibo:provaItem},{...emLeitura,iniciadoEm:null},{...emLeitura,recibo:provaItem},
+              {...emLeitura,concluidoEm:new Date(inicio)},{...emLeitura,iniciadoEm:new Date(0)}]) {
+              expect(vigentesItem(invalida)).toBeNull();
+            }
+          });
+
+          it('requer o único PATCH do item seguido de GET e duas passagens completas sem envio', () => {
+            const adulterar = (lista:typeof chamadas) => [lista.slice(0,-1),[...lista,get('conferir item')],lista.slice().reverse(),
+              ...[{metodo:'PUT'},{http:202},{etapa:'outra'},{tentativa:2},{requestId:'erro'},{inicio:'2026-01-02T03:04:05.124Z'}]
+                .flatMap(m=>lista.map((_,i)=>lista.map((c,j)=>i===j?{...c,...m}:c)))];
+            for (const chamadas of [...adulterar(envioItem),envio,envioItem.map(c=>({...c,metodo:'GET'}))]) {
+              bloquear([...base,lida,{...incertaItem,recibo:{...incertaItem.recibo,chamadas}}]);
+            }
+            for (const chamadas of [...adulterar(consultas),envioItem]) {
+              expect(vigentesItem({...lidaItem,recibo:{...provaItem,chamadas}})).toBeNull();
+            }
+          });
+        });
 
         it('conserva cada recibo e só habilita a etapa 7 após a conferência por GET', () => {
           const antes = structuredClone(base);
