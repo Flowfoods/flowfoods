@@ -44,12 +44,18 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await abrir(page, central);
     const avaliacoes = page.getByRole('link', { name: 'Consultar avaliações do iFood TEST' });
     await expect(avaliacoes).toHaveAttribute('href', rota);
+    // A remontagem após uma falha de hidratação pode desfazer a escolha antes do GET.
+    const errosDaPagina: string[] = [];
+    page.on('pageerror', erro => errosDaPagina.push(erro.name));
     await avaliacoes.click();
     const painel = page.locator('#avaliacoes-periodo');
     const pedir = painel.getByRole('button', { name: 'Solicitar consulta no iFood TEST' });
     const selecionar = async (id: string) => {
-      await painel.getByLabel('Loja das avaliações').selectOption(id);
+      const campo = painel.getByLabel('Loja das avaliações');
+      await campo.selectOption(id);
       await painel.getByRole('button', { name: 'Ver consulta da loja' }).click();
+      await expect(page).toHaveURL(url => url.pathname === rota && url.searchParams.get('loja') === id);
+      await expect(campo).toHaveValue(id);
     };
     await expect(pedir).toHaveCount(0);
     await selecionar(outra.id);
@@ -59,6 +65,8 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await expect(abrirPolitica).toHaveCount(0);
     await selecionar(loja.id);
     await expect(painel).toContainText('Nenhuma consulta de avaliações registrada');
+    await expect(page.getByRole('link', { name: 'Abrir demonstração da Voz do Cliente' }))
+      .toHaveAttribute('href', `/rodolfo/erp/${slug}/crm-clube/voz-do-cliente?loja=${loja.id}&exemplo=1`);
     await abrirPolitica.click();
     const politica = painel.getByRole('form', { name: 'Primeira política editorial da loja' });
     await politica.getByLabel('Tom de voz').fill('Objetivo');
@@ -66,6 +74,7 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await politica.getByLabel('Motivo do cadastro').fill('   ');
     await politica.getByRole('button', { name: 'Cadastrar política' }).click();
     await expect(politica.getByRole('status')).toContainText('Confira o tom');
+    expect(errosDaPagina).toEqual([]);
     await expect(politica.getByLabel('Tom de voz')).toHaveValue('Objetivo');
     await politica.getByLabel('Motivo do cadastro').fill('Primeiro ensaio local');
     await politica.getByRole('button', { name: 'Cadastrar política' }).click();
