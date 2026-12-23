@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { GestaoCatalogTest } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { dadosParaConferencia, dadosParaConferenciaPreco, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
-  etapasVigentesCatalogTeste } from '@/lib/integracoes/core/retomada-catalog-test';
+  dadosParaReconferenciaPreco, etapasVigentesCatalogTeste } from '@/lib/integracoes/core/retomada-catalog-test';
 import { planoCatalogTeste } from '@/lib/integracoes/ifood/catalog-test-plano';
 import { PNG_LIMPO } from './erp-fotos-teste';
 
@@ -178,7 +178,49 @@ describe('conferência de categoria por leitura após o HTTP 201', () => {
         expect(originais).toEqual(antes);
       });
 
-      it('bloqueia a etapa seguinte em espera, execução, falha ou incerteza e não abre terceira tentativa', () => {
+      const divergencia = {...leitura,estado:'FALHA',recibo:{
+        mensagem:'O preço do contexto DEFAULT diverge do preço do item. Nenhuma alteração foi reenviada.',
+        chamadas:[...inicioEtapa,...detalhes],
+      }};
+      const terceira = {...leitura,id:randomUUID(),tentativa:3};
+      it('admite uma reconferência após a falha de contexto e mantém o envio e os recibos intactos', () => {
+        const h = [...originais,divergencia];
+        const antes = structuredClone(h);
+        expect(dadosParaConferenciaPreco(h,loja)).toBeUndefined();
+        expect(dadosParaReconferenciaPreco(h,loja)).toEqual({centavos:2490});
+        expect(dadosParaReconferenciaPreco(h,randomUUID())).toBeUndefined();
+        expect(dadosParaReconferenciaPreco(originais,loja)).toBeUndefined();
+        for (const consulta of [fila,emExecucao,divergencia,leitura]) {
+          const ultima = {...consulta,id:terceira.id,tentativa:3};
+          expect(normalizar(divergencia,ultima)).toEqual([linha,nova,criado,ultima]);
+          expect(dadosParaReconferenciaPreco([...h,ultima],loja)).toBeUndefined();
+          expect(normalizar(divergencia,ultima,terceira)).toBeNull();
+          if (ultima.estado !== 'CONFIRMADO') expect(normalizar(divergencia,ultima,proxima)).toBeNull();
+        }
+        expect(normalizar(divergencia,terceira,proxima)).toEqual([linha,nova,criado,terceira,proxima]);
+        expect(h).toEqual(antes);
+      });
+
+      it('exige cadeia íntegra, operação, origem, seis leituras e falha específica antes da tentativa 3', () => {
+        const r = divergencia.recibo;
+        for (const variacao of [{estado:'INCERTO'},{tentativa:1},{tentativa:3},{operacao:'PRECO_ITEM'},{etapa:3},
+          {usuarioId:randomUUID()},{conexaoId:randomUUID()},{parceiroId:randomUUID()},{ofertaId:randomUUID()},
+          {consultaSha256:'f'.repeat(64)},{iniciadoEm:null},{concluidoEm:null},{concluidoEm:new Date(0)},
+          {dados:{centavos:2491}},{dados:{centavos:2490,extra:true}},{recibo:null},{recibo:{...r,mensagem:'Outra'}},
+          {recibo:{...r,duracaoMs:2}},{recibo:{...r,chamadas:r.chamadas.slice(1)}},
+          ...[{metodo:'PATCH'},{http:202},{etapa:'alterar item'},{tentativa:2},{ms:-1},{requestId:'outro'}]
+            .map(c=>({recibo:{...r,chamadas:[{...r.chamadas[0],...c},...r.chamadas.slice(1)]}}))]) {
+          const previa = {...divergencia,...variacao} as GestaoCatalogTest;
+          expect(dadosParaReconferenciaPreco([...originais,previa],loja)).toBeUndefined();
+          expect(normalizar(previa,terceira)).toBeNull();
+        }
+        for (const v of [{tentativa:2},{operacao:'PRECO_ITEM'},{dados:{centavos:2500}},{usuarioId:randomUUID()},
+          {recibo:r},{recibo:{...terceira.recibo,chamadas:terceira.recibo.chamadas.slice(1)}}]) {
+          expect(normalizar(divergencia,{...terceira,...v})).toBeNull();
+        }
+      });
+
+      it('bloqueia a etapa seguinte em espera, execução, falha genérica ou incerteza e não abre terceira tentativa', () => {
         for (const consulta of [fila,emExecucao,...['FALHA','INCERTO'].map(estado=>({...leitura,estado,
           recibo:{mensagem:'Não confirmado.',chamadas:[]}}))]) {
           expect(normalizar(consulta)).toEqual([linha,nova,criado,consulta]);

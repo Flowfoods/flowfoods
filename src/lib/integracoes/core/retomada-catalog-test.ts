@@ -200,6 +200,22 @@ export function dadosParaConferenciaPreco(historico: GestaoCatalogTest[], mercha
   if (linhas) return precoParaLeitura(linhas, merchantId);
 }
 
+const falhaContexto = z.strictObject({
+  mensagem: z.literal('O preço do contexto DEFAULT diverge do preço do item. Nenhuma alteração foi reenviada.'),
+  chamadas: z.tuple([...inicioDoItem, ...lerItens]),
+});
+
+/** Só a divergência observada após as seis leituras autoriza uma segunda consulta, nunca outro PATCH. */
+export function dadosParaReconferenciaPreco(historico: GestaoCatalogTest[], merchantId: string) {
+  if (historico.length !== 9) return;
+  const falha = historico[8];
+  if (falha.etapa !== 4 || falha.operacao !== 'CONFERIR_PRECO_ITEM' || falha.tentativa !== 2 ||
+      falha.estado !== 'FALHA' || !falha.iniciadoEm || !falha.concluidoEm || falha.iniciadoEm > falha.concluidoEm ||
+      !mesmaOrigem(falha, historico[0]) || !falhaContexto.safeParse(falha.recibo).success) return;
+  const dados = dadosParaConferenciaPreco(historico.slice(0, 8), merchantId);
+  if (dados && isDeepStrictEqual(falha.dados, dados)) return dados;
+}
+
 /** Uma linha por etapa no plano. Todos os recibos continuam disponíveis no histórico. */
 export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merchantId?: string) {
   const [primeira, segunda, terceira] = historico;
@@ -235,22 +251,26 @@ export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merch
     }
     linhas.splice(1, segundaLeitura ? 3 : 2, vigente);
   }
-  const leituraPreco = historico[8];
+  const novaLeitura = historico[9]?.operacao === 'CONFERIR_PRECO_ITEM';
+  const indicePreco = novaLeitura ? 9 : 8;
+  const leituraPreco = historico[indicePreco];
   if (leituraPreco?.operacao === 'CONFERIR_PRECO_ITEM') {
-    if (!merchantId || linhas[4] !== leituraPreco || leituraPreco.etapa !== 4 || leituraPreco.tentativa !== 2 ||
+    if (!merchantId || linhas[novaLeitura ? 5 : 4] !== leituraPreco || leituraPreco.etapa !== 4 ||
+        leituraPreco.tentativa !== (novaLeitura ? 3 : 2) ||
         historico.some(l => !mesmaOrigem(l, primeira))) return null;
-    const dados = precoParaLeitura(linhas.slice(0, 4), merchantId);
+    const dados = novaLeitura ? dadosParaReconferenciaPreco(historico.slice(0, indicePreco), merchantId)
+      : precoParaLeitura(linhas.slice(0, 4), merchantId);
     if (!dados || !isDeepStrictEqual(leituraPreco.dados, dados)) return null;
     if (leituraPreco.estado === 'CONFIRMADO') {
       if (!leituraPreco.iniciadoEm || !leituraPreco.concluidoEm || !provaPreco.safeParse(leituraPreco.recibo).success) return null;
     } else {
-      if (historico.length !== 9) return null;
+      if (historico.length !== indicePreco + 1) return null;
       if (leituraPreco.estado === 'PENDENTE' || leituraPreco.estado === 'EM_EXECUCAO') {
         if (leituraPreco.recibo !== null || leituraPreco.concluidoEm !== null ||
             (leituraPreco.estado === 'PENDENTE') !== (leituraPreco.iniciadoEm === null)) return null;
       } else if (leituraPreco.estado !== 'FALHA' && leituraPreco.estado !== 'INCERTO') return null;
     }
-    linhas.splice(3, 1);
+    linhas.splice(3, novaLeitura ? 2 : 1);
   }
   return linhas.every((l, i) => {
     if (l.etapa !== i + 1 || (i < linhas.length - 1 && l.estado !== 'CONFIRMADO')) return false;
