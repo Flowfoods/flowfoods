@@ -379,6 +379,128 @@ describe('conferência do composto após um PATCH sem confirmação', () => {
       const detalheEntrega = json({...bolo,item:soEntrega});
       const leituraEntrega = {4:listaEntrega,5:detalheEntrega,9:listaEntrega,10:detalheEntrega};
 
+      describe('etapa 8 após as conferências do Queijo e do item simples', () => {
+        const finais: LinhaCatalog[] = [
+          ...etapasBolo.slice(0,6), {...etapasBolo[6],estado:'CONFIRMADO',recibo:{}},
+          {etapa:8,tentativa:1,operacao:'PAUSAR_COMPOSTO',estado:'EM_EXECUCAO',dados:{},recibo:null},
+        ];
+        const ativo = {...comBase.contextModifiers[0],status:'AVAILABLE'};
+        const antes = {...pausado,item:{...comBase,contextModifiers:[ativo]}};
+        const entrega = {...ativo,status:'UNAVAILABLE'};
+        const depois = {...antes,item:{...antes.item,contextModifiers:[entrega]}};
+        const listaAntes = {...listaBolo,items:[soEntrega,antes.item]};
+        const listaDepois = {...listaAntes,items:[soEntrega,depois.item]};
+        const alvoPatch = criarItem + '/' + composto.item.id;
+        const flat = alvoPatch + '/flat';
+        const passos: [string,unknown][] = [
+          [CAMINHO_DAS_LOJAS,[{id:loja}]], [catalogos,[catalogo]], [categorias,[anterior,categoria]],
+          [listarItens,listaAntes], [passagem[1][1],{...bolo,item:soEntrega}], [flat,antes],
+          [alvoPatch,{}], [flat,depois], [listarItens,listaDepois], [flat,depois], [listarItens,listaDepois],
+          [categorias,[anterior,categoria]], [catalogos,[catalogo]],
+        ];
+
+        async function pausar(trocar:Record<number,RespostaHttp|FalhaDeRede> = {}, revogarDepois = Infinity) {
+          const pedidos: PedidoHttp[] = [];
+          const transporte: Transporte = async p => {
+            if (new URL(p.url).pathname === oauth) return json({accessToken:'token-sintetico',expiresIn:3600});
+            const numero = pedidos.push(p);
+            const resposta = trocar[numero] ?? json(passos[numero-1][1]);
+            if (resposta instanceof FalhaDeRede) throw resposta;
+            return resposta;
+          };
+          const r = await executarEtapaCatalogTeste({...alvo,grupoId:catalogo.groupId,categoriaId:anterior.id,
+            produtoPrincipalIfoodId:itemOriginal.productId,itemContextoId:id(32)},finais,{
+            env,transporte,buscarApp:async()=>app,armazem:armazemEmMemoria(),
+          },async()=>pedidos.length < revogarDepois);
+          // Mesmo na falha só o sétimo passo pode escrever, uma vez e no composto.
+          expect(pedidos.map(p=>[p.metodo,new URL(p.url).pathname,p.corpo])).toEqual(
+            passos.slice(0,pedidos.length).map(([rota],i)=>i === 6
+              ? ['PATCH',rota,JSON.stringify({status:'UNAVAILABLE'})] : ['GET',rota,undefined]));
+          expect(r.recibo.chamadas.map(c=>c.metodo)).toEqual(pedidos.map(p=>p.metodo));
+          expect(JSON.stringify(r)).not.toContain(privado);
+          return r;
+        }
+
+        it('confirma a pausa só na entrega após duas listas completas, dois detalhes e a revalidação final',async()=>{
+          const r = await pausar();
+          expect(r.estado).toBe('CONFIRMADO');
+          expect(r.recibo.chamadas).toHaveLength(13);
+          expect(r.recibo.chamadas.at(-1)?.etapa).toBe('revalidar catálogo');
+        });
+
+        it('mantém oito chamadas quando a raiz e a entrega estão pausadas',async()=>{
+          const r = await pausar({8:json({...depois,item:{...depois.item,status:'UNAVAILABLE'}})});
+          expect(r.estado).toBe('CONFIRMADO');
+          expect(r.recibo.chamadas).toHaveLength(8);
+        });
+
+        it('preserva a herança da raiz quando DEFAULT só definia preço, sem perder o preço do canal',async()=>{
+          const r = await pausar({4:listaEntrega,6:json(pausado),
+            8:json({...pausado,item:{...comBase,status:'UNAVAILABLE'}})});
+          expect(r.estado).toBe('CONFIRMADO');
+          expect(r.recibo.chamadas).toHaveLength(8);
+        });
+
+        it('não envia se a entrega já estava pausada antes do PATCH',async()=>{
+          const r = await pausar({4:json(listaDepois),6:json(depois)});
+          expect(r.estado).toBe('FALHA');
+          expect(r.recibo.chamadas.length).toBeLessThan(7);
+        });
+
+        it.each<[string,number,unknown]>([
+          ['grupo',2,[{...catalogo,groupId:'outro'}]],
+          ['categoria de origem',3,[{...anterior,id:id(99)},categoria]],
+          ['quantidade de categorias',3,[categoria]],
+          ['estado da categoria original',3,[{...anterior,status:'UNAVAILABLE'},categoria]],
+        ])('não envia com divergência de %s na prévia',async(_,n,dados)=>{
+          const ambos = {...depois,item:{...depois.item,status:'UNAVAILABLE'}};
+          const r = await pausar({[n]:json(dados),8:json(ambos)});
+          expect(r.estado).toBe('FALHA');
+          expect(r.recibo.chamadas).toHaveLength(n);
+        });
+
+        it.each<[string,number,unknown]>([
+          ['raiz e entrega ainda ativas',8,antes],
+          ['pausa apenas na raiz',8,{...antes,item:{...antes.item,status:'UNAVAILABLE'}}],
+          ['raiz pausada e remoção do status explícito da entrega',8,{...pausado,item:{...comBase,status:'UNAVAILABLE'}}],
+          ['raiz pausada com estoque alterado',8,{...depois,item:{...depois.item,status:'UNAVAILABLE',stock:7}}],
+          ['raiz pausada com outra identidade de entrega',8,{...depois,item:{...depois.item,
+            status:'UNAVAILABLE',contextModifiers:[{...entrega,itemContextId:id(91)}]}}],
+          ['outro contexto',8,{...depois,item:{...depois.item,contextModifiers:[{...entrega,catalogContext:'OUTRO'}]}}],
+          ['preço de entrega alterado',8,{...depois,item:{...depois.item,contextModifiers:[{...entrega,price:{value:23.9}}]}}],
+          ['identidade alterada',8,{...depois,item:{...depois.item,productId:id(90)}}],
+          ['Queijo reativado',8,{...depois,options:[venda(10,4),...opcoes.slice(1)]}],
+          ['lista sem os produtos e complementos',9,listaDepois.items],
+          ['detalhe divergente na segunda leitura',10,{...depois,versao:2}],
+          ['lista final sem o item simples',11,{...listaDepois,items:[depois.item]}],
+          ['categoria final alterada',12,[anterior,{...categoria,status:'UNAVAILABLE'}]],
+          ['grupo do catálogo alterado',13,[{...catalogo,groupId:'outro'}]],
+        ])('mantém o resultado incerto sem repetir o PATCH com %s',async(_,n,dados)=>{
+          const r = await pausar({[n]:json(dados)});
+          expect(r.estado).toBe('INCERTO');
+          expect(r.recibo.chamadas.length).toBeGreaterThanOrEqual(n);
+        });
+
+        it('não confirma dados novos mesmo se as duas listas e os dois detalhes concordarem',async()=>{
+          const alterado = {...depois,item:{...depois.item,stock:7}};
+          const listagem = json({...listaDepois,items:[soEntrega,alterado.item]});
+          const r = await pausar({8:json(alterado),9:listagem,10:json(alterado),11:listagem});
+          expect(r.estado).toBe('INCERTO');
+        });
+
+        it('respeita a revogação antes do envio e antes de confirmar, sem reenviar após timeout',async()=>{
+          const previa = await pausar({},6);
+          expect(previa.estado).toBe('FALHA');
+          expect(previa.recibo.chamadas).toHaveLength(6);
+          const final = await pausar({},13);
+          expect(final.estado).toBe('INCERTO');
+          expect(final.recibo.chamadas).toHaveLength(13);
+          const timeout = await pausar({7:new FalhaDeRede('tempo-esgotado')});
+          expect(timeout.estado).toBe('INCERTO');
+          expect(timeout.recibo.chamadas).toHaveLength(7);
+        });
+      });
+
       it('aceita a pausa explícita em DEFAULT com a raiz ativa nas duas passagens',async()=>{
         const r = await confirmar(leituraEntrega);
         expect(r.estado).toBe('CONFIRMADO');
