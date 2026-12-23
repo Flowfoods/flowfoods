@@ -40,7 +40,10 @@ export function destinoDoFiltro(acao: string, dados: FormData) {
 /** Os campos já são os do endereço: aplicar só fecha o pop-up. A aba (`?ver=`) não é do filtro e não conta. */
 export function mesmaSelecao(acao: string, dados: FormData, atual: { pathname: string; search: string }) {
   const q = new URLSearchParams(atual.search);
-  return atual.pathname === acao && [...dados].every(([campo, valor]) => valor === (q.get(campo) ?? ''));
+  return atual.pathname === acao && [...dados].every(([campo, valor]) => {
+    const valores = q.getAll(campo);
+    return valores.length <= 1 && valor === (valores[0] ?? '');
+  });
 }
 
 export function FiltroDaRede({ id, acao, children, podeSumir = false }: { id: string; acao: string; children: ReactNode; podeSumir?: boolean }) {

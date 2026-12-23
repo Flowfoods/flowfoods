@@ -451,11 +451,13 @@ test.describe('Barney em tela inteira', () => {
       await conservou(nomeNovo(page));
 
       // O voltar do navegador, mesmo repetido.
+      const tamanho = await page.evaluate(() => history.length);
       for (let vez = 0; vez < 2; vez++) {
         await page.evaluate(() => window.history.back());
         await expect(continuar(page)).toBeFocused();
         await continuar(page).click();
         await conservou(nomeNovo(page));
+        expect(await page.evaluate(() => history.length)).toBe(tamanho);
       }
 
       // Recarregar: quem pergunta é o navegador.
@@ -470,6 +472,10 @@ test.describe('Barney em tela inteira', () => {
       await expect(page).toHaveURL((u) => u.pathname === BASE);
       await expect(nomeNovo(page)).toHaveCount(0);
       expect(doNavegador).toEqual(['beforeunload']);
+      expect(await page.evaluate(() => history.length)).toBe(tamanho);
+      await page.evaluate(() => window.history.forward());
+      await expect(page).toHaveURL(endereco);
+      await expect(nomeNovo(page)).toHaveValue('');
     });
   });
 
@@ -489,8 +495,13 @@ test.describe('Barney em tela inteira', () => {
       await expect(cabecalho.getByText('Carregando marca…', { exact: true })).toBeVisible();
       const antes = await altura();
       entregar();
-      await expect(cabecalho.getByRole('button', { name: /^Marca no cabeçalho/ })).toBeVisible();
+      const marca = cabecalho.getByRole('button', { name: /^Marca no cabeçalho/ });
+      await expect(marca).toBeVisible();
       expect(await altura()).toBe(antes);
+      // Só varia o texto renderizado da marca fictícia, sem alterar o cadastro.
+      await marca.locator('.ff-marca-nome').evaluate((el) => { el.textContent = 'M'.repeat(80); });
+      expect(await altura()).toBe(antes);
+      expect(await marca.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     });
   });
 });

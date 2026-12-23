@@ -37,6 +37,8 @@ describe('Filtro da rede', () => {
     expect(igual('', '')).toBe(true);
     expect(igual('', '?ver=pessoas')).toBe(true);
     expect(igual('COZINHA', '?setor=SALAO')).toBe(false);
+    expect(igual('COZINHA', '?setor=COZINHA&setor=SALAO')).toBe(false);
+    expect(igual('', '?setor=&setor=SALAO')).toBe(false);
     expect(igual('COZINHA', '')).toBe(false);
     expect(igual('', '?setor=INVALIDO')).toBe(false);
     expect(igual('COZINHA', '?setor=COZINHA', '/erp/historico')).toBe(false);

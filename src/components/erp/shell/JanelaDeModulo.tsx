@@ -454,7 +454,7 @@ export function JanelaDeModulo({
             ir(alvo);
           }
         }}
-        onSubmitCapture={(e) => registrarEnvio(envios.current, e.target)}
+        onSubmit={(e) => registrarEnvio(envios.current, e.target)}
       >
         <div className="flex h-full min-h-0 flex-col">
           <header className="flex shrink-0 items-center gap-2 border-b border-linha py-2 pl-4 pr-2">

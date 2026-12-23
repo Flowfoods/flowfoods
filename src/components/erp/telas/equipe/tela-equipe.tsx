@@ -148,10 +148,11 @@ export function TelaEquipe({
         aria-label="Equipe"
         className="flex w-max max-w-full gap-1 overflow-x-auto rounded-[10px] border border-linha bg-painel p-1"
       >
-        <Link href={hrefBase} aria-current={aba === 'pessoas' ? 'true' : undefined} className={SEGMENTO}>
+        {/* Na rota interceptada do Barney, a pré-busca da aba pode manter o painel anterior no primeiro clique. */}
+        <Link href={hrefBase} prefetch={nivel1 ? false : null} aria-current={aba === 'pessoas' ? 'true' : undefined} className={SEGMENTO}>
           Pessoas <span className="tabular-nums text-suave">{visiveis.length}</span>
         </Link>
-        <Link href={`${hrefBase}?ver=perfis`} aria-current={aba === 'perfis' ? 'true' : undefined} className={SEGMENTO}>
+        <Link href={`${hrefBase}?ver=perfis`} prefetch={nivel1 ? false : null} aria-current={aba === 'perfis' ? 'true' : undefined} className={SEGMENTO}>
           Perfis <span className="tabular-nums text-suave">{perfis.length + 3}</span>
         </Link>
       </nav>

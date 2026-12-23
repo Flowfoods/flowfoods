@@ -50,7 +50,8 @@
 /* No Barney a marca chega depois da página: o aviso já ocupa a altura do seletor, para a página não descer quando ele aparece. */
 .ff-marca-carregando { display: flex; align-items: center; justify-content: center; min-height: 52px; }
 .ff-marca-imagem { display: grid; flex: none; place-items: center; width: 72px; height: 36px; overflow: hidden; border-radius: 8px; background: rgb(var(--ff-forte)); font-size: 15px; font-weight: 600; }
-.ff-marca-nome { min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; line-height: 1.3; }
+/* O nome completo permanece no nome acessível e na lista de marcas. */
+.ff-marca-nome { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; line-height: 1.3; }
 .ff-marca-seta { position: absolute; right: 12px; top: calc(50% - 7.5px); }
 .ff-cabecalho-conta { justify-self: end; min-width: 0; }
 .ff-cabecalho-conta .ff-conta-foto { width: 42px; height: 42px; }
