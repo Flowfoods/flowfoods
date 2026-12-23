@@ -9,7 +9,7 @@ import { formatarDinheiro, lerDinheiro } from '@/lib/erp/unidades';
 
 export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferencia, solicitar }: {
   retomada: boolean;
-  conferencia: 'categoria' | 'simples' | 'foto' | 'preco' | 'contexto' | null;
+  conferencia: 'categoria' | 'simples' | 'foto' | 'preco' | 'contexto' | 'pausa' | null;
   etapa: number; acao: string; precoAtual: number | null; solicitar: (dados: FormData) => Promise<RespostaDeAcao>;
 }) {
   const cadastro = !conferencia && (etapa === 2 || etapa === 3);
@@ -87,7 +87,9 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferenci
       <input type="checkbox" name="confirmado" value={conferencia === 'contexto' ? 'reconferir-preco'
         : conferencia ? `conferir-${conferencia}` : retomada ? 'retomar-categoria' : 'sim'} className={MARCAR} checked={confirmado}
         required disabled={bloqueado || !!problema || (pedePreco && !centavos)} onChange={e => confirmar(e.target.checked)} />
-      <span>{conferencia === 'contexto'
+      <span>{conferencia === 'pausa'
+        ? 'Vi o Queijo pausado no Portal do Parceiro. Autorizo apenas a consulta, sem reenviar a pausa ou reativar o complemento.'
+        : conferencia === 'contexto'
         ? 'Autorizo apenas a leitura do preço-base e do preço de entrega (DEFAULT), sem reenviar a alteração.'
         : conferencia === 'preco'
         ? 'Conferi o preço solicitado no Portal do Parceiro e autorizo apenas a consulta.'
@@ -103,8 +105,9 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferenci
         ? `Confirmo o preço de ${formatarDinheiro(centavos)} e autorizo a alteração no iFood TEST.`
         : 'Autorizo esta alteração no iFood TEST.'}</span>
     </label>
-    <button type="submit" className={classeDeBotao(etapa >= 6 ? 'perigo' : 'primario')} disabled={!confirmado || bloqueado || !!problema}>
-      {pendente ? 'Solicitando…' : conferencia === 'contexto' ? 'Reconferir preços no iFood TEST'
+    <button type="submit" className={classeDeBotao(etapa >= 6 && !conferencia ? 'perigo' : 'primario')} disabled={!confirmado || bloqueado || !!problema}>
+      {pendente ? 'Solicitando…' : conferencia === 'pausa' ? 'Conferir pausa no iFood TEST'
+        : conferencia === 'contexto' ? 'Reconferir preços no iFood TEST'
         : conferencia === 'preco' ? 'Conferir preço no iFood TEST'
         : conferencia === 'foto' ? 'Conferir novamente no iFood TEST'
         : conferencia === 'simples' ? 'Conferir item simples no iFood TEST'
