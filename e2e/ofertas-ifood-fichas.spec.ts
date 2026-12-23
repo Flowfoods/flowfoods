@@ -259,8 +259,18 @@ test('oferta da loja exige escolha explícita, confere alterações concorrentes
     await cliente.produtoVenda.update({ where: { id: produto.id }, data: { ativo: false } });
     await admin.reload();
     await expect(admin.getByText(/o produto vinculado deixou de ser elegível/i)).toBeVisible();
-    await admin.getByRole('button', { name: 'Remover vínculo' }).click();
-    await admin.getByRole('dialog').getByRole('button', { name: 'Confirmar remoção' }).click();
+    const remover = admin.getByRole('button', { name: 'Remover vínculo', exact: true });
+    const remocao = admin.getByRole('dialog', { name: 'Remover vínculo da oferta?' });
+    await remover.click();
+    await expect(remocao).toBeVisible();
+    await admin.keyboard.press('Escape');
+    await expect(remocao).toBeHidden();
+    await expect(remover).toBeFocused();
+    expect(await cliente.ofertaCatalogFicha.findFirstOrThrow({
+      where: { id: ofertaId }, select: { produtoId: true, fichaId: true },
+    })).toEqual({ produtoId: produto.id, fichaId: ficha.id });
+    await remover.click();
+    await remocao.getByRole('button', { name: 'Confirmar remoção' }).click();
     await expect(admin.getByText('Vínculo removido.', { exact: true })).toBeVisible();
     await page.goto(detalhe);
     await expect(page.getByText(`${produtoNome} → Sem vínculo`)).toBeVisible();

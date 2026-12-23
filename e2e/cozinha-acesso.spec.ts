@@ -190,12 +190,17 @@ test('somente Barney comanda o pedido TEST e cada etapa espera o evento do iFood
     await expect(operacao).toContainText('Aceite até');
     const dialogo = page.getByRole('dialog');
     const aceitar = operacao.getByRole('button', { name: 'Aceitar pedido' });
-    await aceitar.click();
-    await expect(dialogo).toContainText('único receptor');
-    await expect(dialogo).toContainText('60 minutos');
-    await dialogo.getByRole('button', { name: 'Voltar' }).click();
-    await expect(aceitar).toBeFocused();
-    expect(await cliente.comandoCozinhaTest.count()).toBe(0);
+    for (const saida of ['Voltar', 'Escape', 'Fechar']) {
+      await aceitar.click();
+      await expect(dialogo).toContainText('único receptor');
+      await expect(dialogo).toContainText('60 minutos');
+      if (saida === 'Escape') await page.keyboard.press('Escape');
+      else await dialogo.getByRole('button', { name: saida, exact: true }).click();
+      await expect(dialogo).toBeHidden();
+      await expect(aceitar).toBeFocused();
+      expect(await cliente.comandoCozinhaTest.count()).toBe(0);
+      expect(enviados).toEqual([]);
+    }
 
     const atualizar = operacao.getByRole('button', { name: 'Atualizar', exact: true });
     for (const [nomeDaAcao, rota, code, fullCode] of [
