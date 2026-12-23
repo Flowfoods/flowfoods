@@ -46,6 +46,7 @@ export function dadosCatalogTeste(etapa: number, entrada: unknown) {
 export type PlanoCatalogTeste = {
   nomeCategoria: string; categoriaId?: string;
   simples?: EntradaItemTeste; composto?: EntradaItemTeste;
+  precoBaseComposto?: number;
   alteracao?: AlteracaoTeste;
   foto?: string;
 };
@@ -75,10 +76,12 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
   if (!n || n > etapasCatalog.length || linhas.some((l, i) => l.etapa !== i + 1 ||
     (l.operacao !== etapasCatalog[i][0] && !(i === 0 && l.operacao === 'CONFERIR_CATEGORIA') &&
       !(i === 1 && l.operacao === 'CONFERIR_SIMPLES' && linhas[0].operacao === 'CONFERIR_CATEGORIA') &&
-      !(i === 3 && l.operacao === 'CONFERIR_PRECO_ITEM' && l.tentativa === 2 &&
+      !(i === 3 && l.operacao === 'CONFERIR_PRECO_ITEM' && (l.tentativa === 2 || l.tentativa === 3) &&
         linhas[0].operacao === 'CONFERIR_CATEGORIA' && linhas[0].tentativa === 3 &&
-        linhas[1].operacao === 'CONFERIR_SIMPLES' && linhas[1].tentativa === 3 && linhas[2].tentativa === 1)) ||
-    (l.operacao === 'PRECO_ITEM' && l.tentativa !== undefined && l.tentativa !== 1) ||
+        linhas[1].operacao === 'CONFERIR_SIMPLES' && linhas[1].tentativa === 3 && linhas[2].tentativa === 1) &&
+      !(i === 5 && l.operacao === 'CONFERIR_PAUSA_OPCAO' && l.tentativa === 2 &&
+        linhas[3].operacao === 'CONFERIR_PRECO_ITEM' && linhas[3].tentativa === 3 && linhas[4].tentativa === 1)) ||
+    ((l.operacao === 'PRECO_ITEM' || l.operacao === 'PAUSAR_OPCAO') && l.tentativa !== undefined && l.tentativa !== 1) ||
     (i < n - 1 ? l.estado !== 'CONFIRMADO' : l.estado !== 'EM_EXECUCAO'))) {
     throw new Error('Sequência não confirmada.');
   }
@@ -100,10 +103,21 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
     const { centavos } = alterar.parse(linhas[3].dados);
     if (!simples.imagem || !composto.imagem || centavos === composto.precoCentavos ||
         (n === 4 && linhas[3].recibo !== null)) throw new Error('Conferência de preço inválida.');
+    // Só a terceira tentativa comprova em separado a base da criação e o preço efetivo de DEFAULT.
+    if (linhas[3].tentativa === 3) plano.precoBaseComposto = composto.precoCentavos;
     composto.precoCentavos = centavos;
     if (n === 4) return plano;
   } else if (n > 4) composto.precoCentavos = alterar.parse(linhas[3].dados).centavos;
   if (n > 5) queijo.precoCentavos = alterar.parse(linhas[4].dados).centavos;
+  if (linhas[5]?.operacao === 'CONFERIR_PAUSA_OPCAO') {
+    vazio.parse(linhas[5].dados);
+    if (plano.precoBaseComposto !== 2390 || composto.precoCentavos !== 2490 || queijo.precoCentavos !== 400 ||
+        (n === 6 && linhas[5].recibo !== null)) {
+      throw new Error('Conferência da pausa inválida.');
+    }
+    // A leitura da etapa 6 nunca produz uma alteração, nem mesmo para a opção já pausada.
+    if (n === 6) return plano;
+  }
   if (n === 4 || n === 5) {
     const { centavos } = alterar.parse(linhas[n - 1].dados);
     const alvo = n === 4 ? composto : queijo;

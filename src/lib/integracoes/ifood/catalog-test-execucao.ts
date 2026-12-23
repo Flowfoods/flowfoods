@@ -12,11 +12,12 @@ import { CAMINHO_DAS_LOJAS } from './leitura-test';
 import { Limitador } from './limitador';
 import type { Transporte } from './transporte';
 import { montarAlteracaoTeste, montarUploadTeste, conferirUploadTeste } from './catalog-test-alteracao';
-import { montarItemTeste, conferirItemTeste, divergenciaPrecoTeste, type EntradaItemTeste } from './catalog-test-item';
+import { montarItemTeste, conferirItemTeste, conferirPrecoListaTeste, divergenciaPrecoTeste,
+  type EntradaItemTeste } from './catalog-test-item';
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
-import { inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
-import { conferirCategoriaCriada } from './catalog-test-conferencia';
+import { conferirPausaListaTeste, inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
+import { conferirCategoriaCriada, conferirExclusividadePausa } from './catalog-test-conferencia';
 
 type Registro = { metodo:string; etapa:string; http:number|null; tentativa:number; inicio:string; ms:number; requestId:string|null };
 type Recibo = { mensagem:string; chamadas:Registro[]; categoriaId?:string; imagem?:string; duracaoMs?:number };
@@ -36,7 +37,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
   const conferirCategoria = linhas.at(-1)?.operacao === 'CONFERIR_CATEGORIA';
   const conferirSimples = linhas.at(-1)?.operacao === 'CONFERIR_SIMPLES';
   const conferirPreco = linhas.at(-1)?.operacao === 'CONFERIR_PRECO_ITEM';
-  const somenteLeitura = conferirCategoria || conferirSimples || conferirPreco;
+  const conferirPausa = linhas.at(-1)?.operacao === 'CONFERIR_PAUSA_OPCAO';
+  const somenteLeitura = conferirCategoria || conferirSimples || conferirPreco || conferirPausa;
   let divergenciaPreco: string | undefined;
   let enviado = false, etapa = 'origem', inicio = 0;
   const agora = d.agora ?? Date.now;
@@ -47,7 +49,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       !segredoCombinaComAmbiente('TEST',app.nomeDoSegredo)) throw new Error('App inválido.');
     exigirConfiguracao([app.nomeDoSegredo],d.env);
     const n = linhas.length;
-    exigir(!somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : 4));
+    exigir(!somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : conferirPreco ? 4 : 6));
     const plano = planoCatalogTeste(linhas);
     const merchantId = id.parse(alvo.merchantId);
     const catalogId = segmentoCatalog.parse(alvo.catalogoId);
@@ -105,6 +107,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     exigir(lojas.filter(l=>l.id === merchantId).length === 1);
     const catalogos = await consultar('catálogos',chamadaDaListagemCatalog({merchantId}));
     const catalogoAtual = conferirGrupoCatalog(catalogo,catalogos);
+    if (conferirPausa) exigir(catalogoAtual.groupId === alvo.grupoId);
     // Os PATCH abaixo são globais. Não inferir que outro canal deve herdar o preço.
     exigir(catalogoAtual.status === 'AVAILABLE');
     const unico = z.tuple([z.object({catalogId:z.literal(catalogId), context:z.tuple([z.literal('DEFAULT')]),
@@ -122,8 +125,12 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       return conferirCategoriasCatalog(catalogo,dados).categorias;
     };
     const antes = await lista();
+    if (conferirPausa) exigir(antes.every(c=>c.status === 'AVAILABLE' && (c.template == null || c.template === 'DEFAULT')));
     const listarItens = async (categoria:string) => {
       const dados = await ler('itens da categoria',base + '/categories/' + segmentoCatalog.parse(categoria) + '/items');
+      if (conferirPausa && categoria === plano.categoriaId) {
+        conferirPausaListaTeste(dados, plano.composto!.grupos[0].opcoes[0].id);
+      }
       return itensCategoriaTeste(dados,categoria,catalogo);
     };
     const lerExterno = (item:string) => ler(n === 1 ? 'conferir inventário' : 'conferir exclusividade',
@@ -177,9 +184,21 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const simples = plano.simples!;
       const composto = plano.composto;
       const alvoItem = n === 2 || n === 7 ? simples : composto!;
-      // As duas conferências comparam o conteúdo completo da categoria em duas
-      // passagens. Não repetem o upload, a criação do produto ou a mudança de preço.
-      if (conferirSimples || conferirPreco) {
+      const precoBase = (item:EntradaItemTeste) => item === composto ? plano.precoBaseComposto : undefined;
+      const listarProprios = async () => {
+        const atual = await listarItens(categoriaId);
+        if (plano.precoBaseComposto !== undefined) {
+          conferirPrecoListaTeste(atual.itens.get(composto!.id), plano.precoBaseComposto, composto!.precoCentavos);
+        }
+        return atual;
+      };
+      const revalidarCategorias = async () => {
+        const atuais = await lista();
+        exigir(atuais.length === antes.length && antes.every(c=>atuais.some(a=>isDeepStrictEqual(a,c))) &&
+          atuais.some(c=>disponivel(c,categoriaId)));
+      };
+      // Comparar a categoria em duas passagens, sem repetir a operação original.
+      if (conferirSimples || conferirPreco || conferirPausa) {
         const imagem = conferirUploadTeste(merchantId, { imagePath: simples.imagem });
         const esperados = conferirSimples ? [simples] : [simples, composto!];
         exigir(!plano.foto && !plano.alteracao &&
@@ -187,32 +206,38 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
           categoriaId !== alvo.categoriaId && antes.length === 2 && antes.some(c => c.id === alvo.categoriaId) &&
           catalogoAtual.groupId === alvo.grupoId);
         const passagem = async () => {
-          const listaAtual = await listarItens(categoriaId);
+          const listaAtual = await listarProprios();
           exigir(listaAtual.itens.size === esperados.length && esperados.every(item => listaAtual.itens.has(item.id)));
           const detalhes: unknown[] = [];
           for (const item of esperados) {
             const detalhe = await ler('conferir item', base + '/items/' + item.id + '/flat');
             try {
-              conferirItemTeste(merchantId, categoriaId, item, detalhe);
+              const pausa = conferirPausa && item === composto ? {opcaoId:item.grupos[0].opcoes[0].id} : {};
+              conferirItemTeste(merchantId, categoriaId, item, detalhe, pausa, precoBase(item));
             } catch (erro) {
               if (conferirPreco && item === composto) {
-                divergenciaPreco = divergenciaPrecoTeste(merchantId, categoriaId, item, detalhe);
+                divergenciaPreco = divergenciaPrecoTeste(merchantId, categoriaId, item, detalhe, precoBase(item));
               }
               throw erro;
             }
             detalhes.push(detalhe);
           }
           listaAtual.conferir(detalhes);
-          return { lista: listaAtual.itens, detalhes };
+          const externo = conferirPausa ? await conferirExclusividadePausa(alvo, composto!, [...listaAtual.itens.keys()],
+            { listarItens, lerItem:lerExterno }) : undefined;
+          return { lista: listaAtual.itens, detalhes, externo };
         };
         const primeira = await passagem();
         exigir(await aindaAutorizado());
         exigir(isDeepStrictEqual(primeira, await passagem()));
+        if (conferirPausa) await revalidarCategorias();
         await revalidar(true);
         exigir(await aindaAutorizado());
         if (conferirSimples) {
           recibo.imagem = imagem;
           recibo.mensagem = 'Item simples confirmado por leitura, sem novo envio.';
+        } else if (conferirPausa) {
+          recibo.mensagem = 'Pausa do complemento Queijo confirmada por leitura, sem novo envio.';
         } else {
           // O tempo desta leitura não mede a propagação do PATCH original.
           recibo.mensagem = 'Preço do item confirmado por leitura, sem novo envio.';
@@ -220,13 +245,13 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         return {estado:'CONFIRMADO',recibo};
       }
       const anteriores = n === 2 ? [] : n === 3 ? [simples] : [simples,composto!];
-      const listaAtual = await listarItens(categoriaId);
+      const listaAtual = await listarProprios();
       const ids = [...listaAtual.itens.keys()];
       exigir(ids.length === anteriores.length && anteriores.every(a=>ids.includes(a.id)));
       const conferir = async (item:EntradaItemTeste, apos:number) => {
         const dados = await ler('conferir item',base + '/items/' + item.id + '/flat');
         const opcaoId = item === composto && apos >= 6 ? item.grupos[0].opcoes[0].id : undefined;
-        conferirItemTeste(merchantId,categoriaId,item,dados,{item:apos >= (item === simples ? 7 : 8),opcaoId});
+        conferirItemTeste(merchantId,categoriaId,item,dados,{item:apos >= (item === simples ? 7 : 8),opcaoId},precoBase(item));
         return dados;
       };
       exigir(alvoItem.id !== alvo.itemId && anteriores.every(a=>a.id !== alvo.itemId));
@@ -240,9 +265,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         const limite = Math.min(34 - recibo.chamadas.length, limiteChamadas - chamadas - 4);
         await inventarioTeste(antes.filter(c=>c.id !== categoriaId),alvo.itemId,limite,
           listarItens,lerExterno,{proprios:ids,composto:composto!});
-        const atuais = await lista();
-        exigir(atuais.length === antes.length && antes.every(c=>atuais.some(a=>isDeepStrictEqual(a,c))) &&
-          atuais.some(c=>disponivel(c,categoriaId)));
+        await revalidarCategorias();
         await revalidar(true);
       }
       if (n === 2 || n === 3) {
@@ -268,6 +291,10 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       : 'Etapa confirmada por nova consulta ao catálogo TEST.';
     return {estado:'CONFIRMADO',recibo};
   } catch {
+    if (conferirPausa) {
+      recibo.mensagem = 'A pausa do Queijo não foi confirmada por leitura. Confira o histórico e a oferta no Portal. Nenhuma alteração foi reenviada.';
+      return {estado:'FALHA',recibo};
+    }
     if (conferirPreco) {
       recibo.mensagem = (divergenciaPreco ?? 'O preço não foi confirmado por leitura. Confira o histórico e a oferta no Portal.') +
         ' Nenhuma alteração foi reenviada.';

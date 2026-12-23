@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { contextoElegivelParaReleituraTest, ofertaDaReleitura } from './releitura-oferta-catalog-test';
-import { dadosParaConferencia, dadosParaConferenciaPreco, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
-  etapasVigentesCatalogTeste, ordemCatalogTeste } from './retomada-catalog-test';
+import { dadosParaConferencia, dadosParaConferenciaPausa, dadosParaConferenciaPreco, dadosParaConferenciaSimples, dadosParaReconferenciaSimples, dadosParaRetomada,
+  dadosParaReconferenciaPreco, etapasVigentesCatalogTeste, ordemCatalogTeste } from './retomada-catalog-test';
 import { dadosCatalogTeste, etapasCatalog, planoCatalogTeste } from '../ifood/catalog-test-plano';
 import { montarUploadTeste } from '../ifood/catalog-test-alteracao';
 
@@ -48,23 +48,28 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
     const simples = dadosProduto.safeParse(obter(2)).data;
     const composto = dadosProduto.safeParse(obter(3)).data;
     const precoParaConferir = dadosParaConferenciaPreco(historico, origem.merchantId);
+    const precoPorContexto = dadosParaReconferenciaPreco(historico, origem.merchantId);
     const lote = z.object({lote:z.uuidv4()}).safeParse(linhas[0]?.dados).data?.lote;
     return {
       loja: loja.nome, merchantFinal: origem.merchantId.slice(-4), categoria: lote ? 'FlowFoods TEST ' + lote.slice(0,12) : null,
       simples: simples?.nome ?? null, composto: composto?.nome ?? null, precoSimples: simples?.centavos ?? null,
       precoComposto: dadosPreco.safeParse(obter(4)).data?.centavos ?? composto?.centavos ?? null,
+      ...(obter(4) && linhas[3].tentativa === 3 ? { precoBaseComposto: composto?.centavos } : {}),
       precoQueijo: dadosPreco.safeParse(obter(5)).data?.centavos ?? (composto ? 350 : null),
       ...(dadosParaRetomada(historico) ? { retomada: true } : {}),
       ...(dadosParaConferencia(historico) ? { conferencia: true } : {}),
       ...(dadosParaConferenciaSimples(historico, origem.merchantId) ? { conferenciaSimples: true } : {}),
       ...(dadosParaReconferenciaSimples(historico, origem.merchantId) ? { reconferenciaSimples: true } : {}),
       ...(precoParaConferir ? { conferenciaPreco: true, precoParaConferir: precoParaConferir.centavos } : {}),
+      ...(precoPorContexto ? { reconferenciaPreco: true, precoParaConferir: precoPorContexto.centavos } : {}),
+      ...(dadosParaConferenciaPausa(historico, origem.merchantId) ? { conferenciaPausa: true } : {}),
       historico: historico.map(l => {
         const recibo = resumoRecibo.safeParse(l.recibo).data;
         const conferencia = l.operacao === 'CONFERIR_CATEGORIA' || l.operacao === 'CONFERIR_SIMPLES' ||
-          l.operacao === 'CONFERIR_PRECO_ITEM';
+          l.operacao === 'CONFERIR_PRECO_ITEM' || l.operacao === 'CONFERIR_PAUSA_OPCAO';
         return { ...(conferencia ? { conferencia: true } : {}),
-          ...(l.operacao === 'CONFERIR_SIMPLES' && l.tentativa === 3 ? { reconferencia: true } : {}),
+          ...((l.operacao === 'CONFERIR_SIMPLES' || l.operacao === 'CONFERIR_PRECO_ITEM') &&
+            l.tentativa === 3 ? { reconferencia: true } : {}),
           etapa:l.etapa, estado:l.estado, solicitadoEm:l.solicitadoEm, concluidoEm:l.concluidoEm,
           mensagem:recibo?.mensagem ?? '', http:recibo?.chamadas.flatMap(c => c.http === null ? [] : [c.http]) ?? [],
           duracaoMs:recibo?.duracaoMs ?? null };
@@ -82,8 +87,10 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
     const conferir = etapa === 1 && pedidoConferencia.safeParse(entrada).success;
     const reconferir = etapa === 2 && pedidoReconferencia.safeParse(entrada).success;
     const conferirSimples = reconferir || (etapa === 2 && pedidoConferencia.safeParse(entrada).success);
-    const conferirPreco = etapa === 4 && pedidoConferencia.safeParse(entrada).success;
-    const novosDados = retomar || conferir || conferirSimples || conferirPreco ? null : dadosCatalogTeste(etapa, entrada);
+    const reconferirPreco = etapa === 4 && pedidoReconferencia.safeParse(entrada).success;
+    const conferirPreco = reconferirPreco || (etapa === 4 && pedidoConferencia.safeParse(entrada).success);
+    const conferirPausa = etapa === 6 && pedidoConferencia.safeParse(entrada).success;
+    const novosDados = retomar || conferir || conferirSimples || conferirPreco || conferirPausa ? null : dadosCatalogTeste(etapa, entrada);
     return await ctx.cliente.transacao(async tx => {
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${'gestao-catalog-test:' + tx.parceiroId + ':' + ofertaId},0))::text`;
       const origem = await ofertaDaReleitura(tx, ofertaId);
@@ -96,11 +103,15 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
       const preparar = reconferir ? dadosParaReconferenciaSimples : dadosParaConferenciaSimples;
       const simples = conferirSimples ? preparar(historico, origem.merchantId) : undefined;
       if (conferirSimples && !simples) return bloqueado;
-      const preco = conferirPreco ? dadosParaConferenciaPreco(historico, origem.merchantId) : undefined;
+      const prepararPreco = reconferirPreco ? dadosParaReconferenciaPreco : dadosParaConferenciaPreco;
+      const preco = conferirPreco ? prepararPreco(historico, origem.merchantId) : undefined;
       if (conferirPreco && !preco) return bloqueado;
+      const pausa = conferirPausa ? dadosParaConferenciaPausa(historico, origem.merchantId) : undefined;
+      if (conferirPausa && !pausa) return bloqueado;
       const dados = conferir ? dadosParaConferencia(historico) : retomar ? dadosParaRetomada(historico) :
-        preco ?? simples?.dados ?? novosDados;
-      const anteriores = simples ? historico.slice(0, 3) : preco ? historico.slice(0, -1) : historico;
+        pausa ?? preco ?? simples?.dados ?? novosDados;
+      // Só a projeção para o plano omite a pausa incerta. A fila mantém o recibo original.
+      const anteriores = pausa ? historico.slice(0, -1) : simples ? historico.slice(0, 3) : preco ? historico.slice(0, 7) : historico;
       const linhas = retomar || conferir ? [] : etapasVigentesCatalogTeste(anteriores, origem.merchantId);
       if (!dados || !linhas || linhas.length !== etapa - 1 || linhas.some(l => l.estado !== 'CONFIRMADO')) return bloqueado;
       let dadosDaFila: unknown = dados;
@@ -110,8 +121,8 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
         dadosDaFila = { ...dados, foto };
       }
       const operacao = conferir ? 'CONFERIR_CATEGORIA' : simples ? 'CONFERIR_SIMPLES' :
-        preco ? 'CONFERIR_PRECO_ITEM' : etapasCatalog[etapa-1][0];
-      const tentativa = conferir || reconferir ? 3 : retomar || simples || preco ? 2 : 1;
+        preco ? 'CONFERIR_PRECO_ITEM' : pausa ? 'CONFERIR_PAUSA_OPCAO' : etapasCatalog[etapa-1][0];
+      const tentativa = conferir || reconferir || reconferirPreco ? 3 : retomar || simples || preco || pausa ? 2 : 1;
       const json: Prisma.JsonObject = JSON.parse(JSON.stringify(dadosDaFila));
       const recibo = simples ? { imagem: simples.imagem } : null;
       planoCatalogTeste([...linhas, {etapa,operacao,tentativa,estado:'EM_EXECUCAO',dados:json,recibo}]);

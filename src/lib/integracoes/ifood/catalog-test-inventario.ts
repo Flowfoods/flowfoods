@@ -54,6 +54,15 @@ const relacionadas = z.object({
 });
 const detalhe = relacionadas.extend({ item: vinculo });
 
+/** Uma lista reduzida não comprova a pausa. Exigir a opção identificada com os dois
+ * estados explícitos. compararColecoes exige a mesma venda completa no detalhe. */
+export function conferirPausaListaTeste(dados: unknown, opcaoId: string) {
+  const { options } = relacionadas.parse(dados);
+  const alvo = indexar(options).get(opcaoId);
+  exigir(alvo?.status === 'UNAVAILABLE');
+  z.tuple([contexto.extend({ status: z.literal('UNAVAILABLE') })]).parse(alvo?.contextModifiers);
+}
+
 /** O GET por categoria pode reunir as relações de todos os itens. Validar a união dos
  * detalhes já conferidos, inclusive quando a categoria que acabou de ser criada está vazia. */
 function compararColecoes(lista: z.infer<typeof relacionadas>, itens: Map<string, unknown>, respostas: unknown[]) {

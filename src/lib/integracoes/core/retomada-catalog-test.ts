@@ -200,6 +200,75 @@ export function dadosParaConferenciaPreco(historico: GestaoCatalogTest[], mercha
   if (linhas) return precoParaLeitura(linhas, merchantId);
 }
 
+const falhaContexto = z.strictObject({
+  mensagem: z.literal('O preço do contexto DEFAULT diverge do preço do item. Nenhuma alteração foi reenviada.'),
+  chamadas: z.tuple([...inicioDoItem, ...lerItens]),
+});
+
+/** Só a divergência observada após as seis leituras autoriza uma segunda consulta, nunca outro PATCH. */
+export function dadosParaReconferenciaPreco(historico: GestaoCatalogTest[], merchantId: string) {
+  if (historico.length !== 9) return;
+  const falha = historico[8];
+  if (falha.etapa !== 4 || falha.operacao !== 'CONFERIR_PRECO_ITEM' || falha.tentativa !== 2 ||
+      falha.estado !== 'FALHA' || !falha.iniciadoEm || !falha.concluidoEm || falha.iniciadoEm > falha.concluidoEm ||
+      !mesmaOrigem(falha, historico[0]) || !falhaContexto.safeParse(falha.recibo).success) return;
+  const dados = dadosParaConferenciaPreco(historico.slice(0, 8), merchantId);
+  if (dados && isDeepStrictEqual(falha.dados, dados)) return dados;
+}
+
+// O PATCH de opção tem alcance global. O histórico precisa incluir a verificação
+// de exclusividade do Queijo antes do preço e antes da pausa, na mesma origem.
+const passagemOpcao = [
+  ...lerItens, leitura('itens da categoria'), leitura('conferir exclusividade'),
+] as const;
+const chamadasDaAlteracao = z.tuple([
+  ...inicioDoItem, ...passagemOpcao, leitura('categorias'), leitura('revalidar catálogo'),
+  leitura('alterar opcao').extend({ metodo: z.literal('PATCH') }), leitura('conferir item'),
+]);
+const concluida = z.object({ solicitadoEm: z.date(), iniciadoEm: z.date(), concluidoEm: z.date() });
+function periodoValido(l: z.infer<typeof concluida> & { recibo: { chamadas: { inicio: string }[] } }) {
+  // O início de cada chamada é reconstituído pelo worker descontando a duração em ms.
+  return l.solicitadoEm <= l.iniciadoEm && l.iniciadoEm <= l.concluidoEm &&
+    l.recibo.chamadas.every(({ inicio }, i, todas) => Date.parse(inicio) >= l.iniciadoEm.getTime() - 1 &&
+      Date.parse(inicio) <= l.concluidoEm.getTime() && (i === 0 || inicio >= todas[i - 1].inicio));
+}
+const precoOpcaoConfirmado = concluida.extend({
+  etapa: z.literal(5), tentativa: z.literal(1), operacao: z.literal('PRECO_OPCAO'), estado: z.literal('CONFIRMADO'),
+  dados: z.strictObject({ centavos: z.literal(400) }),
+  recibo: z.strictObject({
+    mensagem: z.literal('Etapa confirmada por nova consulta ao catálogo TEST.'),
+    duracaoMs: z.int().min(0).max(2000), chamadas: chamadasDaAlteracao,
+  }),
+}).refine(periodoValido);
+const pausaIncerta = concluida.extend({
+  etapa: z.literal(6), tentativa: z.literal(1), operacao: z.literal('PAUSAR_OPCAO'), estado: z.literal('INCERTO'),
+  dados: z.strictObject({}),
+  recibo: z.strictObject({ mensagem: resultadoIncerto, chamadas: chamadasDaAlteracao }),
+}).refine(periodoValido);
+const provaPausa = concluida.extend({
+  recibo: z.strictObject({
+    mensagem: z.literal('Pausa do complemento Queijo confirmada por leitura, sem novo envio.'),
+    chamadas: z.tuple([...inicioDoItem, ...passagemOpcao, ...passagemOpcao, leitura('categorias'), leitura('revalidar catálogo')]),
+  }),
+}).refine(periodoValido);
+
+/** As quatro primeiras etapas já foram agrupadas e validadas, inclusive os dois preços do item. */
+function pausaParaLeitura(linhas: GestaoCatalogTest[]) {
+  const [, , composto, preco, opcao, pausa] = linhas;
+  if (linhas.length !== 6 || preco.operacao !== 'CONFERIR_PRECO_ITEM' || preco.tentativa !== 3 ||
+      preco.estado !== 'CONFIRMADO' || produtoCatalogTeste.safeParse(composto.dados).data?.centavos !== 2390 ||
+      !isDeepStrictEqual(preco.dados, { centavos: 2490 }) || !precoOpcaoConfirmado.safeParse(opcao).success) return;
+  const original = pausaIncerta.safeParse(pausa).data;
+  if (original && opcao.concluidoEm && opcao.concluidoEm <= original.solicitadoEm) return original.dados;
+}
+
+/** Apenas uma conferência após o PATCH original. O cliente não informa preços, IDs nem status. */
+export function dadosParaConferenciaPausa(historico: GestaoCatalogTest[], merchantId: string) {
+  if (historico.length !== 12 || new Set(historico.map(l => l.id)).size !== 12) return;
+  const linhas = etapasVigentesCatalogTeste(historico, merchantId);
+  if (linhas) return pausaParaLeitura(linhas);
+}
+
 /** Uma linha por etapa no plano. Todos os recibos continuam disponíveis no histórico. */
 export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merchantId?: string) {
   const [primeira, segunda, terceira] = historico;
@@ -235,28 +304,51 @@ export function etapasVigentesCatalogTeste(historico: GestaoCatalogTest[], merch
     }
     linhas.splice(1, segundaLeitura ? 3 : 2, vigente);
   }
-  const leituraPreco = historico[8];
+  const novaLeitura = historico[9]?.operacao === 'CONFERIR_PRECO_ITEM';
+  const indicePreco = novaLeitura ? 9 : 8;
+  const leituraPreco = historico[indicePreco];
   if (leituraPreco?.operacao === 'CONFERIR_PRECO_ITEM') {
-    if (!merchantId || linhas[4] !== leituraPreco || leituraPreco.etapa !== 4 || leituraPreco.tentativa !== 2 ||
+    if (!merchantId || linhas[novaLeitura ? 5 : 4] !== leituraPreco || leituraPreco.etapa !== 4 ||
+        leituraPreco.tentativa !== (novaLeitura ? 3 : 2) ||
         historico.some(l => !mesmaOrigem(l, primeira))) return null;
-    const dados = precoParaLeitura(linhas.slice(0, 4), merchantId);
+    const dados = novaLeitura ? dadosParaReconferenciaPreco(historico.slice(0, indicePreco), merchantId)
+      : precoParaLeitura(linhas.slice(0, 4), merchantId);
     if (!dados || !isDeepStrictEqual(leituraPreco.dados, dados)) return null;
     if (leituraPreco.estado === 'CONFIRMADO') {
       if (!leituraPreco.iniciadoEm || !leituraPreco.concluidoEm || !provaPreco.safeParse(leituraPreco.recibo).success) return null;
     } else {
-      if (historico.length !== 9) return null;
+      if (historico.length !== indicePreco + 1) return null;
       if (leituraPreco.estado === 'PENDENTE' || leituraPreco.estado === 'EM_EXECUCAO') {
         if (leituraPreco.recibo !== null || leituraPreco.concluidoEm !== null ||
             (leituraPreco.estado === 'PENDENTE') !== (leituraPreco.iniciadoEm === null)) return null;
       } else if (leituraPreco.estado !== 'FALHA' && leituraPreco.estado !== 'INCERTO') return null;
     }
-    linhas.splice(3, 1);
+    linhas.splice(3, novaLeitura ? 2 : 1);
+  }
+  const leituraPausa = historico[12];
+  if (leituraPausa?.operacao === 'CONFERIR_PAUSA_OPCAO') {
+    if (linhas[6] !== leituraPausa || leituraPausa.etapa !== 6 || leituraPausa.tentativa !== 2 ||
+        new Set(historico.map(l => l.id)).size !== historico.length ||
+        !pausaParaLeitura(linhas.slice(0, 6)) || !isDeepStrictEqual(leituraPausa.dados, {}) ||
+        !linhas[5].concluidoEm || !(leituraPausa.solicitadoEm >= linhas[5].concluidoEm)) return null;
+    if (leituraPausa.estado === 'CONFIRMADO') {
+      if (!provaPausa.safeParse(leituraPausa).success) return null;
+    } else {
+      if (historico.length !== 13) return null;
+      if (leituraPausa.estado === 'PENDENTE' || leituraPausa.estado === 'EM_EXECUCAO') {
+        if (leituraPausa.recibo !== null || leituraPausa.concluidoEm !== null ||
+            (leituraPausa.estado === 'PENDENTE' ? leituraPausa.iniciadoEm !== null :
+              !leituraPausa.iniciadoEm || !(leituraPausa.iniciadoEm >= leituraPausa.solicitadoEm))) return null;
+      } else if (leituraPausa.estado !== 'FALHA' && leituraPausa.estado !== 'INCERTO') return null;
+    }
+    linhas.splice(5, 1);
   }
   return linhas.every((l, i) => {
     if (l.etapa !== i + 1 || (i < linhas.length - 1 && l.estado !== 'CONFIRMADO')) return false;
     if (i === 0 && conferencia) return true;
     if (l.operacao === 'CONFERIR_SIMPLES') return i === 1 && consulta?.operacao === l.operacao && l.id === consulta.id;
     if (l.operacao === 'CONFERIR_PRECO_ITEM') return i === 3 && l === leituraPreco;
+    if (l.operacao === 'CONFERIR_PAUSA_OPCAO') return i === 5 && l === leituraPausa;
     return l.tentativa === (i === 0 ? inicio + 1 : 1) && l.operacao === etapasCatalog[i]?.[0];
   }) ? linhas : null;
 }

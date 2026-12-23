@@ -269,7 +269,7 @@ describe('conferência do item simples com foto já recebida', () => {
   });
 });
 
-describe('conferência do preço do composto após um PATCH sem confirmação', () => {
+describe('conferência do composto após um PATCH sem confirmação', () => {
   const foto = 'data:image/png;base64,' + Buffer.from(PNG_LIMPO).toString('base64');
   const imagem = loja + '/simples.png', outraImagem = loja + '/composto.png';
   const linhas: LinhaCatalog[] = [
@@ -311,44 +311,176 @@ describe('conferência do preço do composto após um PATCH sem confirmação', 
     ['lojas',CAMINHO_DAS_LOJAS,[{id:loja}]], ['catálogos',catalogos,[catalogo]], ['categorias',categorias,[anterior,categoria]],
     ...passagem, ...passagem, ['revalidar catálogo',catalogos,[catalogo]],
   ];
-  async function conferir(trocar:Record<number,RespostaHttp> = {}, etapas = linhas, revogarDepois = Infinity) {
+  async function conferir(trocar:Record<number,RespostaHttp> = {}, etapas = linhas, revogarDepois = Infinity,
+    sequencia = leituras) {
     const rotas: string[] = [];
+    const corpos: string[] = [];
     const transporte: Transporte = async p => {
       const caminho = new URL(p.url).pathname;
       if (caminho === oauth) return json({ accessToken:'token-sintetico', expiresIn:3600 });
       const numero = rotas.push(p.metodo + ' ' + caminho);
-      return trocar[numero] ?? json(leituras[numero-1][2]);
+      if (p.corpo !== undefined) corpos.push(caminho);
+      return trocar[numero] ?? json(sequencia[numero-1][2]);
     };
     const r = await executarEtapaCatalogTeste({ ...alvo, grupoId:catalogo.groupId, categoriaId:anterior.id,
-      produtoPrincipalIfoodId:itemOriginal.productId },etapas,{
+      produtoPrincipalIfoodId:itemOriginal.productId, itemContextoId:id(32) },etapas,{
       env, transporte, buscarApp:async()=>app, armazem:armazemEmMemoria(),
     },async()=>rotas.length < revogarDepois);
-    expect(rotas).toEqual(leituras.slice(0,rotas.length).map(([,caminho])=>'GET '+caminho));
+    expect(rotas).toEqual(sequencia.slice(0,rotas.length).map(([,caminho])=>'GET '+caminho));
+    expect(corpos).toEqual([]);
     expect(r.recibo).not.toHaveProperty('duracaoMs');
     expect(JSON.stringify(r)).not.toContain(privado);
     return r;
   }
 
-  it('exige dez GETs e preserva o novo preço nas etapas seguintes sem cronometrar a leitura como PATCH',async()=>{
-    const plano = planoCatalogTeste(linhas);
+  const terceira = linhas.map(l => l.etapa === 4 ? {...l,tentativa:3} : l);
+  const comBase = { ...item, price:{value:23.9} };
+  const listagem = json({ ...lista, items:[bolo.item,comBase] });
+  const detalhe = json({ ...composto, item:comBase });
+  const provas = { 4:listagem, 6:detalhe, 7:listagem, 9:detalhe };
+
+  describe('reconferência da pausa do Queijo por leitura', () => {
+    const etapas: LinhaCatalog[] = [
+      ...terceira.slice(0,3), {...terceira[3],estado:'CONFIRMADO',recibo:{}},
+      { etapa:5, tentativa:1, operacao:'PRECO_OPCAO', estado:'CONFIRMADO', dados:{centavos:400}, recibo:{} },
+      { etapa:6, tentativa:2, operacao:'CONFERIR_PAUSA_OPCAO', estado:'EM_EXECUCAO', dados:{}, recibo:null },
+    ];
+    const queijo = {...venda(10,4),status:'UNAVAILABLE',
+      contextModifiers:[{catalogContext:'DEFAULT',price:{value:4},status:'UNAVAILABLE'}]};
+    const opcoes = [queijo, ...composto.options.slice(1)];
+    const pausado = {...composto,item:comBase,options:opcoes};
+    const propria = {...lista,items:[bolo.item,comBase],options:opcoes};
+    const externo = {...original,item:{...itemOriginal,
+      contextModifiers:[{catalogContext:'DEFAULT',itemContextId:id(32),status:'AVAILABLE'}]}};
+    const ciclo: typeof leituras = [
+      ['itens da categoria',listarItens,propria], passagem[1], ['conferir item',passagem[2][1],pausado],
+      ['itens da categoria',listarAnteriores,listaAnterior], ['conferir exclusividade',relerOriginal,externo],
+    ];
+    const roteiro: typeof leituras = [
+      ...leituras.slice(0,3), ...ciclo, ...ciclo, leituras[2], ['revalidar catálogo',catalogos,[catalogo]],
+    ];
+    const verificar = (trocar:Record<number,RespostaHttp> = {}, linhas = etapas, revogarDepois = Infinity) =>
+      conferir(trocar,linhas,revogarDepois,roteiro);
+
+    it('faz duas passagens completas, preserva os preços e só permite prosseguir com o recibo confirmado',async()=>{
+      const plano = planoCatalogTeste(etapas);
+      expect(plano.alteracao).toBeUndefined();
+      expect(plano.foto).toBeUndefined();
+      expect(plano.composto?.grupos[0].opcoes[0].precoCentavos).toBe(400);
+      expect(plano.composto?.precoCentavos).toBe(2490);
+      expect(plano.precoBaseComposto).toBe(2390);
+      const r = await verificar();
+      expect(r.estado).toBe('CONFIRMADO');
+      expect(r.recibo).toEqual({
+        mensagem:'Pausa do complemento Queijo confirmada por leitura, sem novo envio.',
+        chamadas:roteiro.map(([etapa])=>expect.objectContaining({ metodo:'GET', etapa, http:200, tentativa:1 })),
+      });
+      const proximas: LinhaCatalog[] = [...etapas.slice(0,5),{...etapas[5],estado:'CONFIRMADO',recibo:r.recibo}];
+      for (const operacao of ['PAUSAR_SIMPLES','PAUSAR_COMPOSTO']) {
+        const proxima: LinhaCatalog = {etapa:proximas.length+1,tentativa:1,operacao,estado:'EM_EXECUCAO',dados:{},recibo:null};
+        const p = planoCatalogTeste([...proximas,proxima]);
+        expect(p.alteracao).toEqual({campo:'status',status:'UNAVAILABLE',alvo:'item',
+          id:proxima.etapa === 7 ? bolo.item.id : composto.item.id});
+        proximas.push({...proxima,estado:'CONFIRMADO'});
+      }
+    });
+
+    it.each<[number,Partial<LinhaCatalog>]>([
+      [3,{dados:{...dadosComposto,foto,centavos:2300}}], [4,{dados:{centavos:2500}}], [4,{tentativa:2}],
+      [5,{tentativa:2}], [5,{dados:{centavos:350}}],
+      [6,{operacao:'PAUSAR_OPCAO'}], [6,{tentativa:1}], [6,{tentativa:3}],
+      [6,{dados:{id:queijo.id}}], [6,{recibo:{}}], [6,{estado:'CONFIRMADO'}],
+    ])('recusa tentativa incompatível na etapa %i (%o) antes do transporte',async(n,alteracao)=>{
+      const r = await verificar({},etapas.map(l=>l.etapa === n ? {...l,...alteracao} : l));
+      expect(r.estado).toBe('FALHA');
+      expect(r.recibo.chamadas).toEqual([]);
+    });
+
+    it.each<[string,number,unknown,number?]>([
+      ['grupo de catálogo divergente',2,[{...catalogo,groupId:'outro'}]],
+      ['outra categoria',3,[anterior,{...categoria,id:'outra'}]],
+      ['categoria original pausada',3,[{...anterior,status:'UNAVAILABLE'},categoria]],
+      ['lista reduzida',4,propria.items],
+      ['ausência do contexto na lista',4,{...propria,options:[{...queijo,contextModifiers:[]},...opcoes.slice(1)]}],
+      ['Queijo ativo no detalhe',6,{...pausado,options:[venda(10,4),...opcoes.slice(1)]}],
+      ['contexto omitido no detalhe',6,{...pausado,options:[{...queijo,contextModifiers:[]},...opcoes.slice(1)]}],
+      ['preço alterado',6,{...pausado,options:[{...queijo,price:{value:3.5}},...opcoes.slice(1)]}],
+      ['outra loja',6,{...pausado,merchantId:outra}],
+      ['referência externa alterada',7,{...listaAnterior,items:[{...listaAnterior.items[0],id:id(75)}]}],
+      ['contexto de origem trocado',8,{...externo,item:{...externo.item,
+        contextModifiers:[{catalogContext:'DEFAULT',itemContextId:id(33),status:'AVAILABLE'}]}}],
+      ['outra opção com mesmo ID',9,{...propria,options:[...opcoes,queijo]}],
+      ['status ativo no DEFAULT da segunda lista',9,{...propria,options:[{...queijo,
+        contextModifiers:[{catalogContext:'DEFAULT',status:'AVAILABLE'}]},...opcoes.slice(1)]}],
+      ['outra opção pausada',11,{...pausado,options:[queijo,{...opcoes[1],status:'UNAVAILABLE'},opcoes[2]]}],
+      ['produto instável entre passagens',11,{...pausado,versao:2},13],
+      ['opção compartilhada no inventário',13,{...externo,vinculo:queijo.id}],
+      ['estoque externo alterado',13,{...externo,item:{...externo.item,stock:2}}],
+      ['categorias alteradas',14,[categoria]],
+      ['catálogo alterado',15,[{...catalogo,modifiedAt:2}]],
+    ])('interrompe sem reenviar ao detectar %s',async(_,n,dados,total)=>{
+      const r = await verificar({[n]:json(dados)});
+      expect(r.estado).toBe('FALHA');
+      expect(r.recibo.mensagem).toContain('Nenhuma alteração foi reenviada.');
+      expect(r.recibo.chamadas).toHaveLength(total ?? n);
+    });
+
+    it('não confirma uma lista e um detalhe igualmente incompletos, mesmo com a raiz pausada',async()=>{
+      const options = [{...queijo,contextModifiers:[]},...opcoes.slice(1)];
+      const r = await verificar({4:json({...propria,options}),6:json({...pausado,options})});
+      expect(r.estado).toBe('FALHA');
+      expect(r.recibo.chamadas).toHaveLength(4);
+    });
+
+    it('interrompe sem repetição no limite do provedor e revoga a confirmação quando perde a autorização',async()=>{
+      const r = await verificar({6:json({},429)});
+      expect(r.estado).toBe('FALHA');
+      expect(r.recibo.chamadas).toHaveLength(6);
+      for (const n of [0,8,15]) {
+        const revogado = await verificar({},etapas,n);
+        expect(revogado.estado).toBe('FALHA');
+        expect(revogado.recibo.chamadas).toHaveLength(n);
+      }
+    });
+  });
+
+  it.each(['price','contextModifiers'] as const)('aceita %s aninhado na mesma linha sem perder a prova dos dois preços',async(campo)=>{
+    const { [campo]:valor, ...direto } = comBase;
+    const lista = json([bolo.item,{ ...direto, item:{id:item.id,[campo]:valor} }]);
+    expect((await conferir({...provas,4:lista,7:lista},terceira)).estado).toBe('CONFIRMADO');
+  });
+
+  it.each([2,3])('exige dez GETs na tentativa %i e preserva o preço nas etapas seguintes sem cronometrar o PATCH',async(t)=>{
+    const etapas = t === 3 ? terceira : linhas;
+    const plano = planoCatalogTeste(etapas);
     expect(plano.alteracao).toBeUndefined();
     expect(plano.foto).toBeUndefined();
     expect(plano.composto?.precoCentavos).toBe(2490);
-    const r = await conferir();
+    const r = await conferir(t === 3 ? provas : {},etapas);
     expect(r.estado).toBe('CONFIRMADO');
     expect(r.recibo).toEqual({
       mensagem:'Preço do item confirmado por leitura, sem novo envio.',
       chamadas:leituras.map(([etapa])=>expect.objectContaining({ metodo:'GET', etapa, http:200, tentativa:1 })),
     });
-    const seguintes = [...linhas.slice(0,3),{ ...linhas[3], estado:'CONFIRMADO', recibo:r.recibo }];
+    const seguintes = [...etapas.slice(0,3),{ ...etapas[3], estado:'CONFIRMADO', recibo:r.recibo }];
     for (const operacao of ['PRECO_OPCAO','PAUSAR_OPCAO','PAUSAR_SIMPLES','PAUSAR_COMPOSTO']) {
       const proxima: LinhaCatalog = { etapa:seguintes.length+1, operacao, estado:'EM_EXECUCAO', tentativa:1,
         dados:operacao === 'PRECO_OPCAO' ? {centavos:400} : {}, recibo:null };
       const p = planoCatalogTeste([...seguintes,proxima]);
       expect(p.composto?.precoCentavos).toBe(2490);
+      expect(p.precoBaseComposto).toBe(t === 3 ? 2390 : undefined);
       expect(p.alteracao?.campo).toBe(operacao === 'PRECO_OPCAO' ? 'preco' : 'status');
       seguintes.push({...proxima,estado:'CONFIRMADO'});
     }
+  });
+
+  it.each([4,6,7,9])('exige prova dos dois preços na leitura %i da terceira tentativa',async(n)=>{
+    const incompleto = { id:item.id, price:comBase.price };
+    const resposta = n === 4 || n === 7 ? [bolo.item,incompleto] : {...composto,item};
+    const r = await conferir({...provas,[n]:json(resposta)},terceira);
+    expect(r.estado).toBe('FALHA');
+    expect(r.recibo.chamadas).toHaveLength(n);
+    expect(r.recibo.mensagem).toContain('Nenhuma alteração foi reenviada.');
   });
 
   it.each<[string,number,unknown]>([
@@ -399,7 +531,7 @@ describe('conferência do preço do composto após um PATCH sem confirmação', 
   });
 
   it.each<[number,Partial<LinhaCatalog>]>([
-    [1,{ tentativa:2 }], [2,{ tentativa:2 }], [3,{ tentativa:2 }], [4,{ tentativa:1 }], [4,{ tentativa:3 }],
+    [1,{ tentativa:2 }], [2,{ tentativa:2 }], [3,{ tentativa:2 }], [4,{ tentativa:1 }], [4,{ tentativa:4 }],
     [1,{ operacao:'CRIAR_CATEGORIA' }], [2,{ operacao:'CRIAR_SIMPLES' }], [3,{ recibo:{} }],
     [4,{ operacao:'PRECO_ITEM' }], [4,{ dados:{ centavos:2390 } }], [4,{ recibo:{duracaoMs:1} }],
   ])('rejeita a leitura com etapa %i adulterada %o antes do transporte',async(n,alteracao)=>{

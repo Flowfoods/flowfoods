@@ -56,16 +56,20 @@ export async function solicitarEtapaCatalogo(slug: string, ofertaId: string, eta
   const retomada = etapa === 1 && confirmacao === 'retomar-categoria';
   const reconferir = etapa === 2 && confirmacao === 'conferir-foto';
   const conferirSimples = reconferir || (etapa === 2 && confirmacao === 'conferir-simples');
-  const conferirPreco = etapa === 4 && confirmacao === 'conferir-preco';
+  const reconferirPreco = etapa === 4 && confirmacao === 'reconferir-preco';
+  const conferirPreco = reconferirPreco || (etapa === 4 && confirmacao === 'conferir-preco');
+  const conferirPausa = etapa === 6 && confirmacao === 'conferir-pausa';
+  if (conferirPausa && dados.get('confirmado') !== confirmacao) return recusar('Confira a confirmação de leitura da pausa.');
   if (conferirPreco && dados.get('confirmado') !== confirmacao) return recusar('Confira a confirmação de leitura do preço.');
-  if ((conferirSimples || conferirPreco) && Array.from(dados.keys()).some(campo => campo !== 'confirmado')) {
+  if ((conferirSimples || conferirPreco || conferirPausa) && Array.from(dados.keys()).some(campo => campo !== 'confirmado')) {
     return recusar('Para conferir o item, use apenas a confirmação de leitura.');
   }
-  const conferir = (etapa === 1 && confirmacao === 'conferir-categoria') || conferirSimples || conferirPreco;
+  const conferir = (etapa === 1 && confirmacao === 'conferir-categoria') || conferirSimples || conferirPreco || conferirPausa;
   const confirmado = confirmacao === 'sim' || retomada || conferir;
   if (!confirmado) return recusar('Confirme a alteração no iFood TEST.');
 
-  let entrada: unknown = reconferir ? { reconferir: true } : conferir ? { conferir: true } : retomada ? { retomar: true } : {};
+  let entrada: unknown = reconferir || reconferirPreco ? { reconferir: true }
+    : conferir ? { conferir: true } : retomada ? { retomar: true } : {};
   if (!conferir && etapa >= 2 && etapa <= 5) {
     const preco = texto(dados, 'preco');
     const centavos = /^\d{1,3}(,\d{1,2})?$/.test(preco) ? lerDinheiro(preco) : null;

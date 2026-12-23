@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conferirItemTeste, montarItemTeste, type EntradaItemTeste } from '@/lib/integracoes/ifood/catalog-test-item';
+import { conferirItemTeste, conferirPrecoListaTeste, montarItemTeste, type EntradaItemTeste } from '@/lib/integracoes/ifood/catalog-test-item';
 import { ErroContratoCatalog } from '@/lib/integracoes/ifood/catalog-listagem';
 
 const id = (n: number) => 'abcd0000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -132,6 +132,47 @@ describe('PUT do item de homologação Catalog', () => {
 });
 
 describe('conferência do GET flat após escrita TEST', () => {
+  it('não deixa o item aninhado encobrir outro preço ou contexto, nem o inverso', () => {
+    const correto = { ...leitura().item, price:{value:17.36} };
+    for (const erro of [{price:{value:19.99}}, {contextModifiers:[]}, {contextModifiers:null}]) {
+      for (const linha of [{...correto,item:erro}, {...erro,item:correto}]) {
+        expect(() => conferirPrecoListaTeste(linha, 1736, 1999)).toThrow(ErroContratoCatalog);
+      }
+    }
+  });
+
+  it('valida separadamente base histórica e DEFAULT do composto, inclusive após as pausas', () => {
+    const flat = leitura();
+    flat.item.price.value = 17.36;
+    expect(() => conferirItemTeste(loja, categoria, composto, flat)).toThrow(ErroContratoCatalog);
+    conferirItemTeste(loja, categoria, composto, flat, {}, 1736);
+    flat.item.status = flat.item.contextModifiers[0].status = flat.options[2].status = 'UNAVAILABLE';
+    conferirItemTeste(loja, categoria, composto, flat, { item:true, opcaoId:id(11) }, 1736);
+    expect(() => conferirItemTeste(loja, categoria, composto, flat, {}, 1736)).toThrow(ErroContratoCatalog);
+  });
+
+  it.each<[string, (flat: ReturnType<typeof leitura>) => void]>([
+    ['raiz diferente', f => { f.item.price.value = 17.37; }],
+    ['DEFAULT ausente', f => { f.item.contextModifiers = []; }],
+    ['DEFAULT apenas aninhado', f => {
+      Object.assign(f.item, {item:{contextModifiers:f.item.contextModifiers}, contextModifiers:undefined});
+    }],
+    ['DEFAULT repetido', f => { f.item.contextModifiers.push(f.item.contextModifiers[0]); }],
+    ['outro canal', f => { f.item.contextModifiers[0].catalogContext = 'INDOOR'; }],
+    ['preço implícito', f => { Object.assign(f.item.contextModifiers[0], {price:undefined}); }],
+    ['preço antigo em DEFAULT', f => { f.item.contextModifiers[0].price.value = 17.36; }],
+    ['status divergente', f => { f.item.contextModifiers[0].status = 'UNAVAILABLE'; }],
+    ['código divergente', f => { f.item.contextModifiers[0].externalCode = id(13); }],
+    ['preço sobreposto no complemento', f => {
+      Object.assign(f.options[2], {contextModifiers:[{catalogContext:'DEFAULT', price:{value:4}}]});
+    }],
+  ])('recusa a conferência por contexto com %s', (_, alterar) => {
+    const flat = leitura();
+    flat.item.price.value = 17.36;
+    alterar(flat);
+    expect(() => conferirItemTeste(loja, categoria, composto, flat, {}, 1736)).toThrow(ErroContratoCatalog);
+  });
+
   it('reconhece a URL exata da foto pelo produto, inclusive nos adicionais, sem alterar o PUT', () => {
     const flat = leitura();
     Object.assign(flat.products[2], { imagePath: pratos + loja + '/principal.png' });
