@@ -12,7 +12,8 @@ import { CAMINHO_DAS_LOJAS } from './leitura-test';
 import { Limitador } from './limitador';
 import type { Transporte } from './transporte';
 import { montarAlteracaoTeste, montarUploadTeste, conferirUploadTeste } from './catalog-test-alteracao';
-import { montarItemTeste, conferirItemTeste, divergenciaPrecoTeste, type EntradaItemTeste } from './catalog-test-item';
+import { montarItemTeste, conferirItemTeste, conferirPrecoListaTeste, divergenciaPrecoTeste,
+  type EntradaItemTeste } from './catalog-test-item';
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
@@ -177,6 +178,14 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const simples = plano.simples!;
       const composto = plano.composto;
       const alvoItem = n === 2 || n === 7 ? simples : composto!;
+      const precoBase = (item:EntradaItemTeste) => item === composto ? plano.precoBaseComposto : undefined;
+      const listarProprios = async () => {
+        const atual = await listarItens(categoriaId);
+        if (plano.precoBaseComposto !== undefined) {
+          conferirPrecoListaTeste(atual.itens.get(composto!.id), plano.precoBaseComposto, composto!.precoCentavos);
+        }
+        return atual;
+      };
       // As duas conferências comparam o conteúdo completo da categoria em duas
       // passagens. Não repetem o upload, a criação do produto ou a mudança de preço.
       if (conferirSimples || conferirPreco) {
@@ -187,16 +196,16 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
           categoriaId !== alvo.categoriaId && antes.length === 2 && antes.some(c => c.id === alvo.categoriaId) &&
           catalogoAtual.groupId === alvo.grupoId);
         const passagem = async () => {
-          const listaAtual = await listarItens(categoriaId);
+          const listaAtual = await listarProprios();
           exigir(listaAtual.itens.size === esperados.length && esperados.every(item => listaAtual.itens.has(item.id)));
           const detalhes: unknown[] = [];
           for (const item of esperados) {
             const detalhe = await ler('conferir item', base + '/items/' + item.id + '/flat');
             try {
-              conferirItemTeste(merchantId, categoriaId, item, detalhe);
+              conferirItemTeste(merchantId, categoriaId, item, detalhe, {}, precoBase(item));
             } catch (erro) {
               if (conferirPreco && item === composto) {
-                divergenciaPreco = divergenciaPrecoTeste(merchantId, categoriaId, item, detalhe);
+                divergenciaPreco = divergenciaPrecoTeste(merchantId, categoriaId, item, detalhe, precoBase(item));
               }
               throw erro;
             }
@@ -220,13 +229,13 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         return {estado:'CONFIRMADO',recibo};
       }
       const anteriores = n === 2 ? [] : n === 3 ? [simples] : [simples,composto!];
-      const listaAtual = await listarItens(categoriaId);
+      const listaAtual = await listarProprios();
       const ids = [...listaAtual.itens.keys()];
       exigir(ids.length === anteriores.length && anteriores.every(a=>ids.includes(a.id)));
       const conferir = async (item:EntradaItemTeste, apos:number) => {
         const dados = await ler('conferir item',base + '/items/' + item.id + '/flat');
         const opcaoId = item === composto && apos >= 6 ? item.grupos[0].opcoes[0].id : undefined;
-        conferirItemTeste(merchantId,categoriaId,item,dados,{item:apos >= (item === simples ? 7 : 8),opcaoId});
+        conferirItemTeste(merchantId,categoriaId,item,dados,{item:apos >= (item === simples ? 7 : 8),opcaoId},precoBase(item));
         return dados;
       };
       exigir(alvoItem.id !== alvo.itemId && anteriores.every(a=>a.id !== alvo.itemId));

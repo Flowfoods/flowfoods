@@ -680,6 +680,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     { caso:'fluxo completo após item simples sem confirmação', bloqueio:0 },
     { caso:'fluxo completo após reconferência da foto do item simples', bloqueio:0 },
     { caso:'fluxo completo após conferência do preço sem repetir o PATCH', bloqueio:0 },
+    { caso:'fluxo completo após reconferência do preço em DEFAULT', bloqueio:0 },
     { caso:'grupo independente no produto anterior', bloqueio:0 },
     { caso:'opção compartilhada', bloqueio:5 },
     { caso:'opção compartilhada', bloqueio:6 },
@@ -694,7 +695,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     { caso:'Queijo apenas na listagem externa', bloqueio:6 },
     { caso:'outra opção com o produto do Queijo', bloqueio:6 },
   ])('confere fila e transporte simulado sem repetir efeitos, $caso, bloqueio na etapa $bloqueio', async ({ caso, bloqueio }) => {
-    const conferirPreco = caso === 'fluxo completo após conferência do preço sem repetir o PATCH';
+    const reconferirPreco = caso === 'fluxo completo após reconferência do preço em DEFAULT';
+    const conferirPreco = reconferirPreco || caso === 'fluxo completo após conferência do preço sem repetir o PATCH';
     const reconferir = conferirPreco || caso === 'fluxo completo após reconferência da foto do item simples';
     const conferirSimples = reconferir || caso === 'fluxo completo após item simples sem confirmação';
     const conferir = conferirSimples || caso === 'fluxo completo após 201 sem confirmação';
@@ -709,7 +711,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     const api = '/catalog/v2.0/merchants/' + alvo.merchant;
     const categoriaId = randomUUID();
     const categorias = [{ id:'cat', name:'Existente', status:'AVAILABLE', index:0 }];
-    type Venda = { id:string;productId:string;status:string;price:{ value:number } };
+    type Venda = { id:string;productId:string;status:string;price:{ value:number };
+      contextModifiers?:{catalogContext:string;itemContextId:string;externalCode:string;price:{value:number}}[] };
     const itens = new Map<string,{item:Venda;options:Venda[];optionGroups:{id:string;optionIds:string[]}[]}>();
     const produtoAnterior = { id:oferta.produtoPrincipalIfoodId ?? randomUUID(),name:conferir ? 'Prato' : 'Produto' };
     const original = {
@@ -764,7 +767,8 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       if (rota === '/catalogs' || rota === '/catalogs/grupo/sellableItems') return deps.transporte(req);
       if (req.metodo === 'GET') {
         if (rota === '/catalogs/menu/categories') return json(categorias);
-        if (rota === '/categories/' + categoriaId + '/items') return json({categoryId:categoriaId, items:[...itens.keys()].map(id=>({id,categoryId:categoriaId}))});
+        if (rota === '/categories/' + categoriaId + '/items') return json({categoryId:categoriaId,
+          items:[...itens.values()].map(({item})=>reconferirPreco ? item : {id:item.id,categoryId:categoriaId})});
         if (rota === '/categories/cat/items') {
           if (primeiraLeitura) {
             primeiraLeitura = false;
@@ -820,7 +824,11 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       const recurso = item ? itens.get(item[1])?.item :
         [...itens.values()].flatMap(i=>i.options).find(o=>o.id === dados.optionId);
       if (!recurso || req.metodo !== 'PATCH') return json({ error:'NOT_FOUND' },404);
-      if (dados.price) recurso.price = dados.price;
+      if (reconferirPreco && etapa === 4 && dados.price) {
+        // A API mantém a base da criação e aplica o PATCH só no contexto DEFAULT.
+        recurso.contextModifiers = [{catalogContext:'DEFAULT',itemContextId:randomUUID(),
+          externalCode:recurso.id,price:dados.price}];
+      } else if (dados.price) recurso.price = dados.price;
       if (conferirPreco && etapa === 4) detalhesInconclusivos = 1;
       if (dados.status) recurso.status = dados.status;
       return json(null);
@@ -909,6 +917,20 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         expect(cliques.filter(c=>c.ok)).toHaveLength(1);
         await Promise.all([rodar(),rodar()]);
         linha = await fila.findFirstOrThrow({where:{etapa:4,tentativa:2}});
+        if (reconferirPreco) {
+          const divergencia = linha;
+          expect(divergencia).toMatchObject({estado:'FALHA',recibo:{mensagem:falhaContexto,
+            chamadas:leiturasPreco.slice(0,6).map(passo=>({etapa:passo,metodo:'GET',http:200}))}});
+          expect(await painel()).toMatchObject({reconferenciaPreco:true,precoParaConferir:2850});
+          expect((await pedir()).ok).toBe(false);
+          const reconferir = () => solicitarGestaoCatalogTeste(ctx,oferta.id,4,{reconferir:true},true,config);
+          const repetidas = await Promise.all([reconferir(),reconferir()]);
+          expect(repetidas.filter(r=>r.ok)).toHaveLength(1);
+          await Promise.all([rodar(),rodar()]);
+          linha = await fila.findFirstOrThrow({where:{etapa:4,tentativa:3}});
+          expect(await fila.findFirst({where:{id:divergencia.id}})).toEqual(divergencia);
+          expect((await reconferir()).ok).toBe(false);
+        }
         expect(linha).toMatchObject({operacao:'CONFERIR_PRECO_ITEM',estado:'CONFIRMADO',dados:incerta.dados,
           recibo:{mensagem:precoConfirmado,chamadas:leiturasPreco.map(passo=>({etapa:passo,metodo:'GET',http:200}))}});
         expect(linha.recibo).not.toHaveProperty('duracaoMs');
@@ -917,8 +939,10 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         expect((await pedir()).ok).toBe(false);
         const confirmado = await painel();
         expect(confirmado?.precoComposto).toBe(2850);
-        expect(confirmado?.historico.slice(-2)).toMatchObject([
+        if (reconferirPreco) expect(confirmado?.precoBaseComposto).toBe(2550);
+        expect(confirmado?.historico.filter(l=>l.etapa===4)).toMatchObject([
           {etapa:4,estado:'INCERTO',duracaoMs:null,http:Array(8).fill(200)},
+          ...(reconferirPreco ? [{etapa:4,estado:'FALHA',conferencia:true,duracaoMs:null,http:Array(6).fill(200)}] : []),
           {etapa:4,estado:'CONFIRMADO',conferencia:true,duracaoMs:null,http:Array(10).fill(200)},
         ]);
         for (const privado of [fotoComposto,imagemComposto,alvo.merchant]) expect(JSON.stringify(confirmado)).not.toContain(privado);
@@ -953,6 +977,11 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(itens.size).toBe(2);
     expect(itens.has(oferta.itemId)).toBe(false);
     expect([...itens.values()].map(v=>v.item.status)).toEqual(['UNAVAILABLE','UNAVAILABLE']);
+    if (reconferirPreco) {
+      expect(itens.get(composto)?.item).toMatchObject({price:{value:25.5},
+        contextModifiers:[{catalogContext:'DEFAULT',price:{value:28.5}}]});
+      expect((await lerGestaoCatalogTeste(ctx,oferta.id,config))?.precoBaseComposto).toBe(2550);
+    }
     expect(categorias[0]).toEqual({ id:'cat', name:'Existente', status:'AVAILABLE', index:0 });
     expect(await lerGestaoCatalogTeste(ctx,oferta.id,config)).toMatchObject({
       precoComposto:2850,precoQueijo:450,simples:'Pão de queijo 2',composto:'Pão de queijo 3',
@@ -964,7 +993,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       expect(painel?.retomada).toBeUndefined();
       expect(painel?.historico.map(t=>t.etapa)).toEqual([
         1,1,...(conferir ? [1] : []),2,...(conferirSimples ? [2] : []),...(reconferir ? [2] : []),
-        3,4,...(conferirPreco ? [4] : []),5,6,7,8,
+        3,4,...(conferirPreco ? [4] : []),...(reconferirPreco ? [4] : []),5,6,7,8,
       ]);
       expect(painel?.historico.filter(t=>t.etapa===1).map(t=>t.estado)).toEqual(
         conferir ? ['FALHA','INCERTO','CONFIRMADO'] : ['FALHA','CONFIRMADO']);
@@ -1083,6 +1112,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
   const leiturasPreco = [...leiturasIniciais,'conferir item','conferir item',
     'itens da categoria','conferir item','conferir item','revalidar catálogo'];
   const precoConfirmado = 'Preço do item confirmado por leitura, sem novo envio.';
+  const falhaContexto = 'O preço do contexto DEFAULT diverge do preço do item. Nenhuma alteração foi reenviada.';
   const falhaFoto = 'O item não foi confirmado por leitura. Confira o histórico e a oferta no Portal. Nenhum produto foi reenviado.';
   const chamadasConsulta = [...leiturasIniciais,'conferir inventário','vendáveis','itens da categoria',
     'categorias','itens da categoria','conferir inventário','vendáveis','itens da categoria','revalidar catálogo'];
@@ -1483,6 +1513,99 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     await expect(fila.create({data:{...consulta,tentativa:3,operacao:'PRECO_ITEM'}})).rejects.toThrow();
     await expect(fila.create({data:{...consulta,etapa:5,tentativa:1,operacao:'PRECO_OPCAO'}})).rejects.toThrow();
     expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
+  });
+
+  async function prepararDivergenciaPreco(caso = '') {
+    const base = await prepararPrecoIncerto();
+    const {fila,consulta,ctx,oferta,config,iniciar} = base;
+    const nova = {...consulta,tentativa:3};
+    const reconferir = () => solicitarGestaoCatalogTeste(ctx,oferta.id,4,{reconferir:true},true,config);
+    const {id} = await fila.create({data:consulta});
+    if (caso !== 'sem início') await iniciar(id);
+    const chamadas = registros(leiturasPreco.slice(0,6));
+    if (caso === 'ordem') chamadas.reverse();
+    if (caso === 'incompleta') chamadas.pop();
+    if (caso === 'a mais') chamadas.push(chamadas[5]);
+    if (caso === 'HTTP') chamadas[5].http=201;
+    if (caso === 'escrita') chamadas[5].metodo='PATCH';
+    if (caso === 'tentativa') chamadas[5].tentativa=2;
+    if (caso === 'instante') chamadas[5].inicio='inválido';
+    if (caso === 'identificador') chamadas[5].requestId='a-b-c-d-e';
+    if (caso === 'tempo') chamadas[5].ms=-1;
+    if (caso === 'campo a mais') Object.assign(chamadas[5],{extra:true});
+    const recibo = caso === 'confirmada'
+      ? {mensagem:precoConfirmado,chamadas:registros(leiturasPreco)}
+      : {mensagem:caso === 'mensagem' ? 'Outra divergência.' : falhaContexto,chamadas,...(caso === 'duração' ? {duracaoMs:5} : {})};
+    const falha = await fila.update({where:{id},data:{concluidoEm:caso === 'fim anterior ao início' ? new Date(0) : new Date(),recibo,
+      estado:caso === 'confirmada' ? 'CONFIRMADO' : caso === 'incerta' ? 'INCERTO' : 'FALHA'}});
+    return {...base,nova,reconferir,falha};
+  }
+
+  it.each(['sem início','fim anterior ao início','incerta','confirmada','mensagem','duração','ordem','incompleta','a mais','HTTP','escrita',
+    'tentativa','instante','identificador','tempo','campo a mais'])(
+    'só permite nova consulta após seis GETs e a divergência de DEFAULT (%s)', async caso => {
+      const {fila,painel,reconferir,nova} = await prepararDivergenciaPreco(caso);
+      expect((await painel())?.reconferenciaPreco).toBeUndefined();
+      expect((await reconferir()).ok).toBe(false);
+      await expect(fila.create({data:nova})).rejects.toThrow();
+      expect(await fila.count({where:{etapa:4}})).toBe(2);
+    });
+
+  it('vincula a nova leitura de DEFAULT à origem e ao preço anteriores, sem liberar o complemento antes dos dez GETs', async () => {
+    const {fila,ctx,oferta,config,nova,pedir,painel,reconferir,iniciar,proxima,incerta,falha} = await prepararDivergenciaPreco();
+    expect(await painel()).toMatchObject({reconferenciaPreco:true,precoParaConferir:2850});
+    expect((await painel())?.conferenciaPreco).toBeUndefined();
+    expect((await pedir()).ok).toBe(false);
+    expect((await proxima()).ok).toBe(false);
+    expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,4,{reconferir:true},false,config)).ok).toBe(false);
+    for (const entrada of [{centavos:2850},{reconferir:true,centavos:2850},{reconferir:true,conferir:true},{reconferir:true,id:randomUUID()}]) {
+      expect((await solicitarGestaoCatalogTeste(ctx,oferta.id,4,entrada,true,config)).ok).toBe(false);
+    }
+    for (const alteracao of [{usuarioId:randomUUID()},{conexaoId:randomUUID()},{consultaSha256:'0'.repeat(64)},
+      {tentativa:4},{operacao:'PRECO_ITEM'},{etapa:5},{dados:{centavos:2851}},{dados:{centavos:2850,id:randomUUID()}}]) {
+      await expect(fila.create({data:{...nova,...alteracao}})).rejects.toThrow();
+    }
+    expect((await reconferir()).ok).toBe(true);
+    const tarefa = await fila.findFirstOrThrow({where:{etapa:4,tentativa:3}});
+    expect(tarefa).toMatchObject({...nova,estado:'PENDENTE'});
+    const outro = await parceiro();
+    const where = {id:tarefa.id};
+    expect(await outro.gestaoCatalogTest.findFirst({where})).toBeNull();
+    if (perfil.rls) expect(await outro.sql`SELECT id FROM "GestaoCatalogTest" WHERE id=${tarefa.id}`).toEqual([]);
+    expect((await proxima()).ok).toBe(false);
+    await iniciar(tarefa.id);
+    const chamadas = registros(leiturasPreco);
+    const recibo = {mensagem:precoConfirmado,chamadas};
+    const confirmar = (prova:typeof recibo) =>
+      fila.update({where,data:{estado:'CONFIRMADO',concluidoEm:new Date(),recibo:prova}});
+    for (const divergente of [{...recibo,duracaoMs:100},{...recibo,mensagem:'Outro resultado'},
+      {...recibo,chamadas:chamadas.slice(0,6)},{...recibo,chamadas:[...chamadas].reverse()},
+      {...recibo,chamadas:[{...chamadas[0],metodo:'PATCH'},...chamadas.slice(1)]},
+    ]) await expect(confirmar(divergente)).rejects.toThrow();
+    expect((await proxima()).ok).toBe(false);
+    await confirmar(recibo);
+    await expect(confirmar(recibo)).rejects.toThrow();
+    expect((await reconferir()).ok).toBe(false);
+    expect(await painel()).toMatchObject({precoComposto:2850,precoBaseComposto:2550});
+    expect((await proxima()).ok).toBe(true);
+    expect(await fila.findFirst({where:{id:incerta.id}})).toEqual(incerta);
+    expect(await fila.findFirst({where:{id:falha.id}})).toEqual(falha);
+  },30000);
+
+  it('não reabre a alteração ou a leitura após a terceira tentativa de preço', async () => {
+    const {fila,nova,reconferir,pedir,iniciar,proxima} = await prepararDivergenciaPreco();
+    const {id} = await fila.create({data:nova});
+    await iniciar(id);
+    await fila.update({where:{id},data:{estado:'FALHA',concluidoEm:new Date(),recibo:{
+      mensagem:falhaContexto,chamadas:registros(leiturasPreco.slice(0,6)),
+    }}});
+    expect((await pedir()).ok).toBe(false);
+    expect((await reconferir()).ok).toBe(false);
+    expect((await proxima()).ok).toBe(false);
+    await expect(fila.create({data:{...nova,tentativa:4}})).rejects.toThrow();
+    await expect(fila.create({data:{...nova,tentativa:4,operacao:'PRECO_ITEM'}})).rejects.toThrow();
+    await expect(fila.create({data:{...nova,etapa:5,tentativa:1,operacao:'PRECO_OPCAO'}})).rejects.toThrow();
+    expect(await fila.count({where:{etapa:4}})).toBe(3);
   });
 
   it('gestão Catalog TEST exige a origem e a sequência e bloqueia reenvio após timeout', async () => {

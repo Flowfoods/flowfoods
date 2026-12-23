@@ -65,7 +65,7 @@ function oferta(p: Opcao) {
 
 // PUT substitui a estrutura inteira. O chamador deve confirmar antes que o catálogo TEST é exclusivo de DEFAULT.
 // https://developer.ifood.com.br/pt-BR/docs/references — Food / Catalog v2, FullItemDto.
-// Sem sobrescritas por canal. DEFAULT herda preço e status da raiz, inclusive depois de um PATCH.
+// O PUT de criação não envia sobrescritas por canal.
 export function montarItemTeste(merchantId: string, categoriaId: string, entrada: EntradaItemTeste): ChamadaIfood {
   const { loja, item, opcoes } = validar(merchantId, categoriaId, entrada, {});
   const vinculos = item.grupos.map(({ id, min, max }, index) => ({ id, min, max, index }));
@@ -120,15 +120,33 @@ function exigir(condicao: unknown): asserts condicao {
   if (!condicao) throw new ErroContratoCatalog('ESQUEMA', 'O iFood não confirmou o item esperado no catálogo TEST.');
 }
 
+/** Na lista já indexada por ID, exigir os dois preços na mesma linha e validar cada ocorrência. */
+export function conferirPrecoListaTeste(dados: unknown, base: number, efetivo: number) {
+  const venda = z.object({
+    price: z.object({ value: z.literal(base / 100) }).optional(),
+    contextModifiers: z.tuple([z.object({
+      catalogContext: z.literal('DEFAULT'), price: z.object({ value: z.literal(efetivo / 100) }),
+    })]).optional(),
+  });
+  const linha = venda.extend({ item: venda.optional() }).safeParse(dados).data;
+  exigir(linha && (linha.price ?? linha.item?.price) && (linha.contextModifiers ?? linha.item?.contextModifiers));
+}
+
 /** Explica uma recusa da leitura de preço sem persistir a resposta ou flexibilizar o contrato. */
-export function divergenciaPrecoTeste(loja: string, categoriaId: string, esperado: EntradaItemTeste, dados: unknown) {
+export function divergenciaPrecoTeste(loja: string, categoriaId: string, esperado: EntradaItemTeste,
+  dados: unknown, precoBase?: number) {
   const flat = esquemaFlat(loja).safeParse(dados).data;
   if (!flat || flat.item.id !== esperado.id || flat.item.productId !== esperado.produtoId ||
       flat.item.categoryId !== categoriaId) return 'O detalhe do item não corresponde à estrutura ou à identidade esperada.';
   const valor = esperado.precoCentavos / 100;
   const contexto = flat.item.contextModifiers?.[0]?.price;
-  if (contexto && contexto.value !== flat.item.price.value) return 'O preço do contexto DEFAULT diverge do preço do item.';
-  if (flat.item.price.value !== valor) return 'O detalhe do item ainda não mostra o preço solicitado.';
+  if (precoBase !== undefined) {
+    if (flat.item.price.value !== precoBase / 100) return 'O preço-base do item diverge do valor de criação.';
+    if (contexto?.value !== valor) return 'O contexto DEFAULT não confirma o preço solicitado.';
+  } else {
+    if (contexto && contexto.value !== flat.item.price.value) return 'O preço do contexto DEFAULT diverge do preço do item.';
+    if (flat.item.price.value !== valor) return 'O detalhe do item ainda não mostra o preço solicitado.';
+  }
   return 'O preço confere, mas há diferença nos demais dados do item ou dos complementos.';
 }
 
@@ -149,7 +167,7 @@ function indexar<T extends { id: string }>(lista: T[], quantidade: number) {
 
 export function conferirItemTeste(
   merchantId: string, categoriaId: string, entrada: EntradaItemTeste, dados: unknown,
-  pausa: Pausa = {},
+  pausa: Pausa = {}, precoBase?: number,
 ): void {
   const { loja, item, opcoes, estado } = validar(merchantId, categoriaId, entrada, pausa);
   const resposta = esquemaFlat(loja).safeParse(dados);
@@ -173,10 +191,16 @@ export function conferirItemTeste(
     }
     exigir(venda.id === esperada.id && venda.productId === p.id && venda.externalCode === esperada.id);
     exigir(venda.name === undefined || mesmoNome(venda.name, p.name));
-    exigir(venda.price.value === esperada.precoCentavos / 100 && venda.status === (pausada ? 'UNAVAILABLE' : 'AVAILABLE'));
+    exigir(venda.status === (pausada ? 'UNAVAILABLE' : 'AVAILABLE'));
     // Uma alteração no contexto muda a oferta efetiva mesmo se a raiz aparenta estar correta.
     const contexto = venda.contextModifiers?.[0];
-    exigir(contexto?.price === undefined || contexto.price.value === venda.price.value);
+    if (esperada === item && precoBase !== undefined) {
+      exigir(item.grupos.length === 2 && centavos.positive().safeParse(precoBase).success && precoBase !== item.precoCentavos);
+      exigir(venda.price.value === precoBase / 100 && contexto?.price?.value === item.precoCentavos / 100);
+    } else {
+      exigir(venda.price.value === esperada.precoCentavos / 100);
+      exigir(contexto?.price === undefined || contexto.price.value === venda.price.value);
+    }
     exigir(contexto?.status === undefined || contexto.status === venda.status);
     exigir(contexto?.externalCode === undefined || contexto.externalCode === venda.externalCode);
   }

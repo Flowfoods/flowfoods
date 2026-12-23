@@ -46,6 +46,7 @@ export function dadosCatalogTeste(etapa: number, entrada: unknown) {
 export type PlanoCatalogTeste = {
   nomeCategoria: string; categoriaId?: string;
   simples?: EntradaItemTeste; composto?: EntradaItemTeste;
+  precoBaseComposto?: number;
   alteracao?: AlteracaoTeste;
   foto?: string;
 };
@@ -75,7 +76,7 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
   if (!n || n > etapasCatalog.length || linhas.some((l, i) => l.etapa !== i + 1 ||
     (l.operacao !== etapasCatalog[i][0] && !(i === 0 && l.operacao === 'CONFERIR_CATEGORIA') &&
       !(i === 1 && l.operacao === 'CONFERIR_SIMPLES' && linhas[0].operacao === 'CONFERIR_CATEGORIA') &&
-      !(i === 3 && l.operacao === 'CONFERIR_PRECO_ITEM' && l.tentativa === 2 &&
+      !(i === 3 && l.operacao === 'CONFERIR_PRECO_ITEM' && (l.tentativa === 2 || l.tentativa === 3) &&
         linhas[0].operacao === 'CONFERIR_CATEGORIA' && linhas[0].tentativa === 3 &&
         linhas[1].operacao === 'CONFERIR_SIMPLES' && linhas[1].tentativa === 3 && linhas[2].tentativa === 1)) ||
     (l.operacao === 'PRECO_ITEM' && l.tentativa !== undefined && l.tentativa !== 1) ||
@@ -100,6 +101,8 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
     const { centavos } = alterar.parse(linhas[3].dados);
     if (!simples.imagem || !composto.imagem || centavos === composto.precoCentavos ||
         (n === 4 && linhas[3].recibo !== null)) throw new Error('Conferência de preço inválida.');
+    // Só a terceira tentativa comprova em separado a base da criação e o preço efetivo de DEFAULT.
+    if (linhas[3].tentativa === 3) plano.precoBaseComposto = composto.precoCentavos;
     composto.precoCentavos = centavos;
     if (n === 4) return plano;
   } else if (n > 4) composto.precoCentavos = alterar.parse(linhas[3].dados).centavos;

@@ -329,26 +329,48 @@ describe('conferência do preço do composto após um PATCH sem confirmação', 
     return r;
   }
 
-  it('exige dez GETs e preserva o novo preço nas etapas seguintes sem cronometrar a leitura como PATCH',async()=>{
-    const plano = planoCatalogTeste(linhas);
+  const terceira = linhas.map(l => l.etapa === 4 ? {...l,tentativa:3} : l);
+  const comBase = { ...item, price:{value:23.9} };
+  const listagem = json({ ...lista, items:[bolo.item,comBase] });
+  const detalhe = json({ ...composto, item:comBase });
+  const provas = { 4:listagem, 6:detalhe, 7:listagem, 9:detalhe };
+  it.each(['price','contextModifiers'] as const)('aceita %s aninhado na mesma linha sem perder a prova dos dois preços',async(campo)=>{
+    const { [campo]:valor, ...direto } = comBase;
+    const lista = json([bolo.item,{ ...direto, item:{id:item.id,[campo]:valor} }]);
+    expect((await conferir({...provas,4:lista,7:lista},terceira)).estado).toBe('CONFIRMADO');
+  });
+
+  it.each([2,3])('exige dez GETs na tentativa %i e preserva o preço nas etapas seguintes sem cronometrar o PATCH',async(t)=>{
+    const etapas = t === 3 ? terceira : linhas;
+    const plano = planoCatalogTeste(etapas);
     expect(plano.alteracao).toBeUndefined();
     expect(plano.foto).toBeUndefined();
     expect(plano.composto?.precoCentavos).toBe(2490);
-    const r = await conferir();
+    const r = await conferir(t === 3 ? provas : {},etapas);
     expect(r.estado).toBe('CONFIRMADO');
     expect(r.recibo).toEqual({
       mensagem:'Preço do item confirmado por leitura, sem novo envio.',
       chamadas:leituras.map(([etapa])=>expect.objectContaining({ metodo:'GET', etapa, http:200, tentativa:1 })),
     });
-    const seguintes = [...linhas.slice(0,3),{ ...linhas[3], estado:'CONFIRMADO', recibo:r.recibo }];
+    const seguintes = [...etapas.slice(0,3),{ ...etapas[3], estado:'CONFIRMADO', recibo:r.recibo }];
     for (const operacao of ['PRECO_OPCAO','PAUSAR_OPCAO','PAUSAR_SIMPLES','PAUSAR_COMPOSTO']) {
       const proxima: LinhaCatalog = { etapa:seguintes.length+1, operacao, estado:'EM_EXECUCAO', tentativa:1,
         dados:operacao === 'PRECO_OPCAO' ? {centavos:400} : {}, recibo:null };
       const p = planoCatalogTeste([...seguintes,proxima]);
       expect(p.composto?.precoCentavos).toBe(2490);
+      expect(p.precoBaseComposto).toBe(t === 3 ? 2390 : undefined);
       expect(p.alteracao?.campo).toBe(operacao === 'PRECO_OPCAO' ? 'preco' : 'status');
       seguintes.push({...proxima,estado:'CONFIRMADO'});
     }
+  });
+
+  it.each([4,6,7,9])('exige prova dos dois preços na leitura %i da terceira tentativa',async(n)=>{
+    const incompleto = { id:item.id, price:comBase.price };
+    const resposta = n === 4 || n === 7 ? [bolo.item,incompleto] : {...composto,item};
+    const r = await conferir({...provas,[n]:json(resposta)},terceira);
+    expect(r.estado).toBe('FALHA');
+    expect(r.recibo.chamadas).toHaveLength(n);
+    expect(r.recibo.mensagem).toContain('Nenhuma alteração foi reenviada.');
   });
 
   it.each<[string,number,unknown]>([
@@ -399,7 +421,7 @@ describe('conferência do preço do composto após um PATCH sem confirmação', 
   });
 
   it.each<[number,Partial<LinhaCatalog>]>([
-    [1,{ tentativa:2 }], [2,{ tentativa:2 }], [3,{ tentativa:2 }], [4,{ tentativa:1 }], [4,{ tentativa:3 }],
+    [1,{ tentativa:2 }], [2,{ tentativa:2 }], [3,{ tentativa:2 }], [4,{ tentativa:1 }], [4,{ tentativa:4 }],
     [1,{ operacao:'CRIAR_CATEGORIA' }], [2,{ operacao:'CRIAR_SIMPLES' }], [3,{ recibo:{} }],
     [4,{ operacao:'PRECO_ITEM' }], [4,{ dados:{ centavos:2390 } }], [4,{ recibo:{duracaoMs:1} }],
   ])('rejeita a leitura com etapa %i adulterada %o antes do transporte',async(n,alteracao)=>{

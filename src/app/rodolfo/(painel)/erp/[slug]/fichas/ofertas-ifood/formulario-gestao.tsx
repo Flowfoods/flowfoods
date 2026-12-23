@@ -9,7 +9,7 @@ import { formatarDinheiro, lerDinheiro } from '@/lib/erp/unidades';
 
 export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferencia, solicitar }: {
   retomada: boolean;
-  conferencia: 'categoria' | 'simples' | 'foto' | 'preco' | null;
+  conferencia: 'categoria' | 'simples' | 'foto' | 'preco' | 'contexto' | null;
   etapa: number; acao: string; precoAtual: number | null; solicitar: (dados: FormData) => Promise<RespostaDeAcao>;
 }) {
   const cadastro = !conferencia && (etapa === 2 || etapa === 3);
@@ -84,9 +84,12 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferenci
       </div>}
     </fieldset>
     <label className="flex min-h-11 items-center gap-3">
-      <input type="checkbox" name="confirmado" value={conferencia ? `conferir-${conferencia}` : retomada ? 'retomar-categoria' : 'sim'} className={MARCAR} checked={confirmado}
+      <input type="checkbox" name="confirmado" value={conferencia === 'contexto' ? 'reconferir-preco'
+        : conferencia ? `conferir-${conferencia}` : retomada ? 'retomar-categoria' : 'sim'} className={MARCAR} checked={confirmado}
         required disabled={bloqueado || !!problema || (pedePreco && !centavos)} onChange={e => confirmar(e.target.checked)} />
-      <span>{conferencia === 'preco'
+      <span>{conferencia === 'contexto'
+        ? 'Autorizo apenas a leitura do preço-base e do preço de entrega (DEFAULT), sem reenviar a alteração.'
+        : conferencia === 'preco'
         ? 'Conferi o preço solicitado no Portal do Parceiro e autorizo apenas a consulta.'
         : conferencia === 'foto'
         ? 'Conferi as cinco consultas no histórico e vi um único item com a foto e o preço corretos no Portal do Parceiro.'
@@ -101,7 +104,8 @@ export function FormularioGestao({ etapa, acao, precoAtual, retomada, conferenci
         : 'Autorizo esta alteração no iFood TEST.'}</span>
     </label>
     <button type="submit" className={classeDeBotao(etapa >= 6 ? 'perigo' : 'primario')} disabled={!confirmado || bloqueado || !!problema}>
-      {pendente ? 'Solicitando…' : conferencia === 'preco' ? 'Conferir preço no iFood TEST'
+      {pendente ? 'Solicitando…' : conferencia === 'contexto' ? 'Reconferir preços no iFood TEST'
+        : conferencia === 'preco' ? 'Conferir preço no iFood TEST'
         : conferencia === 'foto' ? 'Conferir novamente no iFood TEST'
         : conferencia === 'simples' ? 'Conferir item simples no iFood TEST'
         : conferencia === 'categoria' ? 'Conferir categoria no iFood TEST' : retomada ? 'Retomar criação da categoria' : 'Enviar ao iFood TEST'}
