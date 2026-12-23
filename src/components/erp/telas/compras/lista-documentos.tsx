@@ -13,7 +13,7 @@ import { DOCUMENTOS_POR_PAGINA, queryDosFiltrosDeDocumento, ROTULO_DA_SITUACAO, 
 import { COR } from '@/lib/erp/modulos';
 import { formatarDinheiro } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
-import { CAMPO } from '../../ui/campos';
+import { FiltrosDaListaDeCompras, LojaEFornecedor, resumoDaCompra, SeletorDaLista } from './filtros-listas';
 import { classeDeBotao } from '../../ui/estilos';
 import { Paginacao } from '../../ui/paginacao';
 import { Painel, Selo, Vazio, type Tom } from '../../ui/superficies';
@@ -68,60 +68,17 @@ export function FiltrosDosDocumentos({
   lojas: { id: string; nome: string }[];
   fornecedores: { id: string; nome: string }[];
 }) {
-  const SELECT = `${CAMPO} pr-8`;
+  const opcoes = { filtros: f, lojas, fornecedores };
   return (
-    <form role="search" action={base} className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(13rem,16rem)_repeat(2,minmax(11rem,1fr))_auto]">
-      <div className="col-span-2 lg:col-span-1">
-        <label htmlFor="docs-situacao" className="sr-only">
-          Situação
-        </label>
-        <select id="docs-situacao" name="situacao" defaultValue={f.situacao} className={SELECT}>
-          {(Object.keys(SITUACOES) as (keyof typeof SITUACOES)[]).map((k) => (
-            <option key={k} value={k}>
-              {SITUACOES[k]}
-            </option>
-          ))}
-        </select>
-      </div>
-      {lojas.length > 1 && (
-        <div className="col-span-2 lg:col-span-1">
-          <label htmlFor="docs-loja" className="sr-only">
-            Loja
-          </label>
-          <select id="docs-loja" name="loja" defaultValue={f.lojaId} className={SELECT}>
-            <option value="">Todas as lojas</option>
-            {lojas.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.nome}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      <div className="col-span-2 lg:col-span-1">
-        <label htmlFor="docs-fornecedor" className="sr-only">
-          Fornecedor
-        </label>
-        <select id="docs-fornecedor" name="fornecedor" defaultValue={f.fornecedorId} className={SELECT}>
-          <option value="">Todos os fornecedores</option>
-          {fornecedores.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.nome}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="col-span-2 flex gap-2 lg:col-span-1">
-        <button type="submit" className={classeDeBotao('secundario', 'flex-1 lg:flex-none')}>
-          Filtrar
-        </button>
-        {filtrado && (
-          <Link href={base} className={classeDeBotao('fantasma', 'shrink-0 px-3')}>
-            Limpar
-          </Link>
-        )}
-      </div>
-    </form>
+    <FiltrosDaListaDeCompras
+      id="docs-filtro"
+      base={base}
+      resumo={filtrado ? [SITUACOES[f.situacao], ...resumoDaCompra(opcoes)] : []}
+      limparHref={filtrado ? base : undefined}
+    >
+      <SeletorDaLista id="docs-situacao" nome="situacao" rotulo="Situação" valor={f.situacao} opcoes={SITUACOES} />
+      <LojaEFornecedor prefixo="docs" {...opcoes} />
+    </FiltrosDaListaDeCompras>
   );
 }
 

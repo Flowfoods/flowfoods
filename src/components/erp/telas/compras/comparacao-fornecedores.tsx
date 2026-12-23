@@ -338,7 +338,7 @@ export function TelaDosFornecedores({
   return (
     <div className="space-y-6">
       <PageHeader icone="comparar" cor={COR.compras} titulo="Comparar fornecedores" subtitulo={subtitulo}>
-        <FormularioDosFornecedores caminho={caminho} f={f} opcoes={r.opcoes} hoje={hoje} aberto={!insumo} />
+        <FormularioDosFornecedores caminho={caminho} f={f} opcoes={r.opcoes} hoje={hoje} />
         <NotaDaVisao soALoja={visaoDaLoja} alemDaLoja={alemDaLoja ? { nome: alemDaLoja, href: hrefDoRelatorio(caminho, f, { rede: false }, { semPagina: true }) } : null} />
         <ChipsDosFornecedores caminho={caminho} f={f} opcoes={r.opcoes} insumoNome={insumo?.nome} />
       </PageHeader>
@@ -358,7 +358,7 @@ export function TelaDosFornecedores({
               ? `Nenhum insumo com compra tem “${f.q}” no nome ou na marca. Tente outro pedaço do nome.`
               : r.opcoes.listaDeInsumos.length === 0
                 ? 'Ainda não há compra lançada nas suas lojas. Quando houver, os insumos comprados aparecem aqui.'
-                : 'Só se compara o mesmo insumo: procure pelo nome (sem precisar de acento) ou escolha na lista.'}
+                : 'Procure pelo nome ou abra Filtro e escolha o insumo na lista.'}
           </Vazio>
         </Painel>
       )}

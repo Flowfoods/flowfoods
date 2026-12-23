@@ -10,11 +10,16 @@ import { HistoricoRecolhivel } from '../historico/historico-recolhivel';
 import Link from 'next/link';
 import { PEDIDOS_POR_PAGINA, type HistoricoDeImpressoes } from '@/lib/erp/etiquetas';
 import { FORMATOS, NOME_DO_PEDIDO, quandoNaTela, ROTULO_DO_TRANSPORTE, seloDoPedido } from '@/lib/erp/etiqueta-campos';
-import { ATALHOS_DO_PERIODO } from '@/lib/erp/producao-equipe-campos';
+import { atalhosDoHistorico } from '@/lib/erp/producao-equipe-campos';
+import { formatarData } from '@/lib/erp/compra-campos';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '../../ui/cabecalho';
-import { classeDeBotao, LINK_DE_TEXTO } from '../../ui/estilos';
-import { FiltroEmLinks } from '../../ui/filtros';
+import { AtalhosDoFiltro } from '../../ui/atalhos-do-filtro';
+import { CampoData } from '../../ui/campo-data';
+import { CAMPO, ROTULO } from '../../ui/campos';
+import { LINK_DE_TEXTO } from '../../ui/estilos';
+import { BotaoFiltro } from '../../ui/filtro-popup';
+import { RodapeDoFiltro } from '../../ui/filtros';
 import { PaginacaoNumerada } from '../../ui/paginacao-numerada';
 import { Metrica, Selo, Vazio } from '../../ui/superficies';
 import { TrilhaDaPagina } from '../../shell/trilha';
@@ -22,7 +27,12 @@ import { ExplicacaoNoPonto } from '../../ui/ponto-de-ajuda';
 
 type Linha = HistoricoDeImpressoes['linhas'][number];
 
-const CAMPO_DO_FILTRO = 'ff-transicao block min-h-11 w-full rounded-[7px] border border-linha-forte bg-campo px-3 text-base text-texto sm:min-h-10 sm:text-sm';
+/** As opções de origem do pop-up, na ordem em que eram links: o valor vazio é "Tudo". */
+const ORIGENS: readonly { valor: '' | 'lote' | 'aberta'; rotulo: string }[] = [
+  { valor: '', rotulo: 'Tudo' },
+  { valor: 'lote', rotulo: 'Lotes produzidos' },
+  { valor: 'aberta', rotulo: 'Embalagens abertas' },
+];
 
 function consulta(params: Record<string, string | null | undefined>): string {
   const q = new URLSearchParams();
@@ -59,43 +69,46 @@ export function TelaHistoricoDeImpressoes({ h, base, contexto }: { h: HistoricoD
     <div className="space-y-5">
       <TrilhaDaPagina itens={[{ rotulo: h.loja.nome }]} />
       <PageHeader icone="historico" cor={COR.etiquetas} titulo="Histórico de impressões" subtitulo={[contexto, h.loja.nome, h.rotuloDoPeriodo].filter(Boolean).join(' · ')}>
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-3">
-            <FiltroEmLinks rotulo="Período" opcoes={ATALHOS_DO_PERIODO.map((a) => ({ href: `${aqui}${consulta({ periodo: a.chave, origem: h.origem })}`, rotulo: a.rotulo, ativo: h.periodo.atalho === a.chave }))} />
-            <FiltroEmLinks
-              rotulo="Origem da etiqueta"
-              opcoes={[
-                { href: `${aqui}${consulta({ ...periodoNaUrl })}`, rotulo: 'Tudo', ativo: !h.origem },
-                { href: `${aqui}${consulta({ ...periodoNaUrl, origem: 'lote' })}`, rotulo: 'Lotes produzidos', ativo: h.origem === 'lote' },
-                { href: `${aqui}${consulta({ ...periodoNaUrl, origem: 'aberta' })}`, rotulo: 'Embalagens abertas', ativo: h.origem === 'aberta' },
-              ]}
-            />
+        {/* FILTRO-POPUP (decisão 551): período e origem atrás do botão Filtro; os atalhos só preenchem as datas, "Aplicar
+            filtros" envia e volta à página 1. Fora do pop-up, só o resumo da origem e o aviso de ajuste do período. */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <BotaoFiltro id="impressoes-filtro">
+              <form action={aqui}>
+                <div className="space-y-4 p-4">
+                  <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
+                    <div className="min-w-0">
+                      <label htmlFor="impressoes-de" className={ROTULO}>
+                        De
+                      </label>
+                      <CampoData id="impressoes-de" name="de" defaultValue={formatarData(h.periodo.de)} aria-label="Data inicial (dd/mm/aaaa)" className="sm:!min-h-11" />
+                    </div>
+                    <div className="min-w-0">
+                      <label htmlFor="impressoes-ate" className={ROTULO}>
+                        Até
+                      </label>
+                      <CampoData id="impressoes-ate" name="ate" defaultValue={formatarData(h.periodo.ate)} aria-label="Data final (dd/mm/aaaa)" className="sm:!min-h-11" />
+                    </div>
+                  </div>
+                  <AtalhosDoFiltro opcoes={atalhosDoHistorico(h.hoje)} inicial={{ de: h.periodo.de, ate: h.periodo.ate }} />
+                  <div className="min-w-0 min-[400px]:max-w-[calc(50%-0.375rem)]">
+                    <label htmlFor="impressoes-origem" className={ROTULO}>
+                      Origem da etiqueta
+                    </label>
+                    <select id="impressoes-origem" name="origem" defaultValue={h.origem ?? ''} className={`${CAMPO} pr-8 sm:!min-h-11`}>
+                      {ORIGENS.map((o) => (
+                        <option key={o.valor} value={o.valor}>
+                          {o.rotulo}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <RodapeDoFiltro limparHref={filtrado ? aqui : undefined} />
+              </form>
+            </BotaoFiltro>
+            <p className="min-w-0 text-[13px] text-suave">Origem: {ORIGENS.find((o) => o.valor === (h.origem ?? ''))?.rotulo}</p>
           </div>
-          <form method="get" action={aqui} className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[repeat(2,minmax(0,12rem))_auto]">
-            {h.origem && <input type="hidden" name="origem" value={h.origem} />}
-            <div className="min-w-0">
-              <label htmlFor="impressoes-de" className="mb-1 block text-[12px] font-medium text-suave">
-                De
-              </label>
-              <input id="impressoes-de" type="date" name="de" defaultValue={h.periodo.de} className={CAMPO_DO_FILTRO} />
-            </div>
-            <div className="min-w-0">
-              <label htmlFor="impressoes-ate" className="mb-1 block text-[12px] font-medium text-suave">
-                Até
-              </label>
-              <input id="impressoes-ate" type="date" name="ate" defaultValue={h.periodo.ate} className={CAMPO_DO_FILTRO} />
-            </div>
-            <div className="col-span-2 flex items-center gap-3 sm:col-span-1">
-              <button type="submit" className={classeDeBotao('secundario', 'min-h-11 sm:min-h-10')}>
-                Filtrar
-              </button>
-              {filtrado && (
-                <Link href={aqui} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
-                  Limpar
-                </Link>
-              )}
-            </div>
-          </form>
           {h.periodo.aviso && <p className="text-[13px] text-atencao">{h.periodo.aviso.replace('produção', 'impressão')}</p>}
         </div>
       </PageHeader>
