@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { hash } from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { abrir, dados, sessaoDe } from './apoio';
+import { abrir, dados, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 
 test.use({ storageState: sessaoDe('dono') });
 
@@ -36,12 +36,6 @@ async function chegaAberta(page: Page, caminho: string) {
 /** O pedido que guarda a escolha: só a rota da Saúde, ao lado da lista (`<lista>/saude`). */
 const guardaSaude = (page: Page, lista: string) =>
   page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `${lista}/saude`);
-
-/** O card "Como funciona esta tela" abre sozinho na primeira visita e, no celular, cobre a linha: a pessoa o fecha. */
-const fecharAjudaQuandoAbrir = (page: Page) =>
-  page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async (card) => {
-    await card.getByRole('button', { name: /^Fechar/ }).first().click();
-  });
 
 test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo aparelho começa fechada', async ({ page, browser, baseURL }) => {
   await fecharAjudaQuandoAbrir(page);
