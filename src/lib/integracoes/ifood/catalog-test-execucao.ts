@@ -17,7 +17,7 @@ import { montarItemTeste, conferirItemTeste, conferirPrecoListaTeste, divergenci
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { conferirPausaListaTeste, inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
-import { conferirCategoriaCriada, conferirExclusividadePausa } from './catalog-test-conferencia';
+import { conferirCategoriaCriada, conferirExclusividadePausa, mudouSomentePausaDaEntrega } from './catalog-test-conferencia';
 
 type Registro = { metodo:string; etapa:string; http:number|null; tentativa:number; inicio:string; ms:number; requestId:string|null };
 type Recibo = { mensagem:string; chamadas:Registro[]; categoriaId?:string; imagem?:string; duracaoMs?:number };
@@ -254,8 +254,8 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       const listaAtual = await listarProprios();
       const ids = [...listaAtual.itens.keys()];
       exigir(ids.length === anteriores.length && anteriores.every(a=>ids.includes(a.id)));
-      const conferir = async (item:EntradaItemTeste, apos:number) => {
-        const dados = await ler('conferir item',base + '/items/' + item.id + '/flat');
+      const lerDetalhe = (item:EntradaItemTeste) => ler('conferir item',base + '/items/' + item.id + '/flat');
+      const conferir = (item:EntradaItemTeste, apos:number, dados:unknown) => {
         const opcaoId = item === composto && apos >= 6 ? item.grupos[0].opcoes[0].id : undefined;
         conferirItemTeste(merchantId,categoriaId,item,dados,{item:apos >= (item === simples ? 7 : 8),opcaoId,
           entregaSimples:pausaSimplesLida && item === simples ? true : undefined},precoBase(item));
@@ -263,7 +263,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       };
       exigir(alvoItem.id !== alvo.itemId && anteriores.every(a=>a.id !== alvo.itemId));
       const detalhes: unknown[] = [];
-      for (const item of anteriores) detalhes.push(await conferir(item,n-1));
+      for (const item of anteriores) detalhes.push(conferir(item,n-1,await lerDetalhe(item)));
       listaAtual.conferir(detalhes);
       // PATCH de opção é global. Se outro item passou a compartilhar a opção, nem o preço nem a pausa são locais.
       if (plano.alteracao?.alvo === 'opcao') {
@@ -290,7 +290,28 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
           recurso.precoCentavos = mudanca.centavos;
         }
       }
-      await conferir(alvoItem,n);
+      const depois = await lerDetalhe(alvoItem);
+      if (n === 8 && pausaSimplesLida && linhas[7].tentativa === 1 && mudouSomentePausaDaEntrega(detalhes[1],depois)) {
+        // A categoria deve continuar completa, inclusive o simples e a opção já pausados.
+        // Comparar com a prévia e repetir só as leituras. Qualquer divergência deixa o envio incerto.
+        exigir(enviado && catalogoAtual.groupId === alvo.grupoId && categoriaId !== alvo.categoriaId &&
+          antes.length === 2 && antes.some(c => c.id === alvo.categoriaId) && await aindaAutorizado());
+        const conferirLista = async () => {
+          const atual = await listarProprios();
+          atual.conferir([detalhes[0],depois]);
+        };
+        await conferirLista();
+        exigir(await aindaAutorizado() && isDeepStrictEqual(depois,await lerDetalhe(alvoItem)));
+        await conferirLista();
+        await revalidarCategorias();
+        await revalidar(false);
+        exigir(await aindaAutorizado());
+        recibo.duracaoMs = Math.max(0,agora()-inicio);
+        recibo.mensagem = 'Pausa do item com complementos confirmada na entrega.' +
+          (recibo.duracaoMs > 2000 ? ' A verificação excedeu dois segundos.' : '');
+        return {estado:'CONFIRMADO',recibo};
+      }
+      conferir(alvoItem,n,depois);
     }
     recibo.duracaoMs = Math.max(0,agora()-inicio);
     recibo.mensagem = n >= 4 && recibo.duracaoMs > 2000
