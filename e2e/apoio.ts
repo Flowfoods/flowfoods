@@ -51,9 +51,12 @@ export async function abrir(page: Page, caminho: string) {
  * o foco onde a pessoa estava.
  */
 export async function fecharAjudaQuandoAbrir(page: Page) {
-  await page.addLocatorHandler(page.locator('[data-ponto-de-ajuda]'), async (cartao) => {
+  // A ajuda ignora Escape enquanto há um diálogo por cima. Nesse caso a tecla fecharia o próprio filtro.
+  const ajuda = page.locator('body:not(:has(dialog[open])) [data-ponto-de-ajuda]');
+  await page.addLocatorHandler(ajuda, async (cartao) => {
     // O cartão pode ficar visível um instante antes de escutar o teclado.
     await expect(async () => {
+      if (!(await cartao.isVisible())) return;
       await page.keyboard.press('Escape');
       await expect(cartao).toBeHidden({ timeout: 500 });
     }).toPass({ timeout: 5_000 });
