@@ -280,6 +280,11 @@ describe('Review: resultado incerto, autoria e nova tentativa', () => {
         observacao: { ...observacao, observadoEm: 2999, respostas: [resposta] }, agora: 3100,
       })).toThrow('OBSERVACAO_ANTERIOR_A_PENDENCIA');
     }
+    const posterior = aprovarReviewSimulada(falha, identidade, { ...aprovacao, agora: 3300 });
+    const reeditada = editarReviewSimulada(posterior, identidade, { ...posterior.redacao, texto: 'Segunda versão corrigida.' });
+    expect(() => aprovarReviewSimulada(reeditada, identidade, { ...aprovacao, revisao: 2, agora: 3100 }))
+      .toThrow('RELOGIO_ANTERIOR_A_TENTATIVA');
+    expect(aprovarReviewSimulada(reeditada, identidade, { ...aprovacao, revisao: 2, agora: 3400 }).estado).toBe('APROVADA');
     const a = aprovarReviewSimulada(falha, identidade, { ...aprovacao, agora: 3000 });
     const tentativa = { ...inicio({ ...preflight, observadoEm: 2999 }, 3200), id: 'nova', correlacao: 'nova-correlacao' };
     expect(() => iniciarTentativaReviewSimulada(a, identidade, tentativa)).toThrow('APROVACAO_NAO_VIGENTE');

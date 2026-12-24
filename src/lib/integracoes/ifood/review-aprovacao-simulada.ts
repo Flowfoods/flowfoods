@@ -91,11 +91,11 @@ function ultima(m: ReviewSimulada, correlacao: unknown): Imutavel<Tentativa> {
   exigir(t && t.correlacao === ler(id, correlacao), 'CORRELACAO_DIVERGENTE');
   return t;
 }
-function marcoDaUltimaTentativa(m: ReviewSimulada) {
+function marcoDaPendencia(m: ReviewSimulada) {
   const t = m.tentativas.at(-1);
-  if (!t) return 0;
-  const r = t.resultado;
-  return r && 'reconciliadaEm' in r ? r.reconciliadaEm ?? t.criadaEm : t.criadaEm;
+  const r = t?.resultado;
+  const reconciliadaEm = r && 'reconciliadaEm' in r ? r.reconciliadaEm : undefined;
+  return Math.max(m.aprovacoes.at(-1)?.aprovadaEm ?? 0, reconciliadaEm ?? t?.criadaEm ?? 0);
 }
 function concluir(m: ReviewSimulada, resultado: Resultado): ReviewSimulada {
   const novo = copiar(m);
@@ -125,8 +125,7 @@ export function encerrarPorRespostaExistenteReviewSimulada(m: ReviewSimulada, id
   estadoPermitido(m, ['RASCUNHO', 'APROVADA', 'FALHOU']);
   const e = ler(z.object({ agora: instante, observacao: observacaoSchema }).strict(), entrada);
   const o = observar(m, e.observacao, e.agora);
-  const minimo = Math.max(m.aprovacoes.at(-1)?.aprovadaEm ?? 0, marcoDaUltimaTentativa(m));
-  exigir(o.observadoEm >= minimo, 'OBSERVACAO_ANTERIOR_A_PENDENCIA');
+  exigir(o.observadoEm >= marcoDaPendencia(m), 'OBSERVACAO_ANTERIOR_A_PENDENCIA');
   return encerrar(m, o, e.agora);
 }
 
@@ -149,7 +148,7 @@ export function aprovarReviewSimulada(m: ReviewSimulada, identidade: unknown, en
   estadoPermitido(m, ['RASCUNHO', 'FALHOU']);
   const e = ler(z.object({ papel: z.literal('HUMANO_SIMULADO'), responsavel: id, revisao: z.number().int().positive(), agora: instante }).strict(), entrada);
   exigir(e.revisao === m.revisao, 'REVISAO_DIVERGENTE');
-  exigir(e.agora >= marcoDaUltimaTentativa(m), 'RELOGIO_ANTERIOR_A_TENTATIVA');
+  exigir(e.agora >= marcoDaPendencia(m), 'RELOGIO_ANTERIOR_A_TENTATIVA');
   // Neste ensaio de recusa do texto, trocar somente o editor ou voltar à redação recusada não resolve a pendência.
   exigir(!m.tentativas.some(t => t.resultado?.tipo === 'FALHOU' && 'http' in t.resultado &&
     t.aprovacao.texto.trim() === m.redacao.texto.trim()), 'TEXTO_RECUSADO');
