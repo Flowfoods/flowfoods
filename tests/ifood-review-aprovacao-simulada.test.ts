@@ -264,6 +264,30 @@ describe('Review: recusas HTTP em simulação local', () => {
 });
 
 describe('Review: resultado incerto, autoria e nova tentativa', () => {
+  it.each(['CONFLITO', 'TIMEOUT', 'RESPOSTA_PERDIDA'] as const)('bloqueia decisão anterior à prova negativa após %s', motivo => {
+    const { identidade, observacao, preflight } = c();
+    const entrada = motivo === 'CONFLITO' ? { tipo: 'RECUSA_HTTP_SIMULADA', http: 409 } : { tipo: 'INCERTA', motivo };
+    const pendente = registrarResultadoReviewSimulada(emEnvio(), identidade, { ...entrada, correlacao: 'correlacao-1' });
+    const falha = reconciliarReviewSimulada(pendente, identidade, reconciliacao({
+      prova: { tipo: 'NAO_APLICADO_CONFIRMADO_SIMULADO', correlacao: 'correlacao-1' },
+    }));
+    expect(falha.tentativas[0].historico[1]).toMatchObject({ tipo: 'FALHOU', reconciliadaEm: 3000 });
+    const editada = editarReviewSimulada(falha, identidade, { ...falha.redacao, texto: 'Outra redação para o ensaio.' });
+    for (const m of [falha, editada]) {
+      expect(() => aprovarReviewSimulada(m, identidade, { ...aprovacao, revisao: m.revisao, agora: 2999 }))
+        .toThrow('RELOGIO_ANTERIOR_A_TENTATIVA');
+      expect(() => encerrarPorRespostaExistenteReviewSimulada(m, identidade, {
+        observacao: { ...observacao, observadoEm: 2999, respostas: [resposta] }, agora: 3100,
+      })).toThrow('OBSERVACAO_ANTERIOR_A_PENDENCIA');
+    }
+    const a = aprovarReviewSimulada(falha, identidade, { ...aprovacao, agora: 3000 });
+    const tentativa = { ...inicio({ ...preflight, observadoEm: 2999 }, 3200), id: 'nova', correlacao: 'nova-correlacao' };
+    expect(() => iniciarTentativaReviewSimulada(a, identidade, tentativa)).toThrow('APROVACAO_NAO_VIGENTE');
+    expect(iniciarTentativaReviewSimulada(a, identidade, {
+      ...tentativa, preflight: { ...preflight, observadoEm: 3100 },
+    }).tentativas).toHaveLength(2);
+  });
+
   it('timeout preserva intenção e bloqueia editar, aprovar e repetir', () => {
     const m = incerta();
     expect(m).toMatchObject({ estado: 'INCERTA', tentativas: [{ correlacao: 'correlacao-1', resultado: { tipo: 'INCERTA' } }] });

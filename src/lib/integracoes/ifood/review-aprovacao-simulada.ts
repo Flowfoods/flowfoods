@@ -36,7 +36,7 @@ type Resultado =
   | { tipo: 'FALHOU'; http: 400; motivo: 'VALIDACAO_DO_TEXTO' }
   | { tipo: 'FALHOU'; http: 422; motivo: 'MODERACAO_DO_TEXTO' }
   | { tipo: 'CONFIRMADA'; respostaId: string; prova: 'RECIBO_CORRELACIONADO_SIMULADO' }
-  | { tipo: 'FALHOU'; prova: 'NAO_APLICADO_CONFIRMADO_SIMULADO' }
+  | { tipo: 'FALHOU'; prova: 'NAO_APLICADO_CONFIRMADO_SIMULADO'; reconciliadaEm?: number }
   | { tipo: 'ENCERRADA_EXTERNAMENTE'; respostaId: string; motivo: 'RESPOSTA_EXISTENTE_SEM_ATRIBUICAO' };
 type Tentativa = {
   id: string; correlacao: string; criadaEm: number; aprovacao: Aprovacao;
@@ -91,6 +91,12 @@ function ultima(m: ReviewSimulada, correlacao: unknown): Imutavel<Tentativa> {
   exigir(t && t.correlacao === ler(id, correlacao), 'CORRELACAO_DIVERGENTE');
   return t;
 }
+function marcoDaUltimaTentativa(m: ReviewSimulada) {
+  const t = m.tentativas.at(-1);
+  if (!t) return 0;
+  const r = t.resultado;
+  return r && 'reconciliadaEm' in r ? r.reconciliadaEm ?? t.criadaEm : t.criadaEm;
+}
 function concluir(m: ReviewSimulada, resultado: Resultado): ReviewSimulada {
   const novo = copiar(m);
   const tentativa = novo.tentativas.at(-1);
@@ -119,7 +125,7 @@ export function encerrarPorRespostaExistenteReviewSimulada(m: ReviewSimulada, id
   estadoPermitido(m, ['RASCUNHO', 'APROVADA', 'FALHOU']);
   const e = ler(z.object({ agora: instante, observacao: observacaoSchema }).strict(), entrada);
   const o = observar(m, e.observacao, e.agora);
-  const minimo = Math.max(m.aprovacoes.at(-1)?.aprovadaEm ?? 0, m.tentativas.at(-1)?.criadaEm ?? 0);
+  const minimo = Math.max(m.aprovacoes.at(-1)?.aprovadaEm ?? 0, marcoDaUltimaTentativa(m));
   exigir(o.observadoEm >= minimo, 'OBSERVACAO_ANTERIOR_A_PENDENCIA');
   return encerrar(m, o, e.agora);
 }
@@ -143,7 +149,7 @@ export function aprovarReviewSimulada(m: ReviewSimulada, identidade: unknown, en
   estadoPermitido(m, ['RASCUNHO', 'FALHOU']);
   const e = ler(z.object({ papel: z.literal('HUMANO_SIMULADO'), responsavel: id, revisao: z.number().int().positive(), agora: instante }).strict(), entrada);
   exigir(e.revisao === m.revisao, 'REVISAO_DIVERGENTE');
-  exigir(e.agora >= (m.tentativas.at(-1)?.criadaEm ?? 0), 'RELOGIO_ANTERIOR_A_TENTATIVA');
+  exigir(e.agora >= marcoDaUltimaTentativa(m), 'RELOGIO_ANTERIOR_A_TENTATIVA');
   // Neste ensaio de recusa do texto, trocar somente o editor ou voltar à redação recusada não resolve a pendência.
   exigir(!m.tentativas.some(t => t.resultado?.tipo === 'FALHOU' && 'http' in t.resultado &&
     t.aprovacao.texto.trim() === m.redacao.texto.trim()), 'TEXTO_RECUSADO');
@@ -225,7 +231,7 @@ export function reconciliarReviewSimulada(m: ReviewSimulada, identidade: unknown
   }
   if (e.prova.tipo === 'NAO_APLICADO_CONFIRMADO_SIMULADO') {
     exigir(o.status === 'NOT_REPLIED', 'PROVA_CONTRADITORIA');
-    return concluir(m, { tipo: 'FALHOU', prova: e.prova.tipo });
+    return concluir(m, { tipo: 'FALHOU', prova: e.prova.tipo, reconciliadaEm: e.agora });
   }
   // Uma leitura vazia, mesmo completa/fresca, pode preceder a propagação da escrita.
   return m;

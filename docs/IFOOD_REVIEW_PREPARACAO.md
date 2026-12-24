@@ -26,6 +26,8 @@ Nos casos 400 e 422, trocar o editor ou alterar apenas espaços nas extremidades
 
 No conflito, uma resposta da loja encerra a pendência sem atribuir autoria à tentativa recusada. Uma leitura vazia isolada mantém a incerteza. O modelo rejeita um recibo positivo contraditório. Uma nova aprovação só é possível com prova conclusiva de que a tentativa não foi aplicada e uma leitura compatível.
 
+Se uma reconciliação comprovar que a tentativa falhou, o instante da prova fica no histórico. Nova aprovação, leitura para outra intenção e encerramento por resposta externa exigem dados a partir desse instante. Uma edição não reinicia esse prazo.
+
 ## Limites da evidência
 
 As entradas e os resultados são fictícios. Não há transporte HTTP. Os códigos representam somente os casos definidos acima. Qualquer integração futura precisa conferir o motivo real da resposta, a identidade, a autorização e o resultado observado no provedor.
