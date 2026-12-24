@@ -124,8 +124,8 @@ export function PainelReviewFila({ central, parceiroNome, lojas, consulta, child
       className={LINK_DA_FILA} prefetch={false}>Histórico de casos</Link>}
     <Aviso tom="alerta" titulo="Demonstração · dados simulados">
       As sugestões abaixo são exemplos editoriais para consulta.
-      {consulta && <p><Link href={`${vozDoCliente}?${new URLSearchParams({ loja: consulta.lojaId, exemplo: '1' })}`}
-        className={LINK_DA_FILA} prefetch={false}>Abrir demonstração da Voz do Cliente</Link></p>}
+      {consulta && <span className="block"><Link href={`${vozDoCliente}?${new URLSearchParams({ loja: consulta.lojaId, exemplo: '1' })}`}
+        className={LINK_DA_FILA} prefetch={false}>Abrir demonstração da Voz do Cliente</Link></span>}
     </Aviso>
     {consulta ? <SugestoesReview base={`${central}/review`} lojas={lojas} consulta={consulta} /> :
       <Vazio titulo="Nenhuma loja de teste disponível para consulta." />}
