@@ -3,6 +3,7 @@ import { LIMITES_DO_PRECO } from '../../erp/preco-campos';
 import { statusCatalog } from './catalog-item';
 import { ErroContratoCatalog, segmentoCatalog } from './catalog-listagem';
 import { modeloOficial } from './catalog-oficial-plano';
+import { conferirEnvelopeTeste } from './catalog-test-inventario';
 import { conferirUploadTeste } from './catalog-test-alteracao';
 import type { ChamadaIfood } from './http';
 
@@ -194,11 +195,20 @@ export function conferirItemTeste(
 
 /** O estado esperado é o da etapa comprovada pelo GET, inclusive ao conferir antes da próxima escrita. */
 export function conferirItemOficial(
-  merchantId: string, categoriaId: string, entrada: EntradaItemTeste, dados: unknown, etapa: number,
-): void {
+  merchantId: string, categoriaId: string, entrada: EntradaItemTeste, dados: unknown, etapa: number, catalogId?: string,
+) {
   if (!Number.isInteger(etapa) || etapa < 10 || etapa > 17) throw parametrosInvalidos();
   const esperado = validar(merchantId, categoriaId, entrada, {}, etapa === 10 ? 'simples' : 'grupo');
-  conferirDetalhe(categoriaId, dados, esperado, { etapa });
+  conferirEnvelopeTeste(dados, esperado.item.id, categoriaId, catalogId);
+  const flat = conferirDetalhe(categoriaId, dados, esperado, { etapa });
+  if (etapa < 14) return;
+  const segunda = flat.options.find(o => o.id === esperado.opcoes[1].id);
+  exigir(segunda);
+  return {
+    precoItem: Math.round(flat.item.price.value * 100),
+    precoOpcao: Math.round(segunda.price.value * 100),
+    statusOpcao: segunda.status,
+  };
 }
 
 function conferirDetalhe(categoriaId: string, dados: unknown,
@@ -277,4 +287,5 @@ function conferirDetalhe(categoriaId: string, dados: unknown,
       conferirVenda(o, opcao, estado.opcaoId === o.id);
     }
   }
+  return flat;
 }

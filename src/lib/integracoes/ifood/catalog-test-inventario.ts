@@ -148,14 +148,21 @@ function conferirExclusividade(dados: unknown, composto: EntradaItemTeste, simpl
   exigir(reservados.every(chave => !corpo.includes(chave)));
 }
 
+/** Validar antes de remover campos desconhecidos do GET flat, inclusive nas releituras. */
+export function conferirEnvelopeTeste(dados: unknown, itemId: string, categoriaId: string, catalogId?: string) {
+  exigirCompleto(dados);
+  const raiz = z.record(z.string(), z.unknown()).parse(dados);
+  exigir(raiz.categoryId === undefined || raiz.categoryId === categoriaId);
+  exigir(raiz.itemId === undefined || raiz.itemId === itemId);
+  exigir(!catalogId || raiz.catalogId === undefined || raiz.catalogId === catalogId);
+  exigir(raiz.data === undefined && raiz.items === undefined && raiz.results === undefined);
+}
+
 export function conferirExternoTeste(dados: unknown, itemId: string, categoriaId: string, composto?: EntradaItemTeste,
   simples?: EntradaItemTeste) {
-  exigirCompleto(dados);
+  conferirEnvelopeTeste(dados, itemId, categoriaId);
   const flat = respostaFlat.parse(dados);
   exigir(flat.item.id === itemId && flat.item.categoryId === categoriaId);
-  exigir(flat.categoryId === undefined || flat.categoryId === categoriaId);
-  exigir(flat.itemId === undefined || flat.itemId === itemId);
-  exigir(flat.data === undefined && flat.items === undefined && flat.results === undefined);
 
   const produtos = indexar(flat.products);
   const grupos = indexar(flat.optionGroups);

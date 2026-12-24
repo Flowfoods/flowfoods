@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { GestaoCatalogTest } from '@prisma/client';
 import { conferirUploadTeste, montarUploadTeste } from './catalog-test-alteracao';
+import { statusCatalog } from './catalog-item';
 import type { EntradaItemTeste } from './catalog-test-item';
 
 export const modeloOficial = {
@@ -43,9 +44,24 @@ export function dadosOficiais(etapa:number, entrada:unknown, loja:string) {
 }
 
 export type RegistroOficial = Pick<GestaoCatalogTest,'etapa'|'tentativa'|'operacao'|'dados'|'estado'|'recibo'>;
+// Só estes campos admitem duas raízes diferentes para o mesmo DEFAULT.
+// Cada PATCH protege os que já foram alterados nas etapas anteriores.
+const precoBase = z.strictObject({
+  precoItem: z.literal([modeloOficial.precoItem, modeloOficial.novoPrecoItem]),
+});
+const precosBase = precoBase.extend({
+  precoOpcao: z.literal([modeloOficial.precoSegunda, modeloOficial.novoPrecoSegunda]),
+});
+const bases = precosBase.extend({ statusOpcao: statusCatalog });
+export function esquemaRaizes(etapa: number) {
+  exigirOficial(etapa === 15 || etapa === 16 || etapa === 17);
+  return etapa === 15 ? precoBase : etapa === 16 ? precosBase : bases;
+}
+
 const comprovante = z.object({
   categoriaId:z.guid().toLowerCase().optional(), imagens:z.array(z.string()).max(2).optional(),
   vinculos:z.array(z.string()).max(15).optional(),
+  raizes:z.unknown().optional(),
 });
 export function sequenciaOficial(fila: RegistroOficial[]) {
   const vigentes:RegistroOficial[] = [];
@@ -66,6 +82,7 @@ export function sequenciaOficial(fila: RegistroOficial[]) {
   const ultima = vigentes.at(-1);
   const prova = comprovante.safeParse(ultima?.recibo).data;
   const conferir = ultima?.estado==='INCERTO' && ultima.tentativa===1 && (ultima.etapa<12 || !!prova?.vinculos) &&
+    (ultima.etapa<15 || esquemaRaizes(ultima.etapa).safeParse(prova?.raizes).success) &&
     (ultima.etapa===9 ? !!prova?.categoriaId : ultima.etapa>=14 ||
       prova?.imagens?.length===(ultima.etapa===11?2:1));
   const proxima = conferir ? ultima.etapa : !ultima ? 9 :
@@ -80,6 +97,8 @@ export function planoOficial(fila:RegistroOficial[],loja:string) {
   const etapa = atual.etapa;
   const leitura = atual.tentativa===2;
   const original = leitura ? fila.at(-2)! : atual;
+  const raizesOriginais = leitura && etapa >= 15
+    ? esquemaRaizes(etapa).parse(comprovante.parse(original.recibo).raizes) : undefined;
   const dados = ids.parse(vigentes[0].dados);
   exigirOficial(new Set(dados.ids).size===7 && !dados.ids.includes(loja));
   const [item,produto,grupo,op1,p1,op2,p2] = dados.ids;
@@ -117,6 +136,6 @@ export function planoOficial(fila:RegistroOficial[],loja:string) {
         ]},
       ]};
   }
-  return {etapa,leitura,categoriaId,ids:dados.ids,fotos,antes:entrada(etapa-1),reciboOriginal:original.recibo,
+  return {etapa,leitura,categoriaId,ids:dados.ids,fotos,antes:entrada(etapa-1),reciboOriginal:original.recibo,raizesOriginais,
     depois:(novas:string[])=>entrada(etapa,novas),imagensAnteriores:leitura && etapa>=10 && etapa<=13 ? imagens(etapa):[]};
 }
