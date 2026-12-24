@@ -7,6 +7,7 @@ import { etapasCatalog } from '@/lib/integracoes/ifood/catalog-test-plano';
 import { solicitarEtapaCatalogo } from './acoes-gestao';
 import { AtualizarAndamento } from './atualizar-andamento';
 import { FormularioGestao } from './formulario-gestao';
+import { PainelOficial } from './painel-oficial';
 
 const formato = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'medium',
@@ -134,7 +135,7 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
   const atual = etapa === 4 ? precoComposto : etapa === 5 ? precoQueijo : null;
   const emCurso = historico.some(l => l.estado === 'PENDENTE' || l.estado === 'EM_EXECUCAO');
   const slug = ctx.parceiro.slug;
-  return <Painel id="gestao-catalogo-test" titulo="Gestão do catálogo iFood TEST"
+  const anterior = <Painel id="gestao-catalogo-test" titulo="Gestão do catálogo iFood TEST"
     subtitulo={`${loja} · Loja iFood final ${merchantFinal}`}
     acessorio={<Selo>{confirmadas} de {etapasCatalog.length}</Selo>}>
     <div className="space-y-4 break-words text-sm">
@@ -146,7 +147,8 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
           <div><dt className="text-suave">Item com complementos</dt>
             <dd>{composto} · {dados.precoBaseComposto !== undefined
               ? <>Base {preco(dados.precoBaseComposto)} · Entrega (DEFAULT) {preco(precoComposto)}</>
-              : preco(precoComposto)}</dd></div>
+              : preco(precoComposto)}
+              {sequencia[7]?.etapa === 8 && sequencia[7].estado === 'CONFIRMADO' && ' · Pausado'}</dd></div>
           <div><dt className="text-suave">Complemento Queijo</dt><dd>{preco(precoQueijo)}
             {sequencia[5]?.etapa === 6 && sequencia[5].estado === 'CONFIRMADO' && ' · Pausado'}</dd></div>
         </>}
@@ -195,4 +197,12 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
       <Historico linhas={historico} />
     </div>
   </Painel>;
+  if (!dados.oficial?.clientId || !emOrdem || confirmadas !== etapasCatalog.length) return anterior;
+  return <>
+    <PainelOficial oficial={dados.oficial} slug={slug} ofertaId={ofertaId} loja={loja} merchantFinal={merchantFinal} />
+    <details>
+      <summary className="cursor-pointer py-3 text-sm font-semibold">Testes anteriores · 8 de 8</summary>
+      {anterior}
+    </details>
+  </>;
 }

@@ -2,7 +2,7 @@ import { solicitarComandoCozinhaTest, lerOperacaoCozinhaTest } from '@/lib/integ
 import { processarUmComandoCozinhaTest } from '@/lib/integracoes/ifood/worker-comando-cozinha-test';
 import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient, type Prisma } from '@prisma/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { custoPorCanal, salvarPrecos } from '@/lib/erp/canais';
 import { cadastrarFicha, obterFicha } from '@/lib/erp/fichas';
@@ -34,6 +34,13 @@ import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBa
 import { JPG_LIMPO, PNG_LIMPO } from './erp-fotos-teste';
 
 const url = process.env.ERP_DB_TESTE;
+// O painel após o oitavo recibo também consulta o app global. Essa consulta
+// precisa usar o mesmo PostgreSQL descartável que o restante da fixture.
+let db: PrismaClient;
+vi.mock('@/lib/integracoes/core/apps',async original=>({
+  ...await original<typeof import('@/lib/integracoes/core/apps')>(),
+  appPorId:(id:string)=>db.integracaoApp.findUnique({where:{id}}),
+}));
 const nome = 'QA de catálogo e fichas';
 const observadoEm = '2026-11-29T12:00:00.000Z';
 const proveniencia = { observadoEm, consultaSha256: expect.stringMatching(/^[0-9a-f]{64}$/) };
@@ -44,7 +51,7 @@ const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
   IFOOD_TEST_CLIENT_SECRET: 'fixture-local', INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64) };
 
 describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQL', () => {
-  let db: PrismaClient, perfil: PerfilDoBanco, appId: string;
+  let perfil: PerfilDoBanco, appId: string;
   const parceiros: string[] = [];
   const operadores: string[] = [];
 
