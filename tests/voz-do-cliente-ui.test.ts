@@ -31,6 +31,32 @@ beforeEach(() => {
 });
 
 describe('Voz do Cliente · origem, caso e revisão interna', () => {
+  it.each([
+    ['PUBLISHED', 5, false, 'Avaliação já publicada'],
+    ['INVALID', 2, false, 'O iFood não aceita resposta neste estado'],
+    ['DISCARDED', 1, false, 'O iFood não aceita resposta neste estado'],
+    ['UNKNOWN', 3, false, 'O iFood não aceita resposta neste estado'],
+    ['CREATED', 4, false, 'O iFood não aceita resposta neste estado'],
+    ['REPLIED', 3, false, 'O iFood indica uma resposta, mas o recibo não a confirma'],
+    ['REPLIED', 3, null, 'O iFood indica uma resposta, mas o recibo não a confirma'],
+    ['REPLIED', 3, true, 'Resposta já registrada'],
+    ['NOT_REPLIED', 2, true, 'Resposta já registrada'],
+    ['NOT_REPLIED', 5, false, 'cinco estrelas'],
+    ['NOT_REPLIED', 4, false, 'Confira o estado e o prazo'],
+    ['NOT_REPLIED', 4, null, 'O recibo não permite confirmar'],
+    [null, 3, false, 'O recibo não permite confirmar'],
+  ] as const)('informa o limite de resposta do recibo %s, nota %s, resposta %s', async (status, nota, temRespostaDaLoja, aviso) => {
+    api.ler.mockResolvedValue({ ...painel, origem: 'IFOOD_TEST', avaliacao: { ...painel.avaliacao, status, nota, temRespostaDaLoja } });
+    const tela = await html({ loja: alvo.lojaId, recibo: 'recibo-teste', item: '1' });
+    expect(tela).toContain(aviso);
+    expect(tela).toContain('O envio pelo ERP está desativado.');
+    expect(tela).toContain('href="https://portal.ifood.com.br/evaluation-policies" rel="noopener noreferrer" target="_blank"');
+    expect(tela).toContain('Política de Avaliações do iFood');
+    expect(tela).not.toMatch(/>Responder|>Publicar|>Enviar|\/answers/);
+    expect(api.abrir).not.toHaveBeenCalled();
+    expect(api.aprovar).not.toHaveBeenCalled();
+  });
+
   it('separa os dois exemplos e não abre caso ao consultar por link', async () => {
     const tela = await html({ loja: alvo.lojaId, exemplo: '1' });
     expect(api.ler).toHaveBeenCalledWith(ctx, alvo);

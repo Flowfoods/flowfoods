@@ -44,8 +44,16 @@ export function simularAprovacaoReview() {
     observacao: { ...c.observacao, observadoEm: 3000, respostas: [{ id: 'resposta-ficticia', from: 'MERCHANT', texto: aprovada.redacao.texto }] },
     prova: { tipo: 'SEM_PROVA_CONCLUSIVA' },
   });
+  // Alternativas independentes sobre a mesma intenção imutável, sem simular reenvios.
+  const recusas = ([400, 409, 422] as const).map(http => {
+    const r = registrarResultadoReviewSimulada(emEnvio, c.identidade, {
+      tipo: 'RECUSA_HTTP_SIMULADA', http, correlacao: 'correlacao-ficticia-1',
+    });
+    const resultado = r.tentativas.at(-1)?.resultado;
+    return { http, estado: r.estado, motivo: resultado && 'motivo' in resultado ? resultado.motivo : null };
+  });
   return {
-    origem: c.origem, efeitoExterno: 'NENHUM',
+    origem: c.origem, efeitoExterno: 'NENHUM', recusas,
     estados: [c.modelo.estado, aprovada.estado, emEnvio.estado, incerta.estado, leituraVazia.estado, respostaExistente.estado],
     intencoes: respostaExistente.tentativas.length,
     autoriaDoEnvio: 'NAO_ATRIBUIDA',

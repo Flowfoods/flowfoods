@@ -49,6 +49,8 @@ describe('Review no Barney · consulta de demonstração', () => {
     const conteudo = await html();
     expect(conteudo).toContain(`/crm-clube/voz-do-cliente?loja=${loja.id}&amp;historico=1`);
     expect(conteudo).toContain('Histórico de casos');
+    expect(conteudo).toContain('href="https://portal.ifood.com.br/evaluation-policies"');
+    expect(conteudo).toContain('Política de Avaliações do iFood');
     expect(api.exigirParceiro).toHaveBeenCalledWith('sandbox');
     expect(api.leituraDoParceiro).toHaveBeenCalledExactlyOnceWith('parceiro-teste');
     expect(api.transacao).toHaveBeenCalledWith(expect.any(Function), { repetivel: true });
@@ -172,6 +174,8 @@ describe('Review no Barney · consulta de demonstração', () => {
       { ...item, nota: null, status: null, visibilidade: null, temRespostaDaLoja: null },
       { ...item, status: 'CREATED', visibilidade: 'PUBLIC', temRespostaDaLoja: false },
       { ...item, status: 'NOT_REPLIED', temRespostaDaLoja: true },
+        { ...item, status: 'PUBLISHED', temRespostaDaLoja: false },
+        ...['INVALID', 'DISCARDED', 'UNKNOWN'].map(status => ({ ...item, status, temRespostaDaLoja: false })),
     ] };
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo, caixa });
     const tela = await html({ loja: loja.id, recibo: recibo.id, pagina: '2' });
@@ -182,6 +186,8 @@ describe('Review no Barney · consulta de demonstração', () => {
       'Com resposta', 'Sem resposta', 'Sem confirmação', 'Página 2 de 3']) expect(tela).toContain(valor);
     const linhaComFatosDistintos = tela.split('</li>').find(linha => linha.includes('>Não respondida<'));
     expect(linhaComFatosDistintos).toContain('Com resposta');
+    for (const rotulo of ['Criada', 'Publicada', 'Inválida', 'Descartada', 'Desconhecido']) expect(tela).toContain(`>${rotulo}<`);
+    expect(tela).not.toMatch(/>Responder|>Enviar resposta/);
     for (const pagina of [1, 3]) expect(tela).toContain(`?loja=${loja.id}&amp;recibo=${recibo.id}&amp;pagina=${pagina}#avaliacoes-individuais`);
     expect(tela).not.toMatch(/identidade-externa-ficticia|texto livre descartado/);
 

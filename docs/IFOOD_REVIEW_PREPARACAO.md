@@ -12,9 +12,25 @@ Este recorte prepara contrato, modelo puro e simulador com dados inventados. Nã
 - Reconciliação: uma leitura `NOT_REPLIED` sem respostas, mesmo completa e fresca, não comprova ausência de uma escrita que ainda pode aparecer. Resultado incerto continua bloqueado. Confirmação exige recibo sintético com a mesma correlação e ID de resposta observado. Texto igual não prova autoria.
 - Resposta existente: sem recibo correlacionado, encerra a pendência como `ENCERRADA_EXTERNAMENTE`, com motivo `RESPOSTA_EXISTENTE_SEM_ATRIBUICAO`, ID da resposta, instante e observação imutável. O preflight que encontra resposta MERCHANT encerra antes de criar intenção. A transição explícita de encerramento também atende rascunho/aprovação/falha conclusiva, preservando histórico e validando identidade, cobertura e frescor; não contorna envio ou resultado incerto, que exigem reconciliação. Esse estado não afirma quem publicou; impede sobrescrita, reaprovação ou repetição. Uma prova negativa conclusiva, consistente com a observação, permite nova aprovação e nova intenção, preservando a anterior.
 
+## Recusas simuladas
+
+O cenário `RECUSA_HTTP_SIMULADA` exige a identidade da avaliação e a correlação da intenção em envio. O ensaio aceita somente três códigos numéricos e recusa campos adicionais, inclusive o corpo de uma resposta.
+
+| Código simulado | Caso do ensaio | Resultado e próxima ação |
+| --- | --- | --- |
+| 400 | Validação do texto | `FALHOU`. Corrigir o texto e obter uma nova aprovação. |
+| 422 | Moderação do texto | `FALHOU`. Rever o conteúdo e submeter uma nova redação à aprovação. |
+| 409 | Conflito de estado | `INCERTA`. Bloquear nova tentativa e conferir se a loja já respondeu. |
+
+Nos casos 400 e 422, trocar o editor ou alterar apenas espaços nas extremidades mantém o bloqueio da redação recusada. A comparação usa o histórico da própria avaliação. O modelo preserva o texto original.
+
+No conflito, uma resposta da loja encerra a pendência sem atribuir autoria à tentativa recusada. Uma leitura vazia isolada mantém a incerteza. O modelo rejeita um recibo positivo contraditório. Uma nova aprovação só é possível com prova conclusiva de que a tentativa não foi aplicada e uma leitura compatível.
+
+Se uma reconciliação comprovar que a tentativa falhou, o instante da prova fica no histórico. Nova aprovação, leitura para outra intenção e encerramento por resposta externa exigem dados a partir desse instante. Uma edição não reinicia esse prazo.
+
 ## Limites da evidência
 
-Os marcadores de confirmação e prova são entradas explícitas de fixtures, não atestados de autenticidade, autorização humana real ou recibos verificados do iFood. O modelo não recebe HTTP nem mapeia 400/409/422 para sucesso, falha definitiva ou elegibilidade. Adaptadores futuros precisam validar a evidência externa; um booleano ou texto autodeclarado não basta.
+As entradas e os resultados são fictícios. Não há transporte HTTP. Os códigos representam somente os casos definidos acima. Qualquer integração futura precisa conferir o motivo real da resposta, a identidade, a autorização e o resultado observado no provedor.
 
 As funções retornam cópias congeladas, sem rede, relógio global, leitura de variáveis, banco ou escrita em disco. Duas chamadas sobre a mesma cópia antiga ainda podem produzir duas intenções independentes: este ensaio **não prova concorrência, persistência, idempotência distribuída ou integração real**. Antes de operação, são necessários armazenamento atômico, controle de versão, exclusão mútua, permissões reais, quota, reconciliação com o provedor e seus testes próprios.
 
@@ -27,10 +43,10 @@ npx --no-install tsx scripts/integracao-review-simular.ts
 npx --no-install vitest run tests/ifood-review-aprovacao-simulada.test.ts --no-file-parallelism
 ```
 
-O simulador percorre rascunho → aprovação → intenção → timeout → leitura vazia ainda incerta → resposta existente sem atribuição. Imprime somente estados e limites do ensaio. Os testes cobrem também falha conclusiva, nova aprovação/tentativa, correlação incorreta, versões, identidade, frescor, prazo, visibilidade e entradas desconhecidas.
+O cenário principal passa por rascunho, aprovação e intenção. Após o timeout, uma leitura vazia mantém a incerteza. A resposta encontrada depois encerra a pendência sem atribuir autoria. O campo `recusas` mostra três finais alternativos para a mesma intenção inicial, cada um com código, estado e motivo. Não há reenvios. Os testes exercitam também correlação, versões, identidade, prazo, visibilidade e entradas inválidas.
 
 ## Referência e continuação
 
-[Critérios oficiais de homologação Review](https://developer.ifood.com.br/en-US/docs/food/guides/modules/review/homologation). A revisão documental disponível encontrou conteúdo oficial indexado, mas abertura direta com HTTP 403; não equivale a contrato autenticado do app/loja. Reconferir contrato vigente, visibilidade, versões, tamanho/prazo/edição, respostas existentes e erros antes de preparar qualquer transporte. Não transportar notas históricas sobre cinco dias, dez minutos ou nota menor que cinco para regras operacionais.
+Os [critérios oficiais de homologação](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/review/homologation), o [fluxo das avaliações](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/review/flow) e o [guia de erros](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/review/errors) orientam os cenários. Antes de qualquer integração, reconferir o contrato vigente do aplicativo e da loja, a elegibilidade, o tamanho do texto, os prazos, a visibilidade e as respostas existentes.
 
 Próxima etapa desta preparação: revisão independente e portão completo do repositório. Operação, massa TEST, homologação e autorização por loja continuam dependentes de suas liberações próprias.

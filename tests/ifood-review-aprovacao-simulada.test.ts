@@ -170,7 +170,129 @@ describe('Review: resposta existente antes da intenção', () => {
   });
 });
 
+describe('Review: recusas HTTP em simulação local', () => {
+  const recusa = (http: number) => ({ tipo: 'RECUSA_HTTP_SIMULADA', http, correlacao: 'correlacao-1' });
+  const recusada = (http: number) => registrarResultadoReviewSimulada(emEnvio(), c().identidade, recusa(http));
+  const novaIntencao = () => ({
+    ...inicio({ ...c().preflight, observadoEm: 3200 }, 3300), id: 'tentativa-2', correlacao: 'correlacao-2',
+  });
+
+  it.each([400, 422])('HTTP %i exige novo texto e nova aprovação antes de outra intenção', http => {
+    const { identidade } = c();
+    const m = recusada(http);
+    expect(m).toMatchObject({ estado: 'FALHOU', tentativas: [
+      { correlacao: 'correlacao-1', resultado: { tipo: 'FALHOU', http }, historico: [{ tipo: 'FALHOU', http }] },
+    ] });
+    expect(() => iniciarTentativaReviewSimulada(m, identidade, novaIntencao())).toThrow('TRANSICAO_RECUSADA');
+    const reaprovar = (modelo: ReviewSimulada) =>
+      aprovarReviewSimulada(modelo, identidade, { ...aprovacao, revisao: modelo.revisao, agora: 3100 });
+    const outroEditor = editarReviewSimulada(m, identidade, { ...m.redacao, editor: 'outra-pessoa-ficticia' });
+    const comEspacos = editarReviewSimulada(m, identidade, { ...m.redacao, texto: '  ' + m.redacao.texto + '\n' });
+    for (const mesmoTexto of [m, outroEditor, comEspacos]) {
+      expect(() => reaprovar(mesmoTexto)).toThrow('TEXTO_RECUSADO');
+    }
+    const texto = 'Agradecemos o relato e vamos conferir o preparo.';
+    const nova = editarReviewSimulada(m, identidade, { ...m.redacao, texto });
+    expect(nova).toMatchObject({ estado: 'RASCUNHO', revisao: 2, aprovacao: null });
+    expect(() => iniciarTentativaReviewSimulada(nova, identidade, novaIntencao())).toThrow('TRANSICAO_RECUSADA');
+    const proxima = iniciarTentativaReviewSimulada(reaprovar(nova), identidade, novaIntencao());
+    expect(proxima.estado).toBe('EM_ENVIO');
+    expect(proxima.tentativas).toHaveLength(2);
+    expect(proxima.tentativas[0]).toEqual(m.tentativas[0]);
+    expect(proxima.tentativas[1]).toMatchObject({ correlacao: 'correlacao-2', aprovacao: { revisao: 2, texto }, resultado: null });
+    expect(() => registrarResultadoReviewSimulada(proxima, identidade, recusa(http))).toThrow('CORRELACAO_DIVERGENTE');
+    const segunda = registrarResultadoReviewSimulada(proxima, identidade, { ...recusa(http), correlacao: 'correlacao-2' });
+    const voltou = editarReviewSimulada(segunda, identidade, m.redacao);
+    expect(() => aprovarReviewSimulada(voltou, identidade, { ...aprovacao, revisao: 3, agora: 3400 })).toThrow('TEXTO_RECUSADO');
+  });
+
+  it('HTTP 409 impede reenvio e uma leitura vazia mantém a incerteza', () => {
+    const m = recusada(409);
+    const { identidade } = c();
+    expect(m).toMatchObject({ estado: 'INCERTA', tentativas: [
+      { correlacao: 'correlacao-1', resultado: { tipo: 'INCERTA', http: 409 } },
+    ] });
+    const pendente = reconciliarReviewSimulada(m, identidade, reconciliacao());
+    expect(pendente).toEqual(m);
+    expect(() => editarReviewSimulada(pendente, identidade, { ...m.redacao, texto: 'Outra resposta fictícia.' })).toThrow('TRANSICAO_RECUSADA');
+    expect(() => aprovarReviewSimulada(pendente, identidade, { ...aprovacao, agora: 3100 })).toThrow('TRANSICAO_RECUSADA');
+    expect(() => iniciarTentativaReviewSimulada(pendente, identidade, novaIntencao())).toThrow('TRANSICAO_RECUSADA');
+  });
+
+  it('HTTP 409 com resposta da loja preserva a recusa e encerra sem atribuir autoria', () => {
+    const m = recusada(409);
+    const { identidade } = c();
+    const observacao = { ...c().observacao, observadoEm: 2900, respostas: [resposta] };
+    const encerrada = reconciliarReviewSimulada(m, identidade, reconciliacao({ observacao }));
+    expect(encerrada).toMatchObject({
+      estado: 'ENCERRADA_EXTERNAMENTE',
+      encerramento: { motivo: 'RESPOSTA_EXISTENTE_SEM_ATRIBUICAO', respostaId: resposta.id },
+      tentativas: [{ historico: [{ tipo: 'INCERTA', http: 409 }, { tipo: 'ENCERRADA_EXTERNAMENTE' }] }],
+    });
+    expect(() => iniciarTentativaReviewSimulada(encerrada, identidade, novaIntencao())).toThrow('TRANSICAO_RECUSADA');
+    const prova = { tipo: 'RECIBO_CORRELACIONADO_SIMULADO', correlacao: 'correlacao-1', respostaId: resposta.id };
+    expect(() => reconciliarReviewSimulada(m, identidade, reconciliacao({ observacao, prova }))).toThrow('PROVA_CONTRADITORIA');
+  });
+
+  it.each([400, 409, 422])('HTTP %i exige identidade e correlação exatas e rejeita campos livres', http => {
+    const m = emEnvio();
+    const { identidade } = c();
+    for (const campo of ['parceiro', 'loja', 'avaliacao']) {
+      expect(() => registrarResultadoReviewSimulada(m, { ...identidade, [campo]: 'outra' }, recusa(http))).toThrow('IDENTIDADE_DIVERGENTE');
+    }
+    expect(() => registrarResultadoReviewSimulada(m, identidade, { ...recusa(http), correlacao: 'outra' })).toThrow('CORRELACAO_DIVERGENTE');
+    for (const extra of [{ correlacao: '' }, { correlacao: undefined }, { corpo: 'texto externo fictício' }, { respostaId: 'inventada' }]) {
+      expect(() => registrarResultadoReviewSimulada(m, identidade, { ...recusa(http), ...extra })).toThrow('ENTRADA_INVALIDA');
+    }
+    expect(m.tentativas[0].resultado).toBeNull();
+  });
+
+  it.each([200, 202, 401, 403, 404, 408, 429, 500, 502, '409', null, undefined])('recusa HTTP fora do conjunto simulado: %j', http => {
+    expect(() => registrarResultadoReviewSimulada(emEnvio(), c().identidade, { ...recusa(400), http })).toThrow('ENTRADA_INVALIDA');
+  });
+
+  it('informa as três recusas sem efeito externo', () => {
+    expect(simularAprovacaoReview()).toMatchObject({
+      origem: 'LOCAL_SIMULATION', efeitoExterno: 'NENHUM',
+      recusas: [
+        { http: 400, estado: 'FALHOU', motivo: 'VALIDACAO_DO_TEXTO' },
+        { http: 409, estado: 'INCERTA', motivo: 'CONFLITO_DE_ESTADO' },
+        { http: 422, estado: 'FALHOU', motivo: 'MODERACAO_DO_TEXTO' },
+      ],
+    });
+  });
+});
+
 describe('Review: resultado incerto, autoria e nova tentativa', () => {
+  it.each(['CONFLITO', 'TIMEOUT', 'RESPOSTA_PERDIDA'] as const)('bloqueia decisão anterior à prova negativa após %s', motivo => {
+    const { identidade, observacao, preflight } = c();
+    const entrada = motivo === 'CONFLITO' ? { tipo: 'RECUSA_HTTP_SIMULADA', http: 409 } : { tipo: 'INCERTA', motivo };
+    const pendente = registrarResultadoReviewSimulada(emEnvio(), identidade, { ...entrada, correlacao: 'correlacao-1' });
+    const falha = reconciliarReviewSimulada(pendente, identidade, reconciliacao({
+      prova: { tipo: 'NAO_APLICADO_CONFIRMADO_SIMULADO', correlacao: 'correlacao-1' },
+    }));
+    expect(falha.tentativas[0].historico[1]).toMatchObject({ tipo: 'FALHOU', reconciliadaEm: 3000 });
+    const editada = editarReviewSimulada(falha, identidade, { ...falha.redacao, texto: 'Outra redação para o ensaio.' });
+    for (const m of [falha, editada]) {
+      expect(() => aprovarReviewSimulada(m, identidade, { ...aprovacao, revisao: m.revisao, agora: 2999 }))
+        .toThrow('RELOGIO_ANTERIOR_A_TENTATIVA');
+      expect(() => encerrarPorRespostaExistenteReviewSimulada(m, identidade, {
+        observacao: { ...observacao, observadoEm: 2999, respostas: [resposta] }, agora: 3100,
+      })).toThrow('OBSERVACAO_ANTERIOR_A_PENDENCIA');
+    }
+    const posterior = aprovarReviewSimulada(falha, identidade, { ...aprovacao, agora: 3300 });
+    const reeditada = editarReviewSimulada(posterior, identidade, { ...posterior.redacao, texto: 'Segunda versão corrigida.' });
+    expect(() => aprovarReviewSimulada(reeditada, identidade, { ...aprovacao, revisao: 2, agora: 3100 }))
+      .toThrow('RELOGIO_ANTERIOR_A_TENTATIVA');
+    expect(aprovarReviewSimulada(reeditada, identidade, { ...aprovacao, revisao: 2, agora: 3400 }).estado).toBe('APROVADA');
+    const a = aprovarReviewSimulada(falha, identidade, { ...aprovacao, agora: 3000 });
+    const tentativa = { ...inicio({ ...preflight, observadoEm: 2999 }, 3200), id: 'nova', correlacao: 'nova-correlacao' };
+    expect(() => iniciarTentativaReviewSimulada(a, identidade, tentativa)).toThrow('APROVACAO_NAO_VIGENTE');
+    expect(iniciarTentativaReviewSimulada(a, identidade, {
+      ...tentativa, preflight: { ...preflight, observadoEm: 3100 },
+    }).tentativas).toHaveLength(2);
+  });
+
   it('timeout preserva intenção e bloqueia editar, aprovar e repetir', () => {
     const m = incerta();
     expect(m).toMatchObject({ estado: 'INCERTA', tentativas: [{ correlacao: 'correlacao-1', resultado: { tipo: 'INCERTA' } }] });

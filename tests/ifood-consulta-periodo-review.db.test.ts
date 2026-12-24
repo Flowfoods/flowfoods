@@ -641,6 +641,22 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     await q.gerar(notas, { semContagem: true });
     expect((await ler({ recibo: releitura.reciboId, pagina: '2' }))?.caixa).toBeNull();
   });
+  it('preserva os sete estados de Review no recibo e na leitura, distinguindo UNKNOWN de null', async () => {
+    const q = await preparar();
+    const estados = ['CREATED', 'NOT_REPLIED', 'REPLIED', 'PUBLISHED', 'INVALID', 'DISCARDED', 'UNKNOWN', null];
+    await q.solicitar();
+    await q.gerar(estados.map(() => 3), {
+      camposDoItem: i => ({
+        status: estados[i], createdAt: dia + `T18:00:0${i}Z`,
+        replies: estados[i] === 'REPLIED' ? [{ from: 'MERCHANT' }] : [],
+      }),
+    });
+    const { itensCaixa } = await q.cliente.consultaPeriodoReviewTest.findFirstOrThrow({ select: { itensCaixa: true } });
+    const maisRecentesPrimeiro = [...estados].reverse();
+    expect(itensCaixa).toMatchObject(maisRecentesPrimeiro.map(status => ({ status })));
+    const leitura = await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId);
+    expect(leitura?.caixa?.itens.map(item => item.status)).toEqual(maisRecentesPrimeiro);
+  });
   it('recibos antigos com ou sem avaliações conservam os agregados sem inferir uma caixa vazia', async () => {
     for (const total of [0, 1]) {
       const q = await preparar();
@@ -658,7 +674,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toMatchObject({ recibo: { total, cobertura: 'COMPLETA' }, caixa: null });
     }
   });
-  it('o banco recusa a publicação de dados pessoais, nota incoerente e avaliação repetida no recibo', async () => {
+  it('o banco recusa dados pessoais, estado fora do contrato, nota incoerente e avaliação repetida no recibo', async () => {
     const q = await preparar();
     await q.solicitar();
     const recibo = (await q.ler())!;
@@ -667,7 +683,10 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     await q.cliente.consultaPeriodoReviewTest.update({ where: { id: recibo.id }, data: {
       estado: 'EM_EXECUCAO', posse: randomUUID(), expiraEm: new Date(Date.now() + 60_000),
     } });
-    for (const itensCaixa of [[{ ...item, comentario: 'texto-ficticio' }], [{ ...item, versao: 'texto-ficticio' }], [{ ...item, nota: 2 }], [item, item]]) {
+    for (const itensCaixa of [
+      [{ ...item, comentario: 'texto-ficticio' }], [{ ...item, versao: 'texto-ficticio' }],
+      [{ ...item, status: 'ESTADO_FORA_DO_CONTRATO' }], [{ ...item, nota: 2 }], [item, item],
+    ]) {
       await expect(q.cliente.consultaPeriodoReviewTest.update({ where: { id: recibo.id }, data: {
         estado: 'CONCLUIDA', posse: null, expiraEm: null, concluidoEm: new Date(), cobertura: 'COMPLETA', httpLista: 200,
         httpResumo: 404, paginas: 1, total: itensCaixa.length, semNota: 0, distribuicao: [0, 0, 0, 0, itensCaixa.length], itensCaixa,

@@ -4,7 +4,8 @@ import { criarClienteIfood } from '@/lib/integracoes/ifood/http';
 import { Limitador } from '@/lib/integracoes/ifood/limitador';
 import {
   acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
-  conferirDetalheReview, conferirPaginaReview, conferirResumoReview,
+  conferirDetalheReview, conferirDetalheReviewPorPedido, conferirPaginaReview, conferirPaginaReviewPorPedido,
+  conferirResumoReview, itemDoReciboReviewTest,
 } from '@/lib/integracoes/ifood/review-leitura';
 import type { PedidoHttp, Transporte } from '@/lib/integracoes/ifood/transporte';
 
@@ -147,6 +148,46 @@ describe('Review v2 · conferência da listagem', () => {
     for (const corpo of [{ status: 400, errorType: 'INVALID_PARAMETER' }, pagina([avaliacao(1, { replies: undefined })])]) {
       expect(() => conferirPaginaReview(periodo, corpo)).toThrow(expect.objectContaining({ codigo: 'ESQUEMA' }));
     }
+  });
+});
+
+describe('Review v2 · estados da avaliação', () => {
+  const pedidoId = '1ba6f227-af7b-43d3-bc48-555555555555';
+
+  it.each(['CREATED', 'NOT_REPLIED', 'REPLIED', 'PUBLISHED', 'INVALID', 'DISCARDED', 'UNKNOWN'])(
+    'preserva %s na lista, no recibo e no detalhe sem conceder envio', status => {
+      const temRespostaDaLoja = status === 'REPLIED';
+      const dados = avaliacao(1, {
+        merchant: { id: loja }, order: { id: pedidoId }, status,
+        replies: temRespostaDaLoja ? [{ from: 'MERCHANT' }] : [],
+      });
+      const [listada] = conferirPaginaReviewPorPedido(periodo, pagina([dados])).avaliacoes;
+      const fatos = { nota: 2, status, versao: 'V2', visibilidade: 'PRIVATE', temRespostaDaLoja };
+      expect(listada).toEqual({ id: escolha.reviewId, pedidoId, criadaEm, ...fatos });
+      expect(itemDoReciboReviewTest(listada)).toEqual({
+        avaliacaoId: escolha.reviewId, criadaEm: '2026-11-20T12:10:00.000000000Z', ...fatos,
+      });
+      expect(conferirDetalheReview(escolha, dados)).toEqual({
+        estado: 'conferido', merchantId: loja, avaliacao: { id: escolha.reviewId, criadaEm, ...fatos },
+      });
+      expect(conferirDetalheReviewPorPedido({ ...periodo, listada, pedidoId }, dados))
+        .toEqual({ estado: 'conferido', criadaEm, nota: 2 });
+    },
+  );
+
+  it.each([null, 'ESTADO_FORA_DO_CONTRATO'])('não confunde %j com o estado oficial UNKNOWN', status => {
+    const dados = avaliacao(1, { merchant: { id: loja }, order: { id: pedidoId }, status });
+    const [listada] = conferirPaginaReviewPorPedido(periodo, pagina([dados])).avaliacoes;
+    expect(itemDoReciboReviewTest(listada).status).toBeNull();
+    expect(() => conferirDetalheReviewPorPedido({ ...periodo, listada, pedidoId }, dados))
+      .toThrow(expect.objectContaining({ codigo: 'ESQUEMA' }));
+  });
+
+  it('recusa a mudança de INVALID para DISCARDED entre lista e detalhe', () => {
+    const dados = avaliacao(1, { merchant: { id: loja }, order: { id: pedidoId }, status: 'INVALID' });
+    const [listada] = conferirPaginaReviewPorPedido(periodo, pagina([dados])).avaliacoes;
+    expect(() => conferirDetalheReviewPorPedido({ ...periodo, listada, pedidoId }, { ...dados, status: 'DISCARDED' }))
+      .toThrow(expect.objectContaining({ codigo: 'DIVERGENCIA' }));
   });
 });
 
