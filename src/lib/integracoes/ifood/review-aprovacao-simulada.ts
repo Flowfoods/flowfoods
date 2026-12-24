@@ -32,6 +32,9 @@ type Estado = 'RASCUNHO' | 'APROVADA' | 'EM_ENVIO' | 'CONFIRMADA' | 'FALHOU' | '
 type Aprovacao = RedacaoReviewSimulada & { identidade: IdentidadeReviewSimulada; revisao: number; responsavel: string; aprovadaEm: number };
 type Resultado =
   | { tipo: 'INCERTA'; motivo: 'TIMEOUT' | 'RESPOSTA_PERDIDA' }
+  | { tipo: 'INCERTA'; http: 409; motivo: 'CONFLITO_DE_ESTADO' }
+  | { tipo: 'FALHOU'; http: 400; motivo: 'VALIDACAO_DO_TEXTO' }
+  | { tipo: 'FALHOU'; http: 422; motivo: 'MODERACAO_DO_TEXTO' }
   | { tipo: 'CONFIRMADA'; respostaId: string; prova: 'RECIBO_CORRELACIONADO_SIMULADO' }
   | { tipo: 'FALHOU'; prova: 'NAO_APLICADO_CONFIRMADO_SIMULADO' }
   | { tipo: 'ENCERRADA_EXTERNAMENTE'; respostaId: string; motivo: 'RESPOSTA_EXISTENTE_SEM_ATRIBUICAO' };
@@ -141,6 +144,9 @@ export function aprovarReviewSimulada(m: ReviewSimulada, identidade: unknown, en
   const e = ler(z.object({ papel: z.literal('HUMANO_SIMULADO'), responsavel: id, revisao: z.number().int().positive(), agora: instante }).strict(), entrada);
   exigir(e.revisao === m.revisao, 'REVISAO_DIVERGENTE');
   exigir(e.agora >= (m.tentativas.at(-1)?.criadaEm ?? 0), 'RELOGIO_ANTERIOR_A_TENTATIVA');
+  // Neste ensaio de recusa do texto, trocar somente o editor ou voltar à redação recusada não resolve a pendência.
+  exigir(!m.tentativas.some(t => t.resultado?.tipo === 'FALHOU' && 'http' in t.resultado &&
+    t.aprovacao.texto.trim() === m.redacao.texto.trim()), 'TEXTO_RECUSADO');
   const aprovacao = { ...structuredClone(m.redacao), identidade: structuredClone(m.identidade), revisao: m.revisao, responsavel: e.responsavel, aprovadaEm: e.agora };
   return congelar({ ...copiar(m), estado: 'APROVADA', aprovacao, aprovacoes: [...structuredClone(m.aprovacoes), aprovacao] });
 }
@@ -172,11 +178,19 @@ export function registrarResultadoReviewSimulada(m: ReviewSimulada, identidade: 
   conferir(m, identidade);
   estadoPermitido(m, ['EM_ENVIO']);
   const e = ler(z.discriminatedUnion('tipo', [
+    z.object({ tipo: z.literal('RECUSA_HTTP_SIMULADA'), correlacao: id, http: z.literal([400, 409, 422]) }).strict(),
     z.object({ tipo: z.literal('INCERTA'), correlacao: id, motivo: z.enum(['TIMEOUT', 'RESPOSTA_PERDIDA']) }).strict(),
     z.object({ tipo: z.literal('CONFIRMADA'), correlacao: id, respostaId: id, prova: z.literal('RECIBO_CORRELACIONADO_SIMULADO') }).strict(),
     z.object({ tipo: z.literal('FALHOU'), correlacao: id, prova: z.literal('NAO_APLICADO_CONFIRMADO_SIMULADO') }).strict(),
   ]), entrada);
   ultima(m, e.correlacao);
+  if (e.tipo === 'RECUSA_HTTP_SIMULADA') {
+    // Somente os três cenários fictícios. Não receber nem guardar o corpo da resposta.
+    if (e.http === 400) return concluir(m, { tipo: 'FALHOU', http: 400, motivo: 'VALIDACAO_DO_TEXTO' });
+    if (e.http === 422) return concluir(m, { tipo: 'FALHOU', http: 422, motivo: 'MODERACAO_DO_TEXTO' });
+    // Um conflito pode indicar uma resposta de outro operador. Reler antes de concluir.
+    return concluir(m, { tipo: 'INCERTA', http: 409, motivo: 'CONFLITO_DE_ESTADO' });
+  }
   if (e.tipo === 'INCERTA') return concluir(m, { tipo: e.tipo, motivo: e.motivo });
   if (e.tipo === 'FALHOU') return concluir(m, { tipo: e.tipo, prova: e.prova });
   return concluir(m, { tipo: e.tipo, respostaId: e.respostaId, prova: e.prova });
@@ -199,6 +213,7 @@ export function reconciliarReviewSimulada(m: ReviewSimulada, identidade: unknown
   const respostas = o.respostas!.filter(r => r.from === 'MERCHANT');
   if (e.prova.tipo !== 'SEM_PROVA_CONCLUSIVA') exigir(e.prova.correlacao === t.correlacao, 'CORRELACAO_DIVERGENTE');
   if (e.prova.tipo === 'RECIBO_CORRELACIONADO_SIMULADO') {
+    exigir(t.resultado?.tipo === 'INCERTA' && t.resultado.motivo !== 'CONFLITO_DE_ESTADO', 'PROVA_CONTRADITORIA');
     const prova = e.prova;
     exigir(respostas.some(r => r.id === prova.respostaId), 'RECIBO_NAO_RECONCILIADO');
     return concluir(m, { tipo: 'CONFIRMADA', respostaId: prova.respostaId, prova: prova.tipo });
