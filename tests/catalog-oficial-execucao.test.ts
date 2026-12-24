@@ -32,8 +32,10 @@ const entradas = [{},{foto:foto('sanduiche')},{foto:foto('queijo'),segundaFoto:f
 const cat = (id:string,name:string,index:number)=>({id,name,index,status:'AVAILABLE',template:'DEFAULT'});
 const nova = cat(categoria,'Teste Homologação',2);
 const json = (dados:unknown,status=200)=>({status,cabecalhos:{},corpo:JSON.stringify(dados)});
-type Venda = {id:string;productId:string;contextModifiers:Record<string,unknown>[]};
+type Venda = {id:string;productId:string;price:{value:number};status:string;contextModifiers:Record<string,unknown>[]};
 type Flat = {item:Venda; products:{id:string;name:string}[]; options:Venda[]; optionGroups:unknown[]};
+type Ajuste = (dados:Flat)=>void;
+type Simulacao = { detalhe?:Ajuste; aposEscrita?:Ajuste };
 
 function simular(falha?:number,semId=false) {
   const categorias = [cat(anterior,'Origem',0),cat(interna,'Ensaio',1)];
@@ -49,6 +51,7 @@ function simular(falha?:number,semId=false) {
   const efeitos:string[]=[];
   let autorizada=true, etapa=9, fotos=0;
   let flat:Flat|undefined;
+  let simulacao:Simulacao={};
   const transporte:Transporte = async p=>{
     const url = new URL(p.url).pathname;
     if (url.startsWith('/authentication/')) return json({accessToken:'token-sintetico',expiresIn:3600});
@@ -63,7 +66,11 @@ function simular(falha?:number,semId=false) {
       if (rota==='/items/'+composto.item.id+'/flat') return json(composto);
       if (rota==='/categories/'+interna+'/items') return json({categoryId:interna,items:[simples.item,composto.item],
         products:[...simples.products,...composto.products],options:composto.options,optionGroups:composto.optionGroups});
-      if (rota==='/items/'+flat?.item.id+'/flat') return json(flat);
+      if (flat && rota==='/items/'+flat.item.id+'/flat') {
+        const detalhe=structuredClone(flat);
+        simulacao.detalhe?.(detalhe);
+        return json(detalhe);
+      }
       for (const c of categorias) if (rota==='/categories/'+c.id+'/items') {
         const atual = c.id===categoria?flat:c.id===anterior?externo:undefined;
         return json({categoryId:c.id,items:atual?[atual.item]:[],products:atual?.products??[],
@@ -86,10 +93,13 @@ function simular(falha?:number,semId=false) {
       venda.contextModifiers=[{catalogContext:'DEFAULT',...venda.contextModifiers?.[0],
         ...(corpo.status?{status:corpo.status}:{price:corpo.price})}];
     }
+    // A mudança no catálogo simulado aparece tanto no detalhe quanto na lista e persiste na reconferência.
+    if (flat) simulacao.aposEscrita?.(flat);
     if (falha===etapa) return json({},503);
     return json(p.metodo==='POST' && !semId ? nova : {},p.metodo==='POST'?201:200);
   };
-  const executar = async (conferir=false)=>{
+  const executar = async (conferir=false,ajustes:Simulacao={})=>{
+    simulacao=ajustes;
     const n=etapa-9;
     const linha:RegistroOficial = {etapa,tentativa:conferir?2:1,operacao:conferir?'OFICIAL_CONFERIR':operacoesOficiais[n],
       dados:conferir?historico.at(-1)!.dados:dadosOficiais(etapa,entradas[n],loja),estado:'EM_EXECUCAO',recibo:null};
@@ -105,6 +115,81 @@ function simular(falha?:number,semId=false) {
 }
 
 describe('execução isolada do roteiro oficial',()=>{
+  it.each<[number,string,Ajuste]>([
+    [11,'detalhe parcial',d=>Object.assign(d,{hasNextPage:true})],
+    [12,'continuação no produto principal',d=>Object.assign(d.products[0],{hasNextPage:true})],
+    [13,'outra categoria no envelope',d=>Object.assign(d,{categoryId:anterior})],
+    [14,'outro catálogo no envelope',d=>Object.assign(d,{catalogId:anterior})],
+    [14,'coleção paralela',d=>Object.assign(d,{results:[]})],
+    [16,'outro item no envelope',d=>Object.assign(d,{itemId:alvo.itemId})],
+  ])('etapa %i bloqueia antes de enviar foto ou alteração com %s',async(etapa,_,detalhe)=>{
+    const s=simular();
+    for (let i=9;i<etapa;i++) expect((await s.executar()).estado).toBe('CONFIRMADO');
+    const antes=s.efeitos.length;
+    const r=await s.executar(false,{detalhe});
+    expect(r.estado).toBe('FALHA');
+    expect(s.efeitos).toHaveLength(antes);
+  });
+
+  it.each<[number,string,Ajuste]>([
+    [14,'outra categoria no envelope',d=>Object.assign(d,{categoryId:anterior})],
+    [15,'detalhe parcial',d=>Object.assign(d,{hasNextPage:true})],
+    [15,'outro item no envelope',d=>Object.assign(d,{itemId:alvo.itemId})],
+    [15,'mudança no preço-base do item',d=>{d.item.price.value=24.9;}],
+    [16,'mudança no preço-base do item',d=>{d.item.price.value=24.9;}],
+    [17,'mudança no preço-base da opção',d=>{d.options[1].price.value=3;}],
+    [17,'mudança no status da opção na raiz',d=>{d.options[1].status='UNAVAILABLE';}],
+    [17,'detalhe parcial',d=>Object.assign(d,{hasNextPage:true})],
+  ])('etapa %i não confirma %s após o PATCH nem na releitura',async(etapa,_,aposEscrita)=>{
+    const s=simular();
+    for (let i=9;i<etapa;i++) expect((await s.executar()).estado).toBe('CONFIRMADO');
+    const antes=s.efeitos.length;
+    const r=await s.executar(false,{aposEscrita});
+    expect(r.estado).toBe('INCERTO');
+    expect(s.efeitos.slice(antes)).toEqual([expect.stringMatching(/^PATCH /)]);
+    const leitura=await s.executar(true);
+    expect(leitura.estado).toBe('FALHA');
+    expect(leitura.recibo.chamadas.length).toBeGreaterThan(0);
+    expect(leitura.recibo.chamadas.every(c=>c.metodo==='GET')).toBe(true);
+    expect(s.efeitos).toHaveLength(antes+1);
+  });
+
+  it('recusa a segunda leitura parcial sem repetir a alteração',async()=>{
+    const s=simular(15);
+    for(let etapa=9;etapa<15;etapa++) expect((await s.executar()).estado).toBe('CONFIRMADO');
+    expect((await s.executar()).estado).toBe('INCERTO');
+    const antes=s.efeitos.length;
+    let leituras=0;
+    const r=await s.executar(true,{detalhe:d=>{
+      if (++leituras===2) Object.assign(d,{partial:true});
+    }});
+    expect(leituras).toBe(2);
+    expect(r.estado).toBe('FALHA');
+    expect(r.recibo.chamadas.every(c=>c.metodo==='GET')).toBe(true);
+    expect(s.efeitos).toHaveLength(antes);
+  });
+
+  it.each([14,16,17])('preserva na raiz o preço e a pausa alterados nas respectivas etapas, com releitura em %i',async falha=>{
+    const s=simular(falha);
+    for (let etapa=9;etapa<=17;etapa++) {
+      const r=await s.executar(false,{aposEscrita:d=>{
+        if (etapa===14) d.item.price.value=24.9;
+        if (etapa===16) d.options[1].status='UNAVAILABLE';
+      }});
+      if (etapa!==falha) {
+        expect(r.estado).toBe('CONFIRMADO');
+        continue;
+      }
+      expect(r.estado).toBe('INCERTO');
+      const antes=s.efeitos.length;
+      const leitura=await s.executar(true);
+      expect(leitura.estado).toBe('CONFIRMADO');
+      expect(leitura.recibo.chamadas.every(c=>c.metodo==='GET')).toBe(true);
+      expect(s.efeitos).toHaveLength(antes);
+    }
+    expect(sequenciaOficial(s.historico).proxima).toBeNull();
+  });
+
   it.each([0,10,11,12,13,14,15,16,17])('conclui os três cenários com incerteza simulada em %i',async falha=>{
     const s=simular(falha);
     for (let etapa=9;etapa<=17;etapa++) {

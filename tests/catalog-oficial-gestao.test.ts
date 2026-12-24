@@ -73,7 +73,10 @@ function ambiente() {
     linha.concluidoEm = new Date();
     linha.estado = estado;
     linha.recibo = { mensagem: 'Resultado de teste.', chamadas: [{ http: 200 }, { http: null }], duracaoMs: 90,
-      ...(n === 9 ? { categoriaId } : {}), ...(n >= 10 && n <= 13 ? { imagens } : {}), ...(n>=12?{vinculos:[]}:{}) };
+      ...(n === 9 ? { categoriaId } : {}), ...(n >= 10 && n <= 13 ? { imagens } : {}), ...(n>=12?{vinculos:[]}:{}),
+      ...(estado === 'INCERTO' && n >= 15 && { raizes: {
+        precoItem: 2290, ...(n >= 16 && { precoOpcao: 250 }), ...(n === 17 && { statusOpcao: 'AVAILABLE' }),
+      } }) };
   }
   return { app, origem, fila, concluir, criar, vinculo, env, ctx,
     ler: () => lerGestaoCatalogTeste(ctx, ofertaId, env),
@@ -121,6 +124,22 @@ describe('Serviço de gestão do catálogo oficial TEST', () => {
     expect((await pedir(8)).ok).toBe(false);
     expect(criar).toHaveBeenCalledTimes(conferir ? 18 : 9);
     expect(fila.slice(0, 8)).toEqual(base);
+  });
+
+  it.each([15, 16, 17])('não libera a conferência da etapa %i sem as raízes da prévia', async etapa => {
+    const { pedir, concluir, ler, fila } = ambiente();
+    for (let n = 9; n <= etapa; n++) {
+      expect((await pedir(n)).ok).toBe(true);
+      concluir(n === etapa ? 'INCERTO' : 'CONFIRMADO');
+    }
+    const original = fila.at(-1)!;
+    const recibo = original.recibo as Record<string, unknown>;
+    for (const raizes of [undefined, {}, { precoItem: 2345 }, { precoItem: 2290, statusOpcao: 'AVAILABLE' }]) {
+      original.recibo = JSON.parse(JSON.stringify({ ...recibo, raizes }));
+      expect((await ler())?.oficial).toMatchObject({ proxima: null, conferir: false });
+      expect((await pedir(etapa, { conferir: true })).ok).toBe(false);
+      expect((await pedir(etapa)).ok).toBe(false);
+    }
   });
 
   it('não libera o painel ou a fila antes das oito confirmações', async () => {

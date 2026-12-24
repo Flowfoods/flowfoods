@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { ChamadaIfood } from './http';
 import { conferirCategoriasCatalog, segmentoCatalog } from './catalog-listagem';
-import { exigirOficial as exigir, modeloOficial, type planoOficial } from './catalog-oficial-plano';
+import { esquemaRaizes, exigirOficial as exigir, modeloOficial, type planoOficial } from './catalog-oficial-plano';
 import { montarEscritaOficial } from './catalog-oficial-escrita';
 import { conferirUploadTeste, montarUploadTeste } from './catalog-test-alteracao';
 import { inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
@@ -18,7 +18,8 @@ type Execucao = {
   consultar:(nome:string,c:ChamadaIfood)=>Promise<unknown>;
   revalidar:(antes:boolean)=>Promise<void>;
   aindaAutorizado:()=>Promise<boolean>;
-  recibo:{mensagem:string;categoriaId?:string;imagens?:string[];duracaoMs?:number;vinculos?:string[]};
+  recibo:{mensagem:string;categoriaId?:string;imagens?:string[];duracaoMs?:number;vinculos?:string[];
+    raizes?:ReturnType<typeof planoOficial>['raizesOriginais']};
   decorrido:()=>number;
 };
 
@@ -92,7 +93,16 @@ export async function executarRoteiroOficial(d:Execucao) {
   const conferir = async (item:EntradaItemTeste|null,etapa:number) => {
     exigir(categoria);
     const dados = item ? await detalhe(item.id) : null;
-    if (item) conferirItemOficial(merchantId,categoria,item,dados,etapa);
+    const venda = item && conferirItemOficial(merchantId,categoria,item,dados,etapa,catalogId);
+    const raizes = r.etapa >= 15 && venda ? esquemaRaizes(r.etapa).parse({
+      precoItem: venda.precoItem,
+      ...(r.etapa >= 16 && { precoOpcao: venda.precoOpcao }),
+      ...(r.etapa === 17 && { statusOpcao: venda.statusOpcao }),
+    }) : undefined;
+    if (r.etapa >= 15 && etapa === r.etapa) {
+      const anteriores = r.leitura ? r.raizesOriginais : recibo.raizes;
+      exigir(anteriores && isDeepStrictEqual(anteriores, raizes));
+    }
     if (item && etapa===r.etapa && recibo.vinculos) {
       const atuais = vinculos(dados);
       exigir(recibo.vinculos.every(v=>atuais.includes(v)));
@@ -101,7 +111,7 @@ export async function executarRoteiroOficial(d:Execucao) {
     const lista = await itens(categoria);
     exigir(lista.itens.size===(item?1:0) && (!item || lista.itens.has(item.id)));
     lista.conferir(item?[dados]:[]);
-    return {dados,tempo};
+    return {dados,tempo,raizes};
   };
   const anterior = await inventario();
   const imagens = [...r.imagensAnteriores];
@@ -118,6 +128,7 @@ export async function executarRoteiroOficial(d:Execucao) {
     if (categoria) {
       const previa = await conferir(r.antes,r.etapa-1);
       if (r.etapa>=12) recibo.vinculos=vinculos(previa.dados);
+      if (previa.raizes) recibo.raizes=previa.raizes;
     }
     await d.revalidar(true);
     for (const foto of r.fotos) {
@@ -155,6 +166,8 @@ export async function executarRoteiroOficial(d:Execucao) {
   exigir(isDeepStrictEqual(anterior,await inventario()));
   await d.revalidar(r.leitura);
   exigir(await d.aindaAutorizado());
+  // A prova só é necessária para reconferir um envio incerto. Manter o contrato de confirmação.
+  delete recibo.raizes;
   recibo.mensagem = r.leitura ? 'Etapa confirmada por duas leituras, sem novo envio.' :
     'Etapa confirmada na API do catálogo de entrega. Confira o resultado no Portal.';
 }
