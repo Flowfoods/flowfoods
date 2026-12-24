@@ -277,24 +277,37 @@ const fatosDoPedidoSchema = z.object({
   temRespostaDaLoja: itemDaCaixaReviewTest.shape.temRespostaDaLoja.unwrap(),
 });
 
-export function conferirDetalheReviewPorPedido(entrada: {
-  merchantId: string; listada: ReturnType<typeof projetarAvaliacao>; pedidoId: string; de: string; ate: string;
-}, resposta: unknown) {
-  const { merchantId, listada, pedidoId, de, ate } = entrada;
+type AvaliacaoListada = {
+  merchantId: string; listada: ReturnType<typeof projetarAvaliacao>; de: string; ate: string;
+};
+
+function conferirCoerenciaDoDetalhe({ listada, de, ate }: AvaliacaoListada, avaliacao: AvaliacaoListada['listada']) {
+  const criacao = lerInstante(avaliacao.criadaEm);
+  exigir(compararInstantes(criacao, lerInstante(de)) >= 0 && compararInstantes(criacao, lerInstante(ate)) <= 0,
+    'PERIODO', 'O detalhe Review indica uma avaliação fora do período consultado.');
+  // A avaliação pode mudar entre as duas leituras. Não registrar os campos privados na auditoria.
+  exigir(compararInstantes(criacao, lerInstante(listada.criadaEm)) === 0 && avaliacao.nota === listada.nota &&
+    avaliacao.status === listada.status && avaliacao.visibilidade === listada.visibilidade && avaliacao.versao === listada.versao &&
+    avaliacao.temRespostaDaLoja === listada.temRespostaDaLoja,
+    'DIVERGENCIA', 'Os dados da avaliação divergem entre a lista e o detalhe.');
+}
+
+/** A amostra não exige vínculo com um pedido nem expõe a avaliação no recibo. */
+export function conferirDetalheReviewDaAmostra(entrada: AvaliacaoListada, resposta: unknown) {
+  const detalhe = conferirDetalheReview({ merchantId: entrada.merchantId, reviewId: entrada.listada.id }, resposta);
+  if (detalhe.estado === 'conferido') conferirCoerenciaDoDetalhe(entrada, detalhe.avaliacao);
+  return detalhe.estado;
+}
+
+export function conferirDetalheReviewPorPedido(entrada: AvaliacaoListada & { pedidoId: string }, resposta: unknown) {
+  const { merchantId, listada, pedidoId } = entrada;
   const detalhe = conferirDetalheReview({ merchantId, reviewId: listada.id }, resposta);
   if (detalhe.estado !== 'conferido') return detalhe;
   const vinculo = vinculoSchema.safeParse(resposta);
   exigir(vinculo.success, 'ESQUEMA', 'O vínculo do detalhe Review tem formato inesperado.');
   exigir(lerPedidoDoReview(vinculo.data) === pedidoId, 'IDENTIDADE', 'O detalhe Review não confirma o pedido solicitado.');
-  const criacao = lerInstante(detalhe.avaliacao.criadaEm);
-  exigir(compararInstantes(criacao, lerInstante(de)) >= 0 && compararInstantes(criacao, lerInstante(ate)) <= 0,
-    'PERIODO', 'O detalhe Review indica uma avaliação fora do período consultado.');
-  const { nota, criadaEm, status, visibilidade, versao, temRespostaDaLoja } = detalhe.avaliacao;
-  // A avaliação pode mudar entre as duas leituras. Não registrar os campos privados na auditoria.
-  exigir(compararInstantes(criacao, lerInstante(listada.criadaEm)) === 0 && nota === listada.nota &&
-    status === listada.status && visibilidade === listada.visibilidade && versao === listada.versao &&
-    temRespostaDaLoja === listada.temRespostaDaLoja,
-    'DIVERGENCIA', 'Os dados da avaliação divergem entre a lista e o detalhe.');
+  conferirCoerenciaDoDetalhe(entrada, detalhe.avaliacao);
+  const { nota, criadaEm } = detalhe.avaliacao;
   exigir(fatosDoPedidoSchema.safeParse(detalhe.avaliacao).success,
     'ESQUEMA', 'Dados ausentes ou inválidos para conferir a avaliação do pedido.');
   return { estado: detalhe.estado, criadaEm, nota };

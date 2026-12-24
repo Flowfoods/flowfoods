@@ -9,7 +9,7 @@ import { CAMINHO_DAS_LOJAS } from './leitura-test';
 import { Limitador } from './limitador';
 import {
   acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
-  conferirDetalheReview, conferirDetalheReviewPorPedido, conferirPaginaReview, conferirPaginaReviewPorPedido,
+  conferirDetalheReviewDaAmostra, conferirDetalheReviewPorPedido, conferirPaginaReviewDaLoja, conferirPaginaReviewPorPedido,
   conferirResumoReview, ErroContratoReview,
 } from './review-leitura';
 import type { Transporte } from './transporte';
@@ -36,7 +36,7 @@ function prepararConsulta(args: readonly string[]) {
   const pedido = z.guid().optional().safeParse(opcoes.get('--pedido'));
   if (!pedido.success) return null;
   if (!appId || !ID_DO_APP.test(appId) || !merchantId || !de || !ate) return null;
-  const parametros = { merchantId, de, ate, pagina: 1 };
+  const parametros = { merchantId, de, ate, pagina: 1, tamanho: 10 };
   try {
     return { appId, parametros, pedidoId: pedido.data?.toLowerCase(), chamada: chamadaDaListagemReview(parametros) };
   } catch (erro) {
@@ -119,7 +119,7 @@ class TransporteInterrompido extends ErroDeAutenticacao {
   }
 }
 
-function registrarPagina(pagina: Omit<ReturnType<typeof conferirPaginaReview>, 'avaliacoes'> & { avaliacoes: readonly unknown[] }) {
+function registrarPagina(pagina: Omit<ReturnType<typeof conferirPaginaReviewDaLoja>, 'avaliacoes'> & { avaliacoes: readonly unknown[] }) {
   return {
     estado: pagina.estado, paginaInformada: pagina.paginaInformada, tamanhoInformado: pagina.tamanhoInformado,
     avaliacoesRecebidas: pagina.avaliacoes.length, total: pagina.total, paginas: pagina.paginas,
@@ -238,7 +238,7 @@ export async function executarConferenciaReviewTest(
   function conferirResumo() {
     return consultar('resumo', chamadaDoResumoReview({ merchantId }), dados => {
       const resumo = conferirResumoReview({ merchantId }, dados);
-      const semMetricas = pedidoId !== undefined && resumo.totalAvaliacoes === null && resumo.avaliacoesValidas === null && resumo.nota === null;
+      const semMetricas = resumo.totalAvaliacoes === null && resumo.avaliacoesValidas === null && resumo.nota === null;
       return {
         estado: semMetricas ? 'sem-metricas' : 'conferido',
         totalAvaliacoes: resumo.totalAvaliacoes, avaliacoesValidas: resumo.avaliacoesValidas,
@@ -337,19 +337,22 @@ export async function executarConferenciaReviewTest(
     if (pedidoId && evidencia.pedido) return conferirPorPedido(pedidoId, evidencia.pedido);
 
     const pagina = await consultar('listagem', chamada, dados => {
-      const recebida = conferirPaginaReview(parametros, dados);
+      const recebida = conferirPaginaReviewDaLoja(parametros, dados);
+      const conferirNumeracao = acompanharPaginacaoReview(parametros.tamanho);
+      conferirNumeracao(parametros.pagina, recebida.paginaInformada);
       return {
         ...registrarPagina(recebida),
-        valor: { estado: recebida.estado, reviewId: recebida.avaliacoes[0]?.id },
+        valor: { estado: recebida.estado, listada: recebida.avaliacoes[0] },
       };
     });
     if (!pagina) return;
 
-    if (pagina.reviewId) {
-      const detalhe = { merchantId, reviewId: pagina.reviewId };
+    const { listada } = pagina;
+    if (listada) {
+      const detalhe = { merchantId, reviewId: listada.id };
       const conferiu = await consultar('detalhe', chamadaDoDetalheReview(detalhe), dados => {
-        const resultado = conferirDetalheReview(detalhe, dados);
-        return { estado: resultado.estado, valor: resultado.estado === 'conferido' };
+        const estado = conferirDetalheReviewDaAmostra({ merchantId, listada, de, ate }, dados);
+        return { estado, valor: estado === 'conferido' };
       });
       if (!conferiu) return;
     } else {
