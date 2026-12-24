@@ -35,14 +35,16 @@ export async function processarGestaoCatalogTeste(parceiroId:string,d:Dependenci
     return concluir('FALHA',{mensagem:'A autorização ou a origem da oferta mudou.',chamadas:[]});
   }
   const historico = await cliente.gestaoCatalogTest.findMany({where:{ofertaId},orderBy:ordemCatalogTeste});
-  const linhas = etapasVigentesCatalogTeste(historico, origem.merchantId);
-  if (!linhas || historico.some(l => l.usuarioId !== usuarioId || l.consultaSha256 !== consultaSha256 ||
+  const oficiais = historico.filter(l=>l.etapa>8);
+  const linhas = etapasVigentesCatalogTeste(historico.filter(l=>l.etapa<=8), origem.merchantId);
+  if (!linhas || (oficiais.length && (linhas.length!==8 || linhas.some(l=>l.estado!=='CONFIRMADO'))) ||
+      historico.some(l => l.usuarioId !== usuarioId || l.consultaSha256 !== consultaSha256 ||
       l.conexaoId !== conexaoId)) {
     return concluir('FALHA',{mensagem:'O histórico da oferta não pôde ser confirmado.',chamadas:[]});
   }
   const confirmar = async ()=>{
-    const ultima = linhas.at(-1);
-    if (linhas.length !== tarefa.etapa || ultima?.id !== tarefa.id || ultima.operacao !== tarefa.operacao ||
+    const ultima = oficiais.at(-1) ?? linhas.at(-1);
+    if (ultima?.etapa !== tarefa.etapa || ultima.id !== tarefa.id || ultima.operacao !== tarefa.operacao ||
         ultima.tentativa !== tarefa.tentativa ||
         !destinoCatalogTeste(d.env,parceiroId,ofertaId,origem,usuarioId) || !integracaoIfoodAtiva(d.env) ||
         d.env.SERVICO_DA_INTEGRACAO !== '1') return false;
@@ -59,6 +61,6 @@ export async function processarGestaoCatalogTeste(parceiroId:string,d:Dependenci
       return !!valida;
     },banco) === true;
   };
-  const resultado = await executarEtapaCatalogTeste(origem,linhas,d,confirmar);
+  const resultado = await executarEtapaCatalogTeste(origem,linhas,d,confirmar,oficiais);
   await concluir(resultado.estado,resultado.recibo);
 }

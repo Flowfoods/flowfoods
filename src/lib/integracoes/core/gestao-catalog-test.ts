@@ -8,11 +8,13 @@ import { dadosParaConferencia, dadosParaConferenciaPausa, dadosParaConferenciaPa
   dadosParaReconferenciaPreco, etapasVigentesCatalogTeste, ordemCatalogTeste } from './retomada-catalog-test';
 import { dadosCatalogTeste, etapasCatalog, planoCatalogTeste } from '../ifood/catalog-test-plano';
 import { montarUploadTeste } from '../ifood/catalog-test-alteracao';
+import { dadosOficiais, operacoesOficiais, planoOficial, sequenciaOficial } from '../ifood/catalog-oficial-plano';
+import { appPorId, ehAppIfoodDeTeste } from './apps';
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 type Origem = Pick<NonNullable<Awaited<ReturnType<typeof ofertaDaReleitura>>>, 'atual' | 'appId' | 'merchantId'>;
 
-// Habilitação exclusiva em ambos os serviços. O navegador nunca recebe nem escolhe o app, a loja ou o autor.
+// Habilitação exclusiva em ambos os serviços. O navegador nunca escolhe o app, a loja ou o autor.
 export function destinoCatalogTeste(env: Ambiente, parceiro: string, oferta: string, origem: Origem, autor: string) {
   const alvo = env.IFOOD_CATALOG_TEST_ALVO;
   if (!origem.atual || !autor || !alvo) return false;
@@ -34,6 +36,12 @@ const pedidoConferencia = z.strictObject({ conferir: z.literal(true) });
 const pedidoReconferencia = z.strictObject({ reconferir: z.literal(true) });
 const pedidoRetomada = z.strictObject({ retomar: z.literal(true) });
 
+async function clienteOficial(appId:string) {
+  const app = await appPorId(appId);
+  if (!app || app.id!==appId || !ehAppIfoodDeTeste(app) || !z.guid().safeParse(app.clientId).success) return;
+  return app.clientId;
+}
+
 export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: string, env: Ambiente = process.env) {
   if (!env.IFOOD_CATALOG_TEST_ALVO || !contextoElegivelParaReleituraTest(ctx, ofertaId)) return null;
   return ctx.cliente.transacao(async tx => {
@@ -41,10 +49,24 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
     if (!origem || !destinoCatalogTeste(env, tx.parceiroId, ofertaId, origem, ctx.sessao.userId)) return null;
     const loja = await tx.loja.findFirst({ where: { id: origem.lojaId, ativa: true }, select: { nome: true } });
     if (!loja) return null;
-    const historico = await tx.gestaoCatalogTest.findMany({ where: { ofertaId }, orderBy: ordemCatalogTeste });
+    const todas = await tx.gestaoCatalogTest.findMany({ where: { ofertaId }, orderBy: ordemCatalogTeste });
+    const historico = todas.filter(l=>l.etapa<=8);
     const linhas = etapasVigentesCatalogTeste(historico, origem.merchantId);
-    if (!linhas || historico.some(l => l.conexaoId !== origem.conexaoId || l.consultaSha256 !== origem.consultaSha256 ||
+    if (!linhas || todas.some(l => l.conexaoId !== origem.conexaoId || l.consultaSha256 !== origem.consultaSha256 ||
       l.usuarioId !== ctx.sessao.userId)) return null;
+    const oficiais = todas.filter(l=>l.etapa>8);
+    const habilitado = linhas.length===8 && linhas.every(l=>l.estado==='CONFIRMADO');
+    const clientId = habilitado ? await clienteOficial(origem.appId) : undefined;
+    const painel = () => {
+      if (!clientId) return;
+      const {proxima,conferir} = sequenciaOficial(oficiais);
+      return {clientId,proxima,conferir,historico:oficiais.map(l=>{
+        const recibo = resumoRecibo.safeParse(l.recibo).data;
+        return {etapa:l.etapa,estado:l.estado,tentativa:l.tentativa,solicitadoEm:l.solicitadoEm,concluidoEm:l.concluidoEm,
+          mensagem:recibo?.mensagem ?? '',http:recibo?.chamadas.flatMap(c=>c.http===null?[]:[c.http]) ?? [],
+          duracaoMs:recibo?.duracaoMs ?? null};
+      })};
+    };
     const obter = (n: number) => linhas[n-1]?.estado === 'CONFIRMADO' ? linhas[n-1].dados : null;
     const simples = dadosProduto.safeParse(obter(2)).data;
     const composto = dadosProduto.safeParse(obter(3)).data;
@@ -52,6 +74,7 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
     const precoPorContexto = dadosParaReconferenciaPreco(historico, origem.merchantId);
     const lote = z.object({lote:z.uuidv4()}).safeParse(linhas[0]?.dados).data?.lote;
     return {
+      ...(habilitado ? {oficial:painel()} : {}),
       loja: loja.nome, merchantFinal: origem.merchantId.slice(-4), categoria: lote ? 'FlowFoods TEST ' + lote.slice(0,12) : null,
       simples: simples?.nome ?? null, composto: composto?.nome ?? null, precoSimples: simples?.centavos ?? null,
       precoComposto: dadosPreco.safeParse(obter(4)).data?.centavos ?? composto?.centavos ?? null,
@@ -84,7 +107,7 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
 export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: string, etapa: number,
   entrada: unknown, confirmado: boolean, env: Ambiente = process.env) {
   if (!env.IFOOD_CATALOG_TEST_ALVO || !contextoElegivelParaReleituraTest(ctx, ofertaId) ||
-      confirmado !== true || !Number.isInteger(etapa) || !etapasCatalog[etapa-1]) return bloqueado;
+      confirmado !== true || !Number.isInteger(etapa) || etapa<1 || etapa>17) return bloqueado;
   try {
     const retomar = etapa === 1 && pedidoRetomada.safeParse(entrada).success;
     const conferir = etapa === 1 && pedidoConferencia.safeParse(entrada).success;
@@ -93,7 +116,7 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
     const reconferirPreco = etapa === 4 && pedidoReconferencia.safeParse(entrada).success;
     const conferirPreco = reconferirPreco || (etapa === 4 && pedidoConferencia.safeParse(entrada).success);
     const conferirPausa = (etapa === 6 || etapa === 7) && pedidoConferencia.safeParse(entrada).success;
-    const novosDados = retomar || conferir || conferirSimples || conferirPreco || conferirPausa ? null : dadosCatalogTeste(etapa, entrada);
+    const novosDados = etapa>8 || retomar || conferir || conferirSimples || conferirPreco || conferirPausa ? null : dadosCatalogTeste(etapa, entrada);
     return await ctx.cliente.transacao(async tx => {
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${'gestao-catalog-test:' + tx.parceiroId + ':' + ofertaId},0))::text`;
       const origem = await ofertaDaReleitura(tx, ofertaId);
@@ -102,6 +125,23 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
       const historico = await tx.gestaoCatalogTest.findMany({where:{ofertaId},orderBy:ordemCatalogTeste});
       if (historico.some(l => l.consultaSha256 !== origem.consultaSha256 ||
           l.conexaoId !== origem.conexaoId || l.usuarioId !== usuarioId)) return bloqueado;
+      if (etapa>8) {
+        const base = etapasVigentesCatalogTeste(historico.filter(l=>l.etapa<=8),origem.merchantId);
+        if (base?.length!==8 || base.some(l=>l.estado!=='CONFIRMADO') || !await clienteOficial(origem.appId)) return bloqueado;
+        const oficiais = historico.filter(l=>l.etapa>8);
+        const passo = sequenciaOficial(oficiais);
+        const leitura = pedidoConferencia.safeParse(entrada).success;
+        if (etapa!==passo.proxima || leitura!==passo.conferir) return bloqueado;
+        const operacao = leitura ? 'OFICIAL_CONFERIR' : operacoesOficiais[etapa-9];
+        const tentativa = leitura ? 2 : 1;
+        const dados:Prisma.JsonObject = JSON.parse(JSON.stringify(leitura ? oficiais.at(-1)!.dados :
+          dadosOficiais(etapa,entrada,origem.merchantId)));
+        planoOficial([...oficiais,{etapa,operacao,tentativa,dados,estado:'EM_EXECUCAO',recibo:null}],origem.merchantId);
+        await tx.gestaoCatalogTest.create({data:{parceiroId:tx.parceiroId,ofertaId,usuarioId,etapa,operacao,tentativa,
+          dados,conexaoId:origem.conexaoId,consultaSha256:origem.consultaSha256}});
+        return {ok:true,mensagem:leitura?'Conferência registrada, sem novo envio.':'Etapa oficial registrada. Aguarde a conferência.'};
+      }
+      if (historico.some(l=>l.etapa>8)) return bloqueado;
       // O envio original nunca reabre uma falha. A confirmação de retomada nunca inicia uma nova sequência.
       const preparar = reconferir ? dadosParaReconferenciaSimples : dadosParaConferenciaSimples;
       const simples = conferirSimples ? preparar(historico, origem.merchantId) : undefined;

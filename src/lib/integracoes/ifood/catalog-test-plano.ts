@@ -71,7 +71,7 @@ function montarProduto(linha: LinhaCatalog): EntradaItemTeste {
 }
 
 /** O operador fornece texto e preço. Os alvos vêm das inclusões próprias e dos recibos da mesma sequência. */
-export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
+export function planoCatalogTeste(linhas: LinhaCatalog[], encerrado=false): PlanoCatalogTeste {
   const n = linhas.length;
   if (!n || n > etapasCatalog.length || linhas.some((l, i) => l.etapa !== i + 1 ||
     (l.operacao !== etapasCatalog[i][0] && !(i === 0 && l.operacao === 'CONFERIR_CATEGORIA') &&
@@ -84,7 +84,7 @@ export function planoCatalogTeste(linhas: LinhaCatalog[]): PlanoCatalogTeste {
       !(i === 6 && l.operacao === 'CONFERIR_PAUSA_SIMPLES' && l.tentativa === 2 &&
         linhas[5].operacao === 'CONFERIR_PAUSA_OPCAO' && linhas[5].tentativa === 2)) ||
     (['PRECO_ITEM','PAUSAR_OPCAO','PAUSAR_SIMPLES'].includes(l.operacao) && l.tentativa !== undefined && l.tentativa !== 1) ||
-    (i < n - 1 ? l.estado !== 'CONFIRMADO' : l.estado !== 'EM_EXECUCAO'))) {
+    (i < n - 1 || encerrado ? l.estado !== 'CONFIRMADO' : l.estado !== 'EM_EXECUCAO'))) {
     throw new Error('Sequência não confirmada.');
   }
   const lote = categoria.parse(linhas[0].dados).lote;

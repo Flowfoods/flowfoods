@@ -18,9 +18,11 @@ import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { conferirPausaListaTeste, inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
 import { conferirCategoriaCriada, conferirExclusividadePausa, conferirPausaComposto } from './catalog-test-conferencia';
+import { planoOficial, type RegistroOficial } from './catalog-oficial-plano';
+import { executarRoteiroOficial } from './catalog-oficial-execucao';
 
 type Registro = { metodo:string; etapa:string; http:number|null; tentativa:number; inicio:string; ms:number; requestId:string|null };
-type Recibo = { mensagem:string; chamadas:Registro[]; categoriaId?:string; imagem?:string; duracaoMs?:number };
+type Recibo = { mensagem:string; chamadas:Registro[]; categoriaId?:string; imagem?:string; imagens?:string[]; duracaoMs?:number };
 type Resultado = { estado:'CONFIRMADO'|'INCERTO'|'FALHA'; recibo:Recibo };
 type Alvo = { merchantId:string; appId:string; catalogoId:string; itemId:string;
   grupoId?:string; categoriaId?:string; itemContextoId?:string; produtoPrincipalIfoodId?:string|null;
@@ -32,14 +34,16 @@ const limiteChamadas = 40;
 
 /** A reserva durável vem do worker. Revalidar também no transporte, imediatamente antes de cada efeito. */
 export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[], d:DependenciasLeituraOferta,
-  aindaAutorizado:()=>Promise<boolean>):Promise<Resultado> {
+  aindaAutorizado:()=>Promise<boolean>, oficiais:RegistroOficial[]=[]):Promise<Resultado> {
   const recibo:Recibo = {mensagem:'',chamadas:[]};
+  const oficial = oficiais.length>0;
   const conferirCategoria = linhas.at(-1)?.operacao === 'CONFERIR_CATEGORIA';
   const conferirSimples = linhas.at(-1)?.operacao === 'CONFERIR_SIMPLES';
   const conferirPreco = linhas.at(-1)?.operacao === 'CONFERIR_PRECO_ITEM';
   const conferirPausaSimples = linhas.at(-1)?.operacao === 'CONFERIR_PAUSA_SIMPLES';
   const conferirPausa = conferirPausaSimples || linhas.at(-1)?.operacao === 'CONFERIR_PAUSA_OPCAO';
-  const somenteLeitura = conferirCategoria || conferirSimples || conferirPreco || conferirPausa;
+  const somenteLeitura = oficial ? oficiais.at(-1)?.operacao==='OFICIAL_CONFERIR' :
+    conferirCategoria || conferirSimples || conferirPreco || conferirPausa;
   let divergenciaPreco: string | undefined;
   let enviado = false, etapa = 'origem', inicio = 0;
   const agora = d.agora ?? Date.now;
@@ -50,21 +54,22 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       !segredoCombinaComAmbiente('TEST',app.nomeDoSegredo)) throw new Error('App inválido.');
     exigirConfiguracao([app.nomeDoSegredo],d.env);
     const n = linhas.length;
-    exigir(!somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : conferirPreco ? 4 : conferirPausaSimples ? 7 : 6));
-    const plano = planoCatalogTeste(linhas);
+    exigir(oficial ? n===8 : !somenteLeitura || n === (conferirCategoria ? 1 : conferirSimples ? 2 : conferirPreco ? 4 : conferirPausaSimples ? 7 : 6));
+    const plano = planoCatalogTeste(linhas,oficial);
     const pausaSimplesLida = linhas[6]?.operacao === 'CONFERIR_PAUSA_SIMPLES';
-    const pausaFinal = n === 8 && pausaSimplesLida;
+    const pausaFinal = !oficial && n === 8 && pausaSimplesLida;
     if (pausaFinal) exigir(linhas[7].tentativa === 1 && linhas[7].recibo === null);
     const merchantId = id.parse(alvo.merchantId);
     const catalogId = segmentoCatalog.parse(alvo.catalogoId);
     const catalogo = {merchantId,catalogId};
+    const roteiro = oficial ? planoOficial(oficiais,merchantId) : null;
     const base = '/catalog/v2.0/merchants/' + merchantId;
     const categorias = chamadaDaListagemCategoriasCatalog(catalogo);
     const limitador = new Limitador(d.agora);
     let credencial: string|undefined;
     let recusado = false;
     let chamadas = 0;
-    const efeitos = new Set<string>();
+    const efeitos = new Map<string,number>();
     const transporte: Transporte = async p => {
       exigir(!recusado && chamadas < limiteChamadas);
       const caminho = new URL(p.url).pathname;
@@ -77,8 +82,10 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         }
         exigir(!!credencial && p.cabecalhos.Authorization === credencial);
         if (p.metodo !== 'GET') {
-          exigir(!somenteLeitura && !efeitos.has(caminho) && caminho.startsWith(base + '/') && await aindaAutorizado());
-          efeitos.add(caminho);
+          const limite = roteiro?.etapa===11 && p.metodo==='POST' && caminho===base+'/image/upload' ? 2 : 1;
+          const vezes = efeitos.get(caminho) ?? 0;
+          exigir(!somenteLeitura && vezes<limite && caminho.startsWith(base + '/') && await aindaAutorizado());
+          efeitos.set(caminho,vezes+1);
           inicio = agora();
           enviado = true;
         }
@@ -111,7 +118,7 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
     exigir(lojas.filter(l=>l.id === merchantId).length === 1);
     const catalogos = await consultar('catálogos',chamadaDaListagemCatalog({merchantId}));
     const catalogoAtual = conferirGrupoCatalog(catalogo,catalogos);
-    if (conferirPausa || pausaFinal) exigir(catalogoAtual.groupId === alvo.grupoId);
+    if (oficial || conferirPausa || pausaFinal) exigir(catalogoAtual.groupId === alvo.grupoId);
     // Os PATCH abaixo são globais. Não inferir que outro canal deve herdar o preço.
     exigir(catalogoAtual.status === 'AVAILABLE');
     const unico = z.tuple([z.object({catalogId:z.literal(catalogId), context:z.tuple([z.literal('DEFAULT')]),
@@ -128,6 +135,11 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
       z.array(lojaDeclarada.extend({catalogId:z.literal(catalogId).optional(),merchantId:z.literal(merchantId).optional()})).parse(dados);
       return conferirCategoriasCatalog(catalogo,dados).categorias;
     };
+    if (roteiro) {
+      await executarRoteiroOficial({roteiro,catalogo,referencia:alvo.itemId,origem:alvo.categoriaId,
+        interna:plano.categoriaId,lista,ler,consultar,revalidar,aindaAutorizado,recibo,decorrido:()=>Math.max(0,agora()-inicio)});
+      return {estado:'CONFIRMADO',recibo};
+    }
     const antes = await lista();
     if (conferirPausa || pausaFinal) exigir(antes.every(c=>c.status === 'AVAILABLE' && (c.template == null || c.template === 'DEFAULT')));
     if (pausaFinal) exigir(plano.categoriaId !== alvo.categoriaId && antes.length === 2 &&

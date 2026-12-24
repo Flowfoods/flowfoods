@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { LIMITES_DO_PRECO } from '../../erp/preco-campos';
 import { statusCatalog } from './catalog-item';
 import { ErroContratoCatalog, segmentoCatalog } from './catalog-listagem';
+import { modeloOficial } from './catalog-oficial-plano';
 import { conferirUploadTeste } from './catalog-test-alteracao';
 import type { ChamadaIfood } from './http';
 
@@ -18,7 +19,7 @@ const grupo = z.strictObject({
 }).refine(g => g.min <= g.max);
 const entradaItem = opcao.extend({
   descricao: texto.max(500), precoCentavos: centavos.positive(),
-  grupos: z.array(grupo).refine(grupos => grupos.length !== 1),
+  grupos: z.array(grupo),
 });
 export type EntradaItemTeste = z.infer<typeof entradaItem>;
 
@@ -29,16 +30,24 @@ const parametros = z.strictObject({
 type Pausa = z.input<typeof parametros>['pausa'];
 const parametrosInvalidos = () => new ErroContratoCatalog('PARAMETROS', 'Dados inválidos para o item do catálogo TEST.');
 
-function validar(merchantId: string, categoriaId: string, entrada: EntradaItemTeste, pausa: Pausa) {
+function validar(merchantId: string, categoriaId: string, entrada: EntradaItemTeste, pausa: Pausa,
+  formato: 'ensaio' | 'simples' | 'grupo' = 'ensaio') {
   const resultado = parametros.safeParse({ merchantId, categoriaId, entrada, pausa });
   if (!resultado.success) throw parametrosInvalidos();
   const { merchantId: loja, entrada: item, pausa: estado } = resultado.data;
   const opcoes = item.grupos.flatMap(g => g.opcoes);
+  // O ensaio histórico admite zero ou pelo menos dois grupos. A homologação tem outro roteiro.
+  if (formato === 'ensaio' && item.grupos.length === 1) throw parametrosInvalidos();
+  if (formato === 'simples' && item.grupos.length !== 0) throw parametrosInvalidos();
+  if (formato === 'grupo' && (item.grupos.length !== 1 || opcoes.length !== 2)) throw parametrosInvalidos();
   if (estado.entregaSimples && (!estado.item || item.grupos.length !== 0)) throw parametrosInvalidos();
   if (estado.opcaoId && !opcoes.some(o => o.id === estado.opcaoId)) throw parametrosInvalidos();
   const ids = [item.id, item.produtoId, ...item.grupos.map(g => g.id), ...opcoes.flatMap(o => [o.id, o.produtoId])];
   if (new Set(ids).size !== ids.length || ids.includes(loja) || ids.includes(categoriaId.toLowerCase())) throw parametrosInvalidos();
-  for (const produto of [item, ...opcoes]) {
+  const produtos = [item, ...opcoes];
+  if (formato !== 'ensaio' && (produtos.some(p => !p.imagem || p.precoCentavos <= 0) ||
+      new Set(produtos.map(p => p.imagem)).size !== produtos.length)) throw parametrosInvalidos();
+  for (const produto of produtos) {
     if (produto.imagem === undefined) continue;
     try {
       conferirUploadTeste(loja, { imagePath: produto.imagem });
@@ -46,7 +55,7 @@ function validar(merchantId: string, categoriaId: string, entrada: EntradaItemTe
       throw parametrosInvalidos();
     }
   }
-  return { loja, item, opcoes, estado };
+  return { loja, item, opcoes, estado, ids };
 }
 
 type Opcao = z.infer<typeof opcao>;
@@ -68,7 +77,17 @@ function oferta(p: Opcao) {
 // https://developer.ifood.com.br/pt-BR/docs/references — Food / Catalog v2, FullItemDto.
 // O PUT de criação não envia sobrescritas por canal.
 export function montarItemTeste(merchantId: string, categoriaId: string, entrada: EntradaItemTeste): ChamadaIfood {
-  const { loja, item, opcoes } = validar(merchantId, categoriaId, entrada, {});
+  return montarCadastro(categoriaId, validar(merchantId, categoriaId, entrada, {}));
+}
+
+/** Compartilha a validação de imagens, identidades e vínculos sem liberar o novo formato no ensaio antigo. */
+export function prepararCadastroOficial(merchantId: string, categoriaId: string, entrada: EntradaItemTeste,
+  formato: 'simples' | 'grupo') {
+  const dados = validar(merchantId, categoriaId, entrada, {}, formato);
+  return { item: dados.item, opcoes: dados.opcoes, ids: dados.ids, cadastrar: () => montarCadastro(categoriaId, dados) };
+}
+
+function montarCadastro(categoriaId: string, { loja, item, opcoes }: ReturnType<typeof validar>): ChamadaIfood {
   const vinculos = item.grupos.map(({ id, min, max }, index) => ({ id, min, max, index }));
   return {
     metodo: 'PUT', familia: 'catalog', caminho: '/catalog/v2.0/merchants/' + loja + '/items',
@@ -113,7 +132,7 @@ function esquemaFlat(loja: string) {
       id: uuid, name: z.string(), status: z.literal('AVAILABLE'), optionGroupType: z.literal('OFFER_UNIT'),
       optionIds: z.array(uuid), min: z.int().optional(), max: z.int().optional(), externalCode: z.string().optional(),
     })),
-    options: z.array(venda),
+    options: z.array(venda.extend({index:z.unknown().optional()})),
   });
 }
 
@@ -170,7 +189,21 @@ export function conferirItemTeste(
   merchantId: string, categoriaId: string, entrada: EntradaItemTeste, dados: unknown,
   pausa: Pausa = {}, precoBase?: number,
 ): void {
-  const { loja, item, opcoes, estado } = validar(merchantId, categoriaId, entrada, pausa);
+  conferirDetalhe(categoriaId, dados, validar(merchantId, categoriaId, entrada, pausa), { precoBase });
+}
+
+/** O estado esperado é o da etapa comprovada pelo GET, inclusive ao conferir antes da próxima escrita. */
+export function conferirItemOficial(
+  merchantId: string, categoriaId: string, entrada: EntradaItemTeste, dados: unknown, etapa: number,
+): void {
+  if (!Number.isInteger(etapa) || etapa < 10 || etapa > 17) throw parametrosInvalidos();
+  const esperado = validar(merchantId, categoriaId, entrada, {}, etapa === 10 ? 'simples' : 'grupo');
+  conferirDetalhe(categoriaId, dados, esperado, { etapa });
+}
+
+function conferirDetalhe(categoriaId: string, dados: unknown,
+  { loja, item, opcoes, estado }: ReturnType<typeof validar>,
+  regra: { etapa: number } | { precoBase?: number }) {
   const resposta = esquemaFlat(loja).safeParse(dados);
   exigir(resposta.success);
   const flat = resposta.data;
@@ -193,6 +226,23 @@ export function conferirItemTeste(
     exigir(venda.id === esperada.id && venda.productId === p.id && venda.externalCode === esperada.id);
     exigir(venda.name === undefined || mesmoNome(venda.name, p.name));
     const contexto = venda.contextModifiers?.[0];
+    exigir(contexto?.externalCode === undefined || contexto.externalCode === venda.externalCode);
+    if ('etapa' in regra) {
+      const { etapa } = regra;
+      const pausa = (esperada === item && etapa === 17) || (esperada === opcoes[1] && etapa >= 16);
+      if (pausa) exigir((contexto?.status ?? venda.status) === 'UNAVAILABLE');
+      else exigir(venda.status === 'AVAILABLE' && (contexto?.status ?? venda.status) === 'AVAILABLE');
+
+      // Só a venda já reajustada pode conservar na raiz o valor de criação do roteiro.
+      // DEFAULT explícito prevalece. Uma raiz arbitrária nunca comprova o reajuste.
+      const inicial = esperada === item && etapa >= 14 ? modeloOficial.precoItem :
+        esperada === opcoes[1] && etapa >= 15 ? modeloOficial.precoSegunda : undefined;
+      const atual = esperada.precoCentavos / 100;
+      exigir((contexto?.price ?? venda.price).value === atual);
+      exigir(venda.price.value === atual || (inicial !== undefined && venda.price.value === inicial / 100));
+      return;
+    }
+    const { precoBase } = regra;
     // Catalog v2 / workflow: o status de DEFAULT prevalece sobre o da raiz para a entrega.
     // Só na releitura do simples com lista completa, exigindo pausa explícita no canal.
     if (estado.entregaSimples && esperada === item) {
@@ -208,7 +258,6 @@ export function conferirItemTeste(
       exigir(venda.price.value === esperada.precoCentavos / 100);
       exigir(contexto?.price === undefined || contexto.price.value === venda.price.value);
     }
-    exigir(contexto?.externalCode === undefined || contexto.externalCode === venda.externalCode);
   }
 
   conferirVenda(item, flat.item, estado.item === true);
@@ -223,7 +272,9 @@ export function conferirItemTeste(
     exigir(ids.size === observado.optionIds.length && ids.size === g.opcoes.length);
     for (const o of g.opcoes) {
       exigir(ids.has(o.id) && !buscarProduto(o.produtoId).optionGroups?.length);
-      conferirVenda(o, buscarOpcao(o.id), estado.opcaoId === o.id);
+      const opcao = buscarOpcao(o.id);
+      if ('etapa' in regra && opcao.index!=null) exigir(opcao.index===g.opcoes.indexOf(o));
+      conferirVenda(o, opcao, estado.opcaoId === o.id);
     }
   }
 }
