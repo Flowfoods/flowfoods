@@ -442,6 +442,13 @@ test('o gerente seleciona uma das marcas liberadas na mesma loja, no dia ou na c
         const tamanho = admin.viewportSize()!;
         await admin.setViewportSize({ width: 320, height: tamanho.height });
         try {
+          await recorte.focus();
+          await expect(recorte).toBeFocused();
+          await expect(recorte).toHaveValue(externa.id);
+          await expect.poll(() => recorte.evaluate(el => {
+            const campo = el.getBoundingClientRect();
+            return campo.left >= 0 && campo.right <= document.documentElement.clientWidth && campo.height >= 44;
+          })).toBe(true);
           await expect.poll(() => admin.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
           await expect.poll(() => resumoAcesso.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
         } finally {

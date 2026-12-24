@@ -41,7 +41,8 @@ function CamposDoRecorte({ opcoes, atual, adicionais, liberada }: OpcoesDoRecort
           Esta configuração define quais marcas o parceiro pode consultar. Para conferir os números, use os filtros do relatório.
         </p>
         <label htmlFor="consultoria-origem" className={ROTULO}>Loja e origem Analytics</label>
-        <select id="consultoria-origem" aria-describedby="aviso-acesso-consultoria" name="conexao" className={`${CAMPO} max-w-full`} value={principal} required
+        {/* O WebKit pode incluir a largura da opção longa na rolagem da página mesmo com o campo já limitado. */}
+        <select id="consultoria-origem" aria-describedby="aviso-acesso-consultoria" name="conexao" className={`${CAMPO} max-w-full [contain:paint]`} value={principal} required
           onChange={evento => { escolher(evento.target.value); atualizar([]); }}>
           <option value="">Escolha a origem do recorte</option>
           {opcoes.map(opcao => <option key={opcao.id} value={opcao.id}>{opcao.rotulo}</option>)}
