@@ -79,7 +79,7 @@ export function permiteRetomadaOficial(linha:RegistroOficial) {
   if (linha.etapa<14 || linha.etapa>17 || linha.estado!=='FALHA' || linha.tentativa!==1 ||
     linha.operacao!==operacoesOficiais[linha.etapa-9]) return false;
   const prova=falhaDeLeitura.safeParse(linha.recibo).data;
-  if (!prova || (prova.raizes!==undefined && (linha.etapa===14 ||
+  if (!prova || (prova.raizes!==undefined && (!prova.vinculos || linha.etapa===14 ||
     !esquemaRaizes(linha.etapa).safeParse(prova.raizes).success))) return false;
   const chamadas=prova.chamadas;
   return chamadas[0].etapa==='lojas' && chamadas[1].etapa==='catálogos' && chamadas[2].etapa==='categorias' &&
