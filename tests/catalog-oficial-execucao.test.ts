@@ -35,7 +35,8 @@ const json = (dados:unknown,status=200)=>({status,cabecalhos:{},corpo:JSON.strin
 type Venda = {id:string;productId:string;price:{value:number};status:string;contextModifiers:Record<string,unknown>[]};
 type Flat = {item:Venda; products:{id:string;name:string}[]; options:Venda[]; optionGroups:unknown[]};
 type Ajuste = (dados:Flat)=>void;
-type Simulacao = { detalhe?:Ajuste; aposEscrita?:Ajuste };
+type Simulacao = { detalhe?:Ajuste; aposEscrita?:Ajuste; erroCategorias?:number; retomar?:boolean;
+  parcial?:'catalogo'|'categorias' };
 
 function simular(falha?:number,semId=false) {
   const categorias = [cat(anterior,'Origem',0),cat(interna,'Ensaio',1)];
@@ -59,8 +60,10 @@ function simular(falha?:number,semId=false) {
     const rota=url.slice(base.length);
     if (!url.startsWith(base+'/')) return json({},403);
     if (p.metodo==='GET') {
-      if (rota==='/catalogs') return json([catalogo]);
-      if (rota.endsWith('/categories')) return json(categorias);
+      if (rota==='/catalogs') return json([simulacao.parcial==='catalogo'?{...catalogo,partial:true}:catalogo]);
+      if (rota.endsWith('/categories') && simulacao.parcial==='categorias')
+        return json(categorias.map(c=>({...c,hasNextPage:true})));
+      if (rota.endsWith('/categories')) return simulacao.erroCategorias ? json({},simulacao.erroCategorias) : json(categorias);
       if (rota==='/items/'+alvo.itemId+'/flat') return json(externo);
       if (rota==='/items/'+simples.item.id+'/flat') return json(simples);
       if (rota==='/items/'+composto.item.id+'/flat') return json(composto);
@@ -101,7 +104,8 @@ function simular(falha?:number,semId=false) {
   const executar = async (conferir=false,ajustes:Simulacao={})=>{
     simulacao=ajustes;
     const n=etapa-9;
-    const linha:RegistroOficial = {etapa,tentativa:conferir?2:1,operacao:conferir?'OFICIAL_CONFERIR':operacoesOficiais[n],
+    const tentativa = conferir ? historico.at(-1)!.tentativa+1 : ajustes.retomar?2:1;
+    const linha:RegistroOficial = {etapa,tentativa,operacao:conferir?'OFICIAL_CONFERIR':operacoesOficiais[n],
       dados:conferir?historico.at(-1)!.dados:dadosOficiais(etapa,entradas[n],loja),estado:'EM_EXECUCAO',recibo:null};
     historico.push(linha);
     const retorno=await executarEtapaCatalogTeste(alvo,anteriores,{
@@ -115,6 +119,52 @@ function simular(falha?:number,semId=false) {
 }
 
 describe('execução isolada do roteiro oficial',()=>{
+  it.each([14,15,16,17])('retoma a etapa %i após 502 na prévia e só admite GET depois do PATCH incerto',async alvo=>{
+    const s=simular(alvo);
+    for(let n=9;n<alvo;n++) expect((await s.executar()).estado).toBe('CONFIRMADO');
+    const total=s.efeitos.length;
+    const falha=await s.executar(false,{erroCategorias:502});
+    expect(falha.estado).toBe('FALHA');
+    expect(falha.recibo.chamadas.map(c=>[c.metodo,c.http])).toEqual([['GET',200],['GET',200],['GET',502]]);
+    expect(s.efeitos).toHaveLength(total);
+    expect(sequenciaOficial(s.historico)).toMatchObject({proxima:alvo,retomar:true,conferir:false});
+    const retomada=await s.executar(false,{retomar:true});
+    expect(retomada.estado).toBe('INCERTO');
+    expect(s.efeitos).toHaveLength(total+1);
+    expect(sequenciaOficial(s.historico)).toMatchObject({proxima:alvo,retomar:false,conferir:true});
+    const releitura=await s.executar(true);
+    expect(releitura.estado).toBe('CONFIRMADO');
+    expect(releitura.recibo.chamadas.every(c=>c.metodo==='GET')).toBe(true);
+    expect(s.efeitos).toHaveLength(total+1);
+  });
+  it.each([502,503,504])('preserva a falha %i e conclui o roteiro com uma única escrita por etapa',async erroCategorias=>{
+    const s=simular();
+    for(let n=9;n<14;n++) expect((await s.executar()).estado).toBe('CONFIRMADO');
+    for(let n=14;n<=17;n++){
+      expect((await s.executar(false,{erroCategorias})).estado).toBe('FALHA');
+      expect((await s.executar(false,{retomar:true})).estado).toBe('CONFIRMADO');
+      expect(s.historico.at(-2)?.estado).toBe('FALHA');
+    }
+    expect(s.efeitos).toHaveLength(14);
+    expect(sequenciaOficial(s.historico).proxima).toBeNull();
+  });
+  it.each(['catalogo','categorias'] as const)('recusa %s parcial durante a retomada',async parcial=>{
+    const s=simular();
+    for(let n=9;n<14;n++) expect((await s.executar()).estado).toBe('CONFIRMADO');
+    const total=s.efeitos.length;
+    await s.executar(false,{erroCategorias:502});
+    expect((await s.executar(false,{retomar:true,parcial})).estado).toBe('FALHA');
+    expect(s.efeitos).toHaveLength(total);
+  });
+  it('recusa detalhe parcial na retomada e não autoriza nova escrita',async()=>{
+    const s=simular();
+    for(let n=9;n<14;n++) expect((await s.executar()).estado).toBe('CONFIRMADO');
+    const total=s.efeitos.length;
+    await s.executar(false,{erroCategorias:502});
+    expect((await s.executar(false,{retomar:true,detalhe:d=>Object.assign(d,{hasNextPage:true})})).estado).toBe('FALHA');
+    expect(sequenciaOficial(s.historico)).toMatchObject({proxima:null,retomar:false,conferir:false});
+    expect(s.efeitos).toHaveLength(total);
+  });
   it.each<[number,string,Ajuste]>([
     [11,'detalhe parcial',d=>Object.assign(d,{hasNextPage:true})],
     [12,'continuação no produto principal',d=>Object.assign(d.products[0],{hasNextPage:true})],

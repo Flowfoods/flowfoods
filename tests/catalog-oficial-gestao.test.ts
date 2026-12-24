@@ -85,6 +85,37 @@ function ambiente() {
 }
 
 describe('Serviço de gestão do catálogo oficial TEST', () => {
+  it('só retoma com confirmação distinta após uma falha transitória exclusivamente de leitura',async()=>{
+    const {pedir,ler,concluir,fila}=ambiente();
+    for(let n=9;n<14;n++){expect((await pedir(n)).ok).toBe(true);concluir();}
+    expect((await pedir(14)).ok).toBe(true);
+    concluir('FALHA');
+    const escrita=fila.at(-1)!;
+    const chamadas=['lojas','catálogos','categorias'].map((etapa,i)=>({etapa,metodo:'GET',http:i===2?502:200,
+      ms:30,requestId:null,inicio:new Date(1000*i).toISOString(),tentativa:1}));
+    const recibo={mensagem:'Nenhuma alteração enviada. Confira a autorização, o catálogo e os dados da etapa.',chamadas};
+    for(const ultima of [{http:200},{http:403},{http:429},{http:null},{metodo:'PATCH'},{metodo:'PUT'},
+      {tentativa:2},{ms:-1},{inicio:'inválido'},{requestId:'inválido'},{etapa:'escrita'}]) {
+      escrita.recibo={...recibo,chamadas:[...chamadas.slice(0,2),{...chamadas[2],...ultima}]};
+      expect((await pedir(14,{retomar:true})).ok).toBe(false);
+    }
+    escrita.recibo=recibo;
+    expect((await ler())?.oficial).toMatchObject({retomar:true,conferir:false,proxima:14});
+    expect((await pedir(14)).ok).toBe(false);
+    expect((await pedir(14,{retomar:true,centavos:2490})).ok).toBe(false);
+    expect((await pedir(14,{conferir:true})).ok).toBe(false);
+    expect((await pedir(14,{retomar:true})).ok).toBe(true);
+    expect(fila.at(-1)).toMatchObject({tentativa:2,operacao:'OFICIAL_PRECO_ITEM',dados:escrita.dados});
+    expect((await ler())?.oficial?.historico.at(-1)?.retomada).toBe(true);
+    expect((await pedir(14,{retomar:true})).ok).toBe(false);
+    concluir('INCERTO');
+    expect((await pedir(14,{retomar:true})).ok).toBe(false);
+    expect((await pedir(14,{conferir:true})).ok).toBe(true);
+    expect(fila.at(-1)).toMatchObject({tentativa:3,operacao:'OFICIAL_CONFERIR'});
+    concluir();
+    expect((await ler())?.oficial?.proxima).toBe(15);
+    expect(escrita.recibo).toEqual(recibo);
+  });
   it.each([false, true])('preserva as oito etapas e atravessa o roteiro uma vez, com conferência %s', async conferir => {
     const { ler, pedir, concluir, fila, app, origem, criar, vinculo } = ambiente();
     const base = structuredClone(fila);

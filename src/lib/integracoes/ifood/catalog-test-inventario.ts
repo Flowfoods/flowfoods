@@ -37,7 +37,7 @@ const continuacao = new Set([
   'pagination', 'paging', 'page', 'currentpage', 'pagenumber', 'pageindex', 'pagesize', 'totalpages', 'pagecount',
 ]);
 const conclusao = new Set(['complete', 'iscomplete', 'last', 'islast', 'lastpage', 'islastpage']);
-function exigirCompleto(dados: unknown) {
+export function exigirCompleto(dados: unknown) {
   if (!dados || typeof dados !== 'object') return;
   if (Array.isArray(dados)) return dados.forEach(exigirCompleto);
   for (const [campo, valor] of Object.entries(dados)) {

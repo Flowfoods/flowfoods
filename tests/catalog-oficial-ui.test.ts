@@ -8,7 +8,7 @@ import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { lerGestaoCatalogTeste, solicitarGestaoCatalogTeste } from '@/lib/integracoes/core/gestao-catalog-test';
 import { dadosOficiais } from '@/lib/integracoes/ifood/catalog-oficial-plano';
 import { GestaoCatalogo } from '@/app/rodolfo/(painel)/erp/[slug]/fichas/ofertas-ifood/gestao';
-import { solicitarEtapaOficial } from '@/app/rodolfo/(painel)/erp/[slug]/fichas/ofertas-ifood/acoes-oficial';
+import { solicitarEtapaOficial, type ModoOficial } from '@/app/rodolfo/(painel)/erp/[slug]/fichas/ofertas-ifood/acoes-oficial';
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -106,6 +106,57 @@ describe('Roteiro oficial no catálogo TEST', () => {
     expect(html).toContain('Atualizar andamento');
   });
 
+  it.each([14, 15, 16, 17])('exige autorização manual de retomada após falha antes do envio na etapa %i', async etapa => {
+    const roteiro = oficial(etapa);
+    roteiro.historico.push({ ...recibo(etapa, 'FALHA'), http: [200, 502], duracaoMs: null });
+    expect(await tela(roteiro)).not.toContain('<form');
+    const html = await tela({ ...roteiro, retomar: true });
+    expect(html).toContain('antes de enviar a alteração');
+    expect(html).toContain('Retomar alteração');
+    expect(html).toContain('HTTP 200, 502');
+    expect(html).toContain('Autorizo retomar esta alteração em Teste Homologação na loja TEST final 9999');
+    if (etapa === 14) expect(html).toContain('De R$ 22,90 para R$ 24,90');
+    expect(html.match(/<form\b/g)).toHaveLength(1);
+    const campo = html.match(/<input[^>]*name="confirmado"[^>]*>/)?.[0];
+    expect(campo).toContain('value="retomar-' + etapa + '"');
+    expect(campo).toContain('required');
+    expect(campo).not.toContain('checked');
+    expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('disabled');
+    expect(html).not.toMatch(/value="enviar-|value="conferir-|name="preco"/);
+  });
+
+  it('rejeita retomada fora da sequência, durante a execução ou em conflito com a conferência', async () => {
+    const roteiro = oficial(14);
+    const falha = recibo(14, 'FALHA');
+    const historico = [...roteiro.historico, falha];
+    for (const dados of [
+      roteiro, { ...roteiro, proxima: null, historico }, { ...roteiro, proxima: 15, historico },
+      { ...roteiro, conferir: true, historico }, { ...oficial(13), historico: [...oficial(13).historico, recibo(13, 'FALHA')] },
+      ...['INCERTO', 'PENDENTE', 'EM_EXECUCAO'].map(estado => ({ ...roteiro, historico: [...roteiro.historico, recibo(14, estado)] })),
+      { ...roteiro, historico: [...historico, { ...recibo(14, 'FALHA', 2), retomada: true }] },
+    ]) expect(await tela({ ...dados, retomar: true })).not.toContain('<form');
+  });
+
+  it('após retomada incerta permite somente a consulta e identifica os três recibos', async () => {
+    const roteiro = oficial(14);
+    roteiro.historico.push({ ...recibo(14, 'FALHA'), http: [502] }, { ...recibo(14, 'INCERTO', 2), retomada: true });
+    const consulta = await tela({ ...roteiro, conferir: true });
+    expect(consulta).toContain('value="conferir-14"');
+    expect(consulta).toContain('Retomada manual · Alterar preço do produto');
+    expect(consulta).not.toMatch(/value="retomar-|value="enviar-|Conferência por leitura ·/);
+    roteiro.historico.push(recibo(14, 'CONFIRMADO', 3));
+    const confirmado = await tela({ ...roteiro, proxima: 15 });
+    expect(confirmado).toContain('value="enviar-15"');
+    expect(confirmado).toContain('HTTP 502');
+    expect(confirmado).toContain('Retomada manual · Alterar preço do produto');
+    expect(confirmado).toContain('Conferência por leitura · Alterar preço do produto');
+    const direta = oficial(14);
+    direta.historico.push(recibo(14, 'INCERTO'), recibo(14, 'CONFIRMADO', 2));
+    const lida = await tela({ ...direta, proxima: 15 });
+    expect(lida).toContain('Conferência por leitura · Alterar preço do produto');
+    expect(lida).not.toContain('Retomada manual');
+  });
+
   it('não oferece envio em caso de divergência ou fim do fluxo', async () => {
     for (const dados of [{ ...oficial(9), proxima: 10 }, { ...oficial(9), conferir: true },
       { ...oficial(10), proxima: null }, { ...oficial(14), proxima: 13 }]) {
@@ -118,13 +169,13 @@ describe('Roteiro oficial no catálogo TEST', () => {
   });
 });
 
-function formulario(etapa: number, conferir = false) {
+function formulario(etapa: number, modo: ModoOficial = 'enviar') {
   const dados = new FormData();
-  dados.set('confirmado', (conferir ? 'conferir-' : 'enviar-') + etapa);
+  dados.set('confirmado', modo + '-' + etapa);
   return dados;
 }
-const enviar = (etapa: number, conferir = false, dados = formulario(etapa, conferir)) =>
-  solicitarEtapaOficial(slug, ofertaId, etapa, conferir, dados);
+const enviar = (etapa: number, modo: ModoOficial = 'enviar', dados = formulario(etapa, modo)) =>
+  solicitarEtapaOficial(slug, ofertaId, etapa, modo, dados);
 
 describe('Ação do roteiro oficial', () => {
   it('valida as permissões e define os preços no servidor', async () => {
@@ -155,21 +206,46 @@ describe('Ação do roteiro oficial', () => {
 
   it('manda apenas a intenção de conferir quando há dúvida', async () => {
     for (const n of [9, 11, 14, 16]) {
-      expect((await enviar(n, true)).ok).toBe(true);
+      expect((await enviar(n, 'conferir')).ok).toBe(true);
       expect(solicitarGestaoCatalogTeste).toHaveBeenLastCalledWith(ctx, ofertaId, n, { conferir: true }, true);
     }
+  });
+
+  it('retoma cada preço e pausa apenas com a intenção específica, sem outros dados', async () => {
+    for (const n of [14, 15, 16, 17]) {
+      expect((await enviar(n, 'retomar')).ok).toBe(true);
+      expect(solicitarGestaoCatalogTeste).toHaveBeenLastCalledWith(ctx, ofertaId, n, { retomar: true }, true);
+    }
+    expect(solicitarGestaoCatalogTeste).toHaveBeenCalledTimes(4);
+  });
+
+  it('não transforma autorizações de outra aba, modo ou etapa em retomada', async () => {
+    const antiga = formulario(14);
+    expect((await enviar(14, false as unknown as ModoOficial, antiga)).ok).toBe(false);
+    expect((await enviar(14, 'retomar', antiga)).ok).toBe(false);
+    expect((await enviar(14, 'retomar', formulario(14, 'conferir'))).ok).toBe(false);
+    expect((await enviar(14, 'retomar', formulario(15, 'retomar'))).ok).toBe(false);
+    expect((await enviar(14, 'enviar', formulario(14, 'retomar'))).ok).toBe(false);
+    for (const n of [9, 10, 11, 12, 13, 18]) expect((await enviar(n, 'retomar')).ok).toBe(false);
+    for (const campo of ['confirmado', 'centavos', 'foto', 'retomar', 'conferir']) {
+      const dados = formulario(14, 'retomar');
+      dados.append(campo, 'retomar-14');
+      expect((await enviar(14, 'retomar', dados)).ok).toBe(false);
+    }
+    expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it('recusa autorização ausente, duplicada, de outra ação ou acompanhada de dados do cliente', async () => {
     for (const campo of ['confirmado', 'foto', 'centavos', 'ofertaId', 'appId', 'clientId', 'merchantId', 'usuarioId', 'lojaId', 'categoriaId']) {
       const dados = formulario(10);
       dados.append(campo, 'enviar-10');
-      expect((await enviar(10, false, dados)).ok).toBe(false);
+      expect((await enviar(10, 'enviar', dados)).ok).toBe(false);
     }
     for (const etapa of [8, 18, 9.5]) expect((await enviar(etapa)).ok).toBe(false);
-    expect((await enviar(10, false, new FormData())).ok).toBe(false);
-    expect((await enviar(10, false, formulario(11))).ok).toBe(false);
-    expect((await enviar(10, true, formulario(10))).ok).toBe(false);
+    expect((await enviar(10, 'enviar', new FormData())).ok).toBe(false);
+    expect((await enviar(10, 'enviar', formulario(11))).ok).toBe(false);
+    expect((await enviar(10, 'conferir', formulario(10))).ok).toBe(false);
     expect(solicitarGestaoCatalogTeste).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
   });

@@ -3,7 +3,7 @@ import { Painel, Selo } from '@/components/erp/ui/superficies';
 import { formatarDinheiro as valor } from '@/lib/erp/unidades';
 import type { lerGestaoCatalogTeste } from '@/lib/integracoes/core/gestao-catalog-test';
 import { modeloOficial as modelo } from '@/lib/integracoes/ifood/catalog-oficial-plano';
-import { solicitarEtapaOficial } from './acoes-oficial';
+import { solicitarEtapaOficial, type ModoOficial } from './acoes-oficial';
 import { AtualizarAndamento } from './atualizar-andamento';
 import { AcompanharFila, FormularioOficial, RelogioLocal } from './formulario-oficial';
 
@@ -71,7 +71,8 @@ function Recibo({ linha }: { linha: Oficial['historico'][number] }) {
   return <li className="space-y-1 py-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="font-semibold">
-        {linha.tentativa === 2 && 'Conferência por leitura · '}{passos[linha.etapa]?.acao}
+        {linha.tentativa === 2 && linha.retomada ? 'Retomada manual · '
+          : linha.tentativa > 1 && 'Conferência por leitura · '}{passos[linha.etapa]?.acao}
       </span>
       <Selo tom={ok ? 'ok' : problema ? 'alerta' : 'neutro'}>{estados.get(linha.estado) ?? 'A conferir'}</Selo>
     </div>
@@ -99,6 +100,23 @@ function Previa({ passo, conferir }: { passo: Passo; conferir: boolean }) {
   </div>;
 }
 
+function modoDaEtapa({ proxima, historico, conferir, retomar }: Oficial): ModoOficial | null {
+  if (proxima === null) return null;
+  const ultima = historico.at(-1);
+  if (retomar) {
+    return !conferir && proxima >= 14 && proxima <= 17 && ultima?.etapa === proxima &&
+      ultima.estado === 'FALHA' && ultima.tentativa === 1 && !ultima.retomada ? 'retomar' : null;
+  }
+  if (conferir) {
+    if (ultima?.etapa !== proxima || ultima.estado !== 'INCERTO') return null;
+    if (ultima.tentativa === 1 && !ultima.retomada) return 'conferir';
+    const original = historico.at(-2);
+    return proxima >= 14 && proxima <= 17 && ultima.tentativa === 2 && ultima.retomada &&
+      original?.etapa === proxima && original.estado === 'FALHA' && original.tentativa === 1 ? 'conferir' : null;
+  }
+  return !ultima || (ultima.estado === 'CONFIRMADO' && ultima.etapa + 1 === proxima) ? 'enviar' : null;
+}
+
 export function PainelOficial({ oficial, slug, ofertaId, loja, merchantFinal }: {
   oficial: Oficial; slug: string; ofertaId: string; loja: string; merchantFinal: string;
 }) {
@@ -108,10 +126,8 @@ export function PainelOficial({ oficial, slug, ofertaId, loja, merchantFinal }: 
   const ultima = historico.at(-1);
   const terminou = esperada === undefined;
   const emCurso = ultima?.estado === 'PENDENTE' || ultima?.estado === 'EM_EXECUCAO';
-  const pronta = conferir
-    ? ultima?.etapa === proxima && ultima.estado === 'INCERTO' && ultima.tentativa === 1
-    : !ultima || (ultima.estado === 'CONFIRMADO' && ultima.etapa + 1 === proxima);
-  const passo = pronta && proxima !== null && proxima === esperada ? passos[proxima] : null;
+  const modo = modoDaEtapa(oficial);
+  const passo = proxima !== null && proxima === esperada ? passos[proxima] : null;
   const finalizados = cenarios.filter(c => !esperada || esperada > c.fim).length;
   return <Painel id="catalogo-oficial" titulo="Homologação do catálogo iFood"
     subtitulo={`${loja} · Loja TEST final ${merchantFinal} · Entrega (DEFAULT)`}
@@ -133,13 +149,18 @@ export function PainelOficial({ oficial, slug, ofertaId, loja, merchantFinal }: 
         })}
       </ol>
       <p>Categoria · <strong>{modelo.categoria}</strong></p>
-      {passo && proxima !== null ? <>
+      {passo && proxima !== null && modo ? <>
+        {modo === 'retomar' && <p className="rounded-campo border border-atencao/40 px-3 py-2 text-atencao">
+          A tentativa anterior parou antes de enviar a alteração ao iFood. Confira o recibo e o cardápio
+          no Portal do Parceiro antes de retomar.
+        </p>}
         <Previa passo={passo} conferir={conferir} />
-        <FormularioOficial key={`${slug}/${ofertaId}/${proxima}/${conferir}`}
-          etapa={proxima} conferir={conferir}
-          solicitar={solicitarEtapaOficial.bind(null, slug, ofertaId, proxima, conferir)}
-          rotulo={conferir ? 'Conferir por leitura' : passo.acao}
+        <FormularioOficial key={`${slug}/${ofertaId}/${proxima}/${modo}`}
+          etapa={proxima} modo={modo}
+          solicitar={solicitarEtapaOficial.bind(null, slug, ofertaId, proxima, modo)}
+          rotulo={conferir ? 'Conferir por leitura' : modo === 'retomar' ? 'Retomar alteração' : passo.acao}
           aviso={conferir ? 'Autorizo somente a consulta ao iFood TEST, sem nova alteração.'
+            : modo === 'retomar' ? `Conferi o Portal e o recibo. Autorizo retomar esta alteração em ${modelo.categoria} na loja TEST final ${merchantFinal}.`
             : `Conferi os dados e autorizo esta operação na categoria ${modelo.categoria} da loja TEST final ${merchantFinal}.`} />
       </> : emCurso ? <AcompanharFila /> : <p role="status">
         {terminou ? 'Os três cenários foram confirmados pelo ERP. Confira o resultado no Portal do Parceiro.'

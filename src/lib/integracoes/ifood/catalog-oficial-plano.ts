@@ -63,14 +63,39 @@ const comprovante = z.object({
   vinculos:z.array(z.string()).max(15).optional(),
   raizes:z.unknown().optional(),
 });
+const falhaDeLeitura = z.strictObject({
+  mensagem:z.literal('Nenhuma alteração enviada. Confira a autorização, o catálogo e os dados da etapa.'),
+  chamadas:z.array(z.strictObject({
+    metodo:z.literal('GET'),etapa:z.enum(['lojas','catálogos','categorias','itens da categoria','conferir item','revalidar catálogo']),
+    http:z.literal([200,502,503,504]),tentativa:z.literal(1),inicio:z.iso.datetime({precision:3}),
+    ms:z.int().nonnegative(),requestId:z.guid().nullable(),
+  })).min(3).max(35),
+  vinculos:z.array(z.string()).max(15).optional(),raizes:z.unknown().optional(),
+});
+
+/** Só deliberar uma nova reserva se o executor parou antes de entrar no
+ * transporte de escrita. A confirmação é diferente do envio e da releitura. */
+export function permiteRetomadaOficial(linha:RegistroOficial) {
+  if (linha.etapa<14 || linha.etapa>17 || linha.estado!=='FALHA' || linha.tentativa!==1 ||
+    linha.operacao!==operacoesOficiais[linha.etapa-9]) return false;
+  const prova=falhaDeLeitura.safeParse(linha.recibo).data;
+  if (!prova || (prova.raizes!==undefined && (!prova.vinculos || linha.etapa===14 ||
+    !esquemaRaizes(linha.etapa).safeParse(prova.raizes).success))) return false;
+  const chamadas=prova.chamadas;
+  return chamadas[0].etapa==='lojas' && chamadas[1].etapa==='catálogos' && chamadas[2].etapa==='categorias' &&
+    chamadas.every((c,i)=>(i<2 || !['lojas','catálogos'].includes(c.etapa)) &&
+      (i===0 || c.inicio>=chamadas[i-1].inicio) && (i===chamadas.length-1 ? c.http!==200 : c.http===200));
+}
+
 export function sequenciaOficial(fila: RegistroOficial[]) {
   const vigentes:RegistroOficial[] = [];
   for (const linha of fila) {
     const ultima = vigentes.at(-1);
-    if (linha.tentativa === 2) {
-      exigirOficial(ultima?.etapa === linha.etapa && ultima.tentativa === 1 &&
-        ultima.estado === 'INCERTO' && linha.operacao === 'OFICIAL_CONFERIR' &&
-        isDeepStrictEqual(ultima.dados,linha.dados));
+    if (linha.tentativa === 2 || linha.tentativa === 3) {
+      exigirOficial(ultima?.etapa === linha.etapa && ultima.tentativa+1===linha.tentativa &&
+        ultima.operacao===operacoesOficiais[linha.etapa-9] && isDeepStrictEqual(ultima.dados,linha.dados));
+      if (linha.operacao==='OFICIAL_CONFERIR') exigirOficial(ultima.estado==='INCERTO');
+      else exigirOficial(linha.operacao===ultima.operacao && permiteRetomadaOficial(ultima));
       vigentes.pop();
     } else {
       exigirOficial(linha.tentativa === 1 && linha.etapa === 9+vigentes.length &&
@@ -81,13 +106,14 @@ export function sequenciaOficial(fila: RegistroOficial[]) {
   }
   const ultima = vigentes.at(-1);
   const prova = comprovante.safeParse(ultima?.recibo).data;
-  const conferir = ultima?.estado==='INCERTO' && ultima.tentativa===1 && (ultima.etapa<12 || !!prova?.vinculos) &&
+  const retomar = !!ultima && permiteRetomadaOficial(ultima);
+  const conferir = ultima?.estado==='INCERTO' && ultima.operacao!=='OFICIAL_CONFERIR' && (ultima.etapa<12 || !!prova?.vinculos) &&
     (ultima.etapa<15 || esquemaRaizes(ultima.etapa).safeParse(prova?.raizes).success) &&
     (ultima.etapa===9 ? !!prova?.categoriaId : ultima.etapa>=14 ||
       prova?.imagens?.length===(ultima.etapa===11?2:1));
-  const proxima = conferir ? ultima.etapa : !ultima ? 9 :
+  const proxima = conferir || retomar ? ultima!.etapa : !ultima ? 9 :
     ultima.estado==='CONFIRMADO' && ultima.etapa<17 ? ultima.etapa+1 : null;
-  return {vigentes,proxima,conferir};
+  return {vigentes,proxima,conferir,retomar};
 }
 
 export function planoOficial(fila:RegistroOficial[],loja:string) {
@@ -95,7 +121,7 @@ export function planoOficial(fila:RegistroOficial[],loja:string) {
   const atual = vigentes.at(-1);
   exigirOficial(atual?.estado==='EM_EXECUCAO' && atual.recibo===null);
   const etapa = atual.etapa;
-  const leitura = atual.tentativa===2;
+  const leitura = atual.operacao==='OFICIAL_CONFERIR';
   const original = leitura ? fila.at(-2)! : atual;
   const raizesOriginais = leitura && etapa >= 15
     ? esquemaRaizes(etapa).parse(comprovante.parse(original.recibo).raizes) : undefined;

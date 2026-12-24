@@ -38,7 +38,9 @@ async function prepararEntrada(etapa: number) {
   }
 }
 
-export async function solicitarEtapaOficial(slug: string, ofertaId: string, etapa: number, conferir: boolean, dados: FormData) {
+export type ModoOficial = 'enviar' | 'conferir' | 'retomar';
+
+export async function solicitarEtapaOficial(slug: string, ofertaId: string, etapa: number, modo: ModoOficial, dados: FormData) {
   const ctx = await exigirParceiro(slug);
   exigirPermissao(ctx, 'fichas.ver');
   exigirPermissao(ctx, 'fichas.editar');
@@ -46,12 +48,14 @@ export async function solicitarEtapaOficial(slug: string, ofertaId: string, etap
   exigirPermissao(ctx, 'integracao.ver');
 
   if (!(dados instanceof FormData) || !Number.isInteger(etapa) || etapa < 9 || etapa > 17 ||
-      typeof conferir !== 'boolean' || Array.from(dados.keys()).length !== 1 ||
-      dados.get('confirmado') !== `${conferir ? 'conferir' : 'enviar'}-${etapa}`) {
+      (modo !== 'enviar' && modo !== 'conferir' && modo !== 'retomar') || (modo === 'retomar' && etapa < 14) ||
+      Array.from(dados.keys()).length !== 1 || dados.get('confirmado') !== `${modo}-${etapa}`) {
     return { ok: false, mensagem: 'Confira a operação e a autorização para o catálogo de teste.' };
   }
 
-  const entrada = conferir ? { conferir: true } : await prepararEntrada(etapa).catch(() => null);
+  // A autorização de uma aba anterior nunca é convertida em retomada.
+  const entrada = modo === 'conferir' ? { conferir: true } : modo === 'retomar' ? { retomar: true }
+    : await prepararEntrada(etapa).catch(() => null);
   if (!entrada) return { ok: false, mensagem: 'A foto do teste não está disponível. Nada foi enviado ao iFood.' };
   try {
     const resposta = await solicitarGestaoCatalogTeste(ctx, ofertaId, etapa, entrada, true);

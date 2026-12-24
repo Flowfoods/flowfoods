@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { MensagemDeResposta, type RespostaDeAcao } from '@/components/erp/ui/botoes';
 import { MARCAR } from '@/components/erp/ui/campos';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
+import type { ModoOficial } from './acoes-oficial';
 
 export function RelogioLocal() {
   const [agora, definir] = useState<Date | null>(null);
@@ -35,8 +36,8 @@ export function AcompanharFila() {
   return <p role="status">Aguardando o recibo do ERP. Confira o resultado antes da próxima operação.</p>;
 }
 
-export function FormularioOficial({ etapa, conferir, solicitar, rotulo, aviso }: {
-  etapa: number; conferir: boolean; rotulo: string; aviso: string;
+export function FormularioOficial({ etapa, modo, solicitar, rotulo, aviso }: {
+  etapa: number; modo: ModoOficial; rotulo: string; aviso: string;
   solicitar: (dados: FormData) => Promise<RespostaDeAcao>;
 }) {
   const [confirmado, confirmar] = useState(false);
@@ -63,12 +64,12 @@ export function FormularioOficial({ etapa, conferir, solicitar, rotulo, aviso }:
   return <form method="post" onSubmit={enviar} className="space-y-3" aria-busy={pendente}>
     <label className="flex items-start gap-2 leading-5">
       <input name="confirmado" type="checkbox" className={MARCAR} required disabled={bloqueado}
-        checked={confirmado} value={`${conferir ? 'conferir' : 'enviar'}-${etapa}`}
+        checked={confirmado} value={`${modo}-${etapa}`}
         onChange={e => confirmar(e.target.checked)} />
       <span>{aviso}</span>
     </label>
     <button type="submit" disabled={!confirmado || bloqueado}
-      className={classeDeBotao(etapa >= 16 && !conferir ? 'perigo' : 'primario')}>
+      className={classeDeBotao(etapa >= 16 && modo !== 'conferir' ? 'perigo' : 'primario')}>
       {pendente ? 'Solicitando…' : rotulo}
     </button>
     <MensagemDeResposta resposta={resposta} />

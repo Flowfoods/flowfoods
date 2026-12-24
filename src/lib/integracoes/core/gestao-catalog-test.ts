@@ -59,10 +59,11 @@ export async function lerGestaoCatalogTeste(ctx: ContextoDoParceiro, ofertaId: s
     const clientId = habilitado ? await clienteOficial(origem.appId) : undefined;
     const painel = () => {
       if (!clientId) return;
-      const {proxima,conferir} = sequenciaOficial(oficiais);
-      return {clientId,proxima,conferir,historico:oficiais.map(l=>{
+      const {proxima,conferir,retomar} = sequenciaOficial(oficiais);
+      return {clientId,proxima,conferir,...(retomar?{retomar:true}:{}),historico:oficiais.map(l=>{
         const recibo = resumoRecibo.safeParse(l.recibo).data;
         return {etapa:l.etapa,estado:l.estado,tentativa:l.tentativa,solicitadoEm:l.solicitadoEm,concluidoEm:l.concluidoEm,
+          ...(l.tentativa===2 && l.operacao!=='OFICIAL_CONFERIR'?{retomada:true}:{}),
           mensagem:recibo?.mensagem ?? '',http:recibo?.chamadas.flatMap(c=>c.http===null?[]:[c.http]) ?? [],
           duracaoMs:recibo?.duracaoMs ?? null};
       })};
@@ -131,10 +132,11 @@ export async function solicitarGestaoCatalogTeste(ctx: ContextoDoParceiro, ofert
         const oficiais = historico.filter(l=>l.etapa>8);
         const passo = sequenciaOficial(oficiais);
         const leitura = pedidoConferencia.safeParse(entrada).success;
-        if (etapa!==passo.proxima || leitura!==passo.conferir) return bloqueado;
+        const retomada = pedidoRetomada.safeParse(entrada).success;
+        if (etapa!==passo.proxima || leitura!==passo.conferir || retomada!==passo.retomar) return bloqueado;
         const operacao = leitura ? 'OFICIAL_CONFERIR' : operacoesOficiais[etapa-9];
-        const tentativa = leitura ? 2 : 1;
-        const dados:Prisma.JsonObject = JSON.parse(JSON.stringify(leitura ? oficiais.at(-1)!.dados :
+        const tentativa = leitura || retomada ? oficiais.at(-1)!.tentativa+1 : 1;
+        const dados:Prisma.JsonObject = JSON.parse(JSON.stringify(leitura || retomada ? oficiais.at(-1)!.dados :
           dadosOficiais(etapa,entrada,origem.merchantId)));
         planoOficial([...oficiais,{etapa,operacao,tentativa,dados,estado:'EM_EXECUCAO',recibo:null}],origem.merchantId);
         await tx.gestaoCatalogTest.create({data:{parceiroId:tx.parceiroId,ofertaId,usuarioId,etapa,operacao,tentativa,
