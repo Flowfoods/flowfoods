@@ -9,6 +9,7 @@ import { RodapeDoFiltro } from '@/components/erp/ui/filtros';
 import { Aviso, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
 import { COR } from '@/lib/erp/modulos';
 import { InstanteDaIntegracao } from './data-da-situacao';
+import { LinkPoliticaAvaliacoes } from './dados-avaliacao';
 
 interface ConsultaReviewFila {
   lojaId: string;
@@ -118,7 +119,8 @@ export function PainelReviewFila({ central, parceiroNome, lojas, consulta, child
   return <div className="space-y-5">
     <TrilhaDaPagina itens={[{ rotulo: parceiroNome, href: central }, { rotulo: 'Avaliações do iFood TEST' }]} />
     <Voltar href={consulta ? `${central}?loja=${encodeURIComponent(consulta.lojaId)}` : central}>Voltar para Integrações</Voltar>
-    <PageHeader icone="canais" cor={COR.parceiros} titulo="Avaliações do iFood TEST" subtitulo={parceiroNome} />
+    <PageHeader icone="canais" cor={COR.parceiros} titulo="Avaliações do iFood TEST" subtitulo={parceiroNome}
+      acao={<LinkPoliticaAvaliacoes />} />
     {children}
     {consulta && <Link href={`${vozDoCliente}?${new URLSearchParams({ loja: consulta.lojaId, historico: '1' })}`}
       className={LINK_DA_FILA} prefetch={false}>Histórico de casos</Link>}
