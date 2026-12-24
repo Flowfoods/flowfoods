@@ -16,7 +16,7 @@ import { montarItemTeste, conferirItemTeste, conferirPrecoListaTeste, divergenci
   type EntradaItemTeste } from './catalog-test-item';
 import { planoCatalogTeste, type LinhaCatalog } from './catalog-test-plano';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
-import { conferirPausaListaTeste, inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
+import { conferirPausaListaTeste, exigirCompleto, inventarioTeste, itensCategoriaTeste } from './catalog-test-inventario';
 import { conferirCategoriaCriada, conferirExclusividadePausa, conferirPausaComposto } from './catalog-test-conferencia';
 import { planoOficial, type RegistroOficial } from './catalog-oficial-plano';
 import { executarRoteiroOficial } from './catalog-oficial-execucao';
@@ -110,6 +110,9 @@ export async function executarEtapaCatalogTeste(alvo:Alvo, linhas:LinhaCatalog[]
         throw new Error('Sem resposta conclusiva.');
       }
       conferirRespostaCatalogTeste(r.dados, c.familia === 'merchant' ? undefined : catalogo);
+      // Recusar paginação ou recorte também nas linhas de catálogo/categoria,
+      // antes de projetar os campos de identidade e exclusividade.
+      if (oficial && c.metodo==='GET') exigirCompleto(r.dados);
       return r.dados;
     }
     const ler = (nome:string, caminho:string) => consultar(nome,{metodo:'GET',familia:'catalog',caminho});

@@ -102,6 +102,95 @@ describe.skipIf(!url)('fila do catálogo oficial no PostgreSQL', () => {
   }
 
   const leitura = { tentativa: 2, operacao: 'OFICIAL_CONFERIR' };
+  const retomada = { tentativa: 2 };
+  const leituraAposRetomada = { tentativa: 3, operacao: 'OFICIAL_CONFERIR' };
+
+  async function ateEdicoes() {
+    const contexto = await preparar();
+    const { solicitar, iniciar, provaDe } = contexto;
+    const etapas = [['POST'], ['POST', 'PUT'], ['POST', 'POST', 'PUT'], ['POST', 'PATCH'], ['POST', 'PATCH']];
+    const foto = 'data:image/jpeg;base64,AAAA';
+    for (const [i, escritas] of etapas.entries()) {
+      const dados = i === 2 ? { foto, segundaFoto: foto } : { foto };
+      const concluir = await iniciar(await solicitar(9 + i, i === 0 ? {} : { dados }));
+      await concluir(provaDe(9 + i, 'GET', ...escritas, 'GET'));
+    }
+    return contexto;
+  }
+
+  function falhaDeLeitura(http = 502, quantidade = 3) {
+    const chamadas = Array.from({ length: quantidade }, (_, i) => ({
+      etapa: ['lojas', 'catálogos', 'categorias'][i] ?? 'revalidar catálogo',
+      metodo: 'GET', tentativa: 1, inicio: new Date().toISOString(), ms: 0,
+      http: i === quantidade - 1 ? http : 200, requestId: i ? randomUUID() : null,
+    }));
+    return { mensagem: 'Nenhuma alteração enviada. Confira a autorização, o catálogo e os dados da etapa.', chamadas };
+  }
+
+  it('retoma uma vez os PATCH após falha GET e preserva a escrita incerta na tentativa 3', async () => {
+    const { solicitar, iniciar, provaDe, fila } = await ateEdicoes();
+    for (const etapa of [14, 15, 16, 17]) {
+      const primeira = await solicitar(etapa);
+      const falhar = await iniciar(primeira);
+      const falha = falhaDeLeitura(etapa === 14 ? 502 : etapa === 15 ? 503 : 504, etapa === 14 ? 3 : 35);
+      const raizes = { precoItem: 2490, ...(etapa >= 16 ? { precoOpcao: 300 } : {}),
+        ...(etapa === 17 ? { statusOpcao: 'UNAVAILABLE' } : {}) };
+      await falhar(etapa === 14 ? falha : { ...falha, vinculos: provaDe(etapa).vinculos!, raizes }, 'FALHA');
+      await expect(solicitar(etapa, leitura)).rejects.toThrow();
+      await expect(solicitar(etapa, leituraAposRetomada)).rejects.toThrow();
+      await expect(solicitar(etapa, { ...retomada, usuarioId: randomUUID() })).rejects.toThrow();
+      await expect(solicitar(etapa, { ...retomada, consultaSha256: 'd'.repeat(64) })).rejects.toThrow();
+      await expect(solicitar(etapa, { ...retomada, dados: { centavos: 123 } })).rejects.toThrow();
+      const segunda = await solicitar(etapa, retomada);
+      const concluir = await iniciar(segunda);
+      const prova = provaDe(etapa, 'GET', 'PATCH', 'GET');
+      if (etapa === 14) {
+        await concluir(prova);
+        await expect(solicitar(etapa, leituraAposRetomada)).rejects.toThrow();
+      } else {
+        const incerto = { ...prova, raizes };
+        await concluir(incerto, 'INCERTO');
+        await expect(solicitar(etapa, { tentativa: 3 })).rejects.toThrow();
+        const conferir = await iniciar(await solicitar(etapa, leituraAposRetomada));
+        const leituraPura = provaDe(etapa, 'GET', 'GET');
+        await expect(conferir(provaDe(etapa, 'GET', 'PATCH', 'GET'))).rejects.toThrow();
+        await expect(conferir({ ...leituraPura, vinculos: [] })).rejects.toThrow();
+        await expect(conferir({ ...leituraPura, raizes })).rejects.toThrow();
+        await conferir(leituraPura);
+        expect(await fila.findFirst({ where: { id: segunda.id } })).toMatchObject({ estado: 'INCERTO', recibo: incerto });
+      }
+      await expect(solicitar(etapa, retomada)).rejects.toThrow();
+      expect(await fila.findFirst({ where: { id: primeira.id } })).toMatchObject({ estado: 'FALHA', recibo: falha });
+    }
+    expect(await fila.count({ where: { estado: 'CONFIRMADO' } })).toBe(17);
+  });
+
+  it.each(['POST', 'PATCH', 'PUT', 'mensagem', 'ordem', 'terceira', 'sem requestId', 'tempo', 'excesso',
+    'extra', 'pendente', 'status', 'incerto', 'segunda falha'])('recusa retomada indevida após %s', async caso => {
+    const { solicitar, iniciar, provaDe } = await ateEdicoes();
+    const concluir = await iniciar(await solicitar(14));
+    const falha = falhaDeLeitura(caso === 'status' ? 500 : 502, caso === 'excesso' ? 36 : 3);
+    const [a, b, c] = falha.chamadas;
+    if (['POST', 'PATCH', 'PUT'].includes(caso)) c.metodo = caso;
+    if (caso === 'mensagem') falha.mensagem += '!';
+    if (caso === 'ordem') [a.etapa, b.etapa] = [b.etapa, a.etapa];
+    if (caso === 'terceira') c.etapa = 'conferir item';
+    if (caso === 'sem requestId') Reflect.deleteProperty(b, 'requestId');
+    if (caso === 'tempo') c.inicio = new Date(0).toISOString();
+    if (caso === 'extra') Object.assign(b, { dado: true });
+    if (caso === 'pendente') a.http = 503;
+    await concluir(falha, caso === 'incerto' ? 'INCERTO' : 'FALHA');
+    if (caso === 'segunda falha') {
+      const segunda = await iniciar(await solicitar(14, retomada));
+      await segunda(falhaDeLeitura(), 'FALHA');
+    }
+    await expect(solicitar(14, retomada)).rejects.toThrow();
+    if (caso === 'incerto') {
+      const reconferir = await iniciar(await solicitar(14, leitura));
+      await reconferir(provaDe(14, 'GET', 'GET'), 'INCERTO');
+    }
+    await expect(solicitar(14, leituraAposRetomada)).rejects.toThrow();
+  });
 
   it('isola a fila por parceiro e preserva a intenção original', async () => {
     const { solicitar, fila } = await preparar();
