@@ -202,6 +202,83 @@ it('distingue janela vazia de uma página sem contagens e consulta o resumo em a
   }
 });
 
+describe('conferência por amostra sem pedido', () => {
+  it.each([
+    { caso: 'nota zero isolada', dados: { score: 0 }, vazia: false },
+    { caso: 'agregados nulos', dados: { totalReviewsCount: null, validReviewsCount: null, score: null }, vazia: true },
+  ])('não confirma o recorte com resumo sem métricas ($caso)', async ({ dados, vazia }) => {
+    const m = montar({ respostas: {
+      ...(vazia ? { [LISTA]: json({ page: 1, size: 10, total: 0, pageCount: 0, reviews: [] }) } : {}),
+      [RESUMO]: json(dados, 'resumo-vazio'),
+    } });
+    const r = await m.executar();
+    expect(r.codigo).toBe(1);
+    expect(evidencia(r)).toMatchObject({
+      resultado: 'inconclusiva',
+      passos: {
+        listagem: { estado: vazia ? 'vazia' : 'observada' },
+        resumo: { estado: 'sem-metricas', http: 200, requestId: 'resumo-vazio',
+          totalAvaliacoes: null, avaliacoesValidas: null, notaDisponivel: false },
+      },
+    });
+    expect(m.registrar).toHaveBeenCalledExactlyOnceWith(evidencia(r));
+  });
+
+  it.each([
+    { caso: 'outra página', page: 17, reviews: [REVISAO], codigo: 'PAGINACAO' },
+    { caso: 'outra página vazia', page: 17, reviews: [], codigo: 'PAGINACAO' },
+    { caso: 'nota inválida fora do primeiro item', page: 1,
+      reviews: [REVISAO, { ...REVISAO, id: OUTRA_AVALIACAO, score: 9 }], codigo: 'ESQUEMA' },
+  ])('interrompe na lista se receber $caso', async ({ page, reviews, codigo }) => {
+    const m = montar({ respostas: {
+      [LISTA]: json({ page, size: 10, total: reviews.length, pageCount: reviews.length ? 1 : 0, reviews }),
+    } });
+    const r = await m.executar();
+    expect(r.codigo).toBe(1);
+    expect(evidencia(r)).toMatchObject({ resultado: 'inconclusiva', passos: {
+      listagem: { estado: 'erro-contrato', codigoContrato: codigo, http: 200 },
+      detalhe: { estado: 'nao-consultado' }, resumo: { estado: 'nao-consultado' },
+    } });
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA]);
+  });
+
+  it.each([
+    { campo: 'período', dados: { createdAt: '2026-11-26T02:59:59.000000001Z' }, codigo: 'PERIODO' },
+    { campo: 'instante', dados: { createdAt: '2026-11-12T21:10:05.123450001Z' }, codigo: 'DIVERGENCIA' },
+    { campo: 'nota', dados: { score: 5 }, codigo: 'DIVERGENCIA' },
+    { campo: 'estado', dados: { status: 'PUBLISHED' }, codigo: 'DIVERGENCIA' },
+    { campo: 'visibilidade', dados: { visibility: 'PUBLIC' }, codigo: 'DIVERGENCIA' },
+    { campo: 'versão', dados: { version: 'V1' }, codigo: 'DIVERGENCIA' },
+    { campo: 'resposta da loja', dados: { replies: [{ from: 'MERCHANT' }] }, codigo: 'DIVERGENCIA' },
+  ])('não confirma o detalhe divergente em $campo', async ({ dados, codigo }) => {
+    const m = montar({ respostas: {
+      [DETALHE]: json({ ...REVISAO, merchant: { id: LOJA }, ...dados }),
+    } });
+    const r = await m.executar();
+    expect(r.codigo).toBe(1);
+    expect(evidencia(r)).toMatchObject({ resultado: 'inconclusiva', passos: {
+      detalhe: { estado: 'erro-contrato', codigoContrato: codigo, http: 200 }, resumo: { estado: 'nao-consultado' },
+    } });
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
+    expect(JSON.stringify(m.registrar.mock.calls)).not.toContain(AVALIACAO);
+  });
+
+  it('aceita página 1, instantes equivalentes, campos opcionais ausentes e zero explícito', async () => {
+    const item = { id: AVALIACAO, createdAt: REVISAO.createdAt, replies: [] };
+    const m = montar({ respostas: {
+      [LISTA]: json({ page: 1, size: 10, total: 1, pageCount: 1, reviews: [item] }),
+      [DETALHE]: json({ ...item, merchant: { id: LOJA }, createdAt: '2026-11-12T18:10:05.123450-03:00' }),
+      [RESUMO]: json({ validReviewsCount: 0 }),
+    } });
+    const r = await m.executar();
+    expect(r.codigo).toBe(0);
+    expect(evidencia(r)).toMatchObject({ resultado: 'amostra-conferida', passos: {
+      listagem: { paginaInformada: 1 }, detalhe: { estado: 'conferido' },
+      resumo: { estado: 'conferido', avaliacoesValidas: 0, totalAvaliacoes: null, notaDisponivel: false },
+    } });
+  });
+});
+
 it('mantém uma página com avaliações e contagens ausentes como inconclusiva após conferir o detalhe', async () => {
   const m = montar({ respostas: { [LISTA]: json({ page: 0, size: 10, pageCount: 1, reviews: [REVISAO] }) } });
   const r = await m.executar();
