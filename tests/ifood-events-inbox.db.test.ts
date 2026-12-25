@@ -13,6 +13,7 @@ import { mudarLiberacao } from '@/lib/erp/liberacao';
 import { ALCANCE_FLOWFOODS, type Alcance } from '@/lib/erp/permissoes';
 import { registrarObservacaoOfertaFicha } from '@/lib/integracoes/ifood/oferta-ficha';
 import { situacaoAcompanhamentoCozinha } from '@/lib/integracoes/core/acompanhamento-cozinha-test';
+import { lerOperacaoCozinhaTest } from '@/lib/integracoes/core/comando-cozinha-test';
 import { lerJanelaEventsTest, registrarRodadaJanelaEventsTest, reservarRodadaJanelaEventsTest,
   rodadaJanelaEventsTestVigente, solicitarJanelaEventsTest } from '@/lib/integracoes/core/janela-events-test';
 import { concluirImportacaoDaJanela, enfileirarRecebimentosDaJanela,
@@ -222,8 +223,42 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     expect(await solicitarJanelaEventsTest(ctx, ofertaId, manual.id)).toMatchObject({ ok: true });
   });
 
+  it('mostra só o recibo automático do pedido autorizado, inclusive após perda de posse e nova janela manual', async () => {
+    const { cliente, alvo, ctx, ofertaId, manual, pedidoId, enviar } = await prepararAcompanhamento();
+    const ler = () => lerOperacaoCozinhaTest(ctx, alvo.lojaId, pedidoId);
+    await enviar('ACEITO');
+    expect((await ler())?.ultimaJanela).toBeNull();
+    await transcorrerIntervalo(manual.id);
+    const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect((await ler())?.ultimaJanela).toMatchObject({ estado: 'ABERTA', tentativas: 1, rodadasConfirmadas: 0 });
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, {
+      situacao: 'OK', novos: 0, reentregues: 0, httpPolling: 204, ack: 'sem-lote-disponivel',
+    })).toBe(true);
+    await transcorrerIntervalo(rodada.id);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toMatchObject({ id: rodada.id, tentativas: 2 });
+    await transcorrerIntervalo(rodada.id);
+    await transcorrerIntervalo(rodada.id);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    const janela = await cliente.janelaEventsTest.findFirstOrThrow({ where: { id: rodada.id } });
+    expect(janela).toMatchObject({ estado: 'FALHA', httpPolling: 204, ack: 'sem-lote-disponivel' });
+    const recibo = { estado: 'FALHA', solicitadoEm: janela.solicitadoEm, tentativas: 2, rodadasConfirmadas: 1 };
+    const antes = await ler();
+    expect(antes?.ultimaJanela).toEqual(recibo);
+    expect(antes).toMatchObject({ estado: 'PLACED', acoes: [], acompanharAte: null });
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, manual.id)).toMatchObject({ ok: true });
+    expect((await ler())?.ultimaJanela).toEqual(recibo);
+    expect(await cliente.janelaEventsTest.count()).toBe(3);
+    expect(await cliente.comandoCozinhaTest.count()).toBe(1);
+    expect(await lerOperacaoCozinhaTest(ctx, randomUUID(), pedidoId)).toBeNull();
+    expect(await lerOperacaoCozinhaTest({ ...ctx, cliente: await criarParceiro() }, alvo.lojaId, pedidoId)).toBeNull();
+    expect(await lerOperacaoCozinhaTest({ ...ctx, sessao: { ...ctx.sessao, userId: randomUUID() } }, alvo.lojaId, pedidoId)).toBeNull();
+    expect(await lerOperacaoCozinhaTest({ ...ctx, podeEscrever: false }, alvo.lojaId, pedidoId)).toBeNull();
+    await mudarLiberacao(cliente, 'pedidos-na-cozinha', false, AUTOR);
+    expect(await ler()).toBeNull();
+  });
+
   it('renova janela íntegra que venceu na 9ª rodada, mas nunca uma posse perdida', async () => {
-    const { cliente, manual, pedidoId, enviar } = await prepararAcompanhamento();
+    const { cliente, manual, pedidoId, enviar, ctx, alvo } = await prepararAcompanhamento();
     await enviar('ACEITO');
     await transcorrerIntervalo(manual.id);
     let id = '';
@@ -247,6 +282,9 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     await transcorrerIntervalo(seguinte.id);
     expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
     expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBe('INTERROMPIDO');
+    expect((await lerOperacaoCozinhaTest(ctx, alvo.lojaId, pedidoId))?.ultimaJanela).toEqual({
+      estado: 'FALHA', solicitadoEm: expect.any(Date), tentativas: 1, rodadasConfirmadas: 0,
+    });
     await transcorrerIntervalo(seguinte.id);
     expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
     expect(await cliente.janelaEventsTest.count()).toBe(3);

@@ -51,6 +51,26 @@ describe('Pedido no Barney · iFood TEST', () => {
     expect(html).not.toContain('Conclusão confirmada');
   });
 
+  it('distingue tentativas da última janela de eventos do desfecho do pedido', () => {
+    const html = tela('DISPATCHED', { ...operacao, acoes: [], aviso: 'O período de acompanhamento deste teste terminou.',
+      ultimaJanela: { solicitadoEm: agora, estado: 'FALHA', tentativas: 2, rodadasConfirmadas: 1 } });
+    expect(html).toContain('Última janela automática');
+    expect(html).toContain('17/12/2026, 13:03:10');
+    expect(html).toContain('Falha registrada');
+    expect(html).toContain('1 de 2 tentativas com confirmação');
+    expect(html).toContain('O período de acompanhamento deste teste terminou.');
+    expect(html).not.toMatch(/Conclusão confirmada|Cancelamento confirmado|HTTP|ACK|Despachar pedido/);
+    expect(tela('PLACED', operacao)).not.toContain('Última janela automática');
+  });
+
+  it('separa a confirmação de uma rodada da loja da conclusão de um pedido', () => {
+    const html = tela('DISPATCHED', { ...operacao, acoes: [],
+      ultimaJanela: { solicitadoEm: agora, estado: 'COM_EVENTOS', tentativas: 1, rodadasConfirmadas: 1 } });
+    expect(html).toContain('Encerrada com eventos da loja');
+    expect(html).toContain('1 de 1 tentativa com confirmação');
+    expect(html).not.toMatch(/Conclusão confirmada|Cancelamento confirmado/);
+  });
+
   it('reserva a conclusão e o cancelamento para o evento correspondente', () => {
     expect(tela('CONCLUDED', operacao)).toContain('Conclusão confirmada pelo iFood.');
     expect(tela('CANCELLED', operacao)).toContain('Cancelamento confirmado pelo iFood.');
