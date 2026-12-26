@@ -21,8 +21,10 @@ import { BotaoEnviar } from '@/components/erp/ui/botoes';
 import { AJUDA, CAMPO, Erro, MARCAR, ROTULO, Resultado, type EstadoForm } from '@/components/erp/ui/campos';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Confirmacao } from '@/components/erp/telas/equipe/escolhas';
+import type { PedidoDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
 import type { PedidoReleituraAnalytics } from '@/lib/integracoes/core/situacao-analytics-campos';
 import {
+  acaoDecidirLeituraCatalog,
   acaoDesligarConexao,
   acaoIncluirAvaliacoesNoAppDeTeste,
   acaoIncluirFinanceiroNoAppDeTeste,
@@ -394,6 +396,36 @@ export function FormDesligar({ slug, conexaoId, nome }: { slug: string; conexaoI
       ) : (
         <button ref={c.abridor} type="button" onClick={c.abrir} className={classeDeBotao('secundario')}>
           Desligar loja
+        </button>
+      )}
+      <Resposta estado={estado} />
+    </FormularioComAcao>
+  );
+}
+
+export function FormDecisaoCatalog({ slug, pedido, loja }: { slug: string; pedido: PedidoDecisaoCatalog; loja: string }) {
+  const [estado, enviar] = useActionState<EstadoForm, FormData>(acaoDecidirLeituraCatalog.bind(null, slug, pedido), null);
+  const form = useRef<HTMLFormElement>(null);
+  useFocoDoEnvio(estado, form);
+  const { aberta, abrir, cancelar, abridor } = useConfirmacao();
+  const revogar = pedido.acao === 'revogar';
+  return (
+    <FormularioComAcao ref={form} action={enviar} className="space-y-2">
+      {aberta ? (
+        <>
+          <input type="hidden" name="confirmado" value="sim" />
+          <Confirmacao
+            titulo={revogar ? `Revogar a autorização de consulta de ${loja}?` : `Autorizar uma consulta de ${loja}?`}
+            detalhe={revogar ? 'A revogação impede o uso da autorização enquanto a consulta ainda não começou.'
+              : 'Permite listar os catálogos desta loja uma vez nos próximos 15 minutos. A consulta é manual e não altera o cardápio.'}
+            confirmar={revogar ? 'Confirmar revogação' : 'Autorizar uma vez'}
+            tipoConfirmar="submit"
+            onCancelar={cancelar}
+          />
+        </>
+      ) : (
+        <button ref={abridor} type="button" onClick={abrir} className={classeDeBotao('secundario')}>
+          {revogar ? 'Revogar autorização de consulta' : 'Autorizar uma consulta'}
         </button>
       )}
       <Resposta estado={estado} />

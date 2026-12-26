@@ -51,6 +51,7 @@ vi.mock('@/lib/erp/contexto', async () => {
   return {
     exigirNivel1: async () => { if (atual.semSessao) throw new Error('SEM_SESSAO_N1'); return sessao(); },
     exigirParceiro: async (slug: string) => {
+      if (atual.semSessao) throw new Error('SEM_SESSAO_N1');
       const parceiro = await parceiroPorSlug(slug);
       if (!parceiro) throw new Error('NOT_FOUND');
       const bloqueio = bloqueioDeEscrita(parceiro.status);
@@ -61,6 +62,11 @@ vi.mock('@/lib/erp/contexto', async () => {
 });
 
 import { prisma } from '@/lib/db';
+import { exigirParceiro } from '@/lib/erp/contexto';
+import { mudarLiberacao } from '@/lib/erp/liberacao';
+import { decidirLeituraCatalog, prepararDecisaoCatalog, resolverAlvoCatalogProducao } from '@/lib/integracoes/core/emissao-catalog-producao';
+import { consumirLeituraCatalog } from '@/lib/integracoes/ifood/autorizacao-catalog-producao';
+import { buscarOrigemCatalogProducao } from '@/lib/integracoes/ifood/origem-catalog-producao';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { cadastrarLoja } from '@/lib/erp/estrutura';
 import { EVENTO_AVALIACOES_INCLUIDAS, EVENTO_FINANCEIRO_INCLUIDO, incluirFinanceiroNoAppDeTeste, registrarApp } from '@/lib/integracoes/core/apps';
@@ -301,6 +307,91 @@ describe.skipIf(!URL_TESTE)('INT-1.8 · Central de Integrações do nível 1 (Po
     const pagina = await html(ParceiroPage({ params: Promise.resolve({ slug: rede.slug }) }));
     expect(pagina).toContain('A consulta é manual.');
     expect(pagina).not.toContain('>Ativar<');
+    expect(pagina).not.toContain('Autorizar uma consulta');
+
+    // A aprovação do app e a liberação de Integração não concedem uma consulta por si sós.
+    const ctx = await exigirParceiro(rede.slug);
+    const tela = () => html(ParceiroPage({ params: Promise.resolve({ slug: rede.slug }) }));
+    const proposta = () => prepararDecisaoCatalog(ctx, id);
+    const registros = () => cliente.autorizacaoLeituraCatalog.findMany({ orderBy: { criadaEm: 'asc' } });
+    expect(await proposta()).toBeNull();
+    expect((await mudarLiberacao(cliente, 'integracao', true, 'teste')).ok).toBe(true);
+    expect(await registros()).toHaveLength(0);
+    expect(await prepararDecisaoCatalog(ctx, outro)).toBeNull();
+    const antes = await tela();
+    expect(antes).toContain('Autorizar uma consulta');
+    expect(antes).not.toContain('--autorizacao');
+    const primeira = (await proposta())!.decisao;
+    const decidir = (pedido = primeira, slug = rede.slug, confirmado = 'sim') =>
+      acoes.acaoDecidirLeituraCatalog(slug, pedido, null, form({ confirmado }));
+    atual.semSessao = true;
+    try {
+      await expect(decidir()).rejects.toThrow('SEM_SESSAO_N1');
+    } finally {
+      atual.semSessao = false;
+    }
+    const redeSemN1 = { ...ctx, alcance: { ...ctx.alcance, nivel: 'REDE' as const } };
+    expect(await prepararDecisaoCatalog(redeSemN1, id)).toBeNull();
+    expect((await decidirLeituraCatalog(redeSemN1, primeira, 'sim')).ok).toBe(false);
+    expect((await decidir(primeira, A.slug))?.ok).toBe(false);
+    expect((await decidir(primeira, rede.slug, ''))?.ok).toBe(false);
+    expect((await decidir({ ...primeira, moduloId: outro }))?.ok).toBe(false);
+    expect((await decidir({ ...primeira, revisao: '0'.repeat(64) }))?.ok).toBe(false);
+    expect(await registros()).toHaveLength(0);
+
+    const alvo = await resolverAlvoCatalogProducao(rede.id, id);
+    const origem = await buscarOrigemCatalogProducao(alvo!);
+    if (!origem) throw new Error('Faltou o vínculo sintético de produção');
+    const conferirEscopo = (parceiro: string, versaoApp: number) => cliente.transacao(async tx => {
+      const [r] = await tx.sql<{ ok: boolean }>`SELECT erp_catalog_confere_emissao(
+        ${parceiro}, ${id}, ${versaoApp}::bigint, ${origem.revisaoModulo}::bigint, ${origem.revisaoConexao}::bigint
+      ) AS ok`;
+      return r.ok;
+    });
+    expect(await conferirEscopo(rede.id, origem.revisaoApp)).toBe(true);
+    expect(await conferirEscopo(A.id, origem.revisaoApp)).toBe(false);
+    expect(await conferirEscopo(rede.id, origem.revisaoApp - 1)).toBe(false);
+    const duploClique = await Promise.all([decidir(), decidir()]);
+    expect(duploClique.filter(r => r?.ok)).toHaveLength(1);
+    const [emitida] = await registros();
+    expect(emitida).toMatchObject({ parceiroId: rede.id, moduloId: id, autorId: atual.userId, consumidaEm: null, revogadaEm: null });
+    expect(emitida.expiraEm.getTime() - emitida.criadaEm.getTime()).toBe(15 * 60_000);
+    expect(await a.autorizacaoLeituraCatalog.count({ where: { id: emitida.id } })).toBe(0);
+    const autorizada = await tela();
+    expect(autorizada).toContain('sh -c &#x27;. ./scripts/exportar-segredos.sh &amp;&amp; npm run integracao:conferir-catalog-producao');
+    expect(autorizada).toContain('no console privado do worker em /app');
+    expect(autorizada).toContain(`--parceiro ${rede.id} --autorizacao ${emitida.id}`);
+    expect(autorizada).not.toContain(cadastro.nomeDoSegredo);
+    expect(autorizada).not.toContain(emitida.origemSha256);
+    const revogarPrimeira = (await proposta())!.decisao;
+    expect(revogarPrimeira.acao).toBe('revogar');
+    const consumo = (autorizacaoId: string) => consumirLeituraCatalog({ autorizacaoId, operacao: 'LISTAR_CATALOGOS', origem });
+    expect(await consumo(emitida.id)).not.toBeNull();
+    expect((await decidir(revogarPrimeira))?.ok).toBe(false);
+    expect((await decidir())?.ok).toBe(false); // repetir o envio após uso não emite outra
+    expect(await registros()).toHaveLength(1);
+    expect(await tela()).not.toContain(emitida.id);
+
+    const segunda = (await proposta())!.decisao;
+    expect(segunda.revisao).not.toBe(primeira.revisao);
+    expect((await decidir(segunda))?.ok).toBe(true);
+    const revogarSegunda = (await proposta())!.decisao;
+    const [, nova] = await registros();
+    expect((await decidir(revogarPrimeira))?.ok).toBe(false);
+    expect((await mudarLiberacao(cliente, 'integracao', false, 'teste')).ok).toBe(true);
+    const bloqueada = await tela();
+    expect(bloqueada).not.toContain(nova.id);
+    expect(bloqueada).toContain('Revogar autorização de consulta');
+    expect((await decidir(revogarSegunda))?.ok).toBe(true);
+    expect((await mudarLiberacao(cliente, 'integracao', true, 'teste')).ok).toBe(true);
+    expect(await consumo(nova.id)).toBeNull();
+    expect((await decidir(segunda))?.ok).toBe(false);
+    expect(await registros()).toMatchObject([{ consumidaEm: expect.any(Date) }, { revogadaEm: expect.any(Date) }]);
+    expect(await cliente.historicoAlteracao.count({ where: { entidade: 'IntegracaoConexaoModulo', entidadeId: id } })).toBe(6);
+    expect(await db.auditLog.count({ where: { userId: atual.userId, evento: 'integracao.decisao-consulta-catalogo' } })).toBe(3);
+    expect(await db.integracaoToken.findUnique({ where: { appId: app.id } })).toBeNull();
+    expect(await cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id } })).toEqual(modulo);
+    const antesDaRecusa = (await proposta())!.decisao;
 
     // Mesmo uma gravação direta após a conferência da tela deve respeitar a situação atual.
     const terceiro = await ligar(await loja(cliente, 'Unidade desligada'));
@@ -313,7 +404,10 @@ describe.skipIf(!URL_TESTE)('INT-1.8 · Central de Integrações do nível 1 (Po
     const pendente = await cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id: terceiro } });
     expect((await desligarConexao(cliente, pendente.conexaoId, 'teste')).ok).toBe(true);
     await expect(autorizarDireto(terceiro)).rejects.toThrow(/conexão e o parecer/);
-    await db.integracaoApp.update({ where: { id: app.id }, data: { estadoHomologacao: 'RECUSADO' } });
+    const recusado = await db.integracaoApp.update({ where: { id: app.id }, data: { estadoHomologacao: 'RECUSADO' } });
+    expect(await conferirEscopo(rede.id, recusado.atualizadoEm.getTime())).toBe(false);
+    expect((await decidir(antesDaRecusa))?.ok).toBe(false);
+    expect(await registros()).toHaveLength(2);
     await expect(autorizarDireto(outro)).rejects.toThrow(/conexão e o parecer/);
     expect(await cliente.integracaoConexaoModulo.count({ where: {
       id: { in: [outro, terceiro] }, estado: 'SOLICITADO', autorizadoEm: null,

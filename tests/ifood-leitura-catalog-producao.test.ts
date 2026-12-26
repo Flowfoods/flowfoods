@@ -128,13 +128,40 @@ describe('Leitura única de Catalog em produção com dependências sintéticas'
     expect(d.transporte).not.toHaveBeenCalled();
   });
 
-  it.each([null, true, { autorizacaoId: 'outra' }, { operacao: 'PUBLICAR' },
-    { origem: { ...app, revisaoModulo: 4 } }, { origem: { ...app, alvo: { ...alvo, merchantId: outro } } },
-  ])('não autentica sem consumo exato e vigente (%#)', async troca => {
+  it('registra a recusa confirmada pelo retorno nulo do consumo', async () => {
     const { d, executar } = cenario();
-    d.consumirUmaVez.mockImplementation(async p => typeof troca === 'object' && troca
-      ? { ...p, expiraEm: 2000, ...troca } : troca);
+    d.consumirUmaVez.mockResolvedValue(null);
+    expect(await executar()).toMatchObject({ codigo: 2, recibo: { estado: 'RECUSADA', motivo: 'autorizacao' } });
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte).not.toHaveBeenCalled();
+  });
+
+  it('trata perda de resposta após o commit como inconclusiva sem repetir o consumo', async () => {
+    const { d, executar } = cenario();
+    const resultado = await conferirCatalogProducao(entrada, {
+      ...d,
+      async consumirUmaVez(p) {
+        await d.consumirUmaVez(p);
+        throw new Error('Detalhe privado da sessão.');
+      },
+    });
+    expect(resultado).toEqual({
+      codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'consumo', http: null,
+        inicioGet: null, duracaoMs: null, catalogos: null },
+    });
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
     expect((await executar()).codigo).toBe(2);
+    expect(d.transporte).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, false, true, { expiraEm: 0 }, { autorizacaoId: 'outra' }, { operacao: 'PUBLICAR' },
+    { origem: { ...app, revisaoModulo: 4 } }, { origem: { ...app, alvo: { ...alvo, merchantId: outro } } },
+  ])('interrompe como inconclusiva se o retorno do consumo for inválido ou divergente (%#)', async troca => {
+    const { d, executar } = cenario();
+    d.consumirUmaVez.mockImplementation(async p => typeof troca === 'object'
+      ? { ...p, expiraEm: 2000, ...troca } : troca);
+    expect(await executar()).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'consumo' } });
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
     expect(d.transporte).not.toHaveBeenCalled();
   });
 

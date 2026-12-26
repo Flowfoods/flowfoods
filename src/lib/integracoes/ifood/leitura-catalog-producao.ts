@@ -80,10 +80,10 @@ export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCa
   const leitura: { http: number | null; inicioGet: string | null; duracaoMs: number | null } = {
     http: null, inicioGet: null, duracaoMs: null,
   };
-  let consumida = false;
-  const falha = (motivo: string) => ({
-    codigo: consumida ? 1 : 2,
-    recibo: { estado: consumida ? 'INCONCLUSIVA' : 'RECUSADA', motivo, ...leitura, catalogos: null },
+  let fase: 'preparo' | 'consumo' | 'consulta' = 'preparo';
+  const falha = (motivo: string, codigo: 1 | 2 = fase === 'preparo' ? 2 : 1) => ({
+    codigo,
+    recibo: { estado: codigo === 2 ? 'RECUSADA' : 'INCONCLUSIVA', motivo, ...leitura, catalogos: null },
   });
   try {
     const { autorizacaoId, ...destino } = pedido.parse(entrada);
@@ -96,9 +96,13 @@ export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCa
     const agora = () => instante.parse(d.relogio());
     if (!isDeepStrictEqual(cadastro.alvo, destino) || tokenDesde > agora()) return falha('origem');
     const solicitado = { autorizacaoId, operacao: 'LISTAR_CATALOGOS' as const, origem: cadastro };
-    const aceite = permissao.parse(await d.consumirUmaVez(structuredClone(solicitado)));
-    if (!isDeepStrictEqual(aceite, { ...solicitado, expiraEm: aceite.expiraEm })) return falha('autorizacao');
-    consumida = true;
+    // A resposta pode se perder após o commit. Só null confirma que o consumo foi recusado.
+    fase = 'consumo';
+    const retorno = await d.consumirUmaVez(structuredClone(solicitado));
+    if (retorno === null) return falha('autorizacao', 2);
+    const aceite = permissao.parse(retorno);
+    if (!isDeepStrictEqual(aceite, { ...solicitado, expiraEm: aceite.expiraEm })) return falha('consumo');
+    fase = 'consulta';
     if (aceite.expiraEm <= agora()) return falha('autorizacao-vencida');
 
     const dentroDoPrazo = (ms: number) => ms >= tokenDesde && ms < aceite.expiraEm;
@@ -147,6 +151,6 @@ export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCa
     if (!catalogos) return falha('lista-vazia');
     return { codigo: 0, recibo: { estado: 'OBSERVADA', ...leitura, catalogos } };
   } catch {
-    return falha(consumida ? 'consulta' : 'preparo');
+    return falha(fase);
   }
 }

@@ -19,6 +19,7 @@ import { exigirNivel1, exigirParceiro } from '@/lib/erp/contexto';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
 import { incluirAvaliacoesNoAppDeTeste, incluirFinanceiroNoAppDeTeste, registrarApp } from '@/lib/integracoes/core/apps';
 import { registrarParecerApp } from '@/lib/integracoes/core/homologacao';
+import { decidirLeituraCatalog, type PedidoDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
 import { solicitarReleituraAnalytics } from '@/lib/integracoes/core/releitura-analytics';
 import type { PedidoReleituraAnalytics } from '@/lib/integracoes/core/situacao-analytics-campos';
 import { marcarParceiroDeHomologacao } from '@/lib/integracoes/core/central';
@@ -44,6 +45,18 @@ function revalidar(slug?: string) {
 function voltarCom(slug: string, feito: CodigoFeito): never {
   revalidar(slug);
   redirect(`/rodolfo/integracoes/${encodeURIComponent(slug)}?feito=${feito}`);
+}
+
+export async function acaoDecidirLeituraCatalog(slug: string, pedido: PedidoDecisaoCatalog, anterior: EstadoForm, form: FormData): Promise<EstadoForm> {
+  const ctx = await exigirParceiro(slug);
+  const vez = proxima(anterior);
+  const r = await decidirLeituraCatalog(ctx, pedido, form.get('confirmado'));
+  if (!r.ok) return recusa(vez, r.mensagem);
+  await auditar(ctx.sessao.userId, 'integracao.decisao-consulta-catalogo', {
+    parceiroId: ctx.parceiro.id, moduloId: pedido.moduloId, acao: pedido.acao,
+  });
+  revalidar(ctx.parceiro.slug);
+  return { ok: true, mensagem: r.mensagem, vez };
 }
 
 export async function acaoSolicitarReleitura(slug: string, pedido: PedidoReleituraAnalytics, anterior: EstadoForm): Promise<EstadoForm> {

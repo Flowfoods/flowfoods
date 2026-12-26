@@ -1,0 +1,143 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { PrismaClient } from '@prisma/client';
+import { z } from 'zod';
+import { prisma, travarTenant } from '@/lib/db';
+import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
+import { pode } from '@/lib/erp/permissoes';
+import { doParceiro, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
+import { identificarLeituraCatalog } from '../ifood/autorizacao-catalog-producao';
+import { alvoCatalogProducao, type AlvoCatalogProducao } from '../ifood/leitura-catalog-producao';
+import { buscarOrigemCatalogProducao } from '../ifood/origem-catalog-producao';
+
+const id = z.string().regex(/^(?!--)[A-Za-z0-9_-]{1,128}$/);
+const pedido = z.strictObject({
+  moduloId: id, acao: z.enum(['emitir', 'revogar']), revisao: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type PedidoDecisaoCatalog = z.infer<typeof pedido>;
+const recusar = () => ({ ok: false as const, mensagem: 'Confira a loja e a autorização atual. Atualize a página antes de decidir novamente.' });
+
+/** A Central e o comando só recebem a referência do ERP. O servidor resolve a loja e o app. */
+export async function resolverAlvoCatalogProducao(
+  parceiroId: string, moduloId: string, banco?: PrismaClient,
+): Promise<AlvoCatalogProducao | null> {
+  if (!id.safeParse(parceiroId).success || !id.safeParse(moduloId).success) return null;
+  const m = await doParceiro(parceiroId, banco, { somenteLeitura: true }).integracaoConexaoModulo.findFirst({
+    where: { id: moduloId, modulo: 'CATALOG', estado: 'AUTORIZADO' },
+    select: { appId: true, conexaoId: true, conexao: { select: { lojaId: true, marcaId: true, idExterno: true } } },
+  });
+  if (!m) return null;
+  const app = await (banco ? travarTenant(banco) : prisma).integracaoApp.findFirst({
+    where: { id: m.appId, categoria: 'CATALOG', ambiente: 'PRODUCAO', provedor: 'IFOOD' },
+    select: { clientId: true },
+  });
+  if (!app) return null;
+  const alvo = alvoCatalogProducao.safeParse({
+    parceiroId, conexaoId: m.conexaoId, lojaId: m.conexao.lojaId, marcaId: m.conexao.marcaId,
+    merchantId: m.conexao.idExterno, appId: m.appId, clientId: app.clientId,
+  });
+  return alvo.success ? alvo.data : null;
+}
+
+function nivel1(ctx: ContextoDoParceiro) {
+  return ctx.alcance.nivel === 'FLOWFOODS' && ctx.podeEscrever && !ctx.cliente.somenteLeitura
+    && ctx.bloqueio === null && ctx.parceiro.status === 'ATIVO' && !ctx.parceiro.homologacaoDeIntegracao
+    && ctx.parceiro.id === ctx.cliente.parceiroId && id.safeParse(ctx.sessao.userId).success
+    && !!ctx.sessao.autorNome.trim();
+}
+
+async function escopo(ctx: ContextoDoParceiro, moduloId: string) {
+  const alvo = await resolverAlvoCatalogProducao(ctx.parceiro.id, moduloId);
+  if (!alvo || !pode(ctx.alcance, 'integracao.ver', { lojaId: alvo.lojaId })) return null;
+  const origem = await buscarOrigemCatalogProducao(alvo);
+  if (!origem || origem.moduloId !== moduloId) return null;
+  // O hash identifica a operação e a origem. O ID de uma nova autorização só é criado no aceite.
+  const hash = identificarLeituraCatalog({ autorizacaoId: moduloId, operacao: 'LISTAR_CATALOGOS', origem });
+  return { hash, origem };
+}
+
+async function ultima(cliente: ClienteDoParceiro, moduloId: string) {
+  const [linha] = await cliente.sql<{
+    id: string; origemSha256: string; expiraEm: Date; total: number; estado: 'usada' | 'revogada' | 'vencida' | 'pendente';
+  }>`
+    SELECT id, "origemSha256", "expiraEm", count(*) OVER ()::int AS total,
+           CASE WHEN "consumidaEm" IS NOT NULL THEN 'usada' WHEN "revogadaEm" IS NOT NULL THEN 'revogada'
+                WHEN "expiraEm" <= clock_timestamp() THEN 'vencida' ELSE 'pendente' END AS estado
+      FROM "AutorizacaoLeituraCatalog"
+     WHERE "parceiroId" = ${cliente.parceiroId} AND "moduloId" = ${moduloId}
+     ORDER BY "criadaEm" DESC, id DESC LIMIT 1`;
+  return linha ?? null;
+}
+
+/** A página autoriza uma decisão sobre a versão vista, inclusive se a anterior já foi usada.
+ * A revogação continua disponível se o vínculo mudar ou a integração for bloqueada. */
+function proposta(ctx: ContextoDoParceiro, moduloId: string, anterior: Awaited<ReturnType<typeof ultima>>, hash?: string) {
+  const pendente = anterior?.estado === 'pendente';
+  if (!pendente && !hash) return null;
+  const revisao = createHash('sha256').update(JSON.stringify([
+    ctx.sessao.userId, ctx.parceiro.id, moduloId, anterior?.total, anterior?.id, anterior?.estado, pendente ? null : hash,
+  ])).digest('hex');
+  const decisao: PedidoDecisaoCatalog = { moduloId, acao: pendente ? 'revogar' : 'emitir', revisao };
+  return {
+    decisao, anterior: anterior?.estado,
+    autorizacao: pendente && anterior.origemSha256 === hash && id.safeParse(anterior.id).success
+      ? { id: anterior.id, expiraEm: anterior.expiraEm } : null,
+  };
+}
+
+export async function prepararDecisaoCatalog(ctx: ContextoDoParceiro, moduloId: string) {
+  if (!nivel1(ctx) || !id.safeParse(moduloId).success) return null;
+  const atual = await escopo(ctx, moduloId);
+  return proposta(ctx, moduloId, await ultima(ctx.cliente, moduloId), atual?.hash);
+}
+
+/** Só grava a decisão e o histórico. Nenhum agendamento, OAuth ou consulta ao iFood. */
+export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: unknown, confirmado: unknown) {
+  const dados = pedido.safeParse(entrada);
+  if (!nivel1(ctx) || !dados.success || confirmado !== 'sim') return recusar();
+  const { moduloId, acao, revisao } = dados.data;
+  const parceiroId = ctx.parceiro.id;
+  const atual = acao === 'emitir' ? await escopo(ctx, moduloId) : null;
+  try {
+    return await ctx.cliente.transacao(async tx => {
+      // Serializa decisões até entre processos. Releia o último aceite só depois de obter a trava.
+      const [m] = await tx.sql<{ id: string }>`SELECT id FROM "IntegracaoConexaoModulo"
+        WHERE "parceiroId" = ${parceiroId} AND id = ${moduloId} AND modulo = 'CATALOG' FOR UPDATE`;
+      if (!m) return recusar();
+      const anterior = await ultima(tx, moduloId);
+      const esperado = proposta(ctx, moduloId, anterior, atual?.hash);
+      if (esperado?.decisao.revisao !== revisao || esperado.decisao.acao !== acao) return recusar();
+      if (acao === 'revogar') {
+        if (!anterior) return recusar();
+        const revogadas = await tx.sql`UPDATE "AutorizacaoLeituraCatalog" SET "revogadaEm" = clock_timestamp()
+          WHERE "parceiroId" = ${parceiroId} AND "moduloId" = ${moduloId} AND id = ${anterior.id}
+            AND "consumidaEm" IS NULL AND "revogadaEm" IS NULL AND "expiraEm" > clock_timestamp() RETURNING id`;
+        if (revogadas.length !== 1) return recusar();
+      } else {
+        if (!atual) return recusar();
+        const { revisaoModulo, revisaoConexao, revisaoApp } = atual.origem;
+        // A mesma transação confere as revisões, segura o parecer e grava a decisão.
+        const [escopoAtual] = await tx.sql<{ ok: boolean }>`SELECT erp_catalog_confere_emissao(
+          ${parceiroId}, ${moduloId}, ${revisaoApp}::bigint, ${revisaoModulo}::bigint, ${revisaoConexao}::bigint
+        ) AS ok`;
+        if (!escopoAtual?.ok) return recusar();
+        const emitidas = await tx.sql`
+          INSERT INTO "AutorizacaoLeituraCatalog" (id, "parceiroId", "moduloId", "origemSha256", "autorId", "criadaEm", "expiraEm")
+          SELECT ${randomUUID()}, ${parceiroId}, ${moduloId}, ${atual.hash}, ${ctx.sessao.userId}, agora, agora + interval '15 minutes'
+            FROM (SELECT clock_timestamp() AS agora) t
+           WHERE NOT EXISTS (SELECT 1 FROM "AutorizacaoLeituraCatalog" a WHERE a."parceiroId" = ${parceiroId}
+             AND a."moduloId" = ${moduloId} AND a."consumidaEm" IS NULL AND a."revogadaEm" IS NULL AND a."expiraEm" > agora)
+           RETURNING id`;
+        if (emitidas.length !== 1) return recusar();
+      }
+      const situacao = acao === 'emitir' ? 'Consulta única autorizada' : 'Autorização de consulta revogada';
+      await tx.historicoAlteracao.create({ data: {
+        parceiroId, entidade: 'IntegracaoConexaoModulo', entidadeId: moduloId, acao: 'ALTEROU',
+        autorNome: ctx.sessao.autorNome.trim().slice(0, 120), depois: { modulo: 'Cardápio', situacao },
+      } });
+      return { ok: true as const, mensagem: situacao + '.' };
+    });
+  } catch (erro) {
+    if (erro instanceof ErroDeTenant && erro.message.includes('parceiro não está ATIVO')) return recusar();
+    throw erro;
+  }
+}

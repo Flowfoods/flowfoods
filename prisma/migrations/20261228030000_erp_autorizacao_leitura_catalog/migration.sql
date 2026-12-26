@@ -19,6 +19,43 @@ CREATE TABLE "AutorizacaoLeituraCatalog" (
 );
 CREATE INDEX "AutorizacaoLeituraCatalog_parceiroId_moduloId_idx" ON "AutorizacaoLeituraCatalog" ("parceiroId","moduloId");
 
+-- O parecer é global. Só a função lê o app e mantém as travas até a decisão ser gravada.
+-- O módulo já está travado pelo emissor. As revisões são instantes UTC do Prisma em milissegundos.
+DO $$ BEGIN EXECUTE format('SET LOCAL search_path = %I, pg_temp', current_schema()); END $$;
+CREATE FUNCTION erp_catalog_confere_emissao(
+  p_parceiro text, p_modulo text, p_rev_app bigint, p_rev_modulo bigint, p_rev_conexao bigint
+) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
+DECLARE
+  marca text;
+BEGIN
+  IF p_parceiro IS NULL OR p_parceiro IS DISTINCT FROM NULLIF(current_setting('app.parceiro_id', true), '') THEN
+    RETURN false;
+  END IF;
+  SELECT c."marcaId" INTO marca
+    FROM "IntegracaoConexaoModulo" m
+    JOIN "IntegracaoConexao" c ON c.id = m."conexaoId" AND c."parceiroId" = m."parceiroId"
+    JOIN "ParceiroFlow" p ON p.id = m."parceiroId"
+    JOIN "LiberacaoDeModulo" lib ON lib."parceiroId" = p.id AND lib.modulo = 'integracao'
+    JOIN "Loja" l ON l.id = c."lojaId" AND l."parceiroId" = p.id
+    JOIN "IntegracaoApp" a ON a.id = m."appId"
+   WHERE m.id = p_modulo AND m."parceiroId" = p_parceiro AND m.modulo = 'CATALOG' AND m.estado = 'AUTORIZADO'
+     AND m."solicitadoEm" <= m."autorizadoEm"
+     AND p.status = 'ATIVO' AND NOT p."homologacaoDeIntegracao" AND lib.liberado AND l.ativa
+     AND c.estado = 'ATIVA' AND c.provedor = 'IFOOD' AND c.ambiente = 'PRODUCAO'
+     AND a.categoria = 'CATALOG' AND a."estadoHomologacao" = 'HOMOLOGADO'
+     AND extract(epoch FROM a."atualizadoEm") * 1000 = p_rev_app
+     AND extract(epoch FROM m."atualizadoEm") * 1000 = p_rev_modulo
+     AND extract(epoch FROM c."atualizadoEm") * 1000 = p_rev_conexao
+   FOR SHARE OF p, c, m, lib, l, a;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF marca IS NOT NULL THEN
+    PERFORM 1 FROM "Marca" b WHERE b.id = marca AND b."parceiroId" = p_parceiro AND b.ativa FOR SHARE;
+    IF NOT FOUND THEN RETURN false; END IF;
+  END IF;
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION erp_catalog_confere_emissao(text,text,bigint,bigint,bigint) FROM PUBLIC;
+
 CREATE FUNCTION erp_travar_autorizacao_leitura_catalog() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
@@ -58,6 +95,7 @@ DO $$ BEGIN
       USING ("parceiroId"=NULLIF(current_setting('app.parceiro_id',true),''))
       WITH CHECK ("parceiroId"=NULLIF(current_setting('app.parceiro_id',true),''));
     GRANT SELECT, INSERT, UPDATE ("consumidaEm","revogadaEm") ON "AutorizacaoLeituraCatalog" TO erp_tenant;
+    GRANT EXECUTE ON FUNCTION erp_catalog_confere_emissao(text,text,bigint,bigint,bigint) TO erp_tenant;
   END IF;
 END $$;
 COMMIT;
