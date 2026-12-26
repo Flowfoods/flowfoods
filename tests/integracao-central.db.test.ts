@@ -391,7 +391,18 @@ describe.skipIf(!URL_TESTE)('INT-1.8 · Central de Integrações do nível 1 (Po
     expect(await db.auditLog.count({ where: { userId: atual.userId, evento: 'integracao.decisao-consulta-catalogo' } })).toBe(3);
     expect(await db.integracaoToken.findUnique({ where: { appId: app.id } })).toBeNull();
     expect(await cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id } })).toEqual(modulo);
+    const antiga = (await proposta())!.decisao;
+    expect((await mudarModulo(cliente, id, 'erro-permissao', 'serviço', { erro: 'HTTP 403' })).ok).toBe(true);
+    expect(await proposta()).toBeNull();
+    expect((await decidir(antiga))?.ok).toBe(false);
+    expect((await comando('autorizar', confirmado)).estado?.ok).toBe(false);
+    expect((await comando('solicitar')).feito).toBe('solicitar');
+    expect((await comando('autorizar')).estado?.ok).toBe(false);
+    expect(await proposta()).toBeNull();
+    expect((await comando('autorizar', confirmado)).feito).toBe('autorizar');
+    expect((await decidir(antiga))?.ok).toBe(false);
     const antesDaRecusa = (await proposta())!.decisao;
+    expect(antesDaRecusa.acao).toBe('emitir');
 
     // Mesmo uma gravação direta após a conferência da tela deve respeitar a situação atual.
     const terceiro = await ligar(await loja(cliente, 'Unidade desligada'));

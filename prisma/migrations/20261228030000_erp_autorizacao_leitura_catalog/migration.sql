@@ -13,7 +13,8 @@ CREATE TABLE "AutorizacaoLeituraCatalog" (
   CONSTRAINT "ALC_modulo_fk" FOREIGN KEY ("parceiroId","moduloId")
     REFERENCES "IntegracaoConexaoModulo"("parceiroId",id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   UNIQUE ("parceiroId",id),
-  CHECK (isfinite("criadaEm") AND isfinite("expiraEm") AND "expiraEm" > "criadaEm"),
+  CHECK (isfinite("criadaEm") AND isfinite("expiraEm") AND "expiraEm" > "criadaEm"
+    AND "expiraEm" <= "criadaEm" + interval '15 minutes'),
   CHECK ("consumidaEm" IS NULL OR ("consumidaEm" >= "criadaEm" AND "consumidaEm" < "expiraEm" AND "revogadaEm" IS NULL)),
   CHECK ("revogadaEm" IS NULL OR (isfinite("revogadaEm") AND "revogadaEm" >= "criadaEm"))
 );
@@ -59,7 +60,8 @@ REVOKE ALL ON FUNCTION erp_catalog_confere_emissao(text,text,bigint,bigint,bigin
 CREATE FUNCTION erp_travar_autorizacao_leitura_catalog() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    IF NEW."consumidaEm" IS NOT NULL OR NEW."revogadaEm" IS NOT NULL OR NOT EXISTS (
+    IF NEW."criadaEm" > clock_timestamp()::timestamptz(3)
+      OR NEW."consumidaEm" IS NOT NULL OR NEW."revogadaEm" IS NOT NULL OR NOT EXISTS (
       SELECT 1 FROM "IntegracaoConexaoModulo" m WHERE m.id = NEW."moduloId"
         AND m."parceiroId" = NEW."parceiroId" AND m.modulo = 'CATALOG' AND m.estado = 'AUTORIZADO'
     ) THEN RAISE EXCEPTION 'Autorização de leitura de catálogo inválida.'; END IF;

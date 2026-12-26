@@ -7,7 +7,7 @@ import { REFERENCIA_CATALOG } from '../core/campos';
 import { appAceitaParecer } from '../core/homologacao-campos';
 import { alvoCatalogProducao, type AlvoCatalogProducao, type consumoCatalog } from './leitura-catalog-producao';
 
-type OrigemCatalog = z.infer<typeof consumoCatalog>['origem'];
+export type OrigemCatalog = z.infer<typeof consumoCatalog>['origem'];
 
 /** Um vínculo direto com a loja exige marcaId nulo explícito. Cada vitrine mantém sua
  * própria conexão e seu UUID externo, mesmo quando várias pertencem à mesma unidade. */

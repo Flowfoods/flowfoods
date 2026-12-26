@@ -54,7 +54,7 @@ describe.skipIf(!url)('Comando Catalog com PostgreSQL descartável e transporte 
     const deps = { env, transporte, signal: controle.signal, relogio: vi.fn(() => Date.now()) };
     const executar = () => executarComandoCatalogProducao(args, deps);
     const decisao = () => decisoes.findUniqueOrThrow({ where: { id: autorizacaoId } });
-    return { alvo, args, deps, controle, executar, decisao, expiraEm, lista };
+    return { alvo, modulo, args, deps, controle, executar, decisao, expiraEm, lista };
   }
 
   it('deriva a vitrine de cada decisão, faz um OAuth novo e um GET por leitura, sem revelar dados', async () => {
@@ -127,6 +127,49 @@ describe.skipIf(!url)('Comando Catalog com PostgreSQL descartável e transporte 
     expect((await c.executar()).codigo).toBe(1);
     expect((await c.decisao()).consumidaEm).not.toBeNull();
     expect(c.deps.transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST']);
+  }, 30_000);
+
+  it('403 na listagem bloqueia somente o módulo consultado, com histórico sem conteúdo do provedor', async () => {
+    const loja = await criarLojaCatalog(db, parceiros);
+    const direta = await preparar(loja);
+    const vizinha = await preparar(loja, 'Marca independente');
+    direta.deps.transporte.mockResolvedValueOnce(token).mockResolvedValueOnce({
+      ...direta.lista, status: 403, corpo: 'conteúdo reservado',
+    });
+    expect(await direta.executar()).toMatchObject({ codigo: 1, recibo: { http: 403, catalogos: null } });
+    expect((await direta.executar()).codigo).toBe(2);
+    expect(direta.deps.transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST', 'GET']);
+    const id = direta.modulo.id;
+    const m = await loja.cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id } });
+    expect(m).toMatchObject({ estado: 'ERRO_PERMISSAO', ultimoErro: expect.stringContaining('403') });
+    const historico = await loja.cliente.historicoAlteracao.findMany({
+      where: { entidade: 'IntegracaoConexaoModulo', entidadeId: id },
+    });
+    expect(historico).toHaveLength(1);
+    expect(JSON.stringify([m, historico])).not.toContain('conteúdo reservado');
+    expect(await buscarOrigemCatalogProducao(direta.alvo, db)).toBeNull();
+    expect((await vizinha.executar()).codigo).toBe(0);
+  }, 30_000);
+
+  it('403 tardio não derruba uma revisão nova da conexão', async () => {
+    const loja = await criarLojaCatalog(db, parceiros);
+    const c = await preparar(loja, 'Outra marca');
+    c.deps.transporte.mockResolvedValueOnce(token).mockImplementationOnce(async () => {
+      await loja.cliente.integracaoConexao.update({
+        where: { id: c.alvo.conexaoId }, data: { nomeExterno: 'Vitrine revisada' },
+      });
+      return { ...c.lista, status: 403 };
+    });
+    expect((await c.executar()).recibo.http).toBe(403);
+    expect(await buscarOrigemCatalogProducao(c.alvo, db)).toMatchObject({ estado: 'AUTORIZADO' });
+  }, 30_000);
+
+  it('403 no OAuth não indica recusa de acesso à loja', async () => {
+    const c = await preparar(await criarLojaCatalog(db, parceiros));
+    c.deps.transporte.mockResolvedValueOnce({ ...token, status: 403 });
+    expect((await c.executar()).recibo.http).toBeNull();
+    expect(c.deps.transporte).toHaveBeenCalledTimes(1);
+    expect(await buscarOrigemCatalogProducao(c.alvo, db)).toMatchObject({ estado: 'AUTORIZADO' });
   }, 30_000);
 
   it('não refaz OAuth nem o GET após 401 e não reaproveita a autorização', async () => {

@@ -7,7 +7,8 @@ import { pode } from '@/lib/erp/permissoes';
 import { doParceiro, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { identificarLeituraCatalog } from '../ifood/autorizacao-catalog-producao';
 import { alvoCatalogProducao, type AlvoCatalogProducao } from '../ifood/leitura-catalog-producao';
-import { buscarOrigemCatalogProducao } from '../ifood/origem-catalog-producao';
+import { buscarOrigemCatalogProducao, type OrigemCatalog } from '../ifood/origem-catalog-producao';
+import { mudarModulo } from './conexoes';
 
 const id = z.string().regex(/^(?!--)[A-Za-z0-9_-]{1,128}$/);
 const pedido = z.strictObject({
@@ -90,6 +91,41 @@ export async function prepararDecisaoCatalog(ctx: ContextoDoParceiro, moduloId: 
   return proposta(ctx, moduloId, await ultima(ctx.cliente, moduloId), atual?.hash);
 }
 
+async function travarModulo(tx: ClienteDoParceiro, moduloId: string) {
+  const [m] = await tx.sql<{ id: string }>`SELECT id FROM "IntegracaoConexaoModulo"
+    WHERE "parceiroId" = ${tx.parceiroId} AND id = ${moduloId} AND modulo = 'CATALOG' FOR UPDATE`;
+  return !!m;
+}
+
+/** Com o módulo travado, segura o parecer e as revisões até o fim da transação. */
+async function mesmaRevisao(tx: ClienteDoParceiro, origem: OrigemCatalog) {
+  const { moduloId, revisaoModulo, revisaoConexao, revisaoApp } = origem;
+  const [atual] = await tx.sql<{ ok: boolean }>`SELECT erp_catalog_confere_emissao(
+    ${tx.parceiroId}, ${moduloId}, ${revisaoApp}::bigint, ${revisaoModulo}::bigint, ${revisaoConexao}::bigint
+  ) AS ok`;
+  return atual?.ok === true;
+}
+
+/** Uma resposta tardia não pode retirar uma aprovação posterior ou atingir outra vitrine. */
+export function registrarRecusaCatalog(origem: OrigemCatalog, banco: PrismaClient) {
+  const { alvo, moduloId } = origem;
+  return doParceiro(alvo.parceiroId, banco).transacao(async tx => {
+    if (!await travarModulo(tx, moduloId) || !await mesmaRevisao(tx, origem)) return false;
+    const mesmoVinculo = await tx.integracaoConexaoModulo.findFirst({
+      where: {
+        id: moduloId, appId: alvo.appId, conexaoId: alvo.conexaoId, autorizadoEm: new Date(origem.autorizadoEm),
+        conexao: { lojaId: alvo.lojaId, marcaId: alvo.marcaId, idExterno: alvo.merchantId },
+      },
+      select: { id: true },
+    });
+    if (!mesmoVinculo) return false;
+    const resultado = await mudarModulo(tx, moduloId, 'erro-permissao', 'Serviço de integração', {
+      erro: 'O iFood recusou o acesso ao cardápio (HTTP 403). Solicite e confira novamente a aprovação da loja.',
+    });
+    return resultado.ok;
+  });
+}
+
 /** Só grava a decisão e o histórico. Nenhum agendamento, OAuth ou consulta ao iFood. */
 export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: unknown, confirmado: unknown) {
   const dados = pedido.safeParse(entrada);
@@ -100,9 +136,7 @@ export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: un
   try {
     return await ctx.cliente.transacao(async tx => {
       // Serializa decisões até entre processos. Releia o último aceite só depois de obter a trava.
-      const [m] = await tx.sql<{ id: string }>`SELECT id FROM "IntegracaoConexaoModulo"
-        WHERE "parceiroId" = ${parceiroId} AND id = ${moduloId} AND modulo = 'CATALOG' FOR UPDATE`;
-      if (!m) return recusar();
+      if (!await travarModulo(tx, moduloId)) return recusar();
       const anterior = await ultima(tx, moduloId);
       const esperado = proposta(ctx, moduloId, anterior, atual?.hash);
       if (esperado?.decisao.revisao !== revisao || esperado.decisao.acao !== acao) return recusar();
@@ -113,13 +147,7 @@ export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: un
             AND "consumidaEm" IS NULL AND "revogadaEm" IS NULL AND "expiraEm" > clock_timestamp() RETURNING id`;
         if (revogadas.length !== 1) return recusar();
       } else {
-        if (!atual) return recusar();
-        const { revisaoModulo, revisaoConexao, revisaoApp } = atual.origem;
-        // A mesma transação confere as revisões, segura o parecer e grava a decisão.
-        const [escopoAtual] = await tx.sql<{ ok: boolean }>`SELECT erp_catalog_confere_emissao(
-          ${parceiroId}, ${moduloId}, ${revisaoApp}::bigint, ${revisaoModulo}::bigint, ${revisaoConexao}::bigint
-        ) AS ok`;
-        if (!escopoAtual?.ok) return recusar();
+        if (!atual || !await mesmaRevisao(tx, atual.origem)) return recusar();
         const emitidas = await tx.sql`
           INSERT INTO "AutorizacaoLeituraCatalog" (id, "parceiroId", "moduloId", "origemSha256", "autorId", "criadaEm", "expiraEm")
           SELECT ${randomUUID()}, ${parceiroId}, ${moduloId}, ${atual.hash}, ${ctx.sessao.userId}, agora, agora + interval '15 minutes'

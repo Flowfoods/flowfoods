@@ -109,6 +109,18 @@ describe.skipIf(!url)('Autorização de leitura única de Catalog entre processo
     await expect(decisoes.delete({ where })).rejects.toThrow();
   });
 
+  it('o banco limita a decisão a 15 minutos e não aceita agendamento futuro', async () => {
+    const { dados, decisoes, pedido } = await cenario();
+    const criar = (inicio: number, prazo: number) => decisoes.create({ data: {
+      ...dados, criadaEm: new Date(inicio), expiraEm: new Date(inicio + prazo),
+    } });
+    const agora = Date.now();
+    await expect(criar(agora - 1000, 900_001)).rejects.toThrow();
+    await expect(criar(agora + 60_000, 900_000)).rejects.toThrow();
+    await criar(agora - 1000, 900_000);
+    expect(await consumirLeituraCatalog(pedido, db)).toMatchObject(pedido);
+  });
+
   it('bloqueia revogação e vencimento antes do consumo', async () => {
     const a = await cenario();
     const { id } = await a.emitir();
