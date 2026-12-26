@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { OperacaoReviewTest, PrismaClient } from '@prisma/client';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { integracaoIfoodAtiva } from '../core/cofre';
-import { origemDoPeriodoReview, travarReviewDaLoja } from '../core/consulta-periodo-review-test';
+import { origemDoPeriodoReview, prazoAtivoDaOrigem, travarReviewDaLoja } from '../core/consulta-periodo-review-test';
 import { destinoReviewTeste, encerrarOperacoesVencidas } from '../core/operacao-review-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { executarOperacaoReview, type AlvoOperacaoReview, type DependenciasOperacaoReview, type ResultadoOperacaoReview } from './review-operacao-test';
@@ -20,23 +20,25 @@ async function reservar(cliente: ClienteDoParceiro) {
   return tarefa;
 }
 
-/** Reconfere pessoa, origem, recibo e aprovação no banco. Com `enviar`, grava ENVIANDO antes do único POST. */
-async function revalidar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, env: Dependencias['env'], enviar = false): Promise<AlvoOperacaoReview | null> {
+/** A releitura exige a mesma posse do envio e nunca volta à etapa que autoriza o POST. */
+async function revalidar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, env: Dependencias['env'],
+  etapa: 'consulta' | 'enviar' | 'reler' = 'consulta'): Promise<AlvoOperacaoReview | null> {
   return cliente.transacao(async tx => {
     await travarReviewDaLoja(tx, r.lojaId);
     const origem = await origemDoPeriodoReview(tx, r.lojaId, true);
-    if (!origem || !destinoReviewTeste(env, tx.parceiroId, origem, r.usuarioId)) return null;
+    if (!origem || !destinoReviewTeste(env, tx.parceiroId, origem, r.usuarioId) || await prazoAtivoDaOrigem(tx, origem)) return null;
     const [alvo] = await tx.sql<Pick<AlvoOperacaoReview, 'avaliacaoId' | 'de' | 'ate' | 'texto' | 'fatosVersao'>>`
       SELECT c."avaliacaoRef" AS "avaliacaoId",q."inicioApi" AS de,q."fimApi" AS ate,v.texto,v."fatosVersao"
       FROM "OperacaoReviewTest" o
       JOIN "CasoReview" c ON c."parceiroId"=o."parceiroId" AND c."sugestaoId"=o."sugestaoId"
       JOIN "ConsultaPeriodoReviewTest" q ON q."parceiroId"=o."parceiroId" AND q.id=o."reciboId"
       LEFT JOIN "ReviewSugestaoRevisao" v ON v."parceiroId"=o."parceiroId" AND v."sugestaoId"=o."sugestaoId" AND v.numero=o.revisao
-      WHERE o."parceiroId"=${tx.parceiroId} AND o.id=${r.id} AND o.posse=${r.posse}::uuid AND o.situacao='PENDENTE'
-        AND o."limiteEm">clock_timestamp()
+      WHERE o."parceiroId"=${tx.parceiroId} AND o.id=${r.id} AND o.posse=${r.posse}::uuid
+        AND CASE WHEN ${etapa === 'reler'} THEN o.situacao='ENVIANDO' AND o."enviadoEm">clock_timestamp()-interval '90 seconds'
+          ELSE o.situacao='PENDENTE' AND o."limiteEm">clock_timestamp() END
         AND erp_operacao_review_test_valida(o.operacao,o."lojaId",o."reciboId",o."sugestaoId",o.revisao,o."usuarioId")`;
     if (!alvo) return null;
-    if (enviar) {
+    if (etapa === 'enviar') {
       const linhas = await tx.sql`UPDATE "OperacaoReviewTest" SET situacao='ENVIANDO',"enviadoEm"=clock_timestamp()
         WHERE "parceiroId"=${tx.parceiroId} AND id=${r.id} AND posse=${r.posse}::uuid AND situacao='PENDENTE'
           AND "limiteEm">clock_timestamp() RETURNING id`;
@@ -51,8 +53,8 @@ async function executar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, d: De
   try {
     const alvo = await revalidar(cliente, r, d.env);
     if (alvo) resultado = await executarOperacaoReview(alvo, { ...d,
-      confirmar: async () => Boolean(await revalidar(cliente, r, d.env)),
-      antesDeEnviar: async () => Boolean(await revalidar(cliente, r, d.env, true)),
+      confirmar: async aposEnvio => Boolean(await revalidar(cliente, r, d.env, aposEnvio ? 'reler' : 'consulta')),
+      antesDeEnviar: async () => Boolean(await revalidar(cliente, r, d.env, 'enviar')),
     });
   } catch {
     // O banco distingue uma interrupção antes do envio de uma resposta perdida depois do commit.

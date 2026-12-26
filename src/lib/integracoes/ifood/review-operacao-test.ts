@@ -4,7 +4,7 @@ import { integracaoIfoodAtiva } from '../core/cofre';
 import type { ChamadaIfood } from './http';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
 import { lerRetryAfter } from './respostas';
-import { chamadaDoDetalheReview, conferirDetalheReview, conferirPaginaReviewDaLoja, itemDoReciboReviewTest } from './review-leitura';
+import { acompanharPaginacaoReview, chamadaDoDetalheReview, conferirDetalheReview, conferirPaginaReviewDaLoja, itemDoReciboReviewTest } from './review-leitura';
 import {
   avaliacaoAceitaOperacao, AVALIACAO_INEXISTENTE, chamadaDaRespostaReview, chamadasDoLimiteReview, desfechoDaRespostaReview,
   enviaRespostaReview, lerRespostaDaLojaReview, type LeituraDaResposta, type SituacaoOperacaoReview, type TipoOperacaoReview,
@@ -26,8 +26,8 @@ export type ResultadoOperacaoReview = {
   chamadas: ChamadaDaOperacaoReview[]; retomarEm: Date | null;
 };
 export interface DependenciasOperacaoReview extends DependenciasMerchantTest {
-  /** Reconfere autorização, prazo e posse antes de cada chamada anterior ao envio. */
-  confirmar: () => Promise<boolean>;
+  /** Reconfere autorização, prazo e posse, inclusive nas leituras após o envio. */
+  confirmar: (aposEnvio: boolean) => Promise<boolean>;
   /** Grava ENVIANDO. Depois deste ponto, nem uma queda do serviço autoriza repetir o envio. */
   antesDeEnviar: () => Promise<boolean>;
   aguardar?: (ms: number) => Promise<unknown>;
@@ -68,7 +68,8 @@ export async function executarOperacaoReview(alvo: AlvoOperacaoReview, d: Depend
     if (encerrada || (pedido.metodo !== 'GET' && !autentica && !responde) || (enviada && pedido.metodo !== 'GET')) {
       throw new Error('Chamada bloqueada.');
     }
-    if (!enviada && !await (responde ? d.antesDeEnviar() : d.confirmar())) {
+    if (!await (responde ? d.antesDeEnviar() : d.confirmar(enviada))) {
+      encerrada = true;
       motivo = 'origem-indisponivel';
       throw new Error('Operação sem autorização vigente.');
     }
@@ -114,7 +115,10 @@ export async function executarOperacaoReview(alvo: AlvoOperacaoReview, d: Depend
       const acima = await chamar('ACIMA_DO_LIMITE', consulta.acima);
       const aceita = await chamar('NO_LIMITE', consulta.aceita);
       http = acima.status;
-      if (aceita.ok && aceita.status === 200) conferirPaginaReviewDaLoja(consulta.parametros, aceita.dados);
+      if (aceita.ok && aceita.status === 200) {
+        const pagina = conferirPaginaReviewDaLoja(consulta.parametros, aceita.dados);
+        acompanharPaginacaoReview(consulta.parametros.tamanho)(consulta.parametros.pagina, pagina.paginaInformada);
+      }
       const ok = acima.status === 400 && aceita.ok && aceita.status === 200;
       return finalizar(ok ? 'CONFIRMADA' : 'INCERTA', ok ? 'limite-conferido' : motivo);
     }
@@ -155,6 +159,12 @@ export async function executarOperacaoReview(alvo: AlvoOperacaoReview, d: Depend
       if (n > 0) await (d.aguardar ?? esperar)(2_000);
       const lido = await lerDetalhe('RELEITURA').catch(() => null);
       leitura = lido === null ? 'leitura-indisponivel' : lerRespostaDaLojaReview(ids, texto, lido);
+      if (alvo.operacao === 'CONFLITO' && recusada && leitura === 'sem-resposta') {
+        const depois = conferirDetalheReview(ids, lido);
+        if (depois.estado !== 'conferido' || versaoDosFatos(itemDoReciboReviewTest(depois.avaliacao)) !== alvo.fatosVersao) {
+          return finalizar('INCERTA', 'avaliacao-mudou');
+        }
+      }
       if (leitura === 'encontrada' || leitura === 'outra-resposta') break;
     }
     const desfecho = desfechoDaRespostaReview(alvo.operacao, http, leitura);

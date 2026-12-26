@@ -874,7 +874,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const detalhe = { ...campos, merchant: { id: merchantId }, createdAt: dia + 'T18:00:00Z', score: nota, replies: [] as { from: string; text: string }[] };
     const envios: string[] = [], rotas: string[] = [];
     const executar = (iFood: { http?: number; httpDaLoja?: number; publicar?: boolean; antesDoDetalhe?: () => Promise<unknown>; retryAfter?: string;
-      ambiente?: Record<string, string>; signal?: AbortSignal } = {}) =>
+      ambiente?: Record<string, string>; signal?: AbortSignal; durantePost?: () => Promise<unknown>; limitarDetalhe?: boolean } = {}) =>
       processarUmaOperacaoReviewTest(parceiroId, { env: iFood.ambiente ?? liberado, armazem: armazemEmMemoria(), aguardar: async () => undefined, signal: iFood.signal,
         buscarApp: appBuscado => db.integracaoApp.findUnique({ where: { id: appBuscado } }),
         transporte: async req => {
@@ -887,6 +887,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
             expect(pathname).toBe('/review/v2.0/merchants/' + merchantId + '/reviews/' + id + '/answers');
             const { text } = JSON.parse(req.corpo!);
             envios.push(text);
+            await iFood.durantePost?.();
             if (iFood.publicar ?? true) detalhe.replies = [{ from: 'MERCHANT', text }];
             if (iFood.http === 0) throw new FalhaDeRede('tempo-esgotado');
             return json({}, iFood.http ?? 201, iFood.retryAfter ? { 'retry-after': iFood.retryAfter } : {});
@@ -895,6 +896,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
             : json({ page: 1, size: 50, total: 0, pageCount: 0, reviews: [] });
           if (pathname.endsWith('/00000000-0000-0000-0000-000000000000')) return json({}, 404);
           await iFood.antesDoDetalhe?.();
+          if (iFood.limitarDetalhe) return json({}, 429, { 'retry-after': '3600' });
           return json(detalhe);
         } }, db);
     const linhas = () => q.cliente.operacaoReviewTest.findMany({ orderBy: [{ solicitadoEm: 'asc' }, { id: 'asc' }] });
@@ -979,6 +981,58 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     } });
     expect(o.envios).toEqual([]);
     expect(await o.linhas()).toMatchObject([{ situacao: 'BLOQUEADA', enviadoEm: null, ...(caso === 'avaliação' && { motivo: 'avaliacao-mudou' }) }]);
+  }, 30_000);
+
+  it.each(['operador', 'origem', 'prazo'] as const)('revalida %s depois do POST antes de qualquer nova leitura', async caso => {
+    const o = await prepararOperacao();
+    await o.solicitar('RESPONDER');
+    const [{ id }] = await o.linhas();
+    await o.executar({ durantePost: async () => {
+      if (caso === 'operador') await db.user.delete({ where: { id: o.operador.id } });
+      if (caso === 'origem') {
+        await mudarModulo(o.cliente, o.modulo.id, 'ativar', nome);
+        await mudarModulo(o.cliente, o.modulo.id, 'pausar', nome);
+      }
+      if (caso === 'prazo') await o.envelhecer(id);
+    } });
+    expect(o.envios).toEqual([o.texto]);
+    expect(o.rotas.at(-1)).toMatch(/\/answers$/);
+    expect(await o.linhas()).toMatchObject([{ situacao: 'INCERTA', http: 201 }]);
+    expect((await o.solicitar('RESPONDER')).ok).toBe(false);
+  }, 30_000);
+
+  it('recusa uma consulta durante o POST sem perder o prazo informado no 429', async () => {
+    const o = await prepararOperacao();
+    const consulta = { lojaId: o.lojaId, de: dia, ate: dia, anterior: o.alvo.recibo };
+    await o.solicitar('RESPONDER');
+    const pedidos: boolean[] = [];
+    await o.executar({ http: 429, publicar: false, retryAfter: '3600', durantePost: async () => {
+      pedidos.push((await solicitarConsultaPeriodoReviewTest(o.ctx, consulta)).ok);
+    } });
+    expect(pedidos).toEqual([false]);
+    expect((await solicitarConsultaPeriodoReviewTest(o.ctx, consulta)).ok).toBe(false);
+    expect(await o.cliente.consultaPeriodoReviewTest.count()).toBe(1);
+    expect(await o.linhas()).toMatchObject([{ http: 429, retomarEm: expect.any(Date) }]);
+  });
+
+  it('respeita a espera do iFood mesmo se a consulta já estava na fila quando chegou o 429', async () => {
+    const o = await prepararOperacao();
+    const consulta = { lojaId: o.lojaId, de: dia, ate: dia, anterior: o.alvo.recibo };
+    await o.solicitar('AUSENTE');
+    const pedidos: boolean[] = [];
+    await o.executar({ antesDoDetalhe: async () => {
+      pedidos.push((await solicitarConsultaPeriodoReviewTest(o.ctx, consulta)).ok);
+      o.chamadas.length = 0;
+      await o.gerar([2]);
+    }, limitarDetalhe: true });
+    expect(pedidos).toEqual([true]);
+    expect(await o.linhas()).toMatchObject([{ http: 429, retomarEm: expect.any(Date) }]);
+    await o.gerar([2]);
+    expect(o.chamadas).toEqual([]);
+    expect((await lerConsultaPeriodoReviewTest(o.ctx, o.lojaId))?.recibo).toMatchObject({
+      estado: 'INCONCLUSIVA', motivo: expect.stringContaining('prazo de espera de outra operação'),
+      httpMerchant: null, httpLista: null, httpResumo: null, retomarEm: expect.any(Date),
+    });
   }, 30_000);
 
   it('sem retorno do envio, bloqueia a avaliação e só libera a conferência por leitura', async () => {
@@ -1150,6 +1204,23 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await solicitarConsultaPeriodoReviewTest(o.ctx, consulta)).toMatchObject({ ok: false, mensagem: expect.stringContaining('Aguarde o prazo') });
     expect((await lerConsultaPeriodoReviewTest(o.ctx, o.lojaId))?.prazoAtivo).toEqual(linha.retomarEm);
   }, 30_000);
+
+  it.each([400, 422])('no teste de conflito, a recusa %i exige nova redação aprovada', async http => {
+    const o = await prepararOperacao({ status: 'PUBLISHED', nota: 5 });
+    expect((await o.ler())?.textoAprovado).toBe(o.texto);
+    await o.solicitar('CONFLITO');
+    await o.executar({ http, publicar: false });
+    expect((await o.solicitar('CONFLITO')).ok).toBe(false);
+    await o.aprovar('  ' + o.texto + '  ');
+    expect(await o.ler()).toMatchObject({ operacoes: ['AUSENTE', 'LIMITE'], textoAprovado: null });
+    const novo = 'Muito obrigado pelo comentário. Vamos rever o processo.';
+    await o.salvar(novo);
+    expect((await o.ler())?.textoAprovado).toBeNull();
+    await o.aprovarSalvo();
+    expect((await o.ler())?.textoAprovado).toBe(novo);
+    expect((await o.solicitar('CONFLITO')).ok).toBe(true);
+    expect(o.envios).toEqual([o.texto]);
+  });
 
   it('prova o conflito em avaliação publicada e mantém os erros de leitura sem envio', async () => {
     const o = await prepararOperacao({ status: 'PUBLISHED', nota: 5 });

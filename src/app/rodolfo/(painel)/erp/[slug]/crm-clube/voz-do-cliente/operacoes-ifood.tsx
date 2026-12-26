@@ -49,8 +49,8 @@ export function resumoDaOperacao({ operacao, situacao, motivo, http }: Pick<Oper
   const envia = enviaRespostaReview(operacao);
   if (situacao === 'PENDENTE') return { selo: 'Na fila', tom: 'neutro', mensagem: 'Aguardando o serviço de integração.' } as const;
   if (situacao === 'ENVIANDO') return { selo: 'Em andamento', tom: 'neutro', mensagem: 'Envio em andamento.' } as const;
-  if (operacao === 'CONFLITO' && situacao === 'RECUSADA' && (http === 409 || http === 422)) {
-    return { selo: 'Recusa prevista', tom: 'ok', mensagem: 'O iFood recusou a nova resposta em uma avaliação publicada. Nada mudou na avaliação.' } as const;
+  if (operacao === 'CONFLITO' && situacao === 'RECUSADA' && http === 409 && motivo === 'conflito') {
+    return { selo: 'Recusa prevista', tom: 'ok', mensagem: 'O iFood recusou o envio por conflito de estado. A nova leitura mostrou os mesmos dados conferidos e nenhuma resposta da loja.' } as const;
   }
   const mensagem = motivo === 'texto-recusado' ? http === 422
       ? 'O iFood não aceitou a resposta. O motivo pode ser o conteúdo ou uma moderação em andamento. Veja a mensagem no iFood Developer antes de aprovar um texto novo.'
@@ -83,12 +83,22 @@ function Recibo({ linha }: { linha: OperacaoRegistradaReview }) {
 export function OperacoesNoIfood({ painel, slug, alvo, loja, podeEditar }: {
   painel: PainelOperacoesReview; slug: string; alvo: AlvoCasoReview; loja: string; podeEditar: boolean;
 }) {
-  const { historico, revisao, emCurso, retomarEm, aviso } = painel;
+  const { historico, revisao, textoAprovado, emCurso, retomarEm, aviso } = painel;
   const [ultima, ...anteriores] = historico;
   const final = painel.merchantId.slice(-4);
-  const formulario = (operacao: TipoOperacaoReview) => <FormularioConfirmado key={`${operacao}/${ultima?.id ?? ''}/${revisao}`} valor={operacao}
-    rotulo={operacoes[operacao].rotulo} aviso={operacoes[operacao].aviso(final, revisao)} perigo={operacao === 'CONFLITO'}
-    solicitar={solicitarOperacao.bind(null, slug, alvo, operacao, revisao, ultima?.id ?? null)} />;
+  const formulario = (operacao: TipoOperacaoReview) => {
+    const chave = `${operacao}/${ultima?.id ?? ''}/${revisao}`;
+    const confirmar = <FormularioConfirmado key={chave} valor={operacao}
+      rotulo={operacoes[operacao].rotulo} aviso={operacoes[operacao].aviso(final, revisao)} perigo={operacao === 'CONFLITO'}
+      solicitar={solicitarOperacao.bind(null, slug, alvo, operacao, revisao, ultima?.id ?? null)} />;
+    if (!enviaRespostaReview(operacao)) return confirmar;
+    if (!textoAprovado?.trim()) return <p key={chave} role="status">Texto aprovado indisponível. Atualize a página antes de enviar.</p>;
+    return <fieldset key={chave} className="min-w-0 space-y-3">
+      <legend className="font-semibold">Resposta aprovada · versão {revisao}</legend>
+      <p className="whitespace-pre-wrap rounded-campo bg-preenchimento px-3 py-2 [overflow-wrap:anywhere]">{textoAprovado}</p>
+      {confirmar}
+    </fieldset>;
+  };
   const erros = painel.operacoes.filter(o => o === 'AUSENTE' || o === 'LIMITE');
   return <Painel id="operacoes-ifood" titulo="Resposta no iFood TEST" subtitulo={`${loja} · Loja TEST final ${final}`}>
     <div className="space-y-4 break-words text-sm">

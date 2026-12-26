@@ -117,6 +117,12 @@ export async function solicitarConsultaPeriodoReviewTest(ctx: ContextoDoParceiro
       const origem = await origemDoPeriodoReview(tx, lojaId, true);
       if (!origem) return inacessivel;
       if (await prazoAtivoDaOrigem(tx, origem)) return { ok: false, mensagem: 'Aguarde o prazo de retomada informado pelo iFood antes de consultar novamente.' };
+      // Antes do POST uma nova consulta ainda pode invalidar a aprovação. Depois da reserva
+      // preserve o recibo de origem até o worker fechar as releituras e registrar um eventual 429.
+      const [envio] = await tx.sql`SELECT id FROM "OperacaoReviewTest"
+        WHERE "parceiroId"=${tx.parceiroId} AND "lojaId"=${lojaId} AND situacao='ENVIANDO'
+          AND "enviadoEm">clock_timestamp()-interval '90 seconds' LIMIT 1`;
+      if (envio) return { ok: false, mensagem: 'Aguarde a conferência da resposta desta loja antes de consultar novamente.' };
       const ultimo = await tx.consultaPeriodoReviewTest.findFirst({ where: { lojaId }, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }],
         select: { lojaId: true, conexaoId: true, appId: true, moduloId: true, merchantId: true, marcaId: true, estado: true, de: true, ate: true },
       });

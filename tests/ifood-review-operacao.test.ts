@@ -240,6 +240,22 @@ describe('Execução das operações de Avaliações TEST com o iFood simulado',
     expect(posts()).toHaveLength(1);
   });
 
+  it.each([{ status: 'INVALID' }, { score: 1 }, { visibility: 'PRIVATE' }, { version: 'V1' }])(
+    'não comprova o 409 quando a releitura diverge da aprovação, caso %#', async alteracao => {
+      const { rotas, avaliacao, json, executar, posts } = massa('CONFLITO');
+      rotas.aoEnviar = () => { Object.assign(avaliacao, alteracao); return json({}, 409); };
+      expect(await executar()).toMatchObject({ situacao: 'INCERTA', http: 409, motivo: 'avaliacao-mudou' });
+      expect(posts()).toHaveLength(1);
+    });
+
+  it.each([0, 1, 77])('só comprova o limite com a primeira página de volta, numeração %i', async page => {
+    const { d, json, executar } = massa('LIMITE');
+    const normal = d.transporte.getMockImplementation()!;
+    d.transporte.mockImplementation(p => new URL(p.url).searchParams.get('pageSize') === '50'
+      ? Promise.resolve(json({ page, size: 50, total: 0, pageCount: 0, reviews: [] })) : normal(p));
+    expect(await executar()).toMatchObject({ situacao: page === 77 ? 'INCERTA' : 'CONFIRMADA', http: 400 });
+  });
+
   it('não testa conflito em avaliação que ainda aceita resposta', async () => {
     const { executar, posts } = massa('CONFLITO', 'NOT_REPLIED');
     expect(await executar()).toMatchObject({ situacao: 'BLOQUEADA', motivo: 'avaliacao-indisponivel' });

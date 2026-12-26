@@ -8,7 +8,7 @@ Sem a variável `IFOOD_REVIEW_TEST_ALVO`, nenhum caminho de envio aparece, o ped
 
 O valor é o resumo de uma única combinação autorizada: `sha256:` seguido do SHA-256, em hexadecimal, de `JSON.stringify([parceiroId, lojaId, appId, merchantId, usuarioId])`. Use o mesmo valor no serviço web e no worker. Ele não contém credencial. Não reutilize em outro aplicativo, loja ou pessoa. Para desligar, retire o valor dos dois serviços depois de conferir se há operação em andamento. Desligar não apaga uma resposta já publicada.
 
-Além da variável, cada pedido exige nível FlowFoods, administrador ativo, parceiro ativo de homologação, loja ativa e origem Review TEST autorizada. O worker confere tudo de novo antes de cada chamada e, uma última vez, na transação que antecede o POST.
+Além da variável, cada pedido exige nível FlowFoods, administrador ativo, parceiro ativo de homologação, loja ativa e origem Review TEST autorizada. O worker confere esses requisitos e a posse da operação antes de cada chamada, inclusive nas releituras após o POST. A confirmação de envio mostra o texto integral da versão aprovada, separado do editor.
 
 ## Operações
 
@@ -29,9 +29,9 @@ O texto precisa ter de 10 a 300 caracteres e sai como foi aprovado, sem ajuste. 
 1. A leitura do detalhe vem logo antes do POST. Data, nota, situação, visibilidade, versão e presença de resposta precisam ser iguais às da aprovação. Qualquer diferença cancela o envio.
 2. A reserva do envio é gravada antes do POST. Depois dela, uma queda do serviço não autoriza repetir.
 3. Um envio aceito ou sem confirmação bloqueia novos envios para a mesma avaliação, também no banco. O iFood trata um segundo POST em até dez minutos como edição da resposta.
-4. HTTP 400 e 422 sem resposta visível exigem outro texto e nova aprovação. Mudar apenas os espaços das pontas não libera. O 422 também pode indicar uma moderação em andamento. A mensagem literal fica no registro do iFood Developer.
+4. HTTP 400 e 422 sem resposta visível exigem outro texto e nova aprovação, inclusive no teste de conflito. Mudar apenas os espaços das pontas não libera. O 422 também pode indicar uma moderação em andamento. A mensagem literal fica no registro do iFood Developer.
 5. HTTP 409 em uma resposta comum fica sem confirmação, porque outra resposta pode ter entrado. No teste em avaliação publicada, a leitura seguinte precisa mostrar que nada mudou. Se uma recusa vier com resposta da loja visível, o envio continua bloqueado e a conferência é no Portal do Parceiro.
-6. HTTP 401 e 403 encerram a operação sem nova credencial. HTTP 429 também encerra e o prazo informado vale para as próximas operações e consultas da loja.
+6. HTTP 401 e 403 encerram a operação sem nova credencial. HTTP 429 também encerra e o prazo informado vale para as próximas operações e consultas da loja, inclusive as que já estavam na fila. Durante a reserva do envio, a loja aguarda o fim da conferência antes de pedir nova consulta.
 7. A confirmação vem da leitura do detalhe com a resposta da loja e o texto enviado. Texto igual depois de uma queda mostra que a resposta existe, sem atribuir o envio.
 
 ## Recibo

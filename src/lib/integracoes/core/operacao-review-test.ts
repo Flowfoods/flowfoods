@@ -72,7 +72,7 @@ export async function encerrarOperacoesVencidas(cliente: ClienteDoParceiro) {
 async function redacaoRecusada(tx: ClienteDoParceiro, sugestaoId: string, texto: string) {
   const recusas = await tx.sql<{ texto: string }>`SELECT v.texto FROM "OperacaoReviewTest" o
     JOIN "ReviewSugestaoRevisao" v ON v."parceiroId"=o."parceiroId" AND v."sugestaoId"=o."sugestaoId" AND v.numero=o.revisao
-    WHERE o."parceiroId"=${tx.parceiroId} AND o."sugestaoId"=${sugestaoId} AND o.operacao='RESPONDER'
+    WHERE o."parceiroId"=${tx.parceiroId} AND o."sugestaoId"=${sugestaoId} AND o.operacao IN ('RESPONDER','CONFLITO')
       AND o.situacao='RECUSADA' AND o.http IN (400,422)`;
   return recusas.some(r => r.texto.trim() === texto.trim());
 }
@@ -122,7 +122,8 @@ export async function lerOperacoesReviewTest(ctx: ContextoDoParceiro, alvo: Alvo
   const clientId = atual && await clienteOficial(atual.origem.appId);
   if (!atual || !clientId) return null;
   const { origem, operacoes, aviso, revisao, emCurso, retomarEm, historico } = atual;
-  return { clientId, merchantId: origem.merchantId, operacoes, aviso, revisao, emCurso, retomarEm, historico };
+  const textoAprovado = operacoes.some(enviaRespostaReview) ? atual.texto : null;
+  return { clientId, merchantId: origem.merchantId, operacoes, aviso, revisao, textoAprovado, emCurso, retomarEm, historico };
 }
 export type PainelOperacoesReview = NonNullable<Awaited<ReturnType<typeof lerOperacoesReviewTest>>>;
 

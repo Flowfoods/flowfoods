@@ -25,7 +25,8 @@ const recibo = (dados: Partial<OperacaoRegistradaReview> = {}): OperacaoRegistra
   chamadas: [{ etapa: 'RESPOSTA', metodo: 'POST', http: 201, inicio: '2026-12-01T15:00:04.000Z', ms: 1234, requestId: null },
     { etapa: 'RELEITURA', metodo: 'GET', http: null, inicio: '2026-12-01T15:00:06.000Z', ms: 90, requestId: null }], ...dados });
 const operacoes = (dados: Partial<PainelOperacoesReview> = {}): PainelOperacoesReview => ({ clientId: 'app-de-teste', merchantId: 'merchant-7815',
-  operacoes: ['RESPONDER', 'AUSENTE', 'LIMITE'], aviso: null, revisao: 2, emCurso: false, retomarEm: null, historico: [], ...dados });
+  operacoes: ['RESPONDER', 'AUSENTE', 'LIMITE'], aviso: null, revisao: 2, textoAprovado: painel.caso.rascunho.texto,
+  emCurso: false, retomarEm: null, historico: [], ...dados });
 const alvo = { lojaId: 'unidade', recibo: 'recibo', item: 1 } as const;
 const html = async () => renderToStaticMarkup(await VozDoCliente({ params: Promise.resolve({ slug: 'rede-local' }),
   searchParams: Promise.resolve({ loja: 'unidade', recibo: 'recibo', item: '1' }) }));
@@ -66,6 +67,31 @@ describe('Resposta oficial na loja TEST · tela', () => {
     expect(botoes(tela)).toEqual(expect.arrayContaining(['Enviar resposta ao iFood', 'Consultar avaliação inexistente', 'Pedir 100 avaliações por página']));
     expect(tela.match(/name="confirmado"/g)).toHaveLength(3);
     expect(tela).not.toContain('Último recibo');
+  });
+
+  it.each(['RESPONDER', 'CONFLITO'] as const)('confirma %s com o texto integral da versão da operação, mesmo com o editor em outra versão', async operacao => {
+    const textoAprovado = 'Agradecemos o retorno.\n  Vamos conferir o pedido com a equipe.';
+    api.operacoes.mockResolvedValue(operacoes({ operacoes: [operacao], revisao: 3, textoAprovado }));
+    const grupo = (await html()).match(/<fieldset[^>]*><legend[^>]*>Resposta aprovada · versão 3<\/legend>[\s\S]*?<\/fieldset>/)?.[0] ?? '';
+    expect(grupo).toContain(textoAprovado);
+    expect(grupo).not.toContain(painel.caso.rascunho.texto);
+    expect(grupo).toContain(`value="${operacao}"`);
+    expect(grupo).toContain(operacao === 'RESPONDER' ? 'enviar a versão 3' : 'Se ele aceitar, a versão 3 fica publicada');
+    expect(grupo).not.toMatch(/<textarea|name="texto"/);
+  });
+
+  it.each(['RESPONDER', 'CONFLITO'] as const)('sem texto aprovado, não oferece %s e preserva as leituras', async operacao => {
+    api.operacoes.mockResolvedValue(operacoes({ operacoes: [operacao, 'LIMITE'], textoAprovado: null }));
+    const tela = await html();
+    expect(tela).toContain('Texto aprovado indisponível.');
+    expect(botoes(tela)).toContain('Pedir 100 avaliações por página');
+    expect(tela.match(/name="confirmado"/g)).toHaveLength(1);
+    expect(tela).not.toContain(`value="${operacao}"`);
+  });
+
+  it('não exibe a confirmação do texto em uma operação de leitura', async () => {
+    api.operacoes.mockResolvedValue(operacoes({ operacoes: ['CONFERIR', 'LIMITE', 'AUSENTE'], textoAprovado: 'Versão exclusiva de envio' }));
+    expect(await html()).not.toMatch(/Resposta aprovada · versão|Versão exclusiva de envio/);
   });
 
   it('avisa no editor que um texto fora do tamanho não pode ser enviado', async () => {
@@ -115,8 +141,11 @@ describe('Resposta oficial na loja TEST · tela', () => {
   });
 
   it.each([
-    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'conflito', http: 409 }, 'Recusa prevista', 'ok', 'Nada mudou'],
-    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 422 }, 'Recusa prevista', 'ok', 'Nada mudou'],
+    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'conflito', http: 409 }, 'Recusa prevista', 'ok', 'os mesmos dados conferidos e nenhuma resposta da loja'],
+    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'recusa-sem-leitura', http: 409 }, 'Recusada', 'alerta', 'a leitura seguinte não chegou'],
+    [{ operacao: 'CONFLITO', situacao: 'INCERTA', motivo: 'avaliacao-mudou', http: 409 }, 'Sem confirmação', 'alerta', 'A avaliação mudou'],
+    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 422 }, 'Recusada', 'alerta', 'antes de aprovar um texto novo'],
+    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 400 }, 'Recusada', 'alerta', 'Salve um texto novo e aprove a versão'],
     [{ operacao: 'CONFLITO', situacao: 'CONFIRMADA', motivo: 'resposta-confirmada', http: 201 }, 'Confirmada', 'ok', 'mostrou o texto enviado'],
     [{ operacao: 'RESPONDER', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 422 }, 'Recusada', 'alerta', 'Veja a mensagem no iFood Developer'],
     [{ operacao: 'RESPONDER', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 400 }, 'Recusada', 'alerta', 'tamanho ou o formato'],
