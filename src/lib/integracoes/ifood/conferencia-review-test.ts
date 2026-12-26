@@ -8,9 +8,9 @@ import { criarClienteIfood, type ChamadaIfood } from './http';
 import { CAMINHO_DAS_LOJAS } from './leitura-test';
 import { Limitador } from './limitador';
 import {
-  acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoDetalheReview, chamadaDoResumoReview,
+  acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoDetalheReview,
   conferirDetalheReviewDaAmostra, conferirDetalheReviewPorPedido, conferirPaginaReviewDaLoja, conferirPaginaReviewPorPedido,
-  conferirResumoReview, ErroContratoReview,
+  ErroContratoReview,
 } from './review-leitura';
 import type { Transporte } from './transporte';
 
@@ -45,7 +45,7 @@ function prepararConsulta(args: readonly string[]) {
   }
 }
 
-type Passo = 'lojas' | 'listagem' | 'detalhe' | 'resumo';
+type Passo = 'lojas' | 'listagem' | 'detalhe';
 
 type RegistroHttp = {
   http: number | null;
@@ -56,7 +56,7 @@ type RegistroHttp = {
 type LeituraDoPasso = {
   estado: 'nao-consultado' | 'loja-confirmada' | 'loja-nao-confirmada'
     | 'observada' | 'vazia' | 'contagem-incompleta' | 'fora-das-paginas' | 'sem-avaliacao-na-pagina'
-    | 'conferido' | 'acesso-negado' | 'autenticacao-inconclusiva' | 'indisponivel' | 'sem-metricas'
+    | 'conferido' | 'acesso-negado' | 'autenticacao-inconclusiva'
     | 'erro-http' | 'sem-resposta' | 'erro-contrato' | 'erro-identidade';
   codigoContrato?: ErroContratoReview['codigo'];
   lojasRecebidas?: number;
@@ -65,9 +65,6 @@ type LeituraDoPasso = {
   avaliacoesRecebidas?: number;
   total?: number | null;
   paginas?: number | null;
-  totalAvaliacoes?: number | null;
-  avaliacoesValidas?: number | null;
-  notaDisponivel?: boolean;
   nota?: number | null;
   criadaEm?: string;
 };
@@ -89,7 +86,9 @@ export type EvidenciaConferenciaReviewTest = {
     reviewSha256?: string;
   };
   resultado: 'amostra-conferida' | 'janela-vazia-confirmada' | 'pedido-conferido' | 'inconclusiva';
-  passos: Record<Passo, RegistroHttp & LeituraDoPasso>;
+  passos: Record<Passo, RegistroHttp & LeituraDoPasso> & {
+    resumo: { estado: 'dispensado'; http: null; requestId: null; origem: null };
+  };
 };
 
 type MotivoDaRecusa = 'argumentos-invalidos' | 'fora-do-worker' | 'integracao-desligada' | 'app-nao-encontrado'
@@ -152,7 +151,11 @@ export async function executarConferenciaReviewTest(
   const evidencia: EvidenciaConferenciaReviewTest = {
     ambiente: 'TEST', appId, merchantId, quando: new Date(agora()).toISOString(),
     periodoDaListagem: { de, ate }, paginaSolicitada: 1, resultado: 'inconclusiva',
-    passos: { lojas: semConsulta(), listagem: semConsulta(), detalhe: semConsulta(), resumo: semConsulta() },
+    passos: {
+      lojas: semConsulta(), listagem: semConsulta(), detalhe: semConsulta(),
+      // O resumo está desativado na TEST. Preserve o passo na auditoria sem simular uma resposta.
+      resumo: { ...semConsulta(), estado: 'dispensado' },
+    },
   };
   if (pedidoId) evidencia.pedido = { sha256: hash(pedidoId), paginasConferidas: 0, cobertura: 'nao-conferida', localizacao: 'nao-conferida' };
 
@@ -202,9 +205,8 @@ export async function executarConferenciaReviewTest(
       throw erro;
     });
     if (falhaHttp) {
-      const { http, origem } = falhaHttp;
-      const estado = http === 401 || http === 403 ? 'acesso-negado'
-        : nome === 'resumo' && origem === 'endpoint' && http === 404 ? 'indisponivel' : 'erro-http';
+      const { http } = falhaHttp;
+      const estado = http === 401 || http === 403 ? 'acesso-negado' : 'erro-http';
       evidencia.passos[nome] = { ...falhaHttp, estado };
       return null;
     }
@@ -235,28 +237,7 @@ export async function executarConferenciaReviewTest(
     }
   }
 
-  function conferirResumo() {
-    return consultar('resumo', chamadaDoResumoReview({ merchantId }), dados => {
-      const resumo = conferirResumoReview({ merchantId }, dados);
-      const semMetricas = resumo.totalAvaliacoes === null && resumo.avaliacoesValidas === null && resumo.nota === null;
-      return {
-        estado: semMetricas ? 'sem-metricas' : 'conferido',
-        totalAvaliacoes: resumo.totalAvaliacoes, avaliacoesValidas: resumo.avaliacoesValidas,
-        notaDisponivel: resumo.nota !== null, ...(pedidoId ? { nota: resumo.nota } : {}), valor: !semMetricas,
-      };
-    });
-  }
-
   async function conferirPorPedido(alvo: string, busca: NonNullable<EvidenciaConferenciaReviewTest['pedido']>) {
-    // O resumo pertence à loja. Uma resposta sem avaliação ou um detalhe inválido não apagam essa leitura.
-    const resumiu = await conferirResumo();
-    if (!resumiu) {
-      const { origem, estado, http } = evidencia.passos.resumo;
-      if (origem === 'autenticacao' || estado === 'acesso-negado' || estado === 'autenticacao-inconclusiva' || http === 429) return;
-      // O erro desse endpoint já está no seu próprio recibo. A prova do Merchant continua vinculada ao token.
-      falhaHttp = null;
-    }
-
     const encontradas: ReturnType<typeof conferirPaginaReviewPorPedido>['avaliacoes'] = [];
     let haPedidoOmitido = false;
     let totalAnterior: number | null = null;
@@ -322,7 +303,7 @@ export async function executarConferenciaReviewTest(
       const recebido = conferirDetalheReviewPorPedido({ merchantId, listada, pedidoId: alvo, de, ate }, dados);
       return { ...recebido, valor: recebido.estado === 'conferido' };
     });
-    if (conferiu && resumiu) evidencia.resultado = 'pedido-conferido';
+    if (conferiu) evidencia.resultado = 'pedido-conferido';
   }
 
   async function conferirPassos() {
@@ -359,8 +340,6 @@ export async function executarConferenciaReviewTest(
       evidencia.passos.detalhe.estado = 'sem-avaliacao-na-pagina';
     }
 
-    const resumiu = await conferirResumo();
-    if (!resumiu) return;
     if (pagina.estado === 'observada') evidencia.resultado = 'amostra-conferida';
     if (pagina.estado === 'vazia') evidencia.resultado = 'janela-vazia-confirmada';
   }

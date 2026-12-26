@@ -25,7 +25,10 @@ function retornoHttp(codigo: number | null) {
 }
 
 function resumoIndisponivel(recibo: ReciboPeriodoReviewTest) {
+  const dispensado = 'O iFood desativou o resumo no ambiente de teste.';
+  if (recibo.httpResumo === 404) return 'Resumo oficial indisponível nesta consulta. ' + dispensado;
   if (recibo.httpResumo != null) return 'Resumo oficial indisponível nesta consulta.';
+  if (recibo.estado === 'CONCLUIDA' && recibo.cobertura === 'COMPLETA') return dispensado;
   if (recibo.cobertura === 'PARCIAL') return 'Resumo não consultado. A listagem do período ficou incompleta.';
   return 'Sem resposta HTTP registrada para o resumo.';
 }
