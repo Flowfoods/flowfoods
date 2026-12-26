@@ -27,7 +27,9 @@ function situacaoDoEnvio(item: ItemDaCaixaReviewTest) {
   return 'Confira o estado e o prazo no iFood antes de responder.';
 }
 
-export function DadosDaAvaliacao({ item, mostrarVersao = false }: { item: ItemDaCaixaReviewTest; mostrarVersao?: boolean }) {
+export function DadosDaAvaliacao({ item, mostrarVersao = false, envioDeTeste = false }: {
+  item: ItemDaCaixaReviewTest; mostrarVersao?: boolean; envioDeTeste?: boolean;
+}) {
   return <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3 lg:grid-cols-5">
     <div><dt className="text-xs text-suave">Data em Brasília</dt><dd><InstanteDaIntegracao valor={item.criadaEm} /></dd></div>
     <div><dt className="text-xs text-suave">Nota</dt><dd>{item.nota === null ? 'Sem nota informada' : `${item.nota} de 5`}</dd></div>
@@ -37,6 +39,6 @@ export function DadosDaAvaliacao({ item, mostrarVersao = false }: { item: ItemDa
       ? 'Sem confirmação' : item.temRespostaDaLoja ? 'Com resposta' : 'Sem resposta'}</dd></div>
     {mostrarVersao && <div><dt className="text-xs text-suave">Versão da avaliação</dt><dd>{item.versao ?? 'Não informada'}</dd></div>}
     {mostrarVersao && <div className="col-span-full text-suave"><dt className="sr-only">Envio ao iFood</dt>
-      <dd>{situacaoDoEnvio(item)} O envio pelo ERP está desativado.</dd></div>}
+      <dd>{situacaoDoEnvio(item)} {envioDeTeste ? 'O envio pelo ERP vale somente para esta loja TEST.' : 'O envio pelo ERP está desativado.'}</dd></div>}
   </dl>;
 }

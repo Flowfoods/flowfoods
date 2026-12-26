@@ -21,25 +21,29 @@ export function RelogioLocal() {
 }
 
 // Atualizar a tela só relê a fila do ERP. Não chama o serviço nem reenvia a ação.
-export function AcompanharFila() {
+export function AcompanharFila({ releituras = 30 }: { releituras?: number }) {
   const router = useRouter();
   const [atualizando, iniciar] = useTransition();
   const tentativas = useRef(0);
   useEffect(() => {
-    if (atualizando || tentativas.current >= 30) return;
+    if (atualizando || tentativas.current >= releituras) return;
     const proxima = window.setTimeout(() => {
       tentativas.current++;
       iniciar(() => router.refresh());
     }, 3000);
     return () => window.clearTimeout(proxima);
-  }, [atualizando, router]);
+  }, [atualizando, router, releituras]);
   return <p role="status">Aguardando o recibo do ERP. Confira o resultado antes da próxima operação.</p>;
 }
 
-export function FormularioOficial({ etapa, modo, solicitar, rotulo, aviso }: {
-  etapa: number; modo: ModoOficial; rotulo: string; aviso: string;
-  solicitar: (dados: FormData) => Promise<RespostaDeAcao>;
-}) {
+type Confirmacao = { rotulo: string; aviso: string; solicitar: (dados: FormData) => Promise<RespostaDeAcao> };
+
+export function FormularioOficial({ etapa, modo, ...confirmacao }: Confirmacao & { etapa: number; modo: ModoOficial }) {
+  return <FormularioConfirmado {...confirmacao} valor={`${modo}-${etapa}`} perigo={etapa >= 16 && modo !== 'conferir'} />;
+}
+
+/** Uma operação por montagem: exige a caixa marcada, envia uma vez e só volta a valer com uma nova chave. */
+export function FormularioConfirmado({ valor, perigo, solicitar, rotulo, aviso }: Confirmacao & { valor: string; perigo: boolean }) {
   const [confirmado, confirmar] = useState(false);
   const [resposta, responder] = useState<RespostaDeAcao | null>(null);
   const [pendente, iniciar] = useTransition();
@@ -64,12 +68,12 @@ export function FormularioOficial({ etapa, modo, solicitar, rotulo, aviso }: {
   return <form method="post" onSubmit={enviar} className="space-y-3" aria-busy={pendente}>
     <label className="flex items-start gap-2 leading-5">
       <input name="confirmado" type="checkbox" className={MARCAR} required disabled={bloqueado}
-        checked={confirmado} value={`${modo}-${etapa}`}
+        checked={confirmado} value={valor}
         onChange={e => confirmar(e.target.checked)} />
       <span>{aviso}</span>
     </label>
     <button type="submit" disabled={!confirmado || bloqueado}
-      className={classeDeBotao(etapa >= 16 && modo !== 'conferir' ? 'perigo' : 'primario')}>
+      className={classeDeBotao(perigo ? 'perigo' : 'primario')}>
       {pendente ? 'Solicitando…' : rotulo}
     </button>
     <MensagemDeResposta resposta={resposta} />

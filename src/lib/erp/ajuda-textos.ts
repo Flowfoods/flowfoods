@@ -2076,12 +2076,12 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     area: 'inicio',
     rotas: ['crm-clube/voz-do-cliente'],
     titulo: 'Voz do Cliente',
-    versao: 4,
+    versao: 5,
     soNivel1: true,
     aula: [
       { texto: 'Confira a origem e a loja da avaliação antes de abrir o caso. Os exemplos A e B usam avaliações fictícias.' },
       { texto: 'Abrir caso e criar rascunho registra você como responsável e prepara uma resposta para revisão interna.' },
-      { texto: 'A aprovação fica no ERP e o envio ao iFood está desativado.' },
+      { texto: 'A aprovação fica no ERP e, fora da loja TEST liberada para homologação, o envio ao iFood está desativado.' },
     ],
     secoes: [
       { id: 'historico-de-casos', titulo: 'Reabrir um caso', blocos: [

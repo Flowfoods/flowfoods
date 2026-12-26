@@ -6,10 +6,11 @@ import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { appPorId } from '../core/apps';
 import { armazemDoBanco } from '../core/armazem-token';
 import { integracaoIfoodAtiva } from '../core/cofre';
-import { mesmaOrigemReview, origemDoPeriodoReview } from '../core/consulta-periodo-review-test';
+import { margemReview, mesmaOrigemReview, origemDoPeriodoReview, prazoAtivoDaOrigem } from '../core/consulta-periodo-review-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
 import { acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReview, ErroContratoReview, itemDoReciboReviewTest } from './review-leitura';
 import { transporteFetch } from './transporte';
+import { processarUmaOperacaoReviewTest } from './worker-operacao-review-test';
 import { lerRetryAfter } from './respostas';
 
 type Tarefa = ConsultaPeriodoReviewTest & { posse: string; expiraEm: Date };
@@ -32,7 +33,11 @@ async function reservar(cliente: ClienteDoParceiro): Promise<Tarefa | null> {
       motivo='O worker foi interrompido antes de registrar o resultado.'
       WHERE "parceiroId"=${tx.parceiroId} AND estado='EM_EXECUCAO' AND "expiraEm"<=(clock_timestamp() AT TIME ZONE 'UTC') RETURNING id`;
     const [tarefa] = await tx.sql<Tarefa>`WITH candidata AS (
-      SELECT id FROM "ConsultaPeriodoReviewTest" WHERE "parceiroId"=${tx.parceiroId} AND estado='PENDENTE'
+      SELECT id FROM "ConsultaPeriodoReviewTest" q WHERE q."parceiroId"=${tx.parceiroId} AND q.estado='PENDENTE'
+        AND NOT EXISTS (SELECT 1 FROM "OperacaoReviewTest" o WHERE o."parceiroId"=q."parceiroId" AND o."lojaId"=q."lojaId"
+          AND ((o.situacao='PENDENTE' AND o."limiteEm">clock_timestamp()-
+              (CASE WHEN o.posse IS NULL THEN ${margemReview.reserva} ELSE ${margemReview.comPosse} END)*interval '1 second')
+            OR (o.situacao='ENVIANDO' AND o."enviadoEm">clock_timestamp()-${margemReview.aposEnvio}*interval '1 second')))
       ORDER BY "solicitadoEm",id LIMIT 1 FOR UPDATE SKIP LOCKED)
       UPDATE "ConsultaPeriodoReviewTest" r SET estado='EM_EXECUCAO',posse=${randomUUID()}::uuid,"expiraEm"=(clock_timestamp() AT TIME ZONE 'UTC')+interval '5 minutes'
       FROM candidata c WHERE r."parceiroId"=${tx.parceiroId} AND r.id=c.id RETURNING r.*`;
@@ -56,9 +61,18 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   let limitado = false;
   const deps: DependenciasMerchantTest = {
     ...d, repetirTokenAposLimite: false, transporte: async req => {
-      const autorizada = await cliente.transacao(tx => vigente(tx, r));
+      const autorizada = await cliente.transacao(async tx => {
+        if (!await vigente(tx, r)) return false;
+        // O 429 de outra operação pode ter chegado depois da entrada desta consulta na fila.
+        const prazo = await prazoAtivoDaOrigem(tx, r);
+        if (prazo) {
+          resultado.retomarEm = prazo;
+          resultado.motivo = 'Consulta interrompida pelo prazo de espera de outra operação da loja.';
+        }
+        return !prazo;
+      });
       const restante = r.expiraEm.getTime() - Date.now();
-      if (!autorizada || signal?.aborted || restante <= 0 || limitado) throw new Error('Origem indisponível.');
+      if (!autorizada || signal?.aborted || restante <= 0 || limitado || resultado.motivo) throw new Error('Origem indisponível.');
       if (req.metodo === 'GET') {
         credencial ??= req.cabecalhos.Authorization;
         if (!credencial || credencial !== req.cabecalhos.Authorization) throw new Error('Credencial da prova Merchant mudou.');
@@ -84,6 +98,7 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
     }
     : indisponivel(resultado);
   const acesso = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
+  if (resultado.motivo) return resultado;
   if (acesso.falha) return falhaMerchant();
   const itens = new Map<string, ReturnType<typeof itemDoReciboReviewTest>>();
   const distribuicao = [0, 0, 0, 0, 0];
@@ -95,6 +110,7 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   for (let pagina = 1; pagina <= 20; pagina++) {
     const parametros = { merchantId: r.merchantId, de: r.inicioApi, ate: r.fimApi, tamanho, ordem: 'ASC' as const, pagina };
     const resposta = await acesso.cliente.chamar(chamadaDaListagemReview(parametros));
+    if (resultado.motivo) return resultado;
     if (!resposta.ok || resposta.status !== 200) {
       if (acessoNegado) return indisponivel(resultado);
       if (resposta.status === null) return parcial('A consulta não confirmou uma resposta HTTP da listagem.');
@@ -124,8 +140,10 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   if (total === null || itens.size !== total) return parcial('As páginas conferidas não cobriram o total de avaliações informado.');
   // Fixa a prova da lista antes da última chamada; o limite do resumo não causa novas requisições.
   const confirmado = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
+  if (resultado.motivo) return resultado;
   if (confirmado.falha || acessoNegado) return falhaMerchant();
   const oficial = await confirmado.cliente.chamar(chamadaDoResumoReview({ merchantId: r.merchantId }));
+  if (resultado.motivo) return resultado;
   if (acessoNegado) return indisponivel(resultado);
   let resumoConferido = false;
   if (oficial.ok && oficial.status === 200) {
@@ -173,9 +191,12 @@ export async function executarRotinaConsultaPeriodoReviewTest(signal: AbortSigna
           select: { id: true }, orderBy: { id: 'asc' }
         });
         ultimo = parceiro?.id ?? '';
-        if (parceiro) await processarUmaConsultaPeriodoReviewTest(parceiro.id, {
-          env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch,
-        }, undefined, signal);
+        if (parceiro) {
+          const d = { env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch };
+          // A operação manual tem prazo curto e vem antes da consulta. Desligada, retorna sem tocar no banco. Uma falha nela não segura a consulta.
+          await processarUmaOperacaoReviewTest(parceiro.id, { ...d, signal }).catch(aoFalhar);
+          await processarUmaConsultaPeriodoReviewTest(parceiro.id, d, undefined, signal);
+        }
       }
     } catch { aoFalhar(); }
     await esperar(5_000, undefined, { signal }).catch((erro: unknown) => { if (!signal.aborted) throw erro; });

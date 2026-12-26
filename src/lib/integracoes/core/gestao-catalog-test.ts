@@ -36,7 +36,7 @@ const pedidoConferencia = z.strictObject({ conferir: z.literal(true) });
 const pedidoReconferencia = z.strictObject({ reconferir: z.literal(true) });
 const pedidoRetomada = z.strictObject({ retomar: z.literal(true) });
 
-async function clienteOficial(appId:string) {
+export async function clienteOficial(appId:string) {
   const app = await appPorId(appId);
   if (!app || app.id!==appId || !ehAppIfoodDeTeste(app) || !z.guid().safeParse(app.clientId).success) return;
   return app.clientId;

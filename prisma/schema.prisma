@@ -687,6 +687,7 @@ model ParceiroFlow {
   erpReleiturasStatusMerchant  ReleituraStatusMerchantTest[]
   erpJanelasEventsTest         JanelaEventsTest[]
   erpComandosCozinhaTest       ComandoCozinhaTest[]
+  erpOperacoesReviewTest       OperacaoReviewTest[]
   erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
@@ -2699,6 +2700,7 @@ enum EstadoConsultaPeriodoReviewTest {
 
 model ConsultaPeriodoReviewTest {
   casosReview CasoReview[]
+  operacoesReview OperacaoReviewTest[]
   id           String @id @default(cuid())
   parceiroId   String
   parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
@@ -2755,9 +2757,39 @@ model CasoReview {
   responsavelId   String
   responsavelNome String
   criadoEm        DateTime @default(now())
+  operacoes       OperacaoReviewTest[]
 
   @@unique([parceiroId, lojaId, origem, merchantId, avaliacaoRef], map: "CasoReview_origem_key")
   @@unique([parceiroId, sugestaoId])
+}
+
+// Operação manual de Avaliações na loja TEST. Cada chamada ao iFood deixa método, HTTP e horário, sem corpo nem token.
+model OperacaoReviewTest {
+  id           String    @id @default(cuid())
+  parceiroId   String
+  parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lojaId       String
+  reciboId     String
+  recibo       ConsultaPeriodoReviewTest @relation(fields: [parceiroId, reciboId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "OperacaoReviewTest_recibo_fk")
+  sugestaoId   String
+  caso         CasoReview @relation(fields: [parceiroId, sugestaoId], references: [parceiroId, sugestaoId], onDelete: Restrict, onUpdate: Restrict, map: "OperacaoReviewTest_caso_fk")
+  revisao      Int?
+  aprovacao    ReviewSugestaoAprovacao? @relation(fields: [parceiroId, sugestaoId, revisao], references: [parceiroId, sugestaoId, revisao], onDelete: Restrict, onUpdate: Restrict, map: "OperacaoReviewTest_aprovacao_fk")
+  operacao     String
+  usuarioId    String
+  situacao     String    @default("PENDENTE")
+  solicitadoEm DateTime  @default(now()) @db.Timestamptz(3)
+  limiteEm     DateTime  @default(now()) @db.Timestamptz(3)
+  enviadoEm    DateTime? @db.Timestamptz(3)
+  posse        String?   @db.Uuid
+  concluidoEm  DateTime? @db.Timestamptz(3)
+  http         Int?
+  motivo       String?
+  chamadas     Json      @default("[]") @db.JsonB
+  retomarEm    DateTime? @db.Timestamptz(3)
+
+  @@index([parceiroId, situacao, solicitadoEm], map: "OperacaoReviewTest_fila_idx")
+  @@index([parceiroId, sugestaoId, solicitadoEm], map: "OperacaoReviewTest_caso_idx")
 }
 
 model ReviewPolitica {
@@ -2862,6 +2894,7 @@ model ReviewSugestaoAprovacao {
   criadoEm DateTime @default(now())
   historicoId String
   historico HistoricoAlteracao @relation("ReviewAprovacaoAuditoria", fields: [parceiroId, historicoId], references: [parceiroId, id], onDelete: Restrict)
+  operacoes OperacaoReviewTest[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, historicoId])
