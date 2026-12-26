@@ -75,6 +75,7 @@ export const MODELOS_DE_TENANT = [
   // INT-1.1: a Central de Integrações (a loja do provedor ligada à Loja e o estado de cada módulo) e a liberação de módulos.
   'integracaoConexao',
   'integracaoConexaoModulo',
+  'autorizacaoLeituraCatalog',
   'integracaoExecucao',
   'integracaoPayload',
   'integracaoSnapshot',
@@ -171,6 +172,7 @@ export const RELACOES_DE_TENANT = [
   'erpHistoricoAlteracoes',
   'erpIntegracaoConexoes',
   'erpIntegracaoConexaoModulos',
+  'erpAutorizacoesCatalog',
   'erpIntegracaoExecucoes',
   'erpIntegracaoPayloads',
   'erpIntegracaoSnapshots',

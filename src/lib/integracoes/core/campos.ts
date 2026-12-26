@@ -7,21 +7,24 @@ export const PROVEDORES = ['IFOOD'] as const;
 export type Provedor = (typeof PROVEDORES)[number];
 export const AMBIENTES = ['TEST', 'PRODUCAO'] as const;
 export type AmbienteDeIntegracao = (typeof AMBIENTES)[number];
-export const MODULOS = ['ANALYTICS', 'FINANCIAL', 'REVIEW', 'MERCHANT'] as const;
+const MODULOS_TEST = ['ANALYTICS', 'FINANCIAL', 'REVIEW', 'MERCHANT'] as const;
+export const MODULOS = [...MODULOS_TEST, 'CATALOG'] as const;
 export type Modulo = (typeof MODULOS)[number];
-export const CATEGORIAS = ['TEST', 'BI', 'FINANCAS', 'AVALIACOES'] as const;
+export const CATEGORIAS = ['TEST', 'BI', 'FINANCAS', 'AVALIACOES', 'CATALOG'] as const;
+export const REFERENCIA_CATALOG = 'IFOOD_CATALOG_CLIENT_SECRET';
 export type CategoriaDeApp = (typeof CATEGORIAS)[number];
 
 /** Que módulos cada categoria de app libera no iFood (política de homologação, para os apps que a FlowFoods usa). */
 export const MODULOS_DA_CATEGORIA: Record<CategoriaDeApp, readonly Modulo[]> = {
-  TEST: MODULOS,
+  TEST: MODULOS_TEST,
+  CATALOG: ['CATALOG'],
   BI: ['ANALYTICS'],
   FINANCAS: ['MERCHANT', 'FINANCIAL'],
   AVALIACOES: ['MERCHANT', 'REVIEW'],
 };
 
 export const ROTULO_DO_AMBIENTE: Record<AmbienteDeIntegracao, string> = { TEST: 'Ambiente de teste', PRODUCAO: 'Produção' };
-export const ROTULO_DO_MODULO: Record<Modulo, string> = { ANALYTICS: 'Analytics', FINANCIAL: 'Financeiro', REVIEW: 'Avaliações', MERCHANT: 'Loja' };
+export const ROTULO_DO_MODULO: Record<Modulo, string> = { ANALYTICS: 'Analytics', FINANCIAL: 'Financeiro', REVIEW: 'Avaliações', MERCHANT: 'Loja', CATALOG: 'Cardápio' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID_CURTO = /^[A-Za-z0-9-]{1,40}$/;
@@ -118,7 +121,7 @@ export function lerApp(e: Record<string, unknown>): LeituraDoApp {
   if (!nome || nome.length > 80 || temControle(nome)) erros.nome = 'Dê um nome ao app (até 80 caracteres).';
   if (!ehCategoria(e.categoria)) erros.categoria = 'Escolha a categoria do app no iFood.';
   else if (ehAmbiente(e.ambiente) && (e.categoria === 'TEST') !== (e.ambiente === 'TEST')) {
-    erros.categoria = 'O app de teste é do ambiente de teste; o de produção é BI, Finanças ou Avaliações.';
+    erros.categoria = 'Escolha Teste somente no ambiente de teste. Em produção, escolha BI, Finanças, Avaliações ou Catálogo.';
   }
   const clientId = texto(e.clientId);
   if (!CLIENT_ID.test(clientId)) erros.clientId = 'Cole o Client ID do app (sem espaços).';
@@ -130,6 +133,9 @@ export function lerApp(e: Record<string, unknown>): LeituraDoApp {
       e.ambiente === 'TEST'
         ? 'App de teste usa o segredo de teste: o nome começa com IFOOD_TEST_ (ex.: IFOOD_TEST_CLIENT_SECRET).'
         : 'App de produção não usa o segredo de teste: escolha outro nome (ex.: IFOOD_BI_CLIENT_SECRET).';
+  }
+  if ((e.categoria === 'CATALOG') !== (nomeDoSegredo === REFERENCIA_CATALOG)) {
+    erros.nomeDoSegredo = 'O nome IFOOD_CATALOG_CLIENT_SECRET é obrigatório e exclusivo do app Catálogo.';
   }
   const lista = Array.isArray(e.modulos) ? e.modulos : typeof e.modulos === 'string' ? [e.modulos] : [];
   const modulos = Array.from(new Set(lista.filter(ehModulo)));

@@ -21,8 +21,10 @@ import { BotaoEnviar } from '@/components/erp/ui/botoes';
 import { AJUDA, CAMPO, Erro, MARCAR, ROTULO, Resultado, type EstadoForm } from '@/components/erp/ui/campos';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Confirmacao } from '@/components/erp/telas/equipe/escolhas';
+import type { PedidoDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
 import type { PedidoReleituraAnalytics } from '@/lib/integracoes/core/situacao-analytics-campos';
 import {
+  acaoDecidirLeituraCatalog,
   acaoDesligarConexao,
   acaoIncluirAvaliacoesNoAppDeTeste,
   acaoIncluirFinanceiroNoAppDeTeste,
@@ -40,6 +42,7 @@ const MODULOS = [
   { valor: 'FINANCIAL', rotulo: 'Financeiro' },
   { valor: 'REVIEW', rotulo: 'Avaliações' },
   { valor: 'MERCHANT', rotulo: 'Loja (status e horários)' },
+  { valor: 'CATALOG', rotulo: 'Cardápio (consulta manual em produção)' },
 ];
 
 /** A cada envio: com erro, foco no primeiro campo com erro (ou na resposta); com sucesso, limpa se for cadastro. */
@@ -145,6 +148,7 @@ export function FormCadastrarApp() {
             <option value="BI">BI</option>
             <option value="FINANCAS">Finanças</option>
             <option value="AVALIACOES">Avaliações</option>
+            <option value="CATALOG">Catálogo</option>
             <option value="TEST">Teste</option>
           </select>
           <Erro id="app-categoria-erro" texto={erro('categoria')} />
@@ -186,13 +190,15 @@ export function FormCadastrarApp() {
         />
         <p id="app-segredo-ajuda" className={AJUDA}>
           Só o nome, ex.: IFOOD_BI_CLIENT_SECRET. O segredo em si vai no painel do Dokploy e nunca é colado aqui.
+          Para Catálogo, use IFOOD_CATALOG_CLIENT_SECRET.
         </p>
         <Erro id="app-segredo-erro" texto={erro('nomeDoSegredo')} />
       </div>
       <fieldset aria-describedby="app-modulos-ajuda app-modulos-erro">
         <legend className={ROTULO}>Módulos que o app usa</legend>
         <p id="app-modulos-ajuda" className={`${AJUDA} mb-2 mt-0`}>
-          BI usa só Analytics. Finanças: Financeiro e Loja. Avaliações: Avaliações e Loja. Teste: todos.
+          BI usa Analytics. Finanças usa Financeiro e Loja. Avaliações usa Avaliações e Loja.
+          Catálogo usa apenas Cardápio. O ambiente de teste mantém os quatro módulos anteriores.
         </p>
         <div className="grid gap-2 sm:grid-cols-2">
           {MODULOS.map((m, i) => (
@@ -397,6 +403,36 @@ export function FormDesligar({ slug, conexaoId, nome }: { slug: string; conexaoI
   );
 }
 
+export function FormDecisaoCatalog({ slug, pedido, loja }: { slug: string; pedido: PedidoDecisaoCatalog; loja: string }) {
+  const [estado, enviar] = useActionState<EstadoForm, FormData>(acaoDecidirLeituraCatalog.bind(null, slug, pedido), null);
+  const form = useRef<HTMLFormElement>(null);
+  useFocoDoEnvio(estado, form);
+  const { aberta, abrir, cancelar, abridor } = useConfirmacao();
+  const revogar = pedido.acao === 'revogar';
+  return (
+    <FormularioComAcao ref={form} action={enviar} className="space-y-2">
+      {aberta ? (
+        <>
+          <input type="hidden" name="confirmado" value="sim" />
+          <Confirmacao
+            titulo={revogar ? `Revogar a autorização de consulta de ${loja}?` : `Autorizar uma consulta de ${loja}?`}
+            detalhe={revogar ? 'A revogação impede o uso da autorização enquanto a consulta ainda não começou.'
+              : 'Permite listar os catálogos desta loja uma vez nos próximos 15 minutos. A consulta é manual e não altera o cardápio.'}
+            confirmar={revogar ? 'Confirmar revogação' : 'Autorizar uma vez'}
+            tipoConfirmar="submit"
+            onCancelar={cancelar}
+          />
+        </>
+      ) : (
+        <button ref={abridor} type="button" onClick={abrir} className={classeDeBotao('secundario')}>
+          {revogar ? 'Revogar autorização de consulta' : 'Autorizar uma consulta'}
+        </button>
+      )}
+      <Resposta estado={estado} />
+    </FormularioComAcao>
+  );
+}
+
 export function FormPrepararModulo({ slug, conexaoId, opcoes, semOpcao }: { slug: string; conexaoId: string; opcoes: { valor: string; rotulo: string }[]; semOpcao: string }) {
   const [estado, enviar] = useActionState<EstadoForm, FormData>(acaoPrepararModulo.bind(null, slug, conexaoId), null);
   const form = useRef<HTMLFormElement>(null);
@@ -438,7 +474,7 @@ const PEDE_CONFIRMACAO: Record<string, { titulo: string; detalhe: string; confir
  * As ações que valem agora para um módulo, num formulário só (fica montado entre um estado e outro: a recusa do servidor
  * aparece aqui). Dando certo, a página volta com o aviso no topo.
  */
-export function FormAcoesDoModulo({ slug, moduloId, acoes }: { slug: string; moduloId: string; acoes: readonly { acao: string; rotulo: string }[] }) {
+export function FormAcoesDoModulo({ slug, moduloId, acoes, catalogo }: { slug: string; moduloId: string; acoes: readonly { acao: string; rotulo: string }[]; catalogo?: boolean }) {
   const [estado, enviar] = useActionState<EstadoForm, FormData>(acaoMudarModulo.bind(null, slug, moduloId), null);
   const form = useRef<HTMLFormElement>(null);
   useFocoDoEnvio(estado, form);
@@ -449,18 +485,24 @@ export function FormAcoesDoModulo({ slug, moduloId, acoes }: { slug: string; mod
     setConfirmando(null);
     requestAnimationFrame(() => (quem ? abridores.current[quem]?.focus() : undefined));
   };
-  const pede = confirmando ? PEDE_CONFIRMACAO[confirmando] : null;
+  const confirmacao = (acao: string) => catalogo && acao === 'autorizar' ? {
+    titulo: 'A loja aprovou este app no iFood?',
+    detalhe: 'Confira o app e a loja no portal. O registro guarda a autorização sem consultar ou alterar o cardápio.',
+    confirmar: 'Conferi a aprovação',
+  } : PEDE_CONFIRMACAO[acao];
+  const pede = confirmando ? confirmacao(confirmando) : null;
   return (
     <FormularioComAcao ref={form} action={enviar} className="space-y-2">
       {pede && confirmando ? (
         <>
           <input type="hidden" name="acao" value={confirmando} />
+          {catalogo && confirmando === 'autorizar' && <input type="hidden" name="conferiuCatalog" value="sim" />}
           <Confirmacao titulo={pede.titulo} detalhe={pede.detalhe} confirmar={pede.confirmar} tipoConfirmar="submit" onCancelar={cancelar} />
         </>
       ) : (
         <div className="flex flex-wrap gap-2">
           {acoes.map((a) =>
-            PEDE_CONFIRMACAO[a.acao] ? (
+            confirmacao(a.acao) ? (
               <button
                 key={a.acao}
                 ref={(el) => {

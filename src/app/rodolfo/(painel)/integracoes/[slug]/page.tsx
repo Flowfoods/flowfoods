@@ -15,6 +15,7 @@ import { COR } from '@/lib/erp/modulos';
 import { listarApps } from '@/lib/integracoes/core/apps';
 import { ROTULO_DO_AMBIENTE, ROTULO_DO_MODULO } from '@/lib/integracoes/core/campos';
 import { conexoesDoParceiro } from '@/lib/integracoes/core/conexoes';
+import { prepararDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
 import { ROTULO_DO_ESTADO, transicao } from '@/lib/integracoes/core/estados';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { Aviso, Contagem, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
@@ -22,7 +23,7 @@ import { ListaHistorico } from '@/components/erp/telas/historico/lista-historico
 import { Voltar } from '@/components/erp/telas/cadastro/partes';
 import { TrilhaDaPagina } from '@/components/erp/shell/trilha';
 import { AvisoDoFeito } from '../aviso-feito';
-import { FormAcoesDoModulo, FormDesligar, FormHomologacao, FormLiberacao, FormLigarLoja, FormPrepararModulo, FormReleituraAnalytics } from '../forms';
+import { FormAcoesDoModulo, FormDecisaoCatalog, FormDesligar, FormHomologacao, FormLiberacao, FormLigarLoja, FormPrepararModulo, FormReleituraAnalytics } from '../forms';
 import { ACOES_NA_TELA, ehCodigoFeito, FEITO, QUANDO, TOM_DO_ESTADO } from '../rotulos';
 import { lerSituacaoAnalyticsDaLoja } from '@/lib/integracoes/core/situacao-analytics';
 import { PainelSituacaoAnalytics } from '@/components/erp/telas/integracoes/painel-situacao-analytics';
@@ -60,6 +61,29 @@ export default async function IntegracoesDoParceiroNoNivel1(
   const ligadas = conexoes.filter((c) => c.estado === 'ATIVA');
   const desligadas = conexoes.filter((c) => c.estado === 'DESLIGADA');
   const podeEscrever = ctx.podeEscrever;
+  const catalogos = conexoes.flatMap(c => c.modulos.filter(m => m.modulo === 'CATALOG'));
+  const consultas = new Map(await Promise.all(catalogos.map(async m => [m.id, await prepararDecisaoCatalog(ctx, m.id)] as const)));
+  function consultaCatalogo(moduloId: string, c: (typeof conexoes)[number]) {
+    const consulta = consultas.get(moduloId);
+    if (!consulta) return null;
+    const { decisao, anterior, autorizacao } = consulta;
+    const loja = [c.nomeExterno, c.loja.nome, c.marca?.nome, c.idCurto && 'iFood ' + c.idCurto, c.idExterno].filter(Boolean).join(' · ');
+    return (
+      <div className="space-y-2 text-[13px] text-suave">
+        {autorizacao ? (
+          <>
+            <p>Uma consulta autorizada até {QUANDO.format(autorizacao.expiraEm)} (horário de Brasília). Execute uma vez no console privado do worker em /app.</p>
+            <code className="block select-all break-all rounded-md bg-campo p-2 text-texto">
+              {`sh -c '. ./scripts/exportar-segredos.sh && npm run integracao:conferir-catalog-producao -- --parceiro ${parceiro.id} --autorizacao ${autorizacao.id}'`}
+            </code>
+          </>
+        ) : anterior === 'pendente' ? (
+          <p>A loja ou o acesso mudou. Revogue a autorização pendente antes de solicitar outra.</p>
+        ) : anterior && <p>A autorização anterior foi {anterior === 'vencida' ? 'encerrada por prazo' : anterior}.</p>}
+        <FormDecisaoCatalog key={decisao.revisao} slug={parceiro.slug} pedido={decisao} loja={loja} />
+      </div>
+    );
+  }
   const feito = ehCodigoFeito(searchParams.feito) ? FEITO[searchParams.feito] : null;
   const appsDoAmbiente = (c: { provedor: string; ambiente: string }) => apps.filter((a) => a.provedor === c.provedor && a.ambiente === c.ambiente);
 
@@ -131,6 +155,8 @@ export default async function IntegracoesDoParceiroNoNivel1(
                             const semHomologacao = c.ambiente === 'PRODUCAO' && app?.estadoHomologacao !== 'HOMOLOGADO';
                             const acoes = ACOES_NA_TELA.filter((a) => {
                               if (transicao(m.estado, a.acao, c.ambiente) === null) return false;
+                              if (m.modulo === 'CATALOG' && (a.acao === 'ativar' || a.acao === 'retomar'
+                                || (a.acao === 'autorizar' && semHomologacao))) return false;
                               // No teste a loja já vem autorizada: pedido de acesso não se aplica.
                               if (c.ambiente === 'TEST' && (a.acao === 'solicitar' || a.acao === 'cancelar-pedido')) return false;
                               if (semHomologacao && (a.acao === 'ativar' || a.acao === 'retomar')) return false;
@@ -146,12 +172,18 @@ export default async function IntegracoesDoParceiroNoNivel1(
                                   <span className="text-[12px] text-suave">pelo app {app?.nome ?? 'desconhecido'}</span>
                                 </div>
                                 {m.ultimoErro && m.estado === 'ERRO_PERMISSAO' && <p className="text-[13px] text-erro">{m.ultimoErro}</p>}
-                                {semHomologacao && (m.estado === 'AUTORIZADO' || m.estado === 'PAUSADO') && (
+                                {m.modulo === 'CATALOG' ? (
+                                  <p className="text-[13px] text-suave">
+                                    {semHomologacao ? 'Registre o parecer do app Catálogo antes de confirmar o acesso da loja.'
+                                      : 'A consulta é manual. Registrar o acesso não consulta nem altera o cardápio.'}
+                                  </p>
+                                ) : semHomologacao && (m.estado === 'AUTORIZADO' || m.estado === 'PAUSADO') && (
                                   <p className="text-[13px] text-suave">
                                     Em produção, só ativa depois que o iFood homologar o app. Confira e registre o parecer em Apps no iFood, na Central de Integrações.
                                   </p>
                                 )}
-                                {podeEscrever && acoes.length > 0 && <FormAcoesDoModulo key={`${m.id}-${m.estado}`} slug={parceiro.slug} moduloId={m.id} acoes={acoes} />}
+                                {podeEscrever && acoes.length > 0 && <FormAcoesDoModulo key={`${m.id}-${m.estado}`} slug={parceiro.slug} moduloId={m.id} acoes={acoes} catalogo={m.modulo === 'CATALOG'} />}
+                                {m.modulo === 'CATALOG' && consultaCatalogo(m.id, c)}
                               </li>
                             );
                           })}
@@ -187,6 +219,9 @@ export default async function IntegracoesDoParceiroNoNivel1(
                 {desligadas.map((c) => (
                   <li key={c.id}>
                     {c.nomeExterno} · loja {c.loja.nome} · {ROTULO_DO_AMBIENTE[c.ambiente]} · ligada em {QUANDO.format(c.criadoEm)}
+                    {c.modulos.filter(m => m.modulo === 'CATALOG').map(m => (
+                      <div key={m.id}>{consultaCatalogo(m.id, c)}</div>
+                    ))}
                   </li>
                 ))}
               </ul>

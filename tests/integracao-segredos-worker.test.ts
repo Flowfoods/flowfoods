@@ -10,6 +10,32 @@ import { describe, expect, it } from 'vitest';
 
 const temSh = spawnSync('sh', ['-c', 'true']).status === 0;
 
+it.each([
+  ['1', 'valor-ficticio', [], 0, 'Catalog: presente'],
+  ['1', '  ', [], 1, 'Catalog: ausente'],
+  ['1', undefined, [], 1, 'Catalog: ausente'],
+  ['0', 'valor-ficticio', [], 2, 'Execute sem argumentos no serviço da integração.'],
+  ['1', 'valor-ficticio', ['--loja'], 2, 'Execute sem argumentos no serviço da integração.'],
+] as const)('confere somente a presença da credencial de Catalog (%#)', (worker, segredo, args, codigo, esperado) => {
+  const r = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/integracao-credencial-catalog.ts', ...args], {
+    encoding: 'utf8', timeout: 15_000,
+    env: {
+      NODE_ENV: 'test', PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
+      SERVICO_DA_INTEGRACAO: worker, IFOOD_CATALOG_CLIENT_SECRET: segredo, IFOOD_TEST_CLIENT_SECRET: 'teste-ficticio',
+    },
+  });
+  expect(r.status).toBe(codigo);
+  expect((r.stdout + r.stderr).trim()).toBe(esperado);
+}, 20_000);
+
+it('repassa apenas ao worker a referência opcional da credencial de Catalog', () => {
+  const compose = readFileSync('docker-compose.yml', 'utf8');
+  const blocos = compose.split(/^  (?=[\w-]+:\s*$)/m).filter(bloco => bloco.includes('IFOOD_CATALOG_CLIENT_SECRET'));
+  expect(blocos).toHaveLength(1);
+  expect(blocos[0]).toMatch(/^worker:/);
+  expect(blocos[0]).toContain('IFOOD_CATALOG_CLIENT_SECRET: ${IFOOD_CATALOG_CLIENT_SECRET:-}');
+});
+
 it('entrega o segredo Financial opcional exclusivamente ao serviço worker', () => {
   const compose = readFileSync('docker-compose.yml', 'utf8');
   const blocos = compose.split(/^  (?=[\w-]+:\s*$)/m);
