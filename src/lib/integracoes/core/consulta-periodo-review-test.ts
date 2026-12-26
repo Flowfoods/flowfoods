@@ -43,10 +43,19 @@ const campos = {
   totalResumo: true, validasResumo: true, notaResumo: true, motivo: true, retomarEm: true, httpMerchant: true
 } as const;
 
-async function prazoAtivoDaOrigem(tx: ClienteDoParceiro, origem: Origem) {
-  const [registro] = await tx.sql<{ prazo: Date | null }>`SELECT max("retomarEm") AS prazo FROM "ConsultaPeriodoReviewTest"
-    WHERE "parceiroId"=${tx.parceiroId} AND "appId"=${origem.appId} AND "merchantId"=${origem.merchantId}
-      AND "retomarEm">clock_timestamp()`;
+/** Consultas, casos e operações da mesma loja entram um por vez. */
+export async function travarReviewDaLoja(tx: ClienteDoParceiro, lojaId: string) {
+  const chave = JSON.stringify(['consulta-review-test', tx.parceiroId, lojaId]);
+  await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${chave},0))::text`;
+}
+
+/** O prazo pedido pelo iFood vale para o aplicativo e a loja, venha ele de uma consulta ou de uma operação manual. */
+export async function prazoAtivoDaOrigem(tx: ClienteDoParceiro, origem: Origem) {
+  const [registro] = await tx.sql<{ prazo: Date | null }>`SELECT greatest(max(r."retomarEm"),max(o."retomarEm")) AS prazo
+    FROM "ConsultaPeriodoReviewTest" r LEFT JOIN "OperacaoReviewTest" o
+      ON o."parceiroId"=r."parceiroId" AND o."reciboId"=r.id AND o."retomarEm">clock_timestamp()
+    WHERE r."parceiroId"=${tx.parceiroId} AND r."appId"=${origem.appId} AND r."merchantId"=${origem.merchantId}
+      AND (r."retomarEm">clock_timestamp() OR o.id IS NOT NULL)`;
   return registro.prazo;
 }
 
@@ -104,8 +113,7 @@ export async function solicitarConsultaPeriodoReviewTest(ctx: ContextoDoParceiro
   if (!diaDoPainelValido(de) || !diaDoPainelValido(ate) || de > ate) return dataInvalida;
   try {
     return await ctx.cliente.transacao(async tx => {
-      const chave = JSON.stringify(['consulta-review-test', tx.parceiroId, lojaId]);
-      await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${chave},0))::text`;
+      await travarReviewDaLoja(tx, lojaId);
       const origem = await origemDoPeriodoReview(tx, lojaId, true);
       if (!origem) return inacessivel;
       if (await prazoAtivoDaOrigem(tx, origem)) return { ok: false, mensagem: 'Aguarde o prazo de retomada informado pelo iFood antes de consultar novamente.' };

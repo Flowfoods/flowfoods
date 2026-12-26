@@ -1,0 +1,114 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
+import { checkVioladoDe, ehErroDeUnicidade, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
+import {
+  avaliacaoAceitaOperacao, enviaRespostaReview, OPERACOES_REVIEW, type SituacaoOperacaoReview, type TipoOperacaoReview,
+} from '../ifood/review-resposta';
+import { LIMITES_DA_RESPOSTA_REVIEW as limites, tamanhoDaRespostaReview } from '../ifood/review-texto';
+import { identidadeDoCaso, lerRascunhoDoCaso, permiteCasoReview, selecionarAvaliacao, versaoDosFatos, type AlvoCasoReview } from './caso-review-test';
+import { origemDoPeriodoReview, prazoAtivoDaOrigem, travarReviewDaLoja } from './consulta-periodo-review-test';
+import { clienteOficial } from './gestao-catalog-test';
+
+type Ambiente = Readonly<Record<string, string | undefined>>;
+type Resposta = { ok: boolean; mensagem: string };
+
+/**
+ * Desligado por padrão. O resumo fixa parceiro, loja, aplicativo, merchant e a única pessoa autorizada, sem copiar os identificadores
+ * para o painel de implantação. Vale para a tela, para o pedido e, de novo, antes de cada chamada do worker.
+ */
+export function destinoReviewTeste(env: Ambiente, parceiroId: string, origem: { lojaId: string; appId: string; merchantId: string }, usuarioId: string) {
+  const alvo = env.IFOOD_REVIEW_TEST_ALVO;
+  if (!alvo || !usuarioId) return false;
+  const identidade = JSON.stringify([parceiroId, origem.lojaId, origem.appId, origem.merchantId, usuarioId]);
+  return alvo === 'sha256:' + createHash('sha256').update(identidade).digest('hex');
+}
+
+const chamadasSchema = z.array(z.object({
+  etapa: z.enum(['ACESSO', 'LOJA', 'DETALHE', 'RESPOSTA', 'RELEITURA', 'INEXISTENTE', 'ACIMA_DO_LIMITE', 'NO_LIMITE']),
+  metodo: z.string().max(8), http: z.int().nullable(), inicio: z.iso.datetime(), ms: z.int().nonnegative(), requestId: z.string().max(128).nullable(),
+}));
+const campos = { id: true, operacao: true, situacao: true, motivo: true, http: true, revisao: true, solicitadoEm: true, concluidoEm: true, chamadas: true } as const;
+
+async function lerOperacoes(tx: ClienteDoParceiro, sugestaoId: string) {
+  const linhas = await tx.operacaoReviewTest.findMany({ where: { sugestaoId }, select: campos, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }], take: 50 });
+  return linhas.map(l => ({ ...l, operacao: l.operacao as TipoOperacaoReview, situacao: l.situacao as SituacaoOperacaoReview,
+    chamadas: chamadasSchema.catch([]).parse(l.chamadas) }));
+}
+export type OperacaoRegistradaReview = Awaited<ReturnType<typeof lerOperacoes>>[number];
+
+/** Uma redação recusada continua bloqueada mesmo que só os espaços das pontas ou o editor mudem. */
+async function redacaoRecusada(tx: ClienteDoParceiro, sugestaoId: string, texto: string) {
+  const recusas = await tx.sql<{ texto: string }>`SELECT v.texto FROM "OperacaoReviewTest" o
+    JOIN "ReviewSugestaoRevisao" v ON v."parceiroId"=o."parceiroId" AND v."sugestaoId"=o."sugestaoId" AND v.numero=o.revisao
+    WHERE o."parceiroId"=${tx.parceiroId} AND o."sugestaoId"=${sugestaoId} AND o.operacao='RESPONDER'
+      AND o.situacao='RECUSADA' AND o.http IN (400,422)`;
+  return recusas.some(r => r.texto.trim() === texto.trim());
+}
+
+/** A mesma conferência serve à tela e ao pedido: o botão visível nunca promete mais do que o servidor aceita. */
+async function conferirOperacoes(ctx: ContextoDoParceiro, tx: ClienteDoParceiro, alvo: AlvoCasoReview, env: Ambiente, bloquear: boolean) {
+  const origem = await origemDoPeriodoReview(tx, alvo.lojaId, bloquear);
+  if (!origem || !destinoReviewTeste(env, tx.parceiroId, origem, ctx.sessao.userId)) return null;
+  const a = await selecionarAvaliacao(tx, alvo, bloquear);
+  const caso = a && await tx.casoReview.findFirst({ where: identidadeDoCaso(alvo.lojaId, a), select: { sugestaoId: true } });
+  const editorial = caso && await lerRascunhoDoCaso(tx, caso.sugestaoId);
+  if (!a || !caso || !editorial) return null;
+  const { rascunho } = editorial;
+  const historico = await lerOperacoes(tx, caso.sugestaoId);
+  const emCurso = historico.some(l => l.situacao === 'PENDENTE' || l.situacao === 'ENVIANDO');
+  const enviada = historico.find(l => enviaRespostaReview(l.operacao) && l.situacao !== 'BLOQUEADA' && l.situacao !== 'RECUSADA');
+  const publicada = enviada?.situacao === 'CONFIRMADA' || historico.some(l => l.operacao === 'CONFERIR' && l.situacao === 'CONFIRMADA');
+  const envio = (['RESPONDER', 'CONFLITO'] as const).find(o => avaliacaoAceitaOperacao(o, a.avaliacao)) ?? null;
+  const tamanho = tamanhoDaRespostaReview(rascunho.texto);
+  const retomarEm = await prazoAtivoDaOrigem(tx, origem);
+
+  let aviso: string | null = null;
+  if (publicada) aviso = 'A resposta está registrada no iFood. Novo envio bloqueado.';
+  else if (enviada) aviso = emCurso ? null : 'O envio ficou sem confirmação. Confira por leitura. O ERP não repete o envio.';
+  else if (!envio) aviso = 'O iFood não aceita resposta para esta avaliação.';
+  else if (!tamanho.valida) aviso = `Resposta com ${tamanho.caracteres} caracteres. O iFood aceita de ${limites.minimo} a ${limites.maximo}. Envio bloqueado.`;
+  else if (await redacaoRecusada(tx, caso.sugestaoId, rascunho.texto)) aviso = 'O iFood recusou esta redação. Salve um texto novo e aprove a versão.';
+  else if (rascunho.estado !== 'APROVADA' || editorial.fatosVersao !== versaoDosFatos(a.avaliacao)) aviso = 'Aprove a revisão da resposta para liberar o envio.';
+
+  const operacoes: TipoOperacaoReview[] = emCurso || retomarEm ? [] : [
+    ...(enviada && !publicada ? ['CONFERIR' as const] : envio && !aviso ? [envio] : []), 'AUSENTE', 'LIMITE'];
+  // A conferência procura o texto que foi enviado, mesmo que exista uma edição posterior.
+  const revisao = enviada?.revisao ?? rascunho.revisao;
+  return { origem, sugestaoId: caso.sugestaoId, operacoes, aviso, revisao, texto: rascunho.texto, emCurso, retomarEm, historico };
+}
+
+export async function lerOperacoesReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoReview, env: Ambiente = process.env) {
+  if (!env.IFOOD_REVIEW_TEST_ALVO || !permiteCasoReview(ctx, alvo) || !('recibo' in alvo)) return null;
+  const atual = await ctx.cliente.transacao(tx => conferirOperacoes(ctx, tx, alvo, env, false), { repetivel: true, relatorio: {} });
+  const clientId = atual && await clienteOficial(atual.origem.appId);
+  if (!atual || !clientId) return null;
+  const { origem, operacoes, aviso, revisao, emCurso, retomarEm, historico } = atual;
+  return { clientId, merchantId: origem.merchantId, operacoes, aviso, revisao, emCurso, retomarEm, historico };
+}
+export type PainelOperacoesReview = NonNullable<Awaited<ReturnType<typeof lerOperacoesReviewTest>>>;
+
+/** Só registra o pedido. A chamada ao iFood é do worker, uma por vez, em até 90 segundos. */
+export async function solicitarOperacaoReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoReview,
+  entrada: { operacao: TipoOperacaoReview; revisao: number; anterior: string | null }, env: Ambiente = process.env): Promise<Resposta> {
+  const recusa = { ok: false, mensagem: 'Operação indisponível. Atualize a página e confira a avaliação e o último recibo.' };
+  const { operacao, revisao, anterior } = entrada;
+  if (!env.IFOOD_REVIEW_TEST_ALVO || !permiteCasoReview(ctx, alvo) || !('recibo' in alvo) || !ctx.podeEscrever || ctx.bloqueio ||
+      ctx.cliente.somenteLeitura || !OPERACOES_REVIEW.includes(operacao)) return recusa;
+  try {
+    return await ctx.cliente.transacao(async tx => {
+      await travarReviewDaLoja(tx, alvo.lojaId);
+      const atual = await conferirOperacoes(ctx, tx, alvo, env, true);
+      // Uma aba antiga não envia outra versão do texto nem repete uma operação já concluída.
+      if (!atual || atual.revisao !== revisao || (atual.historico[0]?.id ?? null) !== anterior || !atual.operacoes.includes(operacao)) return recusa;
+      await tx.operacaoReviewTest.create({ data: {
+        parceiroId: tx.parceiroId, lojaId: alvo.lojaId, reciboId: alvo.recibo, sugestaoId: atual.sugestaoId, operacao, usuarioId: ctx.sessao.userId,
+        revisao: enviaRespostaReview(operacao) || operacao === 'CONFERIR' ? atual.revisao : null,
+      } });
+      return { ok: true, mensagem: 'Operação registrada. Aguarde o recibo do iFood.' };
+    });
+  } catch (erro) {
+    if (checkVioladoDe(erro) || ehErroDeUnicidade(erro) || erro instanceof ErroDeTenant) return recusa;
+    throw erro;
+  }
+}

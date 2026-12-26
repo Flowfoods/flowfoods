@@ -49,4 +49,6 @@ O cenário principal passa por rascunho, aprovação e intenção. Após o timeo
 
 Os [critérios oficiais de homologação](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/review/homologation), o [fluxo das avaliações](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/review/flow) e o [guia de erros](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/review/errors) orientam os cenários. Antes de qualquer integração, reconferir o contrato vigente do aplicativo e da loja, a elegibilidade, o tamanho do texto, os prazos, a visibilidade e as respostas existentes.
 
+A primeira adaptação com transporte real segue este contrato somente na loja TEST e fica desligada por padrão. Consulte [Resposta oficial de Avaliações na loja TEST](IFOOD_RESPOSTA_REVIEW_TEST.md).
+
 Próxima etapa desta preparação: revisão independente e portão completo do repositório. Operação, massa TEST, homologação e autorização por loja continuam dependentes de suas liberações próprias.

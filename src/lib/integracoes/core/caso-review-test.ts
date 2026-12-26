@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import type { ClienteDoParceiro } from '@/lib/erp/tenant';
-import { origemDoPeriodoReview, podeVerReviewTest } from './consulta-periodo-review-test';
+import { origemDoPeriodoReview, podeVerReviewTest, travarReviewDaLoja } from './consulta-periodo-review-test';
 import { aprovarReviewFila, ConflitoReviewFila, gravarReviewFila } from '../ifood/review-fila';
 import { resolverReviewPoliticaNaTransacao, versionarReviewPolitica } from '../ifood/review-politica';
 import { guidReview } from '../ifood/review-leitura';
@@ -41,7 +41,7 @@ const exemplos: readonly ItemDaCaixaReviewTest[] = [
   { criadaEm: '2026-12-02T17:00:00.000000000Z', nota: 5, status: 'PUBLISHED', temRespostaDaLoja: false, visibilidade: 'PUBLIC', versao: 'V2' },
 ];
 
-function permite(ctx: ContextoDoParceiro, alvo: AlvoCasoReview) {
+export function permiteCasoReview(ctx: ContextoDoParceiro, alvo: AlvoCasoReview) {
   return alvoSchema.safeParse(alvo).success && podeVerReviewTest(ctx, alvo.lojaId);
 }
 
@@ -63,7 +63,7 @@ export async function itemDoReciboDoCaso(tx: ClienteDoParceiro, lojaId: string, 
   return item.success ? { avaliacaoRef: referencia.data, avaliacao: item.data } : null;
 }
 
-async function selecionar(tx: ClienteDoParceiro, alvo: AlvoCasoReview, bloquear: boolean): Promise<Selecionada | null> {
+export async function selecionarAvaliacao(tx: ClienteDoParceiro, alvo: AlvoCasoReview, bloquear: boolean): Promise<Selecionada | null> {
   const loja = await lojaDoCasoReview(tx, alvo.lojaId, bloquear);
   if (!loja) return null;
   if ('exemplo' in alvo) return { lojaNome: loja.nome, origem: 'DEMONSTRACAO', merchantId: '', avaliacaoRef: String(alvo.exemplo), avaliacao: avaliacaoDeExemplo(alvo.exemplo) };
@@ -75,11 +75,11 @@ async function selecionar(tx: ClienteDoParceiro, alvo: AlvoCasoReview, bloquear:
   return item && { ...item, lojaNome: loja.nome, origem: 'IFOOD_TEST', merchantId: origem.merchantId };
 }
 
-function identidade(lojaId: string, a: Selecionada) {
+export function identidadeDoCaso(lojaId: string, a: Selecionada) {
   return { lojaId, origem: a.origem, merchantId: a.merchantId, avaliacaoRef: a.avaliacaoRef };
 }
 
-function versaoDosFatos(a: ItemDaCaixaReviewTest) {
+export function versaoDosFatos(a: ItemDaCaixaReviewTest) {
   const fatos = [a.criadaEm, a.nota, a.status, a.versao, a.visibilidade, a.temRespostaDaLoja];
   return 'review-v1:' + createHash('sha256').update(JSON.stringify(fatos)).digest('hex');
 }
@@ -101,16 +101,16 @@ export async function lerRascunhoDoCaso(tx: ClienteDoParceiro, sugestaoId: strin
 }
 
 export async function lerCasoReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoReview): Promise<PainelCasoReview | null> {
-  if (!permite(ctx, alvo)) return null;
+  if (!permiteCasoReview(ctx, alvo)) return null;
   return ctx.cliente.transacao(async tx => {
-    const a = await selecionar(tx, alvo, false);
+    const a = await selecionarAvaliacao(tx, alvo, false);
     if (!a) return null;
     const demo = a.origem === 'DEMONSTRACAO';
     const p = await resolverReviewPoliticaNaTransacao(tx, alvo.lojaId, demo);
     const vigente = p ?? (demo ? { numero: 1, conteudo: politicaDemo } : null);
     const politica = vigente && projetarPoliticaDoRascunho(vigente);
     const base = { origem: a.origem, lojaNome: a.lojaNome, avaliacao: a.avaliacao, politica };
-    const c = await tx.casoReview.findFirst({ where: identidade(alvo.lojaId, a) });
+    const c = await tx.casoReview.findFirst({ where: identidadeDoCaso(alvo.lojaId, a) });
     if (!c) return { ...base, caso: null };
     const editorial = await lerRascunhoDoCaso(tx, c.sugestaoId);
     if (!editorial) return null;
@@ -122,7 +122,7 @@ export async function lerCasoReviewTest(ctx: ContextoDoParceiro, alvo: AlvoCasoR
 
 type Acao = { tipo: 'abrir' } | { tipo: 'salvar'; revisao: number; texto: string } | { tipo: 'aprovar'; revisao: number };
 async function escrever(ctx: ContextoDoParceiro, alvo: AlvoCasoReview, acao: Acao): Promise<Resultado> {
-  if (!permite(ctx, alvo) || !ctx.podeEscrever || ctx.bloqueio || ctx.cliente.somenteLeitura ||
+  if (!permiteCasoReview(ctx, alvo) || !ctx.podeEscrever || ctx.bloqueio || ctx.cliente.somenteLeitura ||
       !ctx.sessao.userId.trim() || !ctx.sessao.autorNome.trim()) return indisponivel;
   if (acao.tipo !== 'abrir' && (!Number.isSafeInteger(acao.revisao) || acao.revisao < 1)) return { ok: false, mensagem: 'Releia a revisão atual.' };
   if (acao.tipo === 'salvar' && (typeof acao.texto !== 'string' || !acao.texto.trim() || acao.texto.length > 10000)) {
@@ -131,11 +131,10 @@ async function escrever(ctx: ContextoDoParceiro, alvo: AlvoCasoReview, acao: Aca
   try {
     return await ctx.cliente.transacao(async tx => {
       // A mesma trava da troca de recibo também serializa as aberturas dos dois exemplos e sua política exclusiva.
-      const chave = JSON.stringify(['consulta-review-test', tx.parceiroId, alvo.lojaId]);
-      await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${chave},0))::text`;
-      const a = await selecionar(tx, alvo, true);
+      await travarReviewDaLoja(tx, alvo.lojaId);
+      const a = await selecionarAvaliacao(tx, alvo, true);
       if (!a) return indisponivel;
-      const where = identidade(alvo.lojaId, a);
+      const where = identidadeDoCaso(alvo.lojaId, a);
       const caso = await tx.casoReview.findFirst({ where });
       if (acao.tipo === 'abrir' && caso) return { ok: true };
       if (acao.tipo !== 'abrir' && !caso) return indisponivel;

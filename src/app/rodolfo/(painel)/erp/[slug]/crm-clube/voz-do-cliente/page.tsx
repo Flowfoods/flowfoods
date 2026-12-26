@@ -10,9 +10,11 @@ import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import { COR } from '@/lib/erp/modulos';
 import { lerCasoReviewTest, type AlvoCasoReview } from '@/lib/integracoes/core/caso-review-test';
 import { lerHistoricoCasoReviewTest, listarHistoricoCasosReviewTest } from '@/lib/integracoes/core/historico-casos-review-test';
+import { lerOperacoesReviewTest } from '@/lib/integracoes/core/operacao-review-test';
 import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/core/caixa-review-campos';
 import { FormAbrirCaso, FormRevisarCaso } from './editorial';
 import { CasoRegistrado, ListaDeCasos, VersoesDoRascunho } from './historico';
+import { OperacoesNoIfood } from './operacoes-ifood';
 import { PoliticaEditorial } from './politica-editorial';
 
 export const dynamic = 'force-dynamic';
@@ -63,6 +65,8 @@ export default async function VozDoClienteNoBarney(props: { params: Promise<{ sl
   if (!painel) notFound();
   const { caso, politica, avaliacao } = painel;
   const podeEditar = ctx.podeEscrever && !ctx.bloqueio;
+  // Nulo sem a liberação exclusiva da homologação: a tela continua sem nenhum caminho de envio.
+  const operacoes = caso ? await lerOperacoesReviewTest(ctx, alvo) : null;
   const selecao = new URLSearchParams({ loja: alvo.lojaId });
   const retorno = new URLSearchParams(selecao);
   if ('recibo' in alvo) {
@@ -81,7 +85,7 @@ export default async function VozDoClienteNoBarney(props: { params: Promise<{ sl
           Exemplo {numero === 1 ? 'A' : 'B'}
         </Link>)}
       </nav>}
-      <DadosDaAvaliacao item={avaliacao} mostrarVersao />
+      <DadosDaAvaliacao item={avaliacao} mostrarVersao envioDeTeste={!!operacoes} />
     </Painel>
     <Painel titulo="Caso de acompanhamento" acessorio={caso && <Selo tom="ok">Aberto</Selo>}>
       {caso ? <div className="space-y-2 text-sm">
@@ -102,14 +106,15 @@ export default async function VozDoClienteNoBarney(props: { params: Promise<{ sl
         <p>Versão {caso.rascunho.revisao} · Edição por {caso.rascunho.editadoPor}</p>
         {caso.rascunho.revisadoPor && <p>{caso.rascunho.fatosAtuais ? 'Revisão por' : 'Revisão dos dados anteriores por'} {caso.rascunho.revisadoPor}</p>}
         {!caso.rascunho.fatosAtuais && <p>A avaliação mudou desde a edição desta versão. Confira os dados de origem e salve uma nova versão antes de aprovar.</p>}
-        <p className="text-suave">A revisão fica registrada apenas no ERP.</p>
+        <p className="text-suave">{operacoes ? 'Aprovar não envia. O envio ao iFood TEST é outro passo, no fim desta página.' : 'A revisão fica registrada apenas no ERP.'}</p>
         <PoliticaEditorial titulo="Política aplicada a este rascunho" politica={caso.rascunho.politica} />
         {podeEditar && politica && <PoliticaEditorial titulo="Política vigente para novas versões" politica={politica} />}
       </div>
       {podeEditar && politica
         ? <FormRevisarCaso key={`${caso.id}-${caso.rascunho.revisao}-${caso.rascunho.estado}`} slug={ctx.parceiro.slug} alvo={alvo}
-            rascunho={caso.rascunho} limite={politica.limiteEditorial} />
+            rascunho={caso.rascunho} limite={politica.limiteEditorial} envioDeTeste={!!operacoes} />
         : <p className="mt-3 whitespace-pre-wrap text-sm">{caso.rascunho.texto}</p>}
     </Painel>}
+    {operacoes && <OperacoesNoIfood painel={operacoes} slug={ctx.parceiro.slug} alvo={alvo} loja={painel.lojaNome} podeEditar={podeEditar} />}
   </div>;
 }

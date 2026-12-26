@@ -10,6 +10,7 @@ import { mesmaOrigemReview, origemDoPeriodoReview } from '../core/consulta-perio
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
 import { acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReview, ErroContratoReview, itemDoReciboReviewTest } from './review-leitura';
 import { transporteFetch } from './transporte';
+import { processarUmaOperacaoReviewTest } from './worker-operacao-review-test';
 import { lerRetryAfter } from './respostas';
 
 type Tarefa = ConsultaPeriodoReviewTest & { posse: string; expiraEm: Date };
@@ -173,9 +174,12 @@ export async function executarRotinaConsultaPeriodoReviewTest(signal: AbortSigna
           select: { id: true }, orderBy: { id: 'asc' }
         });
         ultimo = parceiro?.id ?? '';
-        if (parceiro) await processarUmaConsultaPeriodoReviewTest(parceiro.id, {
-          env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch,
-        }, undefined, signal);
+        if (parceiro) {
+          const d = { env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch };
+          // A operação manual tem prazo curto e vem antes da consulta. Desligada, retorna sem tocar no banco.
+          await processarUmaOperacaoReviewTest(parceiro.id, d);
+          await processarUmaConsultaPeriodoReviewTest(parceiro.id, d, undefined, signal);
+        }
       }
     } catch { aoFalhar(); }
     await esperar(5_000, undefined, { signal }).catch((erro: unknown) => { if (!signal.aborted) throw erro; });
