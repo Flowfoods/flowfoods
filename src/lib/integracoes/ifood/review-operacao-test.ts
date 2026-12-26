@@ -31,7 +31,7 @@ export interface DependenciasOperacaoReview extends DependenciasMerchantTest {
   /** Grava ENVIANDO. Depois deste ponto, nem uma queda do serviço autoriza repetir o envio. */
   antesDeEnviar: () => Promise<boolean>;
   aguardar?: (ms: number) => Promise<unknown>;
-  /** Encerramento do serviço: só o envio já reservado ainda sai, e o recibo fecha com o que se sabe. */
+  /** Encerramento do serviço: só ainda sai a chamada que já estava sendo conferida ou reservada, e o recibo fecha com o que se sabe. */
   signal?: AbortSignal;
 }
 

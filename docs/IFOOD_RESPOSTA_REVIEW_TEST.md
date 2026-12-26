@@ -40,7 +40,7 @@ Cada operação guarda responsável, versão do texto, horários, resultado e um
 
 O pedido vale 90 segundos, e a reserva do envio, outros 90. Depois disso, o que não saiu fica como não executado e o que já tinha a reserva fica sem confirmação. A tela aplica o prazo mesmo com o worker parado, com cinco segundos de margem para uma reserva feita no último instante. O próximo pedido ou o próximo ciclo do worker grava o encerramento.
 
-Quando o serviço é encerrado durante uma operação, a única chamada que ainda começa é o envio já reservado, e o recibo fecha com o que se sabe. Uma chamada pode levar até 20 segundos. Se o serviço for interrompido antes, o recibo fica sem essas linhas e o envio reservado fica sem confirmação. Nesse caso, confira o registro do iFood Developer.
+Quando o serviço é encerrado durante uma operação, só ainda começa a chamada que já estava sendo conferida ou reservada, e o recibo fecha com o que se sabe. Uma chamada pode levar até 20 segundos. Se o serviço for interrompido antes, o recibo fica sem essas linhas e o envio reservado fica sem confirmação. Nesse caso, confira o registro do iFood Developer.
 
 ## Limites desta entrega
 
