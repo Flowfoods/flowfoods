@@ -1,3 +1,4 @@
+import type { JanelaEventsTest } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import type { ClienteDoParceiro } from '@/lib/erp/tenant';
 import { pode } from '@/lib/erp/permissoes';
@@ -18,8 +19,10 @@ const mensagens = {
   BLOQUEADO: 'O comando não foi enviado. Confira o prazo, o acesso e a situação do pedido.',
 };
 type Situacao = keyof typeof mensagens;
+type ReciboDeJanela = Pick<JanelaEventsTest, 'estado' | 'solicitadoEm' | 'tentativas' | 'rodadasConfirmadas'>;
 export type OperacaoCozinhaTest = {
   estado: string; revisao: number;
+  ultimaJanela?: ReciboDeJanela | null;
   acoes: AcaoCozinhaTest[]; prazoConfirmacao: Date; agora: Date; acompanharAte: Date | null; aviso: string | null;
   comandos: { acao: AcaoCozinhaTest; situacao: Situacao; solicitadoEm: Date; mensagem: string }[];
 };
@@ -106,9 +109,48 @@ export async function conferirCozinhaTest(tx: ClienteDoParceiro, operador: strin
   return { pedido, observado, operacao, fim };
 }
 
+// Histórico exclusivo da tela. Uma posse vencida pode conservar HTTP e ACK da rodada anterior.
+// O horário de fechamento também pode ser só um prazo. Nenhum deles identifica a última consulta.
+async function ultimaJanelaAutomatica(tx: ClienteDoParceiro, pedidoId: string, lojaId: string) {
+  const [janela] = await tx.sql<ReciboDeJanela>`
+    WITH ultima AS (
+      SELECT * FROM "JanelaEventsTest"
+      WHERE "parceiroId"=${tx.parceiroId} AND "acompanhamentoPedidoId"=${pedidoId}
+      ORDER BY "solicitadoEm" DESC,id DESC LIMIT 1
+    )
+    SELECT u.estado,u."solicitadoEm",u.tentativas,u."rodadasConfirmadas"
+    FROM ultima u
+    JOIN "PedidoVenda" p ON p."parceiroId"=u."parceiroId" AND p.id=u."acompanhamentoPedidoId"
+      AND (p."lojaId",p."conexaoId",p."appId",p."merchantId")=(u."lojaId",u."conexaoId",u."appId",u."merchantId")
+    JOIN "IntegracaoConexao" c ON c."parceiroId"=p."parceiroId" AND c.id=p."conexaoId"
+      AND c."marcaId" IS NOT DISTINCT FROM u."marcaId"
+    JOIN "IntegracaoEventoIfoodAck" a ON a."parceiroId"=p."parceiroId" AND a."appId"=p."appId"
+      AND a."eventoInternoId"=p."eventoInternoId" AND a."ackAceitoEm" IS NOT NULL
+    JOIN "ImportacaoRecebimentoJanelaTest" i ON i."parceiroId"=a."parceiroId" AND i."recebimentoId"=a.id
+      AND i.estado IN ('IMPORTADO','JA_IMPORTADO')
+    JOIN "JanelaEventsTest" j ON j."parceiroId"=i."parceiroId" AND j.id=i."janelaId"
+      AND j."importarPedidos" AND j.estado='COM_EVENTOS' AND j."acompanhamentoPedidoId" IS NULL
+      AND (j."lojaId",j."conexaoId",j."appId",j."merchantId",j."ofertaId")=(u."lojaId",u."conexaoId",u."appId",u."merchantId",u."ofertaId")
+      AND j."marcaId" IS NOT DISTINCT FROM u."marcaId"
+    WHERE p."lojaId"=${lojaId} AND p.ambiente='TEST' AND NOT u."importarPedidos"
+      AND EXISTS (
+        SELECT 1 FROM "ComandoCozinhaTest" cmd
+        WHERE cmd."parceiroId"=p."parceiroId" AND cmd."pedidoId"=p.id AND cmd."usuarioId"=u."usuarioId"
+          AND cmd."enviadoEm" IS NOT NULL AND cmd.situacao IN ('ENVIANDO','ACEITO','INCERTO')
+          AND (cmd.revisao,cmd."detalheSha256")=(p.revisao,p."detalheSha256")
+      )
+    LIMIT 1`;
+  return janela ?? null;
+}
+
 export async function lerOperacaoCozinhaTest(ctx: ContextoDoParceiro, lojaId: string, pedidoId: string): Promise<OperacaoCozinhaTest | null> {
   if (!elegivel(ctx, lojaId, pedidoId)) return null;
-  return ctx.cliente.transacao(async tx => (await conferirCozinhaTest(tx, ctx.sessao.userId, lojaId, pedidoId))?.operacao ?? null);
+  return ctx.cliente.transacao(async tx => {
+    const atual = await conferirCozinhaTest(tx, ctx.sessao.userId, lojaId, pedidoId);
+    if (!atual) return null;
+    const ultimaJanela = atual.operacao.comandos.length ? await ultimaJanelaAutomatica(tx, pedidoId, lojaId) : null;
+    return { ...atual.operacao, ultimaJanela };
+  });
 }
 
 export async function solicitarComandoCozinhaTest(ctx: ContextoDoParceiro, entrada: Entrada): Promise<{ ok: boolean; mensagem: string }> {

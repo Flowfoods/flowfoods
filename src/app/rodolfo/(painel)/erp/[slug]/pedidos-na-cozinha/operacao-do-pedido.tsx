@@ -9,6 +9,11 @@ import { Selo } from '@/components/erp/ui/superficies';
 import type { AcaoCozinhaTest, OperacaoCozinhaTest } from '@/lib/integracoes/core/comando-cozinha-test';
 
 const hora = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', timeStyle: 'medium' });
+const dataHora = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'medium' });
+const estadosDaJanela = {
+  ABERTA: 'Sem fechamento registrado', COM_EVENTOS: 'Encerrada com eventos da loja',
+  SEM_EVENTOS: 'Encerrada sem eventos da loja', EXPIRADA: 'Prazo vencido', FALHA: 'Falha registrada',
+};
 const nomes: Record<AcaoCozinhaTest, string> = {
   CONFIRMAR: 'Aceitar pedido', PREPARAR: 'Iniciar preparo', PRONTO: 'Marcar como pronto', DESPACHAR: 'Despachar pedido',
 };
@@ -131,6 +136,12 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, oper
     {pendente ? <p role="status">Registrando solicitação…</p> : resposta &&
       <p role="status" className={resposta.ok ? 'text-suave' : 'text-erro'}>{resposta.mensagem}</p>}
     {operacao && <Historico comandos={operacao.comandos} />}
+    {operacao?.ultimaJanela && <div className="space-y-1 text-sm text-suave">
+      <p><strong>Última janela automática</strong> · {estadosDaJanela[operacao.ultimaJanela.estado]}</p>
+      <p>Início em {dataHora.format(operacao.ultimaJanela.solicitadoEm)} (Brasília).</p>
+      <p>{operacao.ultimaJanela.rodadasConfirmadas} de {operacao.ultimaJanela.tentativas}{' '}
+        {operacao.ultimaJanela.tentativas === 1 ? 'tentativa' : 'tentativas'} com confirmação do sistema.</p>
+    </div>}
     {!encerrado && operacao?.acompanharAte && <p className="text-sm text-suave">
       Barney como único receptor TEST até {hora.format(operacao.acompanharAte)} ou o encerramento do pedido.
     </p>}
