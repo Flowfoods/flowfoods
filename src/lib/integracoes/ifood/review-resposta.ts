@@ -69,17 +69,19 @@ const motivosDaRecusa: Record<number, string> = {
 /**
  * O estado descreve o efeito no iFood. RECUSADA significa que nada foi publicado. INCERTA mantém a avaliação bloqueada para envio.
  * Numa resposta comum, o 409 pode indicar que outra resposta já entrou. No teste de conflito, a leitura seguinte prova que nada mudou.
+ * O motivo acompanha o bloqueio: só uma recusa sem efeito pode pedir outro texto.
  */
 export function desfechoDaRespostaReview(operacao: TipoOperacaoReview, http: number | null, leitura: LeituraDaResposta):
   { situacao: 'CONFIRMADA' | 'RECUSADA' | 'INCERTA'; motivo: string } {
   const aceita = http !== null && http >= 200 && http < 300;
   const recusa = http === null ? undefined : motivosDaRecusa[http];
+  const temResposta = leitura === 'encontrada' || leitura === 'outra-resposta';
   if (recusa) {
     const semEfeito = operacao === 'CONFLITO' && (http === 409 || http === 422 || http === 400)
-      ? leitura === 'sem-resposta'
-      : http !== 409 && leitura !== 'encontrada' && leitura !== 'outra-resposta';
-    return { situacao: semEfeito ? 'RECUSADA' : 'INCERTA', motivo: recusa };
+      ? leitura === 'sem-resposta' : http !== 409 && !temResposta;
+    if (semEfeito) return { situacao: 'RECUSADA', motivo: recusa };
+    return { situacao: 'INCERTA', motivo: temResposta ? 'recusa-com-resposta' : http === 409 ? recusa : 'recusa-sem-leitura' };
   }
   if (leitura === 'encontrada') return { situacao: 'CONFIRMADA', motivo: aceita ? 'resposta-confirmada' : 'resposta-encontrada' };
-  return { situacao: 'INCERTA', motivo: aceita ? 'aceita-sem-leitura' : 'sem-confirmacao' };
+  return { situacao: 'INCERTA', motivo: leitura === 'outra-resposta' ? leitura : aceita ? 'aceita-sem-leitura' : 'sem-confirmacao' };
 }

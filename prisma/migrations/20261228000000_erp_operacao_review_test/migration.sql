@@ -24,6 +24,8 @@ CREATE TABLE "OperacaoReviewTest" (
   -- Só as duas operações que escrevem no iFood têm instante de envio e podem ser recusadas.
   CHECK (CASE WHEN operacao IN ('RESPONDER','CONFLITO') THEN (situacao IN ('PENDENTE','BLOQUEADA')) = ("enviadoEm" IS NULL)
     ELSE "enviadoEm" IS NULL AND situacao NOT IN ('ENVIANDO','RECUSADA') END),
+  -- Só uma recusa oficial libera outro envio. Sem HTTP de recusa, o resultado é incerto.
+  CHECK (situacao<>'RECUSADA' OR (http IS NOT NULL AND http IN (400,401,403,404,409,422,429))),
   CHECK ("enviadoEm">="solicitadoEm" AND "enviadoEm"<"limiteEm"),
   CHECK (situacao<>'ENVIANDO' OR posse IS NOT NULL)
 );

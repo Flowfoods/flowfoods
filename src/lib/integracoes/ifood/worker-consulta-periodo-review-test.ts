@@ -176,8 +176,8 @@ export async function executarRotinaConsultaPeriodoReviewTest(signal: AbortSigna
         ultimo = parceiro?.id ?? '';
         if (parceiro) {
           const d = { env: process.env, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch };
-          // A operação manual tem prazo curto e vem antes da consulta. Desligada, retorna sem tocar no banco.
-          await processarUmaOperacaoReviewTest(parceiro.id, d);
+          // A operação manual tem prazo curto e vem antes da consulta. Desligada, retorna sem tocar no banco. Uma falha nela não segura a consulta.
+          await processarUmaOperacaoReviewTest(parceiro.id, { ...d, signal }).catch(aoFalhar);
           await processarUmaConsultaPeriodoReviewTest(parceiro.id, d, undefined, signal);
         }
       }

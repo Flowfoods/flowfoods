@@ -31,6 +31,8 @@ export interface DependenciasOperacaoReview extends DependenciasMerchantTest {
   /** Grava ENVIANDO. Depois deste ponto, nem uma queda do serviço autoriza repetir o envio. */
   antesDeEnviar: () => Promise<boolean>;
   aguardar?: (ms: number) => Promise<unknown>;
+  /** Encerramento do serviço: nenhuma chamada nova sai e o recibo fecha com o que já se sabe. */
+  signal?: AbortSignal;
 }
 
 const TOKEN = '/authentication/v1.0/oauth/token';
@@ -42,7 +44,7 @@ export async function executarOperacaoReview(alvo: AlvoOperacaoReview, d: Depend
   const chamadas: ChamadaDaOperacaoReview[] = [];
   const envia = enviaRespostaReview(alvo.operacao);
   const ids = { merchantId: alvo.merchantId, reviewId: alvo.avaliacaoId };
-  const ativo = () => d.env.SERVICO_DA_INTEGRACAO === '1' && integracaoIfoodAtiva(d.env);
+  const ativo = () => !d.signal?.aborted && d.env.SERVICO_DA_INTEGRACAO === '1' && integracaoIfoodAtiva(d.env);
   let etapa: EtapaOperacaoReview = 'LOJA';
   let motivo = 'origem-indisponivel';
   let enviada = false;
@@ -58,11 +60,18 @@ export async function executarOperacaoReview(alvo: AlvoOperacaoReview, d: Depend
     const caminho = new URL(pedido.url).pathname;
     const autentica = pedido.metodo === 'POST' && caminho === TOKEN;
     const responde = pedido.metodo === 'POST' && resposta !== null && caminho === resposta.caminho;
+    if (!ativo()) {
+      motivo = 'servico-parado';
+      throw new Error('Serviço encerrado ou integração desligada.');
+    }
     // Depois do envio só passam leituras. Acesso recusado ou limite de chamadas encerra a operação.
-    if (encerrada || !ativo() || (pedido.metodo !== 'GET' && !autentica && !responde) || (enviada && pedido.metodo !== 'GET')) {
+    if (encerrada || (pedido.metodo !== 'GET' && !autentica && !responde) || (enviada && pedido.metodo !== 'GET')) {
       throw new Error('Chamada bloqueada.');
     }
-    if (!enviada && !await (responde ? d.antesDeEnviar() : d.confirmar())) throw new Error('Operação sem autorização vigente.');
+    if (!enviada && !await (responde ? d.antesDeEnviar() : d.confirmar())) {
+      motivo = 'origem-indisponivel';
+      throw new Error('Operação sem autorização vigente.');
+    }
     if (responde) enviada = true;
     const inicio = Date.now();
     let status: number | null = null;
@@ -91,7 +100,7 @@ export async function executarOperacaoReview(alvo: AlvoOperacaoReview, d: Depend
     motivo = 'consulta-merchant';
     const acesso = await confirmarMerchantTest({ appId: alvo.appId, ambiente: 'TEST', merchantId: alvo.merchantId },
       { ...d, transporte, repetirTokenAposLimite: false }, 'ate-encontrar');
-    if (acesso.falha) return finalizar('BLOQUEADA', acesso.falha.motivo);
+    if (acesso.falha) return finalizar('BLOQUEADA', ativo() ? acesso.falha.motivo : 'servico-parado');
     const chamar = (nome: EtapaOperacaoReview, chamada: ChamadaIfood) => { etapa = nome; return acesso.cliente.chamar(chamada); };
     const lerDetalhe = async (nome: EtapaOperacaoReview) => {
       const r = await chamar(nome, chamadaDoDetalheReview(ids));
@@ -142,7 +151,7 @@ export async function executarOperacaoReview(alvo: AlvoOperacaoReview, d: Depend
     let leitura: LeituraDaResposta = 'leitura-indisponivel';
     const recusada = http !== null && http >= 400 && http < 500;
     const ate = Date.now() + TEMPO_DAS_RELEITURAS_MS;
-    for (let n = 0; n < (recusada ? 1 : RELEITURAS) && !encerrada && Date.now() < ate; n++) {
+    for (let n = 0; n < (recusada ? 1 : RELEITURAS) && !encerrada && ativo() && Date.now() < ate; n++) {
       if (n > 0) await (d.aguardar ?? esperar)(2_000);
       const lido = await lerDetalhe('RELEITURA').catch(() => null);
       leitura = lido === null ? 'leitura-indisponivel' : lerRespostaDaLojaReview(ids, texto, lido);

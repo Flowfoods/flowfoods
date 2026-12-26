@@ -8,7 +8,7 @@ import { cadastrarPrimeiraPoliticaReviewTest } from '@/lib/integracoes/core/cada
 import { lerConsultaPeriodoReviewTest, solicitarConsultaPeriodoReviewTest } from '@/lib/integracoes/core/consulta-periodo-review-test';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { abrirCasoReviewTest, aprovarRascunhoCasoReviewTest, lerCasoReviewTest, salvarRascunhoCasoReviewTest } from '@/lib/integracoes/core/caso-review-test';
-import { lerOperacoesReviewTest, solicitarOperacaoReviewTest } from '@/lib/integracoes/core/operacao-review-test';
+import { envioReviewLiberado, lerOperacoesReviewTest, solicitarOperacaoReviewTest } from '@/lib/integracoes/core/operacao-review-test';
 import { lerHistoricoCasoReviewTest, listarHistoricoCasosReviewTest } from '@/lib/integracoes/core/historico-casos-review-test';
 import { consultarReviewFila, gravarReviewFila, listarReviewFila } from '@/lib/integracoes/ifood/review-fila';
 import { resolverReviewPolitica, versionarReviewPolitica } from '@/lib/integracoes/ifood/review-politica';
@@ -22,6 +22,13 @@ const url = process.env.ERP_DB_TESTE, dia = '2026-11-01', nome = 'QA de avaliaç
 const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', IFOOD_TEST_CLIENT_SECRET: 'fixture-local', INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64) };
 // O painel das operações também lê o aplicativo global: a leitura usa o mesmo PostgreSQL descartável.
 let db: PrismaClient;
+// Simula a reserva gravada no banco cujo retorno não chega ao worker.
+const reserva = vi.hoisted(() => ({ perderRetorno: false }));
+vi.mock('@/lib/integracoes/ifood/review-operacao-test', async original => {
+  const real = await original<typeof import('@/lib/integracoes/ifood/review-operacao-test')>();
+  return { ...real, executarOperacaoReview: ((alvo, d) => real.executarOperacaoReview(alvo, !reserva.perderRetorno ? d : { ...d,
+    antesDeEnviar: async () => { await d.antesDeEnviar(); throw new Error('retorno perdido'); } })) satisfies typeof real.executarOperacaoReview };
+});
 vi.mock('@/lib/integracoes/core/apps', async original => ({
   ...await original<typeof import('@/lib/integracoes/core/apps')>(),
   appPorId: (id: string) => db.integracaoApp.findUnique({ where: { id } }),
@@ -837,22 +844,23 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
   });
 
   /** Avaliação oficial com caso aberto e resposta aprovada, liberada para uma única pessoa. O iFood é simulado. */
-  async function prepararOperacao({ status = 'NOT_REPLIED', nota = 2, texto = 'Obrigado pelo retorno. Vamos rever a embalagem.' } = {}) {
+  async function prepararOperacao({ status = 'NOT_REPLIED', nota = 2, texto = 'Obrigado pelo retorno. Vamos rever a embalagem.', outras = 0 } = {}) {
     const q = await preparar();
     const operador = await db.user.create({ data: { email: randomUUID() + '@example.invalid', role: 'ADMIN' } });
     operadores.push(operador.id);
     const ctx = { ...q.ctx, sessao: { ...q.ctx.sessao, userId: operador.id } };
     expect(await cadastrarPrimeiraPoliticaReviewTest(ctx, q.lojaId, dadosDaPolitica())).toEqual({ ok: true });
     const id = randomUUID(), campos = { id, status, visibility: 'PUBLIC', version: 'V2' };
+    const ids = [id, ...Array.from({ length: outras }, () => randomUUID())];
     await q.solicitar();
-    await q.gerar([nota], { camposDoItem: () => campos });
+    await q.gerar(ids.map(() => nota), { camposDoItem: indice => ({ ...campos, id: ids[indice] }) });
     const recibo = await q.cliente.consultaPeriodoReviewTest.findFirstOrThrow();
-    const alvo = { lojaId: q.lojaId, recibo: recibo.id, item: 1 };
+    const itens = recibo.itensCaixa as { avaliacaoId: string }[];
+    const [alvo, ...outrosAlvos] = ids.map(ref => ({ lojaId: q.lojaId, recibo: recibo.id, item: itens.findIndex(i => i.avaliacaoId === ref) + 1 }));
     let revisao = 1;
-    const aprovar = async (novo: string) => {
-      expect(await salvarRascunhoCasoReviewTest(ctx, alvo, { revisao, texto: novo })).toEqual({ ok: true });
-      expect(await aprovarRascunhoCasoReviewTest(ctx, alvo, { revisao: ++revisao })).toEqual({ ok: true });
-    };
+    const salvar = async (novo: string) => { expect(await salvarRascunhoCasoReviewTest(ctx, alvo, { revisao: revisao++, texto: novo })).toEqual({ ok: true }); };
+    const aprovarSalvo = async () => { expect(await aprovarRascunhoCasoReviewTest(ctx, alvo, { revisao })).toEqual({ ok: true }); };
+    const aprovar = async (novo: string) => { await salvar(novo); await aprovarSalvo(); };
     expect(await abrirCasoReviewTest(ctx, alvo)).toEqual({ ok: true });
     await aprovar(texto);
     const { merchantId } = recibo, parceiroId = q.cliente.parceiroId;
@@ -865,15 +873,16 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     };
     const detalhe = { ...campos, merchant: { id: merchantId }, createdAt: dia + 'T18:00:00Z', score: nota, replies: [] as { from: string; text: string }[] };
     const envios: string[] = [], rotas: string[] = [];
-    const executar = (iFood: { http?: number; publicar?: boolean; antesDoDetalhe?: () => Promise<unknown>; retryAfter?: string; ambiente?: Record<string, string> } = {}) =>
-      processarUmaOperacaoReviewTest(parceiroId, { env: iFood.ambiente ?? liberado, armazem: armazemEmMemoria(), aguardar: async () => undefined,
+    const executar = (iFood: { http?: number; httpDaLoja?: number; publicar?: boolean; antesDoDetalhe?: () => Promise<unknown>; retryAfter?: string;
+      ambiente?: Record<string, string>; signal?: AbortSignal } = {}) =>
+      processarUmaOperacaoReviewTest(parceiroId, { env: iFood.ambiente ?? liberado, armazem: armazemEmMemoria(), aguardar: async () => undefined, signal: iFood.signal,
         buscarApp: appBuscado => db.integracaoApp.findUnique({ where: { id: appBuscado } }),
         transporte: async req => {
           const { pathname, searchParams } = new URL(req.url);
           const json = (corpo: unknown, http = 200, cabecalhos = {}) => ({ status: http, cabecalhos, corpo: JSON.stringify(corpo) });
           rotas.push(pathname);
           if (pathname.endsWith('/oauth/token')) return json({ accessToken: 'fixture-token', expiresIn: 3600 });
-          if (pathname.endsWith('/merchants')) return json([{ id: merchantId }]);
+          if (pathname.endsWith('/merchants')) return json([{ id: merchantId }], iFood.httpDaLoja);
           if (req.metodo === 'POST') {
             expect(pathname).toBe('/review/v2.0/merchants/' + merchantId + '/reviews/' + id + '/answers');
             const { text } = JSON.parse(req.corpo!);
@@ -889,7 +898,23 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
           return json(detalhe);
         } }, db);
     const linhas = () => q.cliente.operacaoReviewTest.findMany({ orderBy: [{ solicitadoEm: 'asc' }, { id: 'asc' }] });
-    return { ...q, ctx, alvo, aprovar, ler, solicitar, executar, linhas, envios, rotas, detalhe, texto, operador, resumo, parceiroId, merchantId, liberado };
+    /** Recua em dois minutos só o relógio do recibo sintético, pelo dono do banco de teste local. */
+    const envelhecer = (operacaoId: string) => db.$transaction(async tx => {
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" NO FORCE ROW LEVEL SECURITY`;
+      await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" DISABLE TRIGGER "OperacaoReviewTest_confere"`;
+      await tx.$executeRaw`UPDATE "OperacaoReviewTest" SET "solicitadoEm"="solicitadoEm"-interval '2 minutes',
+        "limiteEm"="limiteEm"-interval '2 minutes',"enviadoEm"="enviadoEm"-interval '2 minutes' WHERE id=${operacaoId}`;
+      await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" ENABLE TRIGGER "OperacaoReviewTest_confere"`;
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" FORCE ROW LEVEL SECURITY`;
+    });
+    /** SQL direto com o contexto do parceiro que a aplicação abre: a recusa vem das regras da tabela. */
+    const mudar = (operacaoId: string, sql: string) => db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT set_config('app.parceiro_id',${parceiroId},true)`;
+      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`SET LOCAL ROLE erp_tenant`;
+      return tx.$executeRawUnsafe(`UPDATE "OperacaoReviewTest" SET ${sql} WHERE id=$1`, operacaoId);
+    });
+    return { ...q, ctx, alvo, outrosAlvos, salvar, aprovarSalvo, aprovar, ler, solicitar, executar, linhas, envelhecer, mudar,
+      envios, rotas, detalhe, texto, operador, resumo, parceiroId, merchantId, liberado };
   }
 
   it('envia a resposta aprovada uma única vez, mesmo com cliques e workers simultâneos', async () => {
@@ -931,8 +956,10 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect((await solicitarOperacaoReviewTest(o.ctx, o.alvo, { ...entrada, revisao: 1 }, o.liberado)).ok).toBe(false);
     expect((await solicitarOperacaoReviewTest(o.ctx, o.alvo, { ...entrada, anterior: 'antigo' }, o.liberado)).ok).toBe(false);
     expect(await o.linhas()).toEqual([]);
+    expect(await Promise.all([o.liberado, desligado, deOutraPessoa].map(ambiente => envioReviewLiberado(o.ctx, o.lojaId, ambiente)))).toEqual([true, false, false]);
     expect((await o.solicitar('RESPONDER')).ok).toBe(true);
     await o.executar({ ambiente: desligado });
+    await o.executar({ signal: AbortSignal.abort() });
     expect(o.rotas).toEqual([]);
     expect(await o.linhas()).toMatchObject([{ situacao: 'PENDENTE' }]);
     await o.executar({ ambiente: deOutraPessoa });
@@ -984,19 +1011,100 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     await o.cliente.sql`UPDATE "OperacaoReviewTest" SET situacao='ENVIANDO',"enviadoEm"=clock_timestamp() WHERE "parceiroId"=${o.parceiroId} AND id=${id}`;
     await o.executar();
     expect(await o.linhas()).toMatchObject([{ situacao: 'ENVIANDO' }]);
-    // Só o relógio do recibo sintético é ajustado, pelo dono do banco de teste local.
-    await db.$transaction(async tx => {
-      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" NO FORCE ROW LEVEL SECURITY`;
-      await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" DISABLE TRIGGER "OperacaoReviewTest_confere"`;
-      await tx.$executeRaw`UPDATE "OperacaoReviewTest" SET "solicitadoEm"="solicitadoEm"-interval '2 minutes',
-        "limiteEm"="limiteEm"-interval '2 minutes',"enviadoEm"="enviadoEm"-interval '2 minutes' WHERE id=${id}`;
-      await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" ENABLE TRIGGER "OperacaoReviewTest_confere"`;
-      if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" FORCE ROW LEVEL SECURITY`;
-    });
+    await o.envelhecer(id);
+    // Antes de o worker voltar, a tela já trata o envio como incerto.
+    expect(await o.ler()).toMatchObject({ emCurso: false, operacoes: ['CONFERIR', 'AUSENTE', 'LIMITE'], historico: [{ situacao: 'INCERTA', motivo: 'prazo-encerrado' }] });
     await o.executar();
     expect(await o.linhas()).toMatchObject([{ situacao: 'INCERTA', motivo: 'prazo-encerrado', posse: null }]);
     expect((await o.solicitar('RESPONDER')).ok).toBe(false);
     expect([o.envios, o.rotas]).toEqual([[], []]);
+  }, 30_000);
+
+  it('se a reserva é gravada e o retorno se perde, não envia nem libera outro envio', async () => {
+    const o = await prepararOperacao();
+    await o.solicitar('RESPONDER');
+    reserva.perderRetorno = true;
+    try { await o.executar(); } finally { reserva.perderRetorno = false; }
+    expect(await o.linhas()).toMatchObject([{ situacao: 'INCERTA', motivo: 'envio-interrompido', enviadoEm: expect.any(Date) }]);
+    expect(await o.ler()).toMatchObject({ operacoes: ['CONFERIR', 'AUSENTE', 'LIMITE'] });
+    expect((await o.solicitar('RESPONDER')).ok).toBe(false);
+    expect(o.envios).toEqual([]);
+  }, 30_000);
+
+  it('um pedido vencido nunca é enviado e não prende a loja, mesmo com o worker parado', async () => {
+    const o = await prepararOperacao();
+    await o.solicitar('RESPONDER');
+    const [primeiro] = await o.linhas();
+    await o.envelhecer(primeiro.id);
+    // O banco ainda guarda a linha na fila. A tela e o próximo pedido já respeitam o prazo.
+    expect(await o.linhas()).toMatchObject([{ situacao: 'PENDENTE' }]);
+    expect(await o.ler()).toMatchObject({ emCurso: false, operacoes: ['RESPONDER', 'AUSENTE', 'LIMITE'], historico: [{ situacao: 'BLOQUEADA', motivo: 'prazo-encerrado' }] });
+    expect((await o.solicitar('RESPONDER')).ok).toBe(true);
+    const vencido = { situacao: 'BLOQUEADA', motivo: 'prazo-encerrado', enviadoEm: null };
+    expect(await o.linhas()).toMatchObject([vencido, { situacao: 'PENDENTE' }]);
+    await o.envelhecer((await o.linhas())[1].id);
+    await o.executar();
+    expect(await o.linhas()).toMatchObject([vencido, vencido]);
+    expect([o.envios, o.rotas]).toEqual([[], []]);
+  }, 30_000);
+
+  it('o prazo que vence entre a leitura e o POST impede o envio, também no banco', async () => {
+    const o = await prepararOperacao();
+    await o.solicitar('RESPONDER');
+    const [{ id }] = await o.linhas();
+    await o.executar({ antesDoDetalhe: () => o.envelhecer(id) });
+    expect(await o.linhas()).toMatchObject([{ situacao: 'BLOQUEADA', motivo: 'origem-indisponivel', enviadoEm: null }]);
+    expect(o.envios).toEqual([]);
+    await o.solicitar('RESPONDER');
+    const novo = (await o.linhas()).find(l => l.situacao === 'PENDENTE')!.id;
+    await o.mudar(novo, 'posse=gen_random_uuid()');
+    await o.envelhecer(novo);
+    await expect(o.mudar(novo, `situacao='ENVIANDO',"enviadoEm"=clock_timestamp()`)).rejects.toThrow();
+  }, 30_000);
+
+  it('roda uma operação por vez na loja, também entre avaliações diferentes', async () => {
+    const o = await prepararOperacao({ outras: 1 }), [outra] = o.outrosAlvos;
+    expect(await abrirCasoReviewTest(o.ctx, outra)).toEqual({ ok: true });
+    const lerOutra = () => lerOperacoesReviewTest(o.ctx, outra, o.liberado);
+    expect(await lerOutra()).toMatchObject({ emCurso: false, operacoes: ['AUSENTE', 'LIMITE'] });
+    expect((await o.solicitar('LIMITE')).ok).toBe(true);
+    expect(await lerOutra()).toMatchObject({ emCurso: true, operacoes: [], historico: [], aviso: 'Outra avaliação desta loja tem uma operação em andamento.' });
+    expect((await solicitarOperacaoReviewTest(o.ctx, outra, { operacao: 'LIMITE', revisao: 1, anterior: null }, o.liberado)).ok).toBe(false);
+    // Mesmo sem a regra do serviço, o banco recusa a segunda.
+    const [{ parceiroId, lojaId, reciboId, sugestaoId, usuarioId }] = await o.linhas();
+    const caso = await o.cliente.casoReview.findFirstOrThrow({ where: { sugestaoId: { not: sugestaoId } } });
+    await expect(o.cliente.operacaoReviewTest.create({ data: { parceiroId, lojaId, reciboId, sugestaoId: caso.sugestaoId, usuarioId, operacao: 'LIMITE' } }))
+      .rejects.toMatchObject({ code: 'P2002' });
+    await o.executar();
+    expect(await lerOutra()).toMatchObject({ emCurso: false, operacoes: ['AUSENTE', 'LIMITE'], historico: [] });
+  }, 30_000);
+
+  it('um envio sem confirmação continua bloqueando depois de cinquenta recibos', async () => {
+    const o = await prepararOperacao();
+    await o.solicitar('RESPONDER');
+    await o.executar({ http: 0, publicar: false });
+    const [{ parceiroId, lojaId, reciboId, sugestaoId, usuarioId }] = await o.linhas();
+    await o.cliente.transacao(async tx => {
+      for (let n = 0; n < 50; n++) {
+        const { id } = await tx.operacaoReviewTest.create({ data: { parceiroId, lojaId, reciboId, sugestaoId, usuarioId, operacao: 'LIMITE' } });
+        await tx.sql`UPDATE "OperacaoReviewTest" SET situacao='BLOQUEADA',motivo='prazo-encerrado',"concluidoEm"=clock_timestamp()
+          WHERE "parceiroId"=${parceiroId} AND id=${id}`;
+      }
+    }, { timeout: 20_000 });
+    const painel = await o.ler();
+    expect(painel).toMatchObject({ operacoes: ['CONFERIR', 'AUSENTE', 'LIMITE'], aviso: expect.stringContaining('O envio ficou sem confirmação.') });
+    expect(painel?.historico.some(l => l.operacao === 'RESPONDER')).toBe(false);
+    expect((await o.solicitar('RESPONDER')).ok).toBe(false);
+  }, 30_000);
+
+  it('uma conferência que para na confirmação da loja mantém o envio sem confirmação', async () => {
+    const o = await prepararOperacao();
+    await o.solicitar('RESPONDER');
+    await o.executar({ http: 0, publicar: false });
+    await o.solicitar('CONFERIR');
+    await o.executar({ httpDaLoja: 503 });
+    expect((await o.linhas())[1]).toMatchObject({ operacao: 'CONFERIR', situacao: 'BLOQUEADA', motivo: 'consulta-merchant', http: 503 });
+    expect(await o.ler()).toMatchObject({ operacoes: ['CONFERIR', 'AUSENTE', 'LIMITE'], aviso: expect.stringContaining('sem confirmação') });
   }, 30_000);
 
   it('uma redação recusada exige outro texto e nova aprovação', async () => {
@@ -1007,7 +1115,10 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await o.ler()).toMatchObject({ operacoes: ['AUSENTE', 'LIMITE'], aviso: 'O iFood recusou esta redação. Salve um texto novo e aprove a versão.' });
     await o.aprovar('  ' + o.texto + '\n');
     expect((await o.solicitar('RESPONDER')).ok).toBe(false);
-    await o.aprovar('Obrigado por avisar. Já ajustamos o preparo.');
+    await o.salvar('Obrigado por avisar. Já ajustamos o preparo.');
+    expect(await o.ler()).toMatchObject({ operacoes: ['AUSENTE', 'LIMITE'], aviso: 'Aprove a revisão da resposta para liberar o envio.' });
+    expect((await o.solicitar('RESPONDER')).ok).toBe(false);
+    await o.aprovarSalvo();
     expect((await o.solicitar('RESPONDER')).ok).toBe(true);
     await o.executar();
     expect((await o.linhas()).map(l => [l.situacao, l.revisao])).toEqual([['RECUSADA', 2], ['CONFIRMADA', 4]]);
@@ -1062,5 +1173,18 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     }
     await mudar(`UPDATE "OperacaoReviewTest" SET situacao='CONFIRMADA',motivo='limite-conferido',"concluidoEm"=now(),posse=NULL WHERE id=$1`);
     await expect(mudar(`UPDATE "OperacaoReviewTest" SET situacao='BLOQUEADA' WHERE id=$1`)).rejects.toThrow();
+  }, 30_000);
+
+  it('depois da reserva do envio, o banco só aceita recusa com HTTP oficial', async () => {
+    const o = await prepararOperacao();
+    await o.solicitar('RESPONDER');
+    const [{ id }] = await o.linhas();
+    await o.mudar(id, 'posse=gen_random_uuid()');
+    await o.mudar(id, `situacao='ENVIANDO',"enviadoEm"=clock_timestamp()`);
+    const fim = `motivo='x',"concluidoEm"=now(),posse=NULL`;
+    for (const sql of [`situacao='BLOQUEADA',${fim}`, `situacao='BLOQUEADA',"enviadoEm"=NULL,${fim}`, `situacao='RECUSADA',${fim}`,
+      `situacao='RECUSADA',http=201,${fim}`, `situacao='RECUSADA',http=503,${fim}`]) await expect(o.mudar(id, sql), sql).rejects.toThrow();
+    await o.mudar(id, `situacao='RECUSADA',http=422,${fim}`);
+    expect(await o.linhas()).toMatchObject([{ situacao: 'RECUSADA', http: 422 }]);
   }, 30_000);
 });

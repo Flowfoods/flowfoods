@@ -7,7 +7,7 @@ import {
 } from '../ifood/review-resposta';
 import { LIMITES_DA_RESPOSTA_REVIEW as limites, tamanhoDaRespostaReview } from '../ifood/review-texto';
 import { identidadeDoCaso, lerRascunhoDoCaso, permiteCasoReview, selecionarAvaliacao, versaoDosFatos, type AlvoCasoReview } from './caso-review-test';
-import { origemDoPeriodoReview, prazoAtivoDaOrigem, travarReviewDaLoja } from './consulta-periodo-review-test';
+import { origemDoPeriodoReview, podeVerReviewTest, prazoAtivoDaOrigem, travarReviewDaLoja } from './consulta-periodo-review-test';
 import { clienteOficial } from './gestao-catalog-test';
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
@@ -24,6 +24,13 @@ export function destinoReviewTeste(env: Ambiente, parceiroId: string, origem: { 
   return alvo === 'sha256:' + createHash('sha256').update(identidade).digest('hex');
 }
 
+/** Só para o texto do histórico: diz se o envio está liberado para esta pessoa nesta loja. */
+export async function envioReviewLiberado(ctx: ContextoDoParceiro, lojaId: string, env: Ambiente = process.env) {
+  if (!env.IFOOD_REVIEW_TEST_ALVO || !podeVerReviewTest(ctx, lojaId)) return false;
+  const origem = await ctx.cliente.transacao(tx => origemDoPeriodoReview(tx, lojaId), { relatorio: {} });
+  return origem !== null && destinoReviewTeste(env, ctx.cliente.parceiroId, origem, ctx.sessao.userId);
+}
+
 const chamadasSchema = z.array(z.object({
   etapa: z.enum(['ACESSO', 'LOJA', 'DETALHE', 'RESPOSTA', 'RELEITURA', 'INEXISTENTE', 'ACIMA_DO_LIMITE', 'NO_LIMITE']),
   metodo: z.string().max(8), http: z.int().nullable(), inicio: z.iso.datetime(), ms: z.int().nonnegative(), requestId: z.string().max(128).nullable(),
@@ -36,6 +43,29 @@ async function lerOperacoes(tx: ClienteDoParceiro, sugestaoId: string) {
     chamadas: chamadasSchema.catch([]).parse(l.chamadas) }));
 }
 export type OperacaoRegistradaReview = Awaited<ReturnType<typeof lerOperacoes>>[number];
+
+type FatoDaOperacao = { id: string; sugestaoId: string; operacao: TipoOperacaoReview; revisao: number | null; situacao: SituacaoOperacaoReview; vencida: boolean };
+/**
+ * O que decide os botões: a operação em curso na loja inteira e o envio desta avaliação, sem o limite do histórico da tela.
+ * O prazo vale mesmo com o worker parado. O pedido vencido já aparece encerrado, e o próximo pedido grava esse encerramento.
+ */
+async function lerFatos(tx: ClienteDoParceiro, lojaId: string, sugestaoId: string) {
+  const linhas = await tx.sql<FatoDaOperacao>`SELECT id,"sugestaoId",operacao,revisao,situacao,
+      COALESCE(CASE situacao WHEN 'PENDENTE' THEN "limiteEm"<=clock_timestamp()
+        WHEN 'ENVIANDO' THEN "enviadoEm"<=clock_timestamp()-interval '90 seconds' END,false) AS vencida
+    FROM "OperacaoReviewTest" WHERE "parceiroId"=${tx.parceiroId} AND "lojaId"=${lojaId} AND (situacao IN ('PENDENTE','ENVIANDO')
+      OR ("sugestaoId"=${sugestaoId} AND (operacao IN ('RESPONDER','CONFLITO') AND situacao IN ('CONFIRMADA','INCERTA')
+        OR operacao='CONFERIR' AND situacao='CONFIRMADA')))`;
+  return linhas.map(l => l.vencida ? { ...l, situacao: l.situacao === 'ENVIANDO' ? 'INCERTA' as const : 'BLOQUEADA' as const } : l);
+}
+
+/** Encerra no banco o que passou do prazo. O que já tinha a reserva do envio fica sem confirmação e não libera outro. */
+export async function encerrarOperacoesVencidas(cliente: ClienteDoParceiro) {
+  await cliente.sql`UPDATE "OperacaoReviewTest" SET situacao=CASE WHEN "enviadoEm" IS NULL THEN 'BLOQUEADA' ELSE 'INCERTA' END,
+    motivo='prazo-encerrado',"concluidoEm"=clock_timestamp(),posse=NULL
+    WHERE "parceiroId"=${cliente.parceiroId} AND ((situacao='PENDENTE' AND "limiteEm"<=clock_timestamp())
+      OR (situacao='ENVIANDO' AND "enviadoEm"<=clock_timestamp()-interval '90 seconds')) RETURNING id`;
+}
 
 /** Uma redação recusada continua bloqueada mesmo que só os espaços das pontas ou o editor mudem. */
 async function redacaoRecusada(tx: ClienteDoParceiro, sugestaoId: string, texto: string) {
@@ -55,16 +85,23 @@ async function conferirOperacoes(ctx: ContextoDoParceiro, tx: ClienteDoParceiro,
   const editorial = caso && await lerRascunhoDoCaso(tx, caso.sugestaoId);
   if (!a || !caso || !editorial) return null;
   const { rascunho } = editorial;
-  const historico = await lerOperacoes(tx, caso.sugestaoId);
-  const emCurso = historico.some(l => l.situacao === 'PENDENTE' || l.situacao === 'ENVIANDO');
-  const enviada = historico.find(l => enviaRespostaReview(l.operacao) && l.situacao !== 'BLOQUEADA' && l.situacao !== 'RECUSADA');
-  const publicada = enviada?.situacao === 'CONFIRMADA' || historico.some(l => l.operacao === 'CONFERIR' && l.situacao === 'CONFIRMADA');
+  const fatos = await lerFatos(tx, alvo.lojaId, caso.sugestaoId);
+  const emAndamento = fatos.find(f => f.situacao === 'PENDENTE' || f.situacao === 'ENVIANDO');
+  const emCurso = emAndamento !== undefined;
+  const daAvaliacao = fatos.filter(f => f.sugestaoId === caso.sugestaoId);
+  const enviada = daAvaliacao.find(f => enviaRespostaReview(f.operacao) && f.situacao !== 'BLOQUEADA');
+  const publicada = daAvaliacao.some(f => f.situacao === 'CONFIRMADA');
+  const historico = (await lerOperacoes(tx, caso.sugestaoId)).map(l => {
+    const vencida = fatos.find(f => f.vencida && f.id === l.id);
+    return vencida ? { ...l, situacao: vencida.situacao, motivo: 'prazo-encerrado' } : l;
+  });
   const envio = (['RESPONDER', 'CONFLITO'] as const).find(o => avaliacaoAceitaOperacao(o, a.avaliacao)) ?? null;
   const tamanho = tamanhoDaRespostaReview(rascunho.texto);
   const retomarEm = await prazoAtivoDaOrigem(tx, origem);
 
   let aviso: string | null = null;
-  if (publicada) aviso = 'A resposta está registrada no iFood. Novo envio bloqueado.';
+  if (emAndamento && emAndamento.sugestaoId !== caso.sugestaoId) aviso = 'Outra avaliação desta loja tem uma operação em andamento.';
+  else if (publicada) aviso = 'A resposta está registrada no iFood. Novo envio bloqueado.';
   else if (enviada) aviso = emCurso ? null : 'O envio ficou sem confirmação. Confira por leitura. O ERP não repete o envio.';
   else if (!envio) aviso = 'O iFood não aceita resposta para esta avaliação.';
   else if (!tamanho.valida) aviso = `Resposta com ${tamanho.caracteres} caracteres. O iFood aceita de ${limites.minimo} a ${limites.maximo}. Envio bloqueado.`;
@@ -101,6 +138,7 @@ export async function solicitarOperacaoReviewTest(ctx: ContextoDoParceiro, alvo:
       const atual = await conferirOperacoes(ctx, tx, alvo, env, true);
       // Uma aba antiga não envia outra versão do texto nem repete uma operação já concluída.
       if (!atual || atual.revisao !== revisao || (atual.historico[0]?.id ?? null) !== anterior || !atual.operacoes.includes(operacao)) return recusa;
+      await encerrarOperacoesVencidas(tx);
       await tx.operacaoReviewTest.create({ data: {
         parceiroId: tx.parceiroId, lojaId: alvo.lojaId, reciboId: alvo.recibo, sugestaoId: atual.sugestaoId, operacao, usuarioId: ctx.sessao.userId,
         revisao: enviaRespostaReview(operacao) || operacao === 'CONFERIR' ? atual.revisao : null,

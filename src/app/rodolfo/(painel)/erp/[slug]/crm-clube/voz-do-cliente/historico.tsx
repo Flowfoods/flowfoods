@@ -51,7 +51,9 @@ export function ListaDeCasos({ lista, base, central, lojaId, depois }: {
   </div>;
 }
 
-export function CasoRegistrado({ registro, base, lojaId, depois }: { registro: Registro; base: string; lojaId: string; depois?: string }) {
+export function CasoRegistrado({ registro, base, lojaId, depois, envioDeTeste }: {
+  registro: Registro; base: string; lojaId: string; depois?: string; envioDeTeste: boolean;
+}) {
   const { rascunho, reciboDaAbertura, alvoAtual } = registro;
   const filtrosAtuais: Record<string, string> | null = alvoAtual && ('exemplo' in alvoAtual
     ? { exemplo: String(alvoAtual.exemplo) }
@@ -68,7 +70,7 @@ export function CasoRegistrado({ registro, base, lojaId, depois }: { registro: R
         Recibo de {diaDaIntegracao(reciboDaAbertura.de)} a {diaDaIntegracao(reciboDaAbertura.ate)} ·
         concluído em <InstanteDaIntegracao valor={reciboDaAbertura.concluidoEm.toISOString()} /> (Brasília).
       </p>}
-      <DadosDaAvaliacao item={registro.avaliacao} mostrarVersao />
+      <DadosDaAvaliacao item={registro.avaliacao} mostrarVersao envioDeTeste={envioDeTeste} />
     </Painel>
     <Painel titulo="Rascunho registrado" acessorio={<Selo>{rascunho.estado === 'APROVADA' ? 'Revisão interna registrada' : 'Rascunho'}</Selo>}>
       <p className="text-sm">Versão {rascunho.revisao} · Edição por {rascunho.editadoPor}</p>

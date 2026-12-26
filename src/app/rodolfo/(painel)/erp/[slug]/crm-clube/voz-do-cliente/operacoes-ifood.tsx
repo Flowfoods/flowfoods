@@ -1,16 +1,16 @@
 import { Painel, Selo } from '@/components/erp/ui/superficies';
 import type { AlvoCasoReview } from '@/lib/integracoes/core/caso-review-test';
 import type { OperacaoRegistradaReview, PainelOperacoesReview } from '@/lib/integracoes/core/operacao-review-test';
-import type { TipoOperacaoReview } from '@/lib/integracoes/ifood/review-resposta';
+import { enviaRespostaReview, type TipoOperacaoReview } from '@/lib/integracoes/ifood/review-resposta';
 import { AcompanharFila, FormularioConfirmado, RelogioLocal } from '../../fichas/ofertas-ifood/formulario-oficial';
 import { solicitarOperacao } from './actions';
 
 const horario = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'medium' });
 const operacoes: Record<TipoOperacaoReview, { rotulo: string; aviso: (loja: string, revisao: number) => string }> = {
   RESPONDER: { rotulo: 'Enviar resposta ao iFood',
-    aviso: (loja, revisao) => `Autorizo enviar a versão ${revisao} da resposta, uma única vez, na loja TEST final ${loja}.` },
+    aviso: (loja, revisao) => `Autorizo ler a avaliação e enviar a versão ${revisao} da resposta, uma única vez, na loja TEST final ${loja}.` },
   CONFLITO: { rotulo: 'Testar resposta em avaliação publicada',
-    aviso: (loja, revisao) => `Autorizo uma tentativa na loja TEST final ${loja}. O iFood deve recusar. Se ele aceitar, a versão ${revisao} fica publicada.` },
+    aviso: (loja, revisao) => `Autorizo ler a avaliação e tentar um envio na loja TEST final ${loja}. O iFood deve recusar. Se ele aceitar, a versão ${revisao} fica publicada.` },
   CONFERIR: { rotulo: 'Conferir resposta por leitura', aviso: () => 'Autorizo somente a leitura desta avaliação no iFood TEST, sem novo envio.' },
   AUSENTE: { rotulo: 'Consultar avaliação inexistente',
     aviso: () => 'Autorizo três leituras no iFood TEST: esta avaliação, um identificador inexistente e esta avaliação de novo.' },
@@ -20,8 +20,13 @@ const etapas: Record<OperacaoRegistradaReview['chamadas'][number]['etapa'], stri
   ACESSO: 'Acesso ao iFood', LOJA: 'Confirmação da loja', DETALHE: 'Detalhe da avaliação', RESPOSTA: 'Envio da resposta',
   RELEITURA: 'Nova leitura da avaliação', INEXISTENTE: 'Identificador inexistente', ACIMA_DO_LIMITE: '100 avaliações por página', NO_LIMITE: '50 avaliações por página',
 };
-const semAutorizacao = 'A liberação da loja, da pessoa ou da versão aprovada não foi confirmada. Nada foi enviado.';
+const semValidade = 'O pedido deixou de valer. Confira a loja, a pessoa autorizada, a versão aprovada e o prazo de 90 segundos.';
 const mensagens: Record<string, string> = {
+  'consulta-merchant': 'O iFood não confirmou a lista de lojas do aplicativo.',
+  'merchant-nao-confirmado': 'O iFood não mostrou esta loja entre as lojas do aplicativo.',
+  'servico-parado': 'O serviço de integração parou durante o pedido.',
+  'recusa-com-resposta': 'O iFood recusou o envio, mas a leitura mostra uma resposta da loja. Confira no Portal do Parceiro.',
+  'recusa-sem-leitura': 'O iFood recusou o envio, mas a leitura seguinte não chegou. Confira por leitura se nada mudou.',
   'resposta-confirmada': 'O iFood aceitou a resposta e a leitura seguinte mostrou o texto enviado.',
   'aceita-sem-leitura': 'O iFood aceitou o envio, mas a leitura ainda não mostra a resposta. Confira por leitura.',
   'sem-confirmacao': 'A confirmação do envio não chegou. Confira por leitura. O ERP não repete o envio.',
@@ -36,11 +41,12 @@ const mensagens: Record<string, string> = {
   'sem-resposta': 'A leitura ainda não mostra resposta da loja. O envio continua sem confirmação.',
   'outra-resposta': 'A leitura mostra outra resposta da loja. Confira no Portal do Parceiro.',
   'leitura-indisponivel': 'A leitura da avaliação não foi confirmada.',
-  'avaliacao-mudou': 'A avaliação mudou desde a aprovação. Nada foi enviado. Consulte o período de novo e revise a resposta.',
-  'avaliacao-indisponivel': 'A avaliação não aceita esta operação. Nada foi enviado.',
+  'avaliacao-mudou': 'A avaliação mudou desde a aprovação. Consulte o período de novo e revise a resposta.',
+  'avaliacao-indisponivel': 'A avaliação não aceita esta operação.',
 };
 
 export function resumoDaOperacao({ operacao, situacao, motivo, http }: Pick<OperacaoRegistradaReview, 'operacao' | 'situacao' | 'motivo' | 'http'>) {
+  const envia = enviaRespostaReview(operacao);
   if (situacao === 'PENDENTE') return { selo: 'Na fila', tom: 'neutro', mensagem: 'Aguardando o serviço de integração.' } as const;
   if (situacao === 'ENVIANDO') return { selo: 'Em andamento', tom: 'neutro', mensagem: 'Envio em andamento.' } as const;
   if (operacao === 'CONFLITO' && situacao === 'RECUSADA' && (http === 409 || http === 422)) {
@@ -50,10 +56,12 @@ export function resumoDaOperacao({ operacao, situacao, motivo, http }: Pick<Oper
       ? 'O iFood não aceitou a resposta. O motivo pode ser o conteúdo ou uma moderação em andamento. Veja a mensagem no iFood Developer antes de aprovar um texto novo.'
       : 'O iFood recusou o tamanho ou o formato do texto. Salve um texto novo e aprove a versão.'
     : motivo === 'resposta-encontrada' ? `A leitura mostra o texto enviado.${operacao === 'CONFERIR' ? '' : ' A confirmação do envio não chegou.'}`
-    : motivo === 'prazo-encerrado' ? situacao === 'INCERTA' ? 'O serviço parou depois do envio. Confira por leitura.' : 'O prazo do pedido terminou. Nada foi enviado.'
-    : mensagens[motivo ?? ''] ?? (situacao === 'INCERTA' ? mensagens['sem-confirmacao'] : semAutorizacao);
+    : motivo === 'prazo-encerrado' ? situacao === 'INCERTA' ? 'O serviço parou depois da reserva do envio. Confira por leitura.' : 'O prazo do pedido terminou sem resultado.'
+    : mensagens[motivo ?? ''] ?? (situacao !== 'INCERTA' ? semValidade : mensagens[envia ? 'sem-confirmacao' : 'leitura-indisponivel']);
   if (situacao === 'CONFIRMADA') return { selo: 'Confirmada', tom: 'ok', mensagem } as const;
-  return { selo: situacao === 'RECUSADA' ? 'Recusada' : situacao === 'INCERTA' ? 'Sem confirmação' : 'Não executada', tom: 'alerta', mensagem } as const;
+  // Uma leitura que falhou não diz nada sobre um envio anterior.
+  if (situacao === 'BLOQUEADA') return { selo: 'Não executada', tom: 'alerta', mensagem: envia ? `Nada foi enviado. ${mensagem}` : mensagem } as const;
+  return { selo: situacao === 'RECUSADA' ? 'Recusada' : 'Sem confirmação', tom: 'alerta', mensagem } as const;
 }
 
 function Recibo({ linha }: { linha: OperacaoRegistradaReview }) {
@@ -91,7 +99,9 @@ export function OperacoesNoIfood({ painel, slug, alvo, loja, podeEditar }: {
       </div>
       {aviso && <p role="status">{aviso}</p>}
       {retomarEm && <p role="status">O iFood limitou as chamadas. Aguarde até {horario.format(retomarEm)}.</p>}
-      {emCurso ? <AcompanharFila /> : podeEditar && <>
+      {/* A releitura cobre o prazo do pedido e o do envio: ao fim deles, a tela já mostra o recibo encerrado. */}
+      {emCurso ? <AcompanharFila releituras={65} /> : podeEditar && <>
+        {!!painel.operacoes.length && <p className="text-suave">Antes de cada operação, o ERP confirma a loja no iFood e, se preciso, renova o acesso.</p>}
         {painel.operacoes.filter(o => o !== 'AUSENTE' && o !== 'LIMITE').map(formulario)}
         {!!erros.length && <details>
           <summary className="cursor-pointer py-2 font-medium">Conferir o tratamento de erros</summary>

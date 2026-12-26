@@ -3,12 +3,12 @@ import type { OperacaoReviewTest, PrismaClient } from '@prisma/client';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { origemDoPeriodoReview, travarReviewDaLoja } from '../core/consulta-periodo-review-test';
-import { destinoReviewTeste } from '../core/operacao-review-test';
+import { destinoReviewTeste, encerrarOperacoesVencidas } from '../core/operacao-review-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { executarOperacaoReview, type AlvoOperacaoReview, type DependenciasOperacaoReview, type ResultadoOperacaoReview } from './review-operacao-test';
 import type { TipoOperacaoReview } from './review-resposta';
 
-type Dependencias = DependenciasMerchantTest & Pick<DependenciasOperacaoReview, 'aguardar'>;
+type Dependencias = DependenciasMerchantTest & Pick<DependenciasOperacaoReview, 'aguardar' | 'signal'>;
 
 async function reservar(cliente: ClienteDoParceiro) {
   const [tarefa] = await cliente.sql<OperacaoReviewTest>`UPDATE "OperacaoReviewTest" SET posse=${randomUUID()}::uuid
@@ -68,15 +68,12 @@ async function executar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, d: De
 
 /** Somente o worker tem acesso à credencial. Sem a variável do destino, nem consulta a fila. */
 export async function processarUmaOperacaoReviewTest(parceiroId: string, d: Dependencias, banco?: PrismaClient) {
-  if (!d.env.IFOOD_REVIEW_TEST_ALVO || d.env.SERVICO_DA_INTEGRACAO !== '1' || !integracaoIfoodAtiva(d.env)) return;
+  if (d.signal?.aborted || !d.env.IFOOD_REVIEW_TEST_ALVO || d.env.SERVICO_DA_INTEGRACAO !== '1' || !integracaoIfoodAtiva(d.env)) return;
   const cliente = doParceiro(parceiroId, banco);
   const pendencias = await cliente.sql`SELECT id FROM "OperacaoReviewTest" WHERE "parceiroId"=${parceiroId}
     AND situacao IN ('PENDENTE','ENVIANDO') LIMIT 1`;
   if (!pendencias.length) return;
-  await cliente.sql`UPDATE "OperacaoReviewTest" SET situacao=CASE WHEN "enviadoEm" IS NULL THEN 'BLOQUEADA' ELSE 'INCERTA' END,
-    motivo='prazo-encerrado',"concluidoEm"=clock_timestamp(),posse=NULL
-    WHERE "parceiroId"=${parceiroId} AND ((situacao='PENDENTE' AND "limiteEm"<=clock_timestamp())
-      OR (situacao='ENVIANDO' AND "enviadoEm"<=clock_timestamp()-interval '90 seconds')) RETURNING id`;
+  await encerrarOperacoesVencidas(cliente);
   const tarefa = await reservar(cliente);
   if (tarefa) await executar(cliente, tarefa, d);
 }

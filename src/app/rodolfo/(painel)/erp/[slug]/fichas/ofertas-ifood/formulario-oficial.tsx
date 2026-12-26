@@ -21,18 +21,18 @@ export function RelogioLocal() {
 }
 
 // Atualizar a tela só relê a fila do ERP. Não chama o serviço nem reenvia a ação.
-export function AcompanharFila() {
+export function AcompanharFila({ releituras = 30 }: { releituras?: number }) {
   const router = useRouter();
   const [atualizando, iniciar] = useTransition();
   const tentativas = useRef(0);
   useEffect(() => {
-    if (atualizando || tentativas.current >= 30) return;
+    if (atualizando || tentativas.current >= releituras) return;
     const proxima = window.setTimeout(() => {
       tentativas.current++;
       iniciar(() => router.refresh());
     }, 3000);
     return () => window.clearTimeout(proxima);
-  }, [atualizando, router]);
+  }, [atualizando, router, releituras]);
   return <p role="status">Aguardando o recibo do ERP. Confira o resultado antes da próxima operação.</p>;
 }
 

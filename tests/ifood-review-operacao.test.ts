@@ -103,21 +103,24 @@ describe('Regras da resposta oficial de Avaliações', () => {
   it.each<[TipoOperacaoReview, number | null, LeituraDaResposta, string, string]>([
     ['RESPONDER', 201, 'encontrada', 'CONFIRMADA', 'resposta-confirmada'],
     ['RESPONDER', 201, 'sem-resposta', 'INCERTA', 'aceita-sem-leitura'],
-    ['RESPONDER', 201, 'outra-resposta', 'INCERTA', 'aceita-sem-leitura'],
+    ['RESPONDER', 201, 'outra-resposta', 'INCERTA', 'outra-resposta'],
     ['RESPONDER', null, 'encontrada', 'CONFIRMADA', 'resposta-encontrada'],
     ['RESPONDER', null, 'sem-resposta', 'INCERTA', 'sem-confirmacao'],
     ['RESPONDER', 503, 'sem-resposta', 'INCERTA', 'sem-confirmacao'],
+    ['RESPONDER', 503, 'outra-resposta', 'INCERTA', 'outra-resposta'],
     ['RESPONDER', 400, 'sem-resposta', 'RECUSADA', 'texto-recusado'],
     ['RESPONDER', 422, 'leitura-indisponivel', 'RECUSADA', 'texto-recusado'],
-    ['RESPONDER', 422, 'encontrada', 'INCERTA', 'texto-recusado'],
+    ['RESPONDER', 422, 'encontrada', 'INCERTA', 'recusa-com-resposta'],
+    ['RESPONDER', 400, 'outra-resposta', 'INCERTA', 'recusa-com-resposta'],
     ['RESPONDER', 409, 'sem-resposta', 'INCERTA', 'conflito'],
-    ['RESPONDER', 409, 'encontrada', 'INCERTA', 'conflito'],
+    ['RESPONDER', 409, 'encontrada', 'INCERTA', 'recusa-com-resposta'],
     ['RESPONDER', 403, 'leitura-indisponivel', 'RECUSADA', 'acesso-recusado'],
     ['RESPONDER', 429, 'leitura-indisponivel', 'RECUSADA', 'limite-de-chamadas'],
     ['CONFLITO', 409, 'sem-resposta', 'RECUSADA', 'conflito'],
     ['CONFLITO', 422, 'sem-resposta', 'RECUSADA', 'texto-recusado'],
     ['CONFLITO', 409, 'leitura-indisponivel', 'INCERTA', 'conflito'],
-    ['CONFLITO', 409, 'outra-resposta', 'INCERTA', 'conflito'],
+    ['CONFLITO', 422, 'leitura-indisponivel', 'INCERTA', 'recusa-sem-leitura'],
+    ['CONFLITO', 409, 'outra-resposta', 'INCERTA', 'recusa-com-resposta'],
     ['CONFLITO', 201, 'encontrada', 'CONFIRMADA', 'resposta-confirmada'],
   ])('%s com HTTP %s e leitura %s fica %s (%s)', (operacao, http, leitura, situacao, motivo) => {
     expect(desfechoDaRespostaReview(operacao, http, leitura)).toEqual({ situacao, motivo });
@@ -195,18 +198,39 @@ describe('Execução das operações de Avaliações TEST com o iFood simulado',
   it('não envia sem autorização vigente, com a integração desligada ou se a gravação anterior ao envio falhar', async () => {
     const semVaga = massa();
     semVaga.d.antesDeEnviar.mockResolvedValue(false);
-    expect(await semVaga.executar()).toMatchObject({ situacao: 'BLOQUEADA', motivo: 'envio-interrompido' });
+    expect(await semVaga.executar()).toMatchObject({ situacao: 'BLOQUEADA', motivo: 'origem-indisponivel' });
     const falha = massa();
     falha.d.antesDeEnviar.mockRejectedValue(new Error('banco indisponível'));
-    expect(await falha.executar()).toMatchObject({ situacao: 'BLOQUEADA' });
+    expect(await falha.executar()).toMatchObject({ situacao: 'BLOQUEADA', motivo: 'envio-interrompido' });
     const revogada = massa();
     revogada.d.confirmar.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false);
-    expect(await revogada.executar()).toMatchObject({ situacao: 'BLOQUEADA' });
+    expect(await revogada.executar()).toMatchObject({ situacao: 'BLOQUEADA', motivo: 'origem-indisponivel' });
     const desligada = massa();
     desligada.d.env = { ...desligada.d.env, INTEGRACAO_IFOOD_ATIVA: 'false' };
-    expect(await desligada.executar()).toMatchObject({ situacao: 'BLOQUEADA', chamadas: [] });
+    expect(await desligada.executar()).toMatchObject({ situacao: 'BLOQUEADA', motivo: 'servico-parado', chamadas: [] });
     for (const m of [semVaga, falha, revogada, desligada]) expect(m.posts()).toEqual([]);
     expect(desligada.feitas()).toEqual([]);
+  });
+
+  it('ao encerrar o serviço, não começa um envio e fecha o recibo do que já saiu', async () => {
+    const antes = massa(), depois = massa(), parada = [new AbortController(), new AbortController()];
+    antes.rotas.aoLer = () => { parada[0].abort(); return antes.json(antes.avaliacao); };
+    expect(await executarOperacaoReview(antes.alvo, { ...antes.d, signal: parada[0].signal })).toMatchObject({ situacao: 'BLOQUEADA', motivo: 'servico-parado' });
+    expect(antes.posts()).toEqual([]);
+    const enviar = depois.rotas.aoEnviar;
+    depois.rotas.aoEnviar = () => { parada[1].abort(); return enviar(); };
+    const r = await executarOperacaoReview(depois.alvo, { ...depois.d, signal: parada[1].signal });
+    expect(r).toMatchObject({ situacao: 'INCERTA', motivo: 'aceita-sem-leitura', http: 201 });
+    expect(r.chamadas.map(c => c.etapa)).toEqual(['LOJA', 'DETALHE', 'RESPOSTA']);
+    expect(depois.d.aguardar).not.toHaveBeenCalled();
+  });
+
+  it.each(['RESPONDER', 'CONFERIR'] as const)('sem a confirmação da loja, %s para antes da avaliação e registra o HTTP', async operacao => {
+    const { d, json, executar, feitas } = massa(operacao);
+    const normal = d.transporte.getMockImplementation()!;
+    d.transporte.mockImplementation(async p => new URL(p.url).pathname === merchants ? json({}, 503) : normal(p));
+    expect(await executar()).toMatchObject({ situacao: 'BLOQUEADA', motivo: 'consulta-merchant', http: 503, chamadas: [{ etapa: 'LOJA', http: 503 }] });
+    expect(feitas()).toEqual(['POST ' + oauth, 'GET ' + merchants]);
   });
 
   it.each([409, 422])('prova a recusa %s numa avaliação publicada e confere que nada mudou', async http => {

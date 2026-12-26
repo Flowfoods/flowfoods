@@ -10,7 +10,7 @@ import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import { COR } from '@/lib/erp/modulos';
 import { lerCasoReviewTest, type AlvoCasoReview } from '@/lib/integracoes/core/caso-review-test';
 import { lerHistoricoCasoReviewTest, listarHistoricoCasosReviewTest } from '@/lib/integracoes/core/historico-casos-review-test';
-import { lerOperacoesReviewTest } from '@/lib/integracoes/core/operacao-review-test';
+import { envioReviewLiberado, lerOperacoesReviewTest } from '@/lib/integracoes/core/operacao-review-test';
 import { TAMANHO_PAGINA_CAIXA_REVIEW } from '@/lib/integracoes/core/caixa-review-campos';
 import { FormAbrirCaso, FormRevisarCaso } from './editorial';
 import { CasoRegistrado, ListaDeCasos, VersoesDoRascunho } from './historico';
@@ -57,7 +57,8 @@ export default async function VozDoClienteNoBarney(props: { params: Promise<{ sl
     }
     const registro = await lerHistoricoCasoReviewTest(ctx, loja, casoId);
     if (!registro) notFound();
-    return <CasoRegistrado registro={registro} base={base} lojaId={loja} depois={depois} />;
+    const envioDeTeste = registro.origem === 'IFOOD_TEST' && await envioReviewLiberado(ctx, loja);
+    return <CasoRegistrado registro={registro} base={base} lojaId={loja} depois={depois} envioDeTeste={envioDeTeste} />;
   }
   const alvo = alvoDaBusca(busca);
   if (!alvo) notFound();

@@ -5,11 +5,12 @@ import { solicitarOperacao } from '@/app/rodolfo/(painel)/erp/[slug]/crm-clube/v
 import { resumoDaOperacao } from '@/app/rodolfo/(painel)/erp/[slug]/crm-clube/voz-do-cliente/operacoes-ifood';
 import type { OperacaoRegistradaReview, PainelOperacoesReview } from '@/lib/integracoes/core/operacao-review-test';
 
-const api = vi.hoisted(() => ({ contexto: vi.fn(), ler: vi.fn(), operacoes: vi.fn(), solicitar: vi.fn(), revalidar: vi.fn() }));
+const api = vi.hoisted(() => ({ contexto: vi.fn(), ler: vi.fn(), historico: vi.fn(), liberado: vi.fn(), operacoes: vi.fn(), solicitar: vi.fn(), revalidar: vi.fn() }));
 vi.mock('@/lib/erp/contexto', () => ({ exigirParceiro: api.contexto, exigirPermissao: vi.fn() }));
 vi.mock('@/lib/integracoes/core/caso-review-test', () => ({ lerCasoReviewTest: api.ler }));
-vi.mock('@/lib/integracoes/core/historico-casos-review-test', () => ({}));
-vi.mock('@/lib/integracoes/core/operacao-review-test', () => ({ lerOperacoesReviewTest: api.operacoes, solicitarOperacaoReviewTest: api.solicitar }));
+vi.mock('@/lib/integracoes/core/historico-casos-review-test', () => ({ lerHistoricoCasoReviewTest: api.historico }));
+vi.mock('@/lib/integracoes/core/operacao-review-test', () => ({ lerOperacoesReviewTest: api.operacoes, solicitarOperacaoReviewTest: api.solicitar,
+  envioReviewLiberado: api.liberado }));
 vi.mock('next/cache', () => ({ revalidatePath: api.revalidar }));
 vi.mock('next/navigation', async original => ({ ...await original<typeof import('next/navigation')>(), useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -59,7 +60,8 @@ describe('Resposta oficial na loja TEST · tela', () => {
     expect(tela).toContain('aria-describedby="limite-rascunho limite-ifood"');
     expect(tela).toContain('O envio pelo ERP vale somente para esta loja TEST.');
     expect(tela).toContain('Aprovar não envia.');
-    expect(tela).toContain('Autorizo enviar a versão 2 da resposta, uma única vez, na loja TEST final 7815.');
+    expect(tela).toContain('Autorizo ler a avaliação e enviar a versão 2 da resposta, uma única vez, na loja TEST final 7815.');
+    expect(tela).toContain('Antes de cada operação, o ERP confirma a loja no iFood e, se preciso, renova o acesso.');
     // Todos os botões começam desligados: só a caixa marcada libera o envio.
     expect(botoes(tela)).toEqual(expect.arrayContaining(['Enviar resposta ao iFood', 'Consultar avaliação inexistente', 'Pedir 100 avaliações por página']));
     expect(tela.match(/name="confirmado"/g)).toHaveLength(3);
@@ -84,6 +86,22 @@ describe('Resposta oficial na loja TEST · tela', () => {
     for (const tela of [espera, limitada, await html()]) expect(tela).not.toContain('name="confirmado"');
   });
 
+  it('uma operação em outra avaliação da loja explica a espera', async () => {
+    api.operacoes.mockResolvedValue(operacoes({ operacoes: [], emCurso: true, aviso: 'Outra avaliação desta loja tem uma operação em andamento.' }));
+    const tela = await html();
+    expect(tela).toContain('Outra avaliação desta loja tem uma operação em andamento.');
+    expect(tela).toContain('Aguardando o recibo do ERP.');
+    expect(tela).not.toMatch(/name="confirmado"|Último recibo/);
+  });
+
+  it.each([[true, 'IFOOD_TEST', 'vale somente para esta loja TEST'], [false, 'IFOOD_TEST', 'está desativado'], [true, 'DEMONSTRACAO', 'está desativado']] as const)(
+    'o caso registrado acompanha a liberação %s de uma avaliação %s', async (liberado, origem, trecho) => {
+      api.liberado.mockResolvedValue(liberado);
+      api.historico.mockResolvedValue({ ...painel, ...painel.caso, origem, exemplo: null, reciboDaAbertura: null, alvoAtual: null, versoes: null });
+      expect(renderToStaticMarkup(await VozDoCliente({ params: Promise.resolve({ slug: 'rede-local' }),
+        searchParams: Promise.resolve({ loja: 'unidade', caso: 'caso' }) }))).toContain('O envio pelo ERP ' + trecho);
+    });
+
   it('o recibo lista cada chamada com hora de Brasília, HTTP e duração, e guarda os anteriores', async () => {
     api.operacoes.mockResolvedValue(operacoes({ operacoes: ['AUSENTE', 'LIMITE'], aviso: 'A resposta está registrada no iFood. Novo envio bloqueado.',
       historico: [recibo(), recibo({ id: 'op-0', operacao: 'LIMITE', motivo: 'limite-conferido', http: 400, revisao: null, chamadas: [] })] }));
@@ -105,7 +123,15 @@ describe('Resposta oficial na loja TEST · tela', () => {
     [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'conflito', http: 409 }, 'Sem confirmação', 'alerta', 'conflito de estado'],
     [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'sem-confirmacao', http: null }, 'Sem confirmação', 'alerta', 'O ERP não repete o envio'],
     [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'envio-interrompido', http: 200 }, 'Sem confirmação', 'alerta', 'O ERP não repete o envio'],
-    [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'prazo-encerrado', http: null }, 'Sem confirmação', 'alerta', 'parou depois do envio'],
+    [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'prazo-encerrado', http: null }, 'Sem confirmação', 'alerta', 'parou depois da reserva do envio'],
+    [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'recusa-com-resposta', http: 422 }, 'Sem confirmação', 'alerta', 'mostra uma resposta da loja'],
+    [{ operacao: 'CONFLITO', situacao: 'INCERTA', motivo: 'recusa-sem-leitura', http: 422 }, 'Sem confirmação', 'alerta', 'Confira por leitura'],
+    [{ operacao: 'RESPONDER', situacao: 'BLOQUEADA', motivo: 'consulta-merchant', http: 503 }, 'Não executada', 'alerta', 'Nada foi enviado. O iFood não confirmou a lista de lojas'],
+    [{ operacao: 'CONFERIR', situacao: 'BLOQUEADA', motivo: 'consulta-merchant', http: 503 }, 'Não executada', 'alerta', 'O iFood não confirmou a lista de lojas'],
+    [{ operacao: 'CONFERIR', situacao: 'BLOQUEADA', motivo: 'prazo-encerrado', http: null }, 'Não executada', 'alerta', 'O prazo do pedido terminou'],
+    [{ operacao: 'CONFERIR', situacao: 'BLOQUEADA', motivo: 'origem-indisponivel', http: null }, 'Não executada', 'alerta', 'O pedido deixou de valer'],
+    [{ operacao: 'AUSENTE', situacao: 'INCERTA', motivo: 'servico-parado', http: 200 }, 'Sem confirmação', 'alerta', 'O serviço de integração parou'],
+    [{ operacao: 'LIMITE', situacao: 'INCERTA', motivo: 'origem-indisponivel', http: 400 }, 'Sem confirmação', 'alerta', 'A leitura da avaliação não foi confirmada'],
     [{ operacao: 'RESPONDER', situacao: 'BLOQUEADA', motivo: 'prazo-encerrado', http: null }, 'Não executada', 'alerta', 'Nada foi enviado'],
     [{ operacao: 'RESPONDER', situacao: 'BLOQUEADA', motivo: 'envio-interrompido', http: 200 }, 'Não executada', 'alerta', 'Nada foi enviado'],
     [{ operacao: 'RESPONDER', situacao: 'BLOQUEADA', motivo: 'origem-indisponivel', http: null }, 'Não executada', 'alerta', 'Nada foi enviado'],
@@ -117,8 +143,9 @@ describe('Resposta oficial na loja TEST · tela', () => {
     const resumo = resumoDaOperacao(linha);
     expect(resumo).toMatchObject({ selo, tom });
     expect(resumo.mensagem).toContain(trecho);
-    // Um resultado incerto nunca é descrito como se nada tivesse saído.
-    if (linha.situacao === 'INCERTA') expect(resumo.mensagem).not.toContain('Nada foi enviado');
+    // Um resultado incerto ou uma leitura nunca é descrito como se nada tivesse saído. Só uma recusa sem efeito pede texto novo.
+    if (linha.situacao === 'INCERTA' || !['RESPONDER', 'CONFLITO'].includes(linha.operacao)) expect(resumo.mensagem).not.toContain('Nada foi enviado');
+    if (linha.situacao !== 'RECUSADA') expect(resumo.mensagem).not.toMatch(/texto novo/);
   });
 });
 
