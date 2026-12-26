@@ -65,7 +65,7 @@ import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { cadastrarLoja } from '@/lib/erp/estrutura';
 import { EVENTO_AVALIACOES_INCLUIDAS, EVENTO_FINANCEIRO_INCLUIDO, incluirFinanceiroNoAppDeTeste, registrarApp } from '@/lib/integracoes/core/apps';
 import { registrarParecerApp, historicoDoParecer, EVENTO_PARECER } from '@/lib/integracoes/core/homologacao';
-import { ligarConexao, mudarModulo, prepararModulo } from '@/lib/integracoes/core/conexoes';
+import { desligarConexao, ligarConexao, mudarModulo, prepararModulo } from '@/lib/integracoes/core/conexoes';
 import { lerRegistroDaLeitura, marcarParceiroDeHomologacao, MENSAGEM_TROCA_COM_LOJA_LIGADA } from '@/lib/integracoes/core/central';
 import type { EstadoForm } from '@/components/erp/ui/campos';
 import * as acoes from '@/app/rodolfo/(painel)/integracoes/actions';
@@ -245,6 +245,81 @@ describe.skipIf(!URL_TESTE)('INT-1.8 · Central de Integrações do nível 1 (Po
     expect(await html(CentralPage())).not.toContain(`href="/rodolfo/integracoes/apps/${r.id}"`);
   });
 
+  it('Catálogo registra parecer e aprovação na conexão direta sem conceder acesso a outra loja ou ativar rotina', async () => {
+    const rede = await db.parceiroFlow.create({ data: { nome: 'Rede sintética', slug: `rede-catalog-${sufixo}`, status: 'ATIVO' } });
+    ids.push(rede.id);
+    const cliente = doParceiro(rede.id, db);
+    const lojaId = await loja(cliente, 'Unidade sintética');
+    const clientId = `catalogo-${sufixo}`;
+    const cadastro = { nome: 'Catálogo sintético', ambiente: 'PRODUCAO', categoria: 'CATALOG', clientId,
+      nomeDoSegredo: 'IFOOD_CATALOG_CLIENT_SECRET', modulos: ['CATALOG'] };
+    expect((await acoes.acaoRegistrarApp(null, form(cadastro)))?.ok).toBe(true);
+    const app = await db.integracaoApp.findFirstOrThrow({ where: { clientId } });
+    expect(app.estadoHomologacao).toBe('PENDENTE');
+    expect((await acoes.acaoRegistrarApp(null, form({ ...cadastro, clientId: clientId + '-outro' })))?.ok).toBe(false);
+    await expect(db.integracaoApp.update({ where: { id: app.id }, data: { modulos: ['CATALOG', 'MERCHANT'] } }))
+      .rejects.toThrow(/IntegracaoApp_catalog_exclusivo/);
+    await expect(db.integracaoApp.update({ where: { id: appBi }, data: { nomeDoSegredo: cadastro.nomeDoSegredo } })).rejects.toThrow();
+    const ligar = async (unidade: string) => {
+      const r = await ligarConexao(cliente, { lojaId: unidade, provedor: 'IFOOD', ambiente: 'PRODUCAO',
+        idExterno: uuid(), nomeExterno: 'Loja sintética' }, { nome: 'teste' });
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      const m = await prepararModulo(cliente, r.id, app.id, 'CATALOG', 'teste');
+      if (!m.ok) throw new Error(m.erro);
+      return m.id;
+    };
+    const id = await ligar(lojaId);
+    const outro = await ligar(await loja(cliente, 'Outra unidade sintética'));
+    const comando = (acao: string, dados = {}) => rodar(acoes.acaoMudarModulo(rede.slug, id, null, form({ acao, ...dados })));
+    const confirmado = { conferiuCatalog: 'sim' };
+    expect((await comando('solicitar')).feito).toBe('solicitar');
+    expect((await comando('autorizar', confirmado)).estado?.ok).toBe(false);
+    const parecer = { estado: 'HOMOLOGADO', validacaoEm: '2026-11-07', liberacaoEm: '2026-11-08',
+      referencia: `https://developer.ifood.com.br/pt-BR/developer/applications/${clientId}/details`, conferido: 'sim' };
+    const salvo = await rodar(acoes.acaoRegistrarParecer(app.id, app.atualizadoEm.toISOString(), null, form(parecer)));
+    expect(salvo.feito).toBe('parecer');
+    expect(await historicoDoParecer(app.id)).toMatchObject([{ estado: 'HOMOLOGADO', referencia: parecer.referencia }]);
+    expect(await html(ParecerAppPage({ params: Promise.resolve({ id: app.id }), searchParams: Promise.resolve({}) })))
+      .toContain('App de produção · Catálogo · Cardápio');
+    expect(await a.integracaoConexaoModulo.findUnique({ where: { id } })).toBeNull();
+    expect((await mudarModulo(a, id, 'autorizar', 'teste', { conferiuCatalog: true })).ok).toBe(false);
+    expect((await comando('autorizar')).estado?.ok).toBe(false);
+    expect((await comando('autorizar', confirmado)).feito).toBe('autorizar');
+    for (const acao of ['ativar', 'retomar']) expect((await comando(acao, confirmado)).estado?.ok).toBe(false);
+    await expect(cliente.integracaoConexaoModulo.updateMany({ where: { id }, data: {
+      estado: 'ATIVO', ativadoEm: new Date(), ativadoPorNome: 'teste',
+    } })).rejects.toThrow(/IntegracaoConexaoModulo_catalog_manual/);
+    const modulo = await cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id } });
+    expect(modulo).toMatchObject({ estado: 'AUTORIZADO', solicitadoEm: expect.any(Date), autorizadoEm: expect.any(Date),
+      verificadoEm: null, ativadoEm: null, ativadoPorNome: null });
+    expect(await cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id: outro } }))
+      .toMatchObject({ estado: 'NAO_SOLICITADO', autorizadoEm: null });
+    expect(await cliente.historicoAlteracao.count({ where: { entidade: 'IntegracaoConexaoModulo', entidadeId: id } })).toBe(3);
+    expect(await db.auditLog.count({ where: { userId: atual.userId, evento: 'integracao.modulo-mudou', dados: { path: ['moduloId'], equals: id } } })).toBe(2);
+    expect(await db.auditLog.count({ where: { userId: atual.userId, evento: 'integracao.app-cadastrado', dados: { path: ['appId'], equals: app.id } } })).toBe(1);
+    expect(await db.integracaoToken.findUnique({ where: { appId: app.id } })).toBeNull();
+    const pagina = await html(ParceiroPage({ params: Promise.resolve({ slug: rede.slug }) }));
+    expect(pagina).toContain('A consulta é manual.');
+    expect(pagina).not.toContain('>Ativar<');
+
+    // Mesmo uma gravação direta após a conferência da tela deve respeitar a situação atual.
+    const terceiro = await ligar(await loja(cliente, 'Unidade desligada'));
+    const autorizarDireto = (moduloId: string) => cliente.integracaoConexaoModulo.updateMany({
+      where: { id: moduloId }, data: { estado: 'AUTORIZADO', autorizadoEm: new Date() },
+    });
+    for (const moduloId of [outro, terceiro]) {
+      expect((await mudarModulo(cliente, moduloId, 'solicitar', 'teste')).ok).toBe(true);
+    }
+    const pendente = await cliente.integracaoConexaoModulo.findUniqueOrThrow({ where: { id: terceiro } });
+    expect((await desligarConexao(cliente, pendente.conexaoId, 'teste')).ok).toBe(true);
+    await expect(autorizarDireto(terceiro)).rejects.toThrow(/conexão e o parecer/);
+    await db.integracaoApp.update({ where: { id: app.id }, data: { estadoHomologacao: 'RECUSADO' } });
+    await expect(autorizarDireto(outro)).rejects.toThrow(/conexão e o parecer/);
+    expect(await cliente.integracaoConexaoModulo.count({ where: {
+      id: { in: [outro, terceiro] }, estado: 'SOLICITADO', autorizadoEm: null,
+    } })).toBe(2);
+  });
+
   it('homologar Finanças não concede acesso, ativa módulos, muda conexões ou cria token', async () => {
     const parceiro = await db.parceiroFlow.create({ data: { nome: `Parecer isolado ${sufixo}`, slug: `parecer-isolado-${sufixo}`, status: 'ATIVO' } });
     ids.push(parceiro.id);
@@ -408,7 +483,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8 · Central de Integrações do nível 1 (Po
     expect(pagina).toContain('Ambiente de teste');
     const hist = await h.historicoAlteracao.findMany({ where: { entidade: 'IntegracaoConexaoModulo', entidadeId: m }, orderBy: { ocorridoEm: 'asc' } });
     expect(hist.map((x) => x.acao)).toEqual(['PREPAROU', 'ALTEROU', 'ATIVOU']);
-    expect(await db.auditLog.count({ where: { userId: atual.userId, evento: 'integracao.modulo-mudou' } })).toBe(2);
+    expect(await db.auditLog.count({ where: { userId: atual.userId, evento: 'integracao.modulo-mudou', dados: { path: ['moduloId'], equals: m } } })).toBe(2);
   });
 
   it('módulo em produção sem homologação: a tela não oferece ativar e o serviço recusa; depois de "sem permissão", só novo pedido', async () => {
@@ -486,7 +561,7 @@ describe.skipIf(!URL_TESTE)('INT-1.8 · Central de Integrações do nível 1 (Po
     expect(certo?.ok, JSON.stringify(certo)).toBe(true);
     const app = await db.integracaoApp.findFirstOrThrow({ where: { clientId: `fin-${sufixo}` } });
     expect([app.estadoHomologacao, app.modulos.sort()]).toEqual(['PENDENTE', ['FINANCIAL', 'MERCHANT']]);
-    expect(await db.auditLog.count({ where: { userId: atual.userId, evento: 'integracao.app-cadastrado' } })).toBe(1);
+    expect(await db.auditLog.count({ where: { userId: atual.userId, evento: 'integracao.app-cadastrado', dados: { path: ['appId'], equals: app.id } } })).toBe(1);
   });
 
   it('a inclusão de Financeiro no cadastro exige sessão N1 e recusa um app de produção ou inexistente', async () => {

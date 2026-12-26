@@ -10,6 +10,14 @@ import { describe, expect, it } from 'vitest';
 
 const temSh = spawnSync('sh', ['-c', 'true']).status === 0;
 
+it('repassa apenas ao worker a referência opcional da credencial de Catalog', () => {
+  const compose = readFileSync('docker-compose.yml', 'utf8');
+  const blocos = compose.split(/^  (?=[\w-]+:\s*$)/m).filter(bloco => bloco.includes('IFOOD_CATALOG_CLIENT_SECRET'));
+  expect(blocos).toHaveLength(1);
+  expect(blocos[0]).toMatch(/^worker:/);
+  expect(blocos[0]).toContain('IFOOD_CATALOG_CLIENT_SECRET: ${IFOOD_CATALOG_CLIENT_SECRET:-}');
+});
+
 it('entrega o segredo Financial opcional exclusivamente ao serviço worker', () => {
   const compose = readFileSync('docker-compose.yml', 'utf8');
   const blocos = compose.split(/^  (?=[\w-]+:\s*$)/m);

@@ -186,7 +186,9 @@ export async function acaoMudarModulo(slug: string, moduloId: string, anterior: 
   const acao = form.get('acao');
   const daTela = ACOES_DA_TELA.find((a) => a === acao);
   if (!daTela) return recusa(vez, 'Ação desconhecida.');
-  const r = await mudarModulo(ctx.cliente, moduloId, daTela, ctx.sessao.autorNome);
+  const r = await mudarModulo(ctx.cliente, moduloId, daTela, ctx.sessao.autorNome, {
+    conferiuCatalog: form.get('conferiuCatalog') === 'sim',
+  });
   if (!r.ok) return recusa(vez, r.erro);
   await auditar(ctx.sessao.userId, 'integracao.modulo-mudou', { parceiroId: ctx.parceiro.id, moduloId, acao: daTela, estado: r.estado });
   voltarCom(ctx.parceiro.slug, daTela);

@@ -9,7 +9,7 @@ import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { HistoricoRecolhivel } from '@/components/erp/telas/historico/historico-recolhivel';
 import { Aviso, Painel } from '@/components/erp/ui/superficies';
 import { COR } from '@/lib/erp/modulos';
-import { QUANDO, ROTULO_DA_HOMOLOGACAO, diaBr } from '../../rotulos';
+import { QUANDO, ROTULO_DA_CATEGORIA, ROTULO_DA_HOMOLOGACAO, diaBr } from '../../rotulos';
 import { FormParecer } from './form';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,7 @@ export default async function ParecerAppPage({ params, searchParams }: { params:
       O estado atual no ERP é {ROTULO_DA_HOMOLOGACAO[app.estadoHomologacao]}. Esta página registra o parecer que você conferiu no iFood; não consulta o provedor.
       Autorizações e ativação por loja continuam separadas. Retirar a homologação bloqueia novas coletas; os registros e vínculos existentes são preservados.
     </Aviso>
-    <Painel titulo={`App de produção · ${app.categoria === 'BI' ? 'BI' : 'Finanças'} · ${app.modulos.map(m => ROTULO_DO_MODULO[m]).join(' e ')}`}>
+    <Painel titulo={`App de produção · ${ROTULO_DA_CATEGORIA[app.categoria]} · ${app.modulos.map(m => ROTULO_DO_MODULO[m]).join(' e ')}`}>
       <p className="mb-4 break-all text-sm">Client ID: <span className="font-mono">{app.clientId}</span></p>
       <FormParecer key={app.atualizadoEm.toISOString()} appId={app.id} versao={app.atualizadoEm.toISOString()} financas={app.categoria === 'FINANCAS'} estadoAtual={app.estadoHomologacao as EstadoDoParecer} referencia={`https://developer.ifood.com.br/pt-BR/developer/applications/${encodeURIComponent(app.clientId)}/details`} />
     </Painel>

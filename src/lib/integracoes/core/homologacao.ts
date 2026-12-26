@@ -4,7 +4,7 @@ export { appAceitaParecer } from './homologacao-campos';
 
 export const EVENTO_PARECER = 'integracao.app-parecer-registrado';
 export const CONFLITO_PARECER = 'Este app mudou desde que a página foi aberta. Recarregue e confira o parecer; nada foi gravado.';
-export const ESCOPO_PARECER = 'O registro de parecer atende apps de produção BI com Analytics ou Finanças com Financeiro, acompanhado ou não do módulo Loja.';
+export const ESCOPO_PARECER = 'O parecer atende apps de produção de BI com Analytics, Catálogo com Cardápio ou Finanças com Financeiro, com ou sem o módulo Loja.';
 
 export async function registrarParecerApp(appId: string, versao: string, entrada: Record<string, unknown>, autor: { userId: string; autorNome: string }, agora = new Date()) {
   if (!appId || appId.length > 60 || !autor.userId || !autor.autorNome.trim()) return { ok: false as const, erros: { geral: 'Não foi possível identificar o app ou o responsável.' } };

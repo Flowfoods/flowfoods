@@ -131,6 +131,8 @@ export default async function IntegracoesDoParceiroNoNivel1(
                             const semHomologacao = c.ambiente === 'PRODUCAO' && app?.estadoHomologacao !== 'HOMOLOGADO';
                             const acoes = ACOES_NA_TELA.filter((a) => {
                               if (transicao(m.estado, a.acao, c.ambiente) === null) return false;
+                              if (m.modulo === 'CATALOG' && (a.acao === 'ativar' || a.acao === 'retomar'
+                                || (a.acao === 'autorizar' && semHomologacao))) return false;
                               // No teste a loja já vem autorizada: pedido de acesso não se aplica.
                               if (c.ambiente === 'TEST' && (a.acao === 'solicitar' || a.acao === 'cancelar-pedido')) return false;
                               if (semHomologacao && (a.acao === 'ativar' || a.acao === 'retomar')) return false;
@@ -146,12 +148,17 @@ export default async function IntegracoesDoParceiroNoNivel1(
                                   <span className="text-[12px] text-suave">pelo app {app?.nome ?? 'desconhecido'}</span>
                                 </div>
                                 {m.ultimoErro && m.estado === 'ERRO_PERMISSAO' && <p className="text-[13px] text-erro">{m.ultimoErro}</p>}
-                                {semHomologacao && (m.estado === 'AUTORIZADO' || m.estado === 'PAUSADO') && (
+                                {m.modulo === 'CATALOG' ? (
+                                  <p className="text-[13px] text-suave">
+                                    {semHomologacao ? 'Registre o parecer do app Catálogo antes de confirmar o acesso da loja.'
+                                      : 'A consulta é manual. Registrar o acesso não consulta nem altera o cardápio.'}
+                                  </p>
+                                ) : semHomologacao && (m.estado === 'AUTORIZADO' || m.estado === 'PAUSADO') && (
                                   <p className="text-[13px] text-suave">
                                     Em produção, só ativa depois que o iFood homologar o app. Confira e registre o parecer em Apps no iFood, na Central de Integrações.
                                   </p>
                                 )}
-                                {podeEscrever && acoes.length > 0 && <FormAcoesDoModulo key={`${m.id}-${m.estado}`} slug={parceiro.slug} moduloId={m.id} acoes={acoes} />}
+                                {podeEscrever && acoes.length > 0 && <FormAcoesDoModulo key={`${m.id}-${m.estado}`} slug={parceiro.slug} moduloId={m.id} acoes={acoes} catalogo={m.modulo === 'CATALOG'} />}
                               </li>
                             );
                           })}

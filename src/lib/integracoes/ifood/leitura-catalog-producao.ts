@@ -1,0 +1,152 @@
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { REFERENCIA_CATALOG as segredo } from '../core/campos';
+import { baseDaApiIfood, exigirConfiguracao, lerSegredo } from '../core/cofre';
+import { ServicoDeToken, type ArmazemDeToken } from './auth';
+import { statusCatalog } from './catalog-item';
+import { chamadaDaListagemCatalog, conferirCatalogos } from './catalog-listagem';
+import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
+import { criarClienteIfood } from './http';
+import type { Limitador } from './limitador';
+import type { Transporte } from './transporte';
+
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const uuid = z.guid().toLowerCase();
+const instante = z.int().positive().max(8_640_000_000_000_000);
+const alvo = z.strictObject({
+  parceiroId: id, conexaoId: id, lojaId: id, marcaId: id.nullable(), merchantId: uuid,
+  appId: id, clientId: z.string().regex(/^[A-Za-z0-9._:-]{1,100}$/),
+});
+export { alvo as alvoCatalogProducao };
+export type AlvoCatalogProducao = z.infer<typeof alvo>;
+const pedido = alvo.extend({ autorizacaoId: id });
+const origem = z.strictObject({
+  alvo, provedor: z.literal('IFOOD'), ambiente: z.literal('PRODUCAO'), conexao: z.literal('ATIVA'),
+  parceiroAtivo: z.literal(true), lojaAtiva: z.literal(true), marcaAtiva: z.literal(true).nullable(),
+  homologacao: z.literal('HOMOLOGADO'), modulos: z.tuple([z.literal('CATALOG')]), nomeDoSegredo: z.literal(segredo),
+  moduloId: id, modulo: z.literal('CATALOG'), estado: z.literal('AUTORIZADO'), autorizadoEm: instante,
+  revisaoApp: instante, revisaoModulo: instante, revisaoConexao: instante,
+}).refine(o => (o.alvo.marcaId === null) === (o.marcaAtiva === null));
+export const consumoCatalog = z.strictObject({
+  autorizacaoId: id, operacao: z.literal('LISTAR_CATALOGOS'), origem,
+});
+const permissao = consumoCatalog.extend({
+  expiraEm: instante,
+});
+type Pedido = z.infer<typeof pedido>;
+type Permissao = z.infer<typeof permissao>;
+
+/** O vínculo direto exige marca nula explícita nos dois lados. A conexão e o merchant
+ * continuam obrigatórios. A autorização específica não é devolvida após uma falha. */
+export interface DependenciasCatalogProducao {
+  origem: (destino: z.infer<typeof alvo>) => Promise<unknown>;
+  consumirUmaVez: (pedido: Omit<Permissao, 'expiraEm'>) => Promise<unknown>;
+  env: Readonly<Record<string, string | undefined>>;
+  relogio: () => number;
+  armazem: ArmazemDeToken;
+  transporte: Transporte;
+  limitador: Limitador;
+}
+
+// Examine a resposta bruta antes que a projeção descarte erros e a identidade devolvida.
+const linha = z.strictObject({
+  catalogId: z.string().trim().min(1), merchantId: uuid.optional(), groupId: z.string().trim().min(1).optional(),
+  merchant: z.strictObject({ id: uuid }).optional(), items: z.array(z.unknown()).optional(),
+  context: z.array(z.string().trim().min(1)), status: statusCatalog, modifiedAt: z.union([z.number(), z.string()]),
+});
+
+// O validador comum já limita a profundidade e compara merchantId. O eco merchant.id é alternativo.
+function mesmoMerchant(valor: unknown, esperado: string): boolean {
+  if (valor === null || typeof valor !== 'object') return true;
+  if ('merchant' in valor && z.object({ id: uuid }).safeParse(valor.merchant).data?.id !== esperado) return false;
+  return Object.values(valor).every(parte => mesmoMerchant(parte, esperado));
+}
+
+function contar(merchantId: string, dados: unknown) {
+  const lista = z.array(linha).parse(dados);
+  const { catalogos } = conferirCatalogos({ merchantId }, lista);
+  const vistos = new Set<string>();
+  for (const c of lista) {
+    // O validador compartilhado apenas inspeciona dados, inclusive erros aninhados em items.
+    conferirRespostaCatalogTeste(c, { merchantId, catalogId: c.catalogId });
+    const chave = uuid.safeParse(c.catalogId).data ?? c.catalogId;
+    if (!mesmoMerchant(c, merchantId) || vistos.has(chave)) return null;
+    vistos.add(chave);
+  }
+  return catalogos.length;
+}
+
+export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCatalogProducao) {
+  const leitura: { http: number | null; inicioGet: string | null; duracaoMs: number | null } = {
+    http: null, inicioGet: null, duracaoMs: null,
+  };
+  let consumida = false;
+  const falha = (motivo: string) => ({
+    codigo: consumida ? 1 : 2,
+    recibo: { estado: consumida ? 'INCONCLUSIVA' : 'RECUSADA', motivo, ...leitura, catalogos: null },
+  });
+  try {
+    const { autorizacaoId, ...destino } = pedido.parse(entrada);
+    const env = d.env;
+    if (env.SERVICO_DA_INTEGRACAO !== '1' || !exigirConfiguracao([segredo], env)) return falha('configuracao');
+    const credencial = lerSegredo(segredo, env);
+    const ler = async () => origem.parse(await d.origem({ ...destino }));
+    const cadastro = await ler();
+    const tokenDesde = Math.max(cadastro.revisaoApp, cadastro.revisaoModulo, cadastro.revisaoConexao, cadastro.autorizadoEm);
+    const agora = () => instante.parse(d.relogio());
+    if (!isDeepStrictEqual(cadastro.alvo, destino) || tokenDesde > agora()) return falha('origem');
+    const solicitado = { autorizacaoId, operacao: 'LISTAR_CATALOGOS' as const, origem: cadastro };
+    const aceite = permissao.parse(await d.consumirUmaVez(structuredClone(solicitado)));
+    if (!isDeepStrictEqual(aceite, { ...solicitado, expiraEm: aceite.expiraEm })) return falha('autorizacao');
+    consumida = true;
+    if (aceite.expiraEm <= agora()) return falha('autorizacao-vencida');
+
+    const dentroDoPrazo = (ms: number) => ms >= tokenDesde && ms < aceite.expiraEm;
+    const vigente = async () => isDeepStrictEqual(cadastro, await ler()) && dentroDoPrazo(agora())
+      && env.SERVICO_DA_INTEGRACAO === '1' && lerSegredo(segredo, env) === credencial && exigirConfiguracao([segredo], env);
+    if (!await vigente()) return falha('origem-alterada');
+    const app = { id: destino.appId, clientId: destino.clientId, nomeDoSegredo: segredo,
+      ambiente: cadastro.ambiente, homologacao: cadastro.homologacao };
+    const chamada = chamadaDaListagemCatalog({ merchantId: destino.merchantId });
+    const base = baseDaApiIfood(env);
+    let autenticou = false;
+    const transporte: Transporte = async p => {
+      if (leitura.inicioGet !== null || !await vigente()) throw new Error('Consulta bloqueada.');
+      if (!autenticou && p.metodo === 'POST' && p.url === base + '/authentication/v1.0/oauth/token') {
+        autenticou = true;
+        // O serviço grava o token ao receber a resposta. Não deixe uma revisão vencida entrar no cache.
+        const resposta = await d.transporte(p).catch(() => { throw new Error('Autenticação interrompida.'); });
+        if (resposta.status !== 200 || !await vigente()) throw new Error('Autenticação inconclusiva.');
+        return resposta;
+      }
+      if (p.metodo !== 'GET' || p.corpo !== undefined || p.url !== base + '/catalog/v2.0/merchants/' + destino.merchantId + '/catalogs') {
+        throw new Error('Rota fora do escopo.');
+      }
+      const inicio = agora();
+      if (!dentroDoPrazo(inicio)) throw new Error('Autorização fora do prazo.');
+      leitura.inicioGet = new Date(inicio).toISOString();
+      const resposta = await d.transporte(p).finally(() => {
+        leitura.duracaoMs = z.int().nonnegative().parse(agora() - inicio);
+      });
+      leitura.http = z.int().min(100).max(599).parse(resposta.status);
+      // O cliente renova em 401 mesmo com maxTentativas=1. Invalide só o token usado e pare.
+      if (leitura.http === 401) {
+        await tokens.invalidar(app, p.cabecalhos.Authorization.slice('Bearer '.length));
+        throw new Error('Token recusado.');
+      }
+      return resposta;
+    };
+    const opcoes = { transporte, limitador: d.limitador, env, relogio: agora };
+    const tokens = new ServicoDeToken({ ...opcoes, armazem: d.armazem, emitidoDesde: tokenDesde, repetirAposLimite: false });
+    const cliente = criarClienteIfood({ ...opcoes, app, tokens, maxTentativas: 1 });
+    const resposta = await cliente.chamar(chamada);
+    if (!resposta.ok || resposta.status !== 200) return falha('consulta');
+    const catalogos = contar(destino.merchantId, resposta.dados);
+    if (catalogos === null) return falha('resposta-divergente');
+    if (!await vigente()) return falha('origem-alterada');
+    if (!catalogos) return falha('lista-vazia');
+    return { codigo: 0, recibo: { estado: 'OBSERVADA', ...leitura, catalogos } };
+  } catch {
+    return falha(consumida ? 'consulta' : 'preparo');
+  }
+}

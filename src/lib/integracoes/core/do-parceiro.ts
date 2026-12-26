@@ -14,6 +14,7 @@ import type { AmbienteDeIntegracao, Modulo } from './campos';
 
 /** O nome de cada módulo para quem não programa. */
 export const MODULO_PARA_O_PARCEIRO: Record<Modulo, string> = {
+  CATALOG: 'Cardápio',
   ANALYTICS: 'Números de venda',
   FINANCIAL: 'Financeiro',
   REVIEW: 'Avaliações',
@@ -77,7 +78,12 @@ export async function integracoesParaOParceiro(cliente: ClienteDoParceiro, alcan
     nomeNoIfood: c.nomeExterno,
     teste: c.ambiente === 'TEST',
     ligadaEm: c.criadoEm,
-    modulos: c.modulos.map((m) => ({ id: m.id, rotulo: MODULO_PARA_O_PARCEIRO[m.modulo as Modulo], situacao: SITUACAO_PARA_O_PARCEIRO[m.estado as EstadoDoModulo] })),
+    modulos: c.modulos.map((m) => ({
+      id: m.id, rotulo: MODULO_PARA_O_PARCEIRO[m.modulo as Modulo],
+      situacao: m.modulo === 'CATALOG' && m.estado === 'AUTORIZADO'
+        ? { ...SITUACAO_PARA_O_PARCEIRO.AUTORIZADO, explicacao: 'A loja aprovou o acesso ao cardápio. A consulta é manual.' }
+        : SITUACAO_PARA_O_PARCEIRO[m.estado as EstadoDoModulo],
+    })),
   }));
 }
 

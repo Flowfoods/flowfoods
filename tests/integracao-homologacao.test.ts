@@ -7,6 +7,7 @@ const hoje = '2026-11-08';
 describe('escopo do parecer externo', () => {
   it.each([
     { categoria: 'BI', modulos: ['ANALYTICS'] },
+    { categoria: 'CATALOG', modulos: ['CATALOG'] },
     { categoria: 'FINANCAS', modulos: ['FINANCIAL'] },
     { categoria: 'FINANCAS', modulos: ['FINANCIAL', 'MERCHANT'] },
     { categoria: 'FINANCAS', modulos: ['MERCHANT', 'FINANCIAL'] },
@@ -18,6 +19,9 @@ describe('escopo do parecer externo', () => {
   });
   it.each([
     { categoria: 'FINANCAS', modulos: [] },
+    { categoria: 'CATALOG', modulos: ['CATALOG', 'MERCHANT'] },
+    { categoria: 'CATALOG', modulos: ['MERCHANT'] },
+    { categoria: 'CATALOG', modulos: ['CATALOG', 'CATALOG'] },
     { categoria: 'FINANCAS', modulos: ['MERCHANT'] },
     { categoria: 'FINANCAS', modulos: ['FINANCIAL', 'FINANCIAL'] },
     { categoria: 'FINANCAS', modulos: ['FINANCIAL', 'MERCHANT', 'MERCHANT'] },
@@ -38,6 +42,7 @@ describe('parecer externo Analytics e Financial', () => {
     const entrada = { ...base, dataUnica: 'sim', validacaoEm: '', referencia: 'https://developer.ifood.com.br/pt-BR/developer/tickets/00000000-0000-4000-8000-000000000001' };
     expect(lerParecer(entrada, hoje, 'FINANCAS')).toMatchObject({ ok: true, dados: { dataUnica: true, validacaoEm: null, liberacaoEm: base.liberacaoEm } });
     expect(lerParecer(entrada, hoje, 'BI').ok).toBe(false);
+    expect(lerParecer(entrada, hoje, 'CATALOG').ok).toBe(false);
     for (const delta of [{ validacaoEm: base.validacaoEm }, { estado: 'EM_ANDAMENTO' }, { dataUnica: 'outro' },
       { referencia: base.referencia }, { referencia: entrada.referencia + '?q=1' }, { liberacaoEm: '' }, { conferido: '' }]) {
       expect(lerParecer({ ...entrada, ...delta }, hoje, 'FINANCAS').ok).toBe(false);
