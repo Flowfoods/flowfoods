@@ -6,7 +6,7 @@ import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { appPorId } from '../core/apps';
 import { armazemDoBanco } from '../core/armazem-token';
 import { integracaoIfoodAtiva } from '../core/cofre';
-import { mesmaOrigemReview, origemDoPeriodoReview, prazoAtivoDaOrigem } from '../core/consulta-periodo-review-test';
+import { margemReview, mesmaOrigemReview, origemDoPeriodoReview, prazoAtivoDaOrigem } from '../core/consulta-periodo-review-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
 import { acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReview, ErroContratoReview, itemDoReciboReviewTest } from './review-leitura';
 import { transporteFetch } from './transporte';
@@ -35,8 +35,9 @@ async function reservar(cliente: ClienteDoParceiro): Promise<Tarefa | null> {
     const [tarefa] = await tx.sql<Tarefa>`WITH candidata AS (
       SELECT id FROM "ConsultaPeriodoReviewTest" q WHERE q."parceiroId"=${tx.parceiroId} AND q.estado='PENDENTE'
         AND NOT EXISTS (SELECT 1 FROM "OperacaoReviewTest" o WHERE o."parceiroId"=q."parceiroId" AND o."lojaId"=q."lojaId"
-          AND ((o.situacao='PENDENTE' AND o."limiteEm">clock_timestamp()-interval '5 seconds')
-            OR (o.situacao='ENVIANDO' AND o."enviadoEm">clock_timestamp()-interval '90 seconds')))
+          AND ((o.situacao='PENDENTE' AND o."limiteEm">clock_timestamp()-
+              (CASE WHEN o.posse IS NULL THEN ${margemReview.reserva} ELSE ${margemReview.comPosse} END)*interval '1 second')
+            OR (o.situacao='ENVIANDO' AND o."enviadoEm">clock_timestamp()-${margemReview.aposEnvio}*interval '1 second')))
       ORDER BY "solicitadoEm",id LIMIT 1 FOR UPDATE SKIP LOCKED)
       UPDATE "ConsultaPeriodoReviewTest" r SET estado='EM_EXECUCAO',posse=${randomUUID()}::uuid,"expiraEm"=(clock_timestamp() AT TIME ZONE 'UTC')+interval '5 minutes'
       FROM candidata c WHERE r."parceiroId"=${tx.parceiroId} AND r.id=c.id RETURNING r.*`;

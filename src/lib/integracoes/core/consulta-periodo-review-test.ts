@@ -12,6 +12,9 @@ export type ReciboPeriodoReviewTest = Pick<ConsultaPeriodoReviewTest, 'id' | 'es
     de: string; ate: string; distribuicao: number[] | null; cobertura: 'COMPLETA' | 'PARCIAL' | null;
   };
 const idInterno = /^[A-Za-z0-9_-]{1,128}$/;
+// Só para fechar o recibo. Sem posse, aguarda a transação de reserva. Com posse, inclui
+// o transporte em curso (até 20 s). O prazo para iniciar chamadas continua em 90 s.
+export const margemReview = { reserva: 5, comPosse: 25, aposEnvio: 90 + 25 } as const;
 type NavegacaoCaixa = { pagina?: string; recibo?: string };
 export type CaixaDoPeriodoReviewTest = {
   reciboId: string; de: string; ate: string; fimApi: string; concluidoEm: Date;
@@ -121,7 +124,7 @@ export async function solicitarConsultaPeriodoReviewTest(ctx: ContextoDoParceiro
       // preserve o recibo de origem até o worker fechar as releituras e registrar um eventual 429.
       const [envio] = await tx.sql`SELECT id FROM "OperacaoReviewTest"
         WHERE "parceiroId"=${tx.parceiroId} AND "lojaId"=${lojaId} AND situacao='ENVIANDO'
-          AND "enviadoEm">clock_timestamp()-interval '90 seconds' LIMIT 1`;
+          AND "enviadoEm">clock_timestamp()-${margemReview.aposEnvio}*interval '1 second' LIMIT 1`;
       if (envio) return { ok: false, mensagem: 'Aguarde a conferência da resposta desta loja antes de consultar novamente.' };
       const ultimo = await tx.consultaPeriodoReviewTest.findFirst({ where: { lojaId }, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }],
         select: { lojaId: true, conexaoId: true, appId: true, moduloId: true, merchantId: true, marcaId: true, estado: true, de: true, ate: true },

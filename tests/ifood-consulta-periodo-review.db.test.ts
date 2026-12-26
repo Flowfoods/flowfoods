@@ -874,7 +874,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const detalhe = { ...campos, merchant: { id: merchantId }, createdAt: dia + 'T18:00:00Z', score: nota, replies: [] as { from: string; text: string }[] };
     const envios: string[] = [], rotas: string[] = [];
     const executar = (iFood: { http?: number; httpDaLoja?: number; publicar?: boolean; antesDoDetalhe?: () => Promise<unknown>; retryAfter?: string;
-      ambiente?: Record<string, string>; signal?: AbortSignal; durantePost?: () => Promise<unknown>; limitarDetalhe?: boolean } = {}) =>
+      ambiente?: Record<string, string>; signal?: AbortSignal; durantePost?: () => Promise<unknown>; limitarDetalhe?: boolean | 'releitura' } = {}) =>
       processarUmaOperacaoReviewTest(parceiroId, { env: iFood.ambiente ?? liberado, armazem: armazemEmMemoria(), aguardar: async () => undefined, signal: iFood.signal,
         buscarApp: appBuscado => db.integracaoApp.findUnique({ where: { id: appBuscado } }),
         transporte: async req => {
@@ -896,7 +896,9 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
             : json({ page: 1, size: 50, total: 0, pageCount: 0, reviews: [] });
           if (pathname.endsWith('/00000000-0000-0000-0000-000000000000')) return json({}, 404);
           await iFood.antesDoDetalhe?.();
-          if (iFood.limitarDetalhe) return json({}, 429, { 'retry-after': '3600' });
+          if (iFood.limitarDetalhe === true || (iFood.limitarDetalhe === 'releitura' && envios.length)) {
+            return json({}, 429, { 'retry-after': '3600' });
+          }
           return json(detalhe);
         } }, db);
     const linhas = () => q.cliente.operacaoReviewTest.findMany({ orderBy: [{ solicitadoEm: 'asc' }, { id: 'asc' }] });
@@ -1014,6 +1016,29 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await o.cliente.consultaPeriodoReviewTest.count()).toBe(1);
     expect(await o.linhas()).toMatchObject([{ http: 429, retomarEm: expect.any(Date) }]);
   });
+
+  it.each(['AUSENTE', 'RESPONDER'] as const)('preserva o 429 da leitura em curso de %s se o prazo vencer e outro worker passar', async operacao => {
+    const o = await prepararOperacao();
+    await o.solicitar(operacao);
+    const [{ id }] = await o.linhas();
+    const emCurso: boolean[] = [], pedidos: boolean[] = [];
+    await o.executar({ limitarDetalhe: operacao === 'AUSENTE' ? true : 'releitura', antesDoDetalhe: async () => {
+      if (operacao === 'RESPONDER' && !o.envios.length) return;
+      await o.envelhecer(id, 96);
+      await o.executar();
+      emCurso.push(!!(await o.ler())?.emCurso);
+      pedidos.push((await solicitarConsultaPeriodoReviewTest(o.ctx, { lojaId: o.lojaId, de: dia, ate: dia, anterior: o.alvo.recibo })).ok);
+      o.chamadas.length = 0;
+      await o.gerar([2]);
+    } });
+    expect(emCurso).toEqual([true]);
+    expect(pedidos).toEqual([operacao === 'AUSENTE']);
+    expect(o.chamadas).toEqual([]);
+    const [linha] = await o.linhas();
+    expect(linha).toMatchObject({ posse: null, retomarEm: expect.any(Date) });
+    expect((await lerConsultaPeriodoReviewTest(o.ctx, o.lojaId))?.prazoAtivo).toEqual(linha.retomarEm);
+    expect(o.envios).toHaveLength(operacao === 'RESPONDER' ? 1 : 0);
+  }, 30_000);
 
   it('respeita a espera do iFood mesmo se a consulta já estava na fila quando chegou o 429', async () => {
     const o = await prepararOperacao();

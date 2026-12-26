@@ -7,7 +7,7 @@ import {
 } from '../ifood/review-resposta';
 import { LIMITES_DA_RESPOSTA_REVIEW as limites, tamanhoDaRespostaReview } from '../ifood/review-texto';
 import { identidadeDoCaso, lerRascunhoDoCaso, permiteCasoReview, selecionarAvaliacao, versaoDosFatos, type AlvoCasoReview } from './caso-review-test';
-import { origemDoPeriodoReview, podeVerReviewTest, prazoAtivoDaOrigem, travarReviewDaLoja } from './consulta-periodo-review-test';
+import { margemReview, origemDoPeriodoReview, podeVerReviewTest, prazoAtivoDaOrigem, travarReviewDaLoja } from './consulta-periodo-review-test';
 import { clienteOficial } from './gestao-catalog-test';
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
@@ -48,12 +48,13 @@ type FatoDaOperacao = { id: string; sugestaoId: string; operacao: TipoOperacaoRe
 /**
  * O que decide os botões: a operação em curso na loja inteira e o envio desta avaliação, sem o limite do histórico da tela.
  * O prazo vale mesmo com o worker parado. O pedido vencido já aparece encerrado, e o próximo pedido grava esse encerramento.
- * A margem de 5 segundos é o teto da transação que reserva o envio: até lá, uma reserva feita no último instante pode não estar visível.
+ * A margem protege a última reserva e o resultado da chamada iniciada dentro do prazo.
  */
 async function lerFatos(tx: ClienteDoParceiro, lojaId: string, sugestaoId: string) {
   const linhas = await tx.sql<FatoDaOperacao>`SELECT id,"sugestaoId",operacao,revisao,situacao,
-      COALESCE(CASE situacao WHEN 'PENDENTE' THEN "limiteEm"<=clock_timestamp()-interval '5 seconds'
-        WHEN 'ENVIANDO' THEN "enviadoEm"<=clock_timestamp()-interval '90 seconds' END,false) AS vencida
+      COALESCE(CASE situacao WHEN 'PENDENTE' THEN "limiteEm"<=clock_timestamp()-
+          (CASE WHEN posse IS NULL THEN ${margemReview.reserva} ELSE ${margemReview.comPosse} END)*interval '1 second'
+        WHEN 'ENVIANDO' THEN "enviadoEm"<=clock_timestamp()-${margemReview.aposEnvio}*interval '1 second' END,false) AS vencida
     FROM "OperacaoReviewTest" WHERE "parceiroId"=${tx.parceiroId} AND "lojaId"=${lojaId} AND (situacao IN ('PENDENTE','ENVIANDO')
       OR ("sugestaoId"=${sugestaoId} AND (operacao IN ('RESPONDER','CONFLITO') AND situacao IN ('CONFIRMADA','INCERTA')
         OR operacao='CONFERIR' AND situacao='CONFIRMADA')))`;
@@ -64,8 +65,9 @@ async function lerFatos(tx: ClienteDoParceiro, lojaId: string, sugestaoId: strin
 export async function encerrarOperacoesVencidas(cliente: ClienteDoParceiro) {
   await cliente.sql`UPDATE "OperacaoReviewTest" SET situacao=CASE WHEN "enviadoEm" IS NULL THEN 'BLOQUEADA' ELSE 'INCERTA' END,
     motivo='prazo-encerrado',"concluidoEm"=clock_timestamp(),posse=NULL
-    WHERE "parceiroId"=${cliente.parceiroId} AND ((situacao='PENDENTE' AND "limiteEm"<=clock_timestamp())
-      OR (situacao='ENVIANDO' AND "enviadoEm"<=clock_timestamp()-interval '90 seconds')) RETURNING id`;
+    WHERE "parceiroId"=${cliente.parceiroId} AND ((situacao='PENDENTE' AND "limiteEm"<=clock_timestamp()-
+        (CASE WHEN posse IS NULL THEN ${margemReview.reserva} ELSE ${margemReview.comPosse} END)*interval '1 second')
+      OR (situacao='ENVIANDO' AND "enviadoEm"<=clock_timestamp()-${margemReview.aposEnvio}*interval '1 second')) RETURNING id`;
 }
 
 /** Uma redação recusada continua bloqueada mesmo que só os espaços das pontas ou o editor mudem. */
