@@ -101,7 +101,6 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
       '/authentication/v1.0/oauth/token': { accessToken: 'token-sintetico', expiresIn: 3600 },
       [CAMINHO_DAS_LOJAS]: [{ id: merchantId }],
       [`/review/v2.0/merchants/${merchantId}/reviews`]: { page: 0, size: reviews.length, total: reviews.length, pageCount: 1, reviews },
-      [`/review/v2.0/merchants/${merchantId}/summary`]: { totalReviewsCount: 10, validReviewsCount: 9, score: 4.7 },
     };
     const dependencias: DependenciasMerchantTest = {
       env: { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', INTEGRACAO_CHAVE_CIFRAGEM: 'a'.repeat(64), IFOOD_TEST_CLIENT_SECRET: 'fixture-local' },
@@ -124,7 +123,9 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await expect(individuais.getByRole('listitem').filter({ hasText: 'Não respondida' })).toContainText('Com resposta');
     await expect(individuais.getByText('Sem resposta', { exact: true })).toHaveCount(18);
     await expect(individuais.getByText('Sem confirmação')).toHaveCount(1);
-    await expect(painel.getByRole('region', { name: 'Resumo oficial dos últimos três meses' })).toContainText('4,7');
+    const resumo = painel.getByRole('region', { name: 'Resumo oficial dos últimos três meses' });
+    await expect(resumo).toContainText('O iFood desativou o resumo no ambiente de teste.');
+    await expect(resumo).not.toContainText(/HTTP|Nota oficial/);
     await individuais.getByRole('link', { name: 'Próxima página' }).click();
     await expect(individuais).toContainText('Página 2 de 2');
     await expect(individuais.getByRole('listitem')).toHaveCount(1);
@@ -133,7 +134,8 @@ test('Barney solicita avaliações somente para a loja escolhida e relê o resul
     await expect(individuais).toContainText('Página 1 de 2');
     await expect(individuais.locator('time').first()).toHaveAttribute('datetime', reviews.at(-1)!.createdAt);
     await selecionar(outra.id);
-    await expect(painel).not.toContainText('4,7');
+    await expect(resumo).toHaveCount(0);
+    await expect(painel).not.toContainText('20 avaliações com nota');
     await expect(individuais).toHaveCount(0);
     await selecionar(loja.id);
     await expect(painel).toContainText('Consulta concluída');

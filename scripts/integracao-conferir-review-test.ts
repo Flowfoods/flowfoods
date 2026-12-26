@@ -1,7 +1,8 @@
 /**
  * Conferência manual de leitura Review v2 em TEST, dentro do worker.
  * Carregue o cofre com . ./scripts/exportar-segredos.sh no mesmo shell.
- * Saída 0: amostra conferida, janela vazia confirmada ou detalhe do pedido e resumo conferidos.
+ * Saída 0: amostra conferida, janela vazia confirmada ou detalhe do pedido conferido.
+ * O resumo trimestral está desativado em TEST e não faz parte desta conferência.
  * Saída 1: execução inconclusiva ou auditoria indisponível.
  * Saída 2: recusada antes de consultar.
  */

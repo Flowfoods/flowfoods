@@ -107,6 +107,7 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(vazia).toContain('Avaliações recentes podem aparecer mais tarde. Consulte novamente incluindo a data da avaliação.');
     expect(vazia).toContain('Resumo oficial indisponível');
     expect(vazia).toContain('Consulta do resumo · HTTP 404');
+    expect(vazia).toContain('O iFood desativou o resumo no ambiente de teste.');
     expect(vazia).not.toMatch(/4,9|Solicite uma nova consulta do período|Avaliações individuais/);
     api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: { ...recibo, estado: 'INCONCLUSIVA', cobertura: 'PARCIAL' } });
     const parcial = await html({ loja: loja.id });
@@ -114,6 +115,26 @@ describe('Review no Barney · consulta de demonstração', () => {
     expect(parcial).not.toMatch(/3,67|Distribuição das notas|A consulta ao iFood não retornou/);
     api.periodo.mockResolvedValue({ origemDisponivel: false, recibo });
     expect(await html({ loja: loja.id })).not.toMatch(/Distribuição das notas|3,67|4,9|Solicitar consulta no iFood TEST/);
+  });
+
+  it('uma lista completa na TEST dispensa o resumo sem fabricar nota, HTTP ou falha', async () => {
+    const recibo = { id: 'lista-sem-resumo', de: '2026-10-13', ate: '2026-10-14', fimApi: '2026-10-15T02:59:59Z',
+      solicitadoEm: new Date(criadoEm), concluidoEm: new Date(criadoEm), estado: 'CONCLUIDA', cobertura: 'COMPLETA',
+      total: 3, distribuicao: [0, 1, 0, 0, 1], semNota: 1, paginas: 1, httpLista: 200, httpResumo: null,
+      totalResumo: null, validasResumo: null, notaResumo: null, motivo: null };
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo });
+    const tela = await html({ loja: loja.id });
+    expect(tela).toContain('Consulta concluída');
+    expect(tela).toContain('2 avaliações com nota');
+    expect(tela).toContain('3,5');
+    expect(tela).toContain('O iFood desativou o resumo no ambiente de teste.');
+    expect(tela).not.toMatch(/Sem resposta HTTP|Nota oficial|Consulta do resumo|Resumo oficial indisponível/);
+    api.periodo.mockResolvedValue({ origemDisponivel: true, recibo: {
+      ...recibo, total: 0, distribuicao: [0, 0, 0, 0, 0], semNota: 0,
+    } });
+    const vazia = await html({ loja: loja.id });
+    expect(vazia).toContain('A consulta ao iFood não retornou avaliações para este período.');
+    expect(vazia).not.toMatch(/Média das avaliações|Nota oficial|Sem resposta HTTP|HTTP 404/);
   });
 
   it('distingue o retorno HTTP de uma página validada e de uma etapa sem consulta', async () => {

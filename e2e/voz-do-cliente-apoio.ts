@@ -75,11 +75,11 @@ export async function prepararOrigem(db: PrismaClient, slug: string) {
         }
         expect(caminho).toBe('/review/v2.0/merchants/' + merchantId + '/summary');
         leituras.resumo++;
-        return json({ totalReviewsCount: 4, validReviewsCount: 4, score: 3.5 });
+        throw new Error('O resumo está desativado no ambiente de teste.');
       },
     }, db);
     const recibo = await cliente.consultaPeriodoReviewTest.findFirstOrThrow({ where: { lojaId: loja.id }, orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }] });
-    expect(recibo).toMatchObject({ estado: 'CONCLUIDA', cobertura: 'COMPLETA', total: itens.length });
+    expect(recibo).toMatchObject({ estado: 'CONCLUIDA', cobertura: 'COMPLETA', total: itens.length, httpResumo: null, notaResumo: null });
     return recibo.id;
   }
   return { loja, vizinha, a, b, c, publicar, leituras, cliente, cadastrarPoliticaOficial };
