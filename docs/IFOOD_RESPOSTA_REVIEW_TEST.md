@@ -36,11 +36,11 @@ O texto precisa ter de 10 a 300 caracteres e sai como foi aprovado, sem ajuste. 
 
 ## Recibo
 
-Cada operação guarda responsável, versão do texto, horários, resultado e uma linha por chamada: etapa, método, HTTP, início, duração e identificador da requisição. Não guarda corpo, comentário, nome de cliente, texto da resposta nem credencial. As linhas não podem ser apagadas ou reabertas.
+Cada operação guarda responsável, versão do texto, horários, resultado e uma linha por chamada: etapa, método, HTTP, início, duração e identificador da requisição. A renovação do acesso só aparece quando falha. Não guarda corpo, comentário, nome de cliente, texto da resposta nem credencial. As linhas não podem ser apagadas ou reabertas.
 
-O pedido vale 90 segundos, e a reserva do envio, outros 90. Depois disso, o que não saiu fica como não executado e o que já tinha a reserva fica sem confirmação. A tela aplica o prazo mesmo com o worker parado. O próximo pedido ou o próximo ciclo do worker grava o encerramento.
+O pedido vale 90 segundos, e a reserva do envio, outros 90. Depois disso, o que não saiu fica como não executado e o que já tinha a reserva fica sem confirmação. A tela aplica o prazo mesmo com o worker parado, com cinco segundos de margem para uma reserva feita no último instante. O próximo pedido ou o próximo ciclo do worker grava o encerramento.
 
-Quando o serviço é encerrado durante uma operação, nenhuma chamada nova começa e o recibo fecha com as chamadas já feitas. Se o serviço cair sem aviso, o recibo fica sem essas linhas. Nesse caso, confira o registro do iFood Developer.
+Quando o serviço é encerrado durante uma operação, a única chamada que ainda começa é o envio já reservado, e o recibo fecha com o que se sabe. Uma chamada pode levar até 20 segundos. Se o serviço for interrompido antes, o recibo fica sem essas linhas e o envio reservado fica sem confirmação. Nesse caso, confira o registro do iFood Developer.
 
 ## Limites desta entrega
 

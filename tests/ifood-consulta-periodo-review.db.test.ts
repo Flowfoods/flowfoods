@@ -898,12 +898,12 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
           return json(detalhe);
         } }, db);
     const linhas = () => q.cliente.operacaoReviewTest.findMany({ orderBy: [{ solicitadoEm: 'asc' }, { id: 'asc' }] });
-    /** Recua em dois minutos só o relógio do recibo sintético, pelo dono do banco de teste local. */
-    const envelhecer = (operacaoId: string) => db.$transaction(async tx => {
+    /** Recua só o relógio do recibo sintético, pelo dono do banco de teste local. */
+    const envelhecer = (operacaoId: string, segundos = 120) => db.$transaction(async tx => {
       if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" NO FORCE ROW LEVEL SECURITY`;
       await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" DISABLE TRIGGER "OperacaoReviewTest_confere"`;
-      await tx.$executeRaw`UPDATE "OperacaoReviewTest" SET "solicitadoEm"="solicitadoEm"-interval '2 minutes',
-        "limiteEm"="limiteEm"-interval '2 minutes',"enviadoEm"="enviadoEm"-interval '2 minutes' WHERE id=${operacaoId}`;
+      await tx.$executeRaw`UPDATE "OperacaoReviewTest" SET "solicitadoEm"="solicitadoEm"-${segundos}*interval '1 second',
+        "limiteEm"="limiteEm"-${segundos}*interval '1 second',"enviadoEm"="enviadoEm"-${segundos}*interval '1 second' WHERE id=${operacaoId}`;
       await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" ENABLE TRIGGER "OperacaoReviewTest_confere"`;
       if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "OperacaoReviewTest" FORCE ROW LEVEL SECURITY`;
     });
@@ -1035,6 +1035,10 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const o = await prepararOperacao();
     await o.solicitar('RESPONDER');
     const [primeiro] = await o.linhas();
+    // Logo depois do prazo, uma reserva de envio ainda pode estar terminando: a tela espera e nada novo entra.
+    await o.envelhecer(primeiro.id, 90);
+    expect(await o.ler()).toMatchObject({ emCurso: true, operacoes: [], historico: [{ situacao: 'PENDENTE', motivo: null }] });
+    expect((await o.solicitar('RESPONDER')).ok).toBe(false);
     await o.envelhecer(primeiro.id);
     // O banco ainda guarda a linha na fila. A tela e o próximo pedido já respeitam o prazo.
     expect(await o.linhas()).toMatchObject([{ situacao: 'PENDENTE' }]);
