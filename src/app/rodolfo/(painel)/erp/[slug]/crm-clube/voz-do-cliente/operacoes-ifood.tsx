@@ -109,8 +109,8 @@ export function OperacoesNoIfood({ painel, slug, alvo, loja, podeEditar }: {
       </div>
       {aviso && <p role="status">{aviso}</p>}
       {retomarEm && <p role="status">O iFood limitou as chamadas. Aguarde até {horario.format(retomarEm)}.</p>}
-      {/* A releitura cobre o prazo do pedido e o do envio: ao fim deles, a tela já mostra o recibo encerrado. */}
-      {emCurso ? <AcompanharFila releituras={65} /> : podeEditar && <>
+      {/* 70 releituras locais a cada 3 s cobrem pedido (90 s), envio (90 s) e fechamento do recibo (25 s). */}
+      {emCurso ? <AcompanharFila releituras={70} /> : podeEditar && <>
         {!!painel.operacoes.length && <p className="text-suave">Antes de cada operação, o ERP confirma a loja no iFood e, se preciso, renova o acesso.</p>}
         {painel.operacoes.filter(o => o !== 'AUSENTE' && o !== 'LIMITE').map(formulario)}
         {!!erros.length && <details>
