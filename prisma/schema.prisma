@@ -666,6 +666,7 @@ model ParceiroFlow {
   // INT-1.1: a Central de Integrações (conexões e módulos por conexão) e a liberação de módulos por parceiro.
   erpIntegracaoConexoes       IntegracaoConexao[]
   erpIntegracaoConexaoModulos IntegracaoConexaoModulo[]
+  erpAutorizacoesCatalog     AutorizacaoLeituraCatalog[]
   erpIntegracaoExecucoes      IntegracaoExecucao[]
   erpIntegracaoPayloads       IntegracaoPayload[]
   erpIntegracaoSnapshots      IntegracaoSnapshot[]
@@ -3337,6 +3338,7 @@ enum CategoriaDeAppIntegracao {
   BI
   FINANCAS
   AVALIACOES
+  CATALOG
 }
 
 enum ModuloDeIntegracao {
@@ -3344,6 +3346,7 @@ enum ModuloDeIntegracao {
   FINANCIAL
   REVIEW
   MERCHANT
+  CATALOG
 }
 
 enum HomologacaoDeApp {
@@ -3683,6 +3686,7 @@ model IntegracaoConexaoModulo {
   atualizadoEm   DateTime                   @updatedAt
 
   execucoes IntegracaoExecucao[]
+  autorizacoesCatalog AutorizacaoLeituraCatalog[]
   consultasPeriodoReview ConsultaPeriodoReviewTest[]
   fontesFaturamento IntegracaoFaturamentoFonte[]
   recibosFinancial IntegracaoReciboFinancial[]
@@ -3691,6 +3695,25 @@ model IntegracaoConexaoModulo {
   @@unique([parceiroId, id])
   @@unique([parceiroId, conexaoId, modulo])
   @@index([parceiroId, appId])
+}
+
+// Uma decisão explícita de leitura de Catalog para um vínculo e suas revisões.
+// Nenhuma autorização é criada ao preparar o módulo ou ao registrar a concessão do provedor.
+model AutorizacaoLeituraCatalog {
+  id           String @id @default(cuid())
+  parceiroId   String
+  parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
+  moduloId     String
+  modulo       IntegracaoConexaoModulo @relation(fields: [parceiroId, moduloId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "ALC_modulo_fk")
+  origemSha256 String @db.Char(64)
+  autorId      String
+  criadaEm     DateTime @default(now()) @db.Timestamptz(3)
+  expiraEm     DateTime @db.Timestamptz(3)
+  consumidaEm  DateTime? @db.Timestamptz(3)
+  revogadaEm   DateTime? @db.Timestamptz(3)
+
+  @@unique([parceiroId, id])
+  @@index([parceiroId, moduloId])
 }
 
 // INT-1.6: controle global do serviço, sem segredo nem relação navegável para tenant.

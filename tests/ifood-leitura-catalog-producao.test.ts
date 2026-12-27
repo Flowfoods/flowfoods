@@ -1,0 +1,261 @@
+import { describe, expect, it, vi } from 'vitest';
+import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import { Limitador } from '@/lib/integracoes/ifood/limitador';
+import { conferirCatalogProducao, type DependenciasCatalogProducao } from '@/lib/integracoes/ifood/leitura-catalog-producao';
+import { FalhaDeRede, type PedidoHttp } from '@/lib/integracoes/ifood/transporte';
+
+const alvo = { parceiroId: 'rede', conexaoId: 'conexao', lojaId: 'unidade', marcaId: 'marca',
+  merchantId: '00000000-0000-4000-8000-000000000001', appId: 'app', clientId: 'cliente-sintetico' };
+const entrada = { ...alvo, autorizacaoId: 'autorizacao' };
+const app = { alvo, provedor: 'IFOOD', ambiente: 'PRODUCAO', conexao: 'ATIVA', homologacao: 'HOMOLOGADO',
+  parceiroAtivo: true, lojaAtiva: true, marcaAtiva: true, revisaoConexao: 4, modulo: 'CATALOG',
+  modulos: ['CATALOG'], nomeDoSegredo: 'IFOOD_CATALOG_CLIENT_SECRET', moduloId: 'modulo',
+  estado: 'AUTORIZADO', autorizadoEm: 1, revisaoApp: 2, revisaoModulo: 3 };
+const catalogo = { catalogId: 'catalogo-ficticio', status: 'AVAILABLE', context: ['DEFAULT'], modifiedAt: 123.45 };
+const outro = '00000000-0000-4000-8000-000000000002';
+const resposta = (dados: unknown, status = 200) => ({ status, cabecalhos: {}, corpo: JSON.stringify(dados) });
+const acesso = resposta({ accessToken: 'token-sintetico', expiresIn: 3600 });
+
+function cenario(lista = resposta([catalogo])) {
+  const cadastro = structuredClone(app);
+  const origem = vi.fn<DependenciasCatalogProducao['origem']>(async () => cadastro);
+  let consumida = false;
+  const consumirUmaVez = vi.fn<DependenciasCatalogProducao['consumirUmaVez']>(async solic => {
+    if (consumida) return null;
+    consumida = true;
+    return { ...solic, expiraEm: 2000 };
+  });
+  const transporte = vi.fn(async (p: PedidoHttp) => p.metodo === 'POST' ? acesso : lista);
+  const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
+    INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64), IFOOD_CATALOG_CLIENT_SECRET: 'exemplo-sintetico' };
+  const d = { env, origem, consumirUmaVez, transporte, armazem: armazemEmMemoria(),
+    relogio: vi.fn(() => 1000), limitador: new Limitador() };
+  return { d, cadastro, executar: () => conferirCatalogProducao(entrada, d) };
+}
+
+describe('Leitura única de Catalog em produção com dependências sintéticas', () => {
+  it('consome uma única autorização antes do token e lê só os catálogos, sem Merchant', async () => {
+    const { d, executar } = cenario(resposta([catalogo, { ...catalogo, catalogId: 'outro',
+      groupId: 'grupo', merchantId: alvo.merchantId, status: 'UNAVAILABLE', modifiedAt: '2024-02-01T00:00:00Z' }]));
+    const [a, b] = await Promise.all([executar(), executar()]);
+    expect(a).toEqual({ codigo: 0, recibo: { estado: 'OBSERVADA', http: 200, catalogos: 2,
+      inicioGet: '1970-01-01T00:00:01.000Z', duracaoMs: 0 } });
+    expect(b.codigo).toBe(2);
+    expect(d.consumirUmaVez).toHaveBeenCalledWith({
+      autorizacaoId: entrada.autorizacaoId, operacao: 'LISTAR_CATALOGOS', origem: app,
+    });
+    expect(d.consumirUmaVez).toHaveBeenCalledBefore(d.transporte);
+    const base = 'https://merchant-api.ifood.com.br';
+    expect(d.transporte.mock.calls.map(([p]) => [p.metodo, p.url])).toEqual([
+      ['POST', base + '/authentication/v1.0/oauth/token'],
+      ['GET', base + '/catalog/v2.0/merchants/' + alvo.merchantId + '/catalogs'],
+    ]);
+    const [[token], [get]] = d.transporte.mock.calls;
+    expect(new URLSearchParams(token.corpo).get('clientId')).toBe(alvo.clientId);
+    expect(get.corpo).toBeUndefined();
+    expect(get.cabecalhos).toEqual({ Authorization: 'Bearer token-sintetico', Accept: 'application/json' });
+  });
+
+  it('aceita a conexão direta apenas com a mesma loja, conexão e merchant', async () => {
+    const { d } = cenario();
+    const direto = { ...alvo, marcaId: null };
+    d.origem.mockResolvedValue({ ...app, alvo: direto, marcaAtiva: null });
+    expect((await conferirCatalogProducao({ ...entrada, marcaId: null }, d)).codigo).toBe(0);
+    expect(d.transporte.mock.calls[1][0].url).toContain('/merchants/' + alvo.merchantId + '/catalogs');
+  });
+
+  it.each([
+    { marcaAtiva: true }, { alvo: { ...alvo, marcaId: null, merchantId: outro } },
+    { alvo: { ...alvo, marcaId: null, conexaoId: 'vizinha' } }, { alvo }, { estado: 'ATIVO' },
+  ])('vínculo direto não é curinga para marca, conexão ou operação (%#)', async troca => {
+    const { d } = cenario();
+    d.origem.mockResolvedValue({ ...app, alvo: { ...alvo, marcaId: null }, marcaAtiva: null, ...troca });
+    expect((await conferirCatalogProducao({ ...entrada, marcaId: null }, d)).codigo).toBe(2);
+    expect(d.consumirUmaVez).not.toHaveBeenCalled();
+    expect(d.transporte).not.toHaveBeenCalled();
+  });
+
+  it('preserva o HTTP e a duração de uma lista vazia sem confirmar cobertura', async () => {
+    const { d, executar } = cenario();
+    d.transporte.mockImplementation(async p => {
+      if (p.metodo === 'POST') return acesso;
+      d.relogio.mockReturnValue(1051);
+      return resposta([]);
+    });
+    expect(await executar()).toEqual({
+      codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'lista-vazia', http: 200, catalogos: null,
+        inicioGet: '1970-01-01T00:00:01.000Z', duracaoMs: 51 },
+    });
+  });
+
+  it('aceita o eco aninhado da mesma loja e preserva a caixa de identificadores opacos', async () => {
+    const { executar } = cenario(resposta([
+      { ...catalogo, catalogId: 'opaco/abc', merchant: { id: alvo.merchantId }, items: [{ name: 'Item' }] },
+      { ...catalogo, catalogId: 'opaco/ABC' },
+    ]));
+    expect(await executar()).toMatchObject({ codigo: 0, recibo: { catalogos: 2 } });
+  });
+
+  it.each([
+    null, {}, { ambiente: 'TEST' }, { homologacao: 'PENDENTE' }, { conexao: 'DESLIGADA' },
+    { parceiroAtivo: false }, { lojaAtiva: false }, { marcaAtiva: false }, { alvo: { ...alvo, marcaId: null } },
+    { modulo: 'MERCHANT' }, { revisaoConexao: 1001 },
+    { estado: 'SOLICITADO' }, { estado: 'PAUSADO' }, { estado: 'ERRO_PERMISSAO' },
+    { modulos: ['MERCHANT'] }, { modulos: ['CATALOG', 'MERCHANT'] }, { revisaoApp: 2001 },
+    { nomeDoSegredo: 'IFOOD_TEST_CLIENT_SECRET' }, { nomeDoSegredo: 'IFOOD_FIN_CLIENT_SECRET' },
+    ...Object.keys(alvo).map(k => ({ alvo: { ...alvo, [k]: k === 'merchantId' ? outro : 'divergente' } })),
+  ])('recusa cadastro ausente, bloqueado ou de outra origem (%#)', async divergencia => {
+    const { d, executar } = cenario();
+    d.origem.mockResolvedValue(divergencia && Object.keys(divergencia).length ? { ...app, ...divergencia } : divergencia);
+    expect((await executar()).codigo).toBe(2);
+    expect(d.consumirUmaVez).not.toHaveBeenCalled();
+    expect(d.transporte).not.toHaveBeenCalled();
+  });
+
+  it.each(['SERVICO_DA_INTEGRACAO', 'INTEGRACAO_IFOOD_ATIVA', 'INTEGRACAO_CHAVE_CIFRAGEM', 'IFOOD_CATALOG_CLIENT_SECRET'])(
+    'não consome autorização sem %s', async campo => {
+      const { d, executar } = cenario();
+      Object.assign(d.env, { [campo]: '', IFOOD_FIN_CLIENT_SECRET: 'outra-chave-ficticia' });
+      expect((await executar()).codigo).toBe(2);
+      expect(d.consumirUmaVez).not.toHaveBeenCalled();
+      expect(d.transporte).not.toHaveBeenCalled();
+    });
+
+  it('registra como inconclusiva a tentativa consumida que venceu entre o commit e a resposta', async () => {
+    const { d, executar } = cenario();
+    d.consumirUmaVez.mockImplementation(async p => ({ ...p, expiraEm: 1000 }));
+    expect(await executar()).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'autorizacao-vencida' } });
+    expect(d.transporte).not.toHaveBeenCalled();
+  });
+
+  it('registra a recusa confirmada pelo retorno nulo do consumo', async () => {
+    const { d, executar } = cenario();
+    d.consumirUmaVez.mockResolvedValue(null);
+    expect(await executar()).toMatchObject({ codigo: 2, recibo: { estado: 'RECUSADA', motivo: 'autorizacao' } });
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte).not.toHaveBeenCalled();
+  });
+
+  it('trata perda de resposta após o commit como inconclusiva sem repetir o consumo', async () => {
+    const { d, executar } = cenario();
+    const resultado = await conferirCatalogProducao(entrada, {
+      ...d,
+      async consumirUmaVez(p) {
+        await d.consumirUmaVez(p);
+        throw new Error('Detalhe privado da sessão.');
+      },
+    });
+    expect(resultado).toEqual({
+      codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'consumo', http: null,
+        inicioGet: null, duracaoMs: null, catalogos: null },
+    });
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect((await executar()).codigo).toBe(2);
+    expect(d.transporte).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, false, true, { expiraEm: 0 }, { autorizacaoId: 'outra' }, { operacao: 'PUBLICAR' },
+    { origem: { ...app, revisaoModulo: 4 } }, { origem: { ...app, alvo: { ...alvo, merchantId: outro } } },
+  ])('interrompe como inconclusiva se o retorno do consumo for inválido ou divergente (%#)', async troca => {
+    const { d, executar } = cenario();
+    d.consumirUmaVez.mockImplementation(async p => typeof troca === 'object'
+      ? { ...p, expiraEm: 2000, ...troca } : troca);
+    expect(await executar()).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'consumo' } });
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte).not.toHaveBeenCalled();
+  });
+
+  it.each([[2, 0], [3, 0], [4, 1], [5, 1], [6, 2]])('revalida após o consumo, antes de cada saída e antes do recibo (%i)', async (n, saidas) => {
+    const { d, cadastro, executar } = cenario();
+    d.origem.mockImplementation(async () => {
+      if (d.origem.mock.calls.length === n) cadastro.revisaoModulo++;
+      return cadastro;
+    });
+    expect(await executar()).toMatchObject({ codigo: 1, recibo: { catalogos: null } });
+    expect(d.transporte).toHaveBeenCalledTimes(saidas);
+  });
+
+  it.each(['revisaoApp', 'revisaoConexao', 'revisaoModulo'] as const)(
+    'não guarda token se %s mudar durante OAuth e autentica de novo sob nova autorização', async campo => {
+      const { d, cadastro, executar } = cenario();
+      d.transporte.mockImplementationOnce(async () => {
+        cadastro[campo]++;
+        return acesso;
+      });
+      expect((await executar()).codigo).toBe(1);
+      expect(d.armazem.dados.size).toBe(0);
+      expect(d.transporte).toHaveBeenCalledTimes(1);
+      d.consumirUmaVez.mockImplementationOnce(async p => ({ ...p, expiraEm: 2000 }));
+      expect((await conferirCatalogProducao({ ...entrada, autorizacaoId: 'nova' }, d)).codigo).toBe(0);
+      expect(d.transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST', 'POST', 'GET']);
+    });
+
+  it('interrompe a leitura se a credencial mudar durante OAuth', async () => {
+    const { d, executar } = cenario();
+    d.transporte.mockImplementationOnce(async () => {
+      d.env.IFOOD_CATALOG_CLIENT_SECRET = 'substituta-sintetica';
+      return acesso;
+    });
+    expect((await executar()).codigo).toBe(1);
+    expect(d.armazem.dados.size).toBe(0);
+    expect(d.transporte).toHaveBeenCalledTimes(1);
+  });
+
+  it('não emite recibo positivo após o vencimento durante o GET', async () => {
+    const { d, executar } = cenario();
+    d.transporte.mockImplementation(async p => {
+      if (p.metodo === 'POST') return acesso;
+      d.relogio.mockReturnValue(2000);
+      return resposta([catalogo]);
+    });
+    expect(await executar()).toMatchObject({ codigo: 1, recibo: { http: 200, catalogos: null } });
+  });
+
+  it('interrompe antes do GET se o prazo vencer entre a conferência e o envio', async () => {
+    const { d, executar, cadastro } = cenario();
+    d.origem.mockImplementation(async () => {
+      if (d.origem.mock.calls.length === 5) d.relogio.mockReturnValueOnce(1999).mockReturnValue(2000);
+      return cadastro;
+    });
+    expect(await executar()).toMatchObject({ codigo: 1, recibo: { inicioGet: null, http: null, catalogos: null } });
+    expect(d.transporte).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([202, 204, 401, 403, 404, 429, 502])('não repete a consulta nem renova o token após HTTP %i', async status => {
+    const { d, executar } = cenario(resposta([catalogo], status));
+    expect(await executar()).toMatchObject({ codigo: 1, recibo: { http: status, catalogos: null } });
+    expect((await executar()).codigo).toBe(2);
+    expect(d.transporte).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 429, 502])('não tenta novo OAuth nem atribui o HTTP %i do token ao catálogo', async status => {
+    const { d, executar } = cenario();
+    d.transporte.mockResolvedValue(resposta({}, status));
+    expect(await executar()).toMatchObject({ codigo: 1, recibo: { http: null, catalogos: null } });
+    expect(d.transporte).toHaveBeenCalledTimes(1);
+  });
+
+  it('mantém a autorização consumida sob timeout', async () => {
+    const { d, executar } = cenario();
+    d.transporte.mockResolvedValueOnce(acesso).mockRejectedValueOnce(new FalhaDeRede('tempo-esgotado'));
+    expect((await executar()).codigo).toBe(1);
+    expect((await executar()).codigo).toBe(2);
+    expect(d.transporte).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { error: 'privado' }, null, [catalogo, catalogo], [{ ...catalogo, merchantId: outro }],
+    [{ ...catalogo, merchant: { id: outro } }], [{ ...catalogo, items: [{ error: 'privado' }] }],
+    [{ ...catalogo, items: [{ merchantId: outro }] }],
+    [{ ...catalogo, items: [{ merchant: { id: outro } }] }],
+    [{ ...catalogo, items: [{ opcoes: [{ merchant: { id: outro } }] }] }],
+    [{ ...catalogo, catalogId: 'fa000000-0000-4000-8000-000000000001' },
+      { ...catalogo, catalogId: 'FA000000-0000-4000-8000-000000000001' }],
+    [{ ...catalogo, error: 'privado' }], [{ ...catalogo, success: false }], [{ ...catalogo, status: 'FAILED' }],
+    [{ ...catalogo, modifiedAt: 'inválido' }], [{ ...catalogo, catalogId: ' ' }],
+  ].map(dados => ({ dados })))('descarta erro de negócio, duplicidade e contrato inválido (%#)', async ({ dados }) => {
+    const resultado = await cenario(resposta(dados)).executar();
+    expect(resultado).toMatchObject({ codigo: 1, recibo: { http: 200, catalogos: null } });
+    expect(JSON.stringify(resultado)).not.toContain('privado');
+  });
+});

@@ -12,7 +12,7 @@
 import type { Prisma } from '@prisma/client';
 import { ehErroDeUnicidade, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { appPorId } from './apps';
-import { ehModulo, lerConexao, ROTULO_DO_MODULO, type CampoDaConexao, type Modulo } from './campos';
+import { ehModulo, lerConexao, lerIdDaLojaIfood, REFERENCIA_CATALOG, ROTULO_DO_MODULO, type CampoDaConexao, type Modulo } from './campos';
 import { ehAcaoDoModulo, porQueNao, ROTULO_DO_ESTADO, transicao, type AcaoDoModulo, type EstadoDoModulo } from './estados';
 
 export const MENSAGEM_LOJA_EXTERNA_EM_USO = 'Esta loja do iFood já está ligada a um parceiro. Desligue a ligação antiga antes de ligar aqui.';
@@ -174,7 +174,7 @@ export async function mudarModulo(
   moduloId: string,
   acao: unknown,
   autorNome: string,
-  o: { erro?: string; agora?: Date } = {},
+  o: { erro?: string; agora?: Date; conferiuCatalog?: boolean } = {},
 ): Promise<ResultadoDoModulo> {
   const nome = autorDe(autorNome);
   if (!nome) return { ok: false, erro: 'Falta quem fez a mudança.' };
@@ -184,7 +184,7 @@ export async function mudarModulo(
   if (acao === 'erro-permissao' && !erro) return { ok: false, erro: 'Diga qual foi o erro de permissão.' };
   const agora = o.agora ?? new Date();
   try {
-    return await mudarModuloNaTransacao(cliente, moduloId, acao, nome, erro, agora);
+    return await mudarModuloNaTransacao(cliente, moduloId, acao, nome, erro, agora, o.conferiuCatalog === true);
   } catch (e) {
     // O banco recusou (corrida com o desligar, app que perdeu a homologação): a frase dele, sem estourar (decisão 488).
     const frase = fraseDoBanco(e);
@@ -193,7 +193,7 @@ export async function mudarModulo(
   }
 }
 
-function mudarModuloNaTransacao(cliente: ClienteDoParceiro, moduloId: string, acao: AcaoDoModulo, nome: string, erro: string, agora: Date): Promise<ResultadoDoModulo> {
+function mudarModuloNaTransacao(cliente: ClienteDoParceiro, moduloId: string, acao: AcaoDoModulo, nome: string, erro: string, agora: Date, conferiuCatalog: boolean): Promise<ResultadoDoModulo> {
   return cliente.transacao(async (tx): Promise<ResultadoDoModulo> => {
     const m = await tx.integracaoConexaoModulo.findUnique({
       where: { id: moduloId },
@@ -203,6 +203,25 @@ function mudarModuloNaTransacao(cliente: ClienteDoParceiro, moduloId: string, ac
     if (m.conexao.estado !== 'ATIVA' && acao !== 'erro-permissao' && acao !== 'pausar') return { ok: false, erro: 'Esta integração está desligada.' };
     const para = transicao(m.estado, acao, m.conexao.ambiente);
     if (!para) return { ok: false, erro: porQueNao(m.estado, acao, m.conexao.ambiente) };
+    if (m.modulo === 'CATALOG') {
+      if (para === 'ATIVO') return { ok: false, erro: 'O cardápio admite somente consulta manual.' };
+      if (acao === 'autorizar') {
+        if (m.estado !== 'SOLICITADO' || !conferiuCatalog) {
+          return { ok: false, erro: 'Confira no iFood a aprovação deste app para a loja do pedido de acesso.' };
+        }
+        const app = await appPorId(m.appId);
+        if (!app || app.categoria !== 'CATALOG' || app.ambiente !== 'PRODUCAO' || app.estadoHomologacao !== 'HOMOLOGADO'
+          || app.nomeDoSegredo !== REFERENCIA_CATALOG || app.modulos.length !== 1 || app.modulos[0] !== 'CATALOG') {
+          return { ok: false, erro: 'Confira o cadastro e o parecer de produção do app Catálogo.' };
+        }
+        const vinculo = await tx.integracaoConexao.findFirst({
+          where: { modulos: { some: { id: m.id } }, provedor: 'IFOOD', ambiente: 'PRODUCAO', estado: 'ATIVA',
+            loja: { ativa: true }, OR: [{ marcaId: null }, { marca: { ativa: true } }] },
+          select: { idExterno: true },
+        });
+        if (!lerIdDaLojaIfood(vinculo?.idExterno)) return { ok: false, erro: 'Confira o vínculo ativo da loja no iFood.' };
+      }
+    }
     // Decisão 487: em produção, ativar (ou retomar) só com o app homologado pelo provedor; o banco confere de novo.
     if (para === 'ATIVO' && m.conexao.ambiente === 'PRODUCAO') {
       const app = await appPorId(m.appId);
@@ -210,7 +229,7 @@ function mudarModuloNaTransacao(cliente: ClienteDoParceiro, moduloId: string, ac
     }
     const data: Prisma.IntegracaoConexaoModuloUpdateManyMutationInput = { estado: para };
     if (acao === 'solicitar') data.solicitadoEm = agora;
-    if (acao === 'autorizar') Object.assign(data, { autorizadoEm: agora, verificadoEm: agora });
+    if (acao === 'autorizar') Object.assign(data, { autorizadoEm: agora, verificadoEm: m.modulo === 'CATALOG' ? null : agora });
     if (acao === 'ativar') Object.assign(data, { ativadoEm: agora, ativadoPorNome: nome, pausadoEm: null });
     if (acao === 'retomar') data.pausadoEm = null;
     if (acao === 'pausar') data.pausadoEm = agora;

@@ -35,6 +35,10 @@ const FINANCIAL_MENSAL = {
   namespace: 0x4646464d, aplicacao: 'flowfoods-financial-mensal',
   erro: () => new Error('Não foi possível manter a posse exclusiva da coleta Financial mensal.'),
 };
+const CATALOG_PRODUCAO = {
+  namespace: 0x46464350, aplicacao: 'flowfoods-catalog-prod',
+  erro: () => new Error('Não foi possível manter a posse exclusiva da leitura de Catalog.'),
+};
 type Rotina = { namespace: number; aplicacao: string; erro: () => Error };
 
 function urlDaPosse(valor: string, id: string, rotina: Rotina): string {
@@ -77,6 +81,11 @@ export async function comPossePedidoIfoodTest<T>(url: string, executar: (posse: 
 /** Coleta Financial mensal do worker: um processo por vez, inclusive durante a troca de containers no deploy. */
 export async function comPosseFinancialMensal<T>(url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {
   return comPosseDeSessao(FINANCIAL_MENSAL, url, executar);
+}
+
+/** O índice IntegracaoApp_catalog_referencia_unica limita o banco a um único aplicativo Catalog. */
+export async function comPosseCatalogProducao<T>(url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {
+  return comPosseDeSessao(CATALOG_PRODUCAO, url, executar);
 }
 
 async function comPosseDeSessao<T>(rotina: Rotina, url: string, executar: (posse: PosseAnalytics) => Promise<T>): Promise<T | null> {
