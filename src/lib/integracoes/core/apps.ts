@@ -107,6 +107,9 @@ export async function registrarApp(entrada: Record<string, unknown>, autorNome: 
     });
     return { ok: true, id: app.id };
   } catch (e) {
+    if (ehErroDeUnicidade(e) && lido.dados.categoria === 'CATALOG') {
+      return { ok: false, erros: { clientId: 'O Client ID ou a referência exclusiva do Catálogo já está em uso. Confira o cadastro existente.' } };
+    }
     if (ehErroDeUnicidade(e)) return { ok: false, erros: { clientId: 'Este Client ID já está cadastrado neste provedor e ambiente.' } };
     throw e;
   }

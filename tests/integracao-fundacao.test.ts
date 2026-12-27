@@ -88,6 +88,19 @@ describe('INT-1.1 · o app no provedor: só o nome da variável do cofre', () =>
     expect(lerApp({ ...base, ambiente: 'PRODUCAO', categoria: 'BI', nomeDoSegredo: 'IFOOD_TESTE_BI_CLIENT_SECRET' }).ok).toBe(true);
   });
 
+  it('reserva o app Catálogo para produção e não amplia os módulos de TEST', () => {
+    const catalogo = { provedor: 'IFOOD', ambiente: 'PRODUCAO', nome: 'Catálogo sintético', categoria: 'CATALOG',
+      clientId: 'catalogo-sintetico', nomeDoSegredo: 'IFOOD_CATALOG_CLIENT_SECRET', modulos: ['CATALOG'] };
+    expect(lerApp(catalogo)).toEqual({ ok: true, dados: catalogo });
+    expect(MODULOS_DA_CATEGORIA.TEST).toEqual(['ANALYTICS', 'FINANCIAL', 'REVIEW', 'MERCHANT']);
+    expect(lerApp({ ...base, modulos: ['CATALOG'] }).ok).toBe(false);
+    for (const mudanca of [
+      { ambiente: 'TEST' }, { nomeDoSegredo: 'IFOOD_FIN_CLIENT_SECRET' }, { modulos: ['MERCHANT'] },
+      { modulos: ['MERCHANT', 'CATALOG'] }, { categoria: 'BI', modulos: ['ANALYTICS'] },
+      { categoria: 'FINANCAS', modulos: ['FINANCIAL'] }, { categoria: 'AVALIACOES', modulos: ['REVIEW'] },
+    ]) expect(lerApp({ ...catalogo, ...mudanca }).ok).toBe(false);
+  });
+
   it('categoria × ambiente × módulos, como a política de homologação do iFood', () => {
     expect(lerApp({ ...base, ambiente: 'PRODUCAO' }).ok).toBe(false);
     expect(lerApp({ ...base, ambiente: 'PRODUCAO', nomeDoSegredo: 'IFOOD_BI_CLIENT_SECRET', categoria: 'BI' }).ok).toBe(true);

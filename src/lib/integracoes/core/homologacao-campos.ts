@@ -1,6 +1,7 @@
 /** Registro humano do parecer externo. Validar o formulário não homologa o app no iFood. */
 export function appAceitaParecer(a: { ambiente: string; categoria: string; modulos: readonly string[] }): boolean {
   if (a.ambiente !== 'PRODUCAO') return false;
+  if (a.categoria === 'CATALOG') return a.modulos.length === 1 && a.modulos[0] === 'CATALOG';
   if (a.categoria === 'BI') return a.modulos.length === 1 && a.modulos[0] === 'ANALYTICS';
   // O cadastro de Finanças admite Financial sozinho ou acompanhado de Merchant, em qualquer ordem.
   // Merchant sozinho não comprova que este app dispõe do módulo financeiro.
