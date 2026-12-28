@@ -19,6 +19,7 @@ import { resolverAlcance } from '@/lib/erp/permissoes';
 import * as erp from '@/app/erp/fichas/actions';
 import * as n1 from '@/app/rodolfo/(painel)/erp/[slug]/fichas/actions';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+import { termoRestritoNaClassificacao } from './erp-classificacao-isolamento-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 function registro(r: ResultadoGestaoClassificacao | null): RegistroDeClassificacao {
@@ -30,6 +31,19 @@ function formulario(nivel: string, nome: string, secaoId?: string) {
   for (const [campo, valor] of Object.entries({ intencao: 'criar', nivel, nome, ...(secaoId ? { secaoId } : {}), parceiroId: 'tenant-forjado-ignorado' })) form.set(campo, valor);
   return form;
 }
+
+it('aceita cmv em IDs conferidos sem encobrir campos restritos, texto ou IDs desconhecidos', () => {
+  const id = 'cficticiocmv0123456789012';
+  const dados = { registro: { id, secaoId: id } };
+  expect(termoRestritoNaClassificacao(dados, [id])).toBeNull();
+  expect(termoRestritoNaClassificacao(dados, [])).toBe('cmv');
+  expect(termoRestritoNaClassificacao({ id: id + 'extra' }, [id])).toBe('cmv');
+  expect(termoRestritoNaClassificacao({ mensagem: id }, [id])).toBe('cmv');
+  for (const campo of ['parceiroId', 'custo', 'preco', 'preço', 'CMV', 'centavos']) {
+    expect(termoRestritoNaClassificacao([{ registro: { [campo]: id } }], [id])).toBe(campo);
+    expect(termoRestritoNaClassificacao([{ mudancas: [{ campo }] }], [id])).toBe(campo);
+  }
+});
 
 describe.skipIf(!URL_TESTE)('Classificação · criação avulsa (Postgres real)', { timeout: 120_000 }, () => {
   let db: PrismaClient, perfil: PerfilDoBanco, a: ClienteDoParceiro, b: ClienteDoParceiro;
@@ -66,7 +80,7 @@ describe.skipIf(!URL_TESTE)('Classificação · criação avulsa (Postgres real)
     expect(eventos).toHaveLength(2);
     expect(eventos[0]).toMatchObject({ entidade: 'SecaoFicha', entidadeId: pai.id, acao: 'CRIOU', autorNome: 'Autor sintético', depois: { nome: pai.nome, ativa: true } });
     expect(eventos[1]).toMatchObject({ entidade: 'SubsecaoFicha', entidadeId: filha.registro.id, acao: 'CRIOU', autorNome: 'Autor da filha', depois: { secaoId: pai.id, secao: pai.nome, nome: 'Peixes avulsos' } });
-    expect(JSON.stringify(filha)).not.toMatch(/parceiroId|custo|preco|cmv|centavos/i);
+    expect(termoRestritoNaClassificacao(filha, [pai.id, filha.registro.id])).toBeNull();
   });
 
   it('reusa nomes ativos normalizados e não renomeia, avança versão ou repete histórico', async () => {
@@ -149,7 +163,7 @@ describe.skipIf(!URL_TESTE)('Classificação · criação avulsa (Postgres real)
     expect(await a.secaoFicha.findUnique({ where: { id: nova.registro.id } })).toMatchObject({ parceiroId: a.parceiroId });
     expect(await b.secaoFicha.findUnique({ where: { id: nova.registro.id } })).toBeNull();
     expect(atual.revalidar).toHaveBeenCalledWith('/erp/fichas', 'layout');
-    expect(JSON.stringify(r)).not.toMatch(/parceiroId|custo|preco|cmv|centavos/i);
+    expect(termoRestritoNaClassificacao(r, [nova.registro.id])).toBeNull();
     expect(await erp.acaoGerirClassificacao(r, formulario('secao', 'Criada pela action ERP'))).toMatchObject({ vez: 2, alterado: nova });
     expect(await a.historicoAlteracao.count({ where: { entidadeId: nova.registro.id } })).toBe(1);
   });

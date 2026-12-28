@@ -10,6 +10,7 @@ import { classificacaoVazia, type ClassificacaoDigitada, type PedidoGestaoClassi
 import { chaveDoNome } from '@/lib/erp/categoria-campos';
 import { listarHistorico } from '@/lib/erp/historico';
 import { cadastrarInsumoDeTeste, limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+import { termoRestritoNaClassificacao } from './erp-classificacao-isolamento-apoio';
 
 const URL_TESTE = process.env.ERP_DB_TESTE;
 const nova = (secao: string, subsecao?: string): ClassificacaoDigitada => ({ secao: { tipo: 'nova', nome: secao }, subsecao: subsecao ? { tipo: 'nova', nome: subsecao } : { tipo: 'nenhuma' } });
@@ -172,8 +173,15 @@ describe.skipIf(!URL_TESTE)('3A · seções e subseções (Postgres real)', { ti
     expect(permitido).toHaveLength(2);
     expect(JSON.stringify(permitido)).toContain('Histórico de seção');
     expect(JSON.stringify(permitido)).toContain('Histórico de filha');
-    expect(JSON.stringify(permitido)).not.toMatch(/preco|cmv|centavos|custo|parceiroId/i);
-    expect(permitido.flatMap(h => h.mudancas).map(m => m.campo)).not.toEqual(expect.arrayContaining(['id', 'secaoId', 'subsecaoId']));
+    const eventos = await a.historicoAlteracao.findMany({
+      where: { OR: de.map(({ entidade, ids }) => ({ entidade, entidadeId: { in: ids } })) },
+      select: { id: true },
+    });
+    const ids = eventos.map(e => e.id);
+    expect(permitido.map(h => h.id).sort()).toEqual([...ids].sort());
+    expect(termoRestritoNaClassificacao(permitido, ids)).toBeNull();
+    const campos = permitido.flatMap(h => h.mudancas.map(m => m.campo));
+    for (const campo of ['id', 'secaoId', 'subsecaoId']) expect(campos).not.toContain(campo);
   });
 
   it('dois cadastros concorrentes por nome convergem; duas versões concorrentes têm apenas um vencedor', async () => {
