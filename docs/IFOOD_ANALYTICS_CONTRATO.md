@@ -55,6 +55,19 @@ O Blueprint privado foi consultado; seu conteúdo não foi copiado para o reposi
   rotulado completo. Não calcula médias de médias, não mistura estados e não
   publica um dia parcial. Quantidade de pedidos vem de groupByKey.count.
 
+### Cancelamentos no painel diário
+
+Com todas as fontes e dias cobertos, o painel divide a soma dos pedidos
+`CANCELLED` pela soma de todos os pedidos do recorte. Por exemplo, uma vitrine
+com 1 cancelado em 2 pedidos e outra com 1 em 8 resultam em 2 de 10 (20%).
+A taxa fica indisponível sem pedidos, sem fontes, com cobertura parcial ou
+com situação nula ou diferente de `CONCLUDED` e `CANCELLED`.
+
+O agrupamento diário atual usa situação, canal, categoria e responsável pela
+entrega. Ele não identifica motivo, origem ou etapa do cancelamento. A
+distribuição de horários tem cobertura própria e não permite atribuir um
+cancelamento a uma hora.
+
 ## Pagamentos — INT-1.8C, versão 1
 
 O perfil `pagamentos` solicita `terms.paymentMethod.count`, sem `groupBy`,
@@ -118,9 +131,12 @@ por chave e contagem não negativa até MAX_SAFE; somas posteriores usam BigInt.
 Campos normalizados têm `{termo, ocorrencias}` com contagem decimal textual.
 O SQL reconfere os dois mapas contra o raw; JSON null não substitui SQL NULL.
 
-O rótulo de hora não promete conversão para Brasília: o fuso do recorte não
-documenta o fuso dos buckets. São horas reconhecidas apenas as chaves canônicas
-0–23; outras permanecem distintas. Não há zero implícito em horas ausentes.
+No painel, os índices de `0` a `23` sem zero à esquerda e as horas cheias de
+`00:00` a `23:00` representam horas de criação. O resumo soma as ocorrências
+de `9` e `09:00` na mesma hora. Termos como `09`, `9:00` e `09:15` permanecem
+distintos e entram no total. Horas ausentes não recebem zero. O fuso do
+recorte não comprova o fuso das horas recebidas. Não há conversão para Brasília.
+
 Primeiro pedido é por merchant. Mais de um merchant na mesma loja ERP não
 permite deduplicar pessoas, inferir retenção ou dizer clientes únicos.
 

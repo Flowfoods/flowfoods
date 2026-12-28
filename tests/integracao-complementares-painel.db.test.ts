@@ -116,6 +116,35 @@ describe.skipIf(!URL_TESTE)('INT-1.8D · horários e primeiro pedido com cobertu
       expect(consultas.some(s => s.includes('jsonb_array_elements(s."primeirosPedidos")'))).toBe(primeiro !== null);
     }
   });
+  it('duas vitrines somam horas equivalentes e calculam cancelamentos só com a base diária', async () => {
+    const a = await massa(), b = await massaFinanceira(db, inventario, { cliente: a.cliente, lojaId: a.lojaId });
+    await publicarFinanceiro(a, lider.posse, [bucketFinanceiro(10, 1), bucketFinanceiro(5, 1, { orderStatus: 'CANCELLED' })]);
+    await publicar(a, { '9': 4 });
+    const parcial = { estado: 'sem-dado', motivo: 'cobertura-parcial' };
+    expect(await ler(a)).toMatchObject({ painel: {
+      resumo: { indicadores: { cancelados: parcial, taxaCancelamento: parcial } },
+      complementares: { horarios: { total: parcial, distribuicao: parcial } },
+    } });
+
+    await publicarFinanceiro(b, lider.posse, [bucketFinanceiro(70, 7), bucketFinanceiro(5, 1, { orderStatus: 'CANCELLED' })]);
+    const indicadores = { pedidos: d('10'), cancelados: d('2'), taxaCancelamento: d({ numerador: '2', denominador: '10' }) };
+    expect(await ler(a)).toMatchObject({ painel: {
+      resumo: { indicadores },
+      complementares: { cobertura: { paresEsperados: 2, paresCobertos: 1 }, horarios: { total: parcial } },
+    } });
+
+    await publicar(b, { '09:00': 3, '09:15': 1, '23:00': 0 });
+    expect(await ler(a)).toMatchObject({ painel: {
+      resumo: { indicadores },
+      complementares: { cobertura: { completa: true }, horarios: { total: d('8'), distribuicao: d([
+        { termo: '9', ocorrencias: '7' }, { termo: '23', ocorrencias: '0' }, { termo: '09:15', ocorrencias: '1' },
+      ]) } },
+    } });
+    expect(await ler(a, a.cliente, al(a.lojaId), { merchants: [b.merchantId] })).toMatchObject({ painel: {
+      resumo: { indicadores: { taxaCancelamento: d({ numerador: '1', denominador: '8' }) } },
+      complementares: { horarios: { total: d('4') } },
+    } });
+  });
   it('duas origens preservam termos desconhecidos e exatidão sem inferir clientes únicos', async () => {
     const m = await massa(), outra = await massaFinanceira(db, inventario, { cliente: m.cliente, lojaId: m.lojaId });
     for (const x of [m, outra]) await publicar(x, { '14': Number.MAX_SAFE_INTEGER, ['__proto__']: 2, '01': 0 }, { true: 4, false: 6, null: 1 });
