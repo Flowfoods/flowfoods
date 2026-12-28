@@ -7,7 +7,9 @@ async function principal() {
   process.once('SIGINT', parar);
   process.once('SIGTERM', parar);
   try {
-    const { codigo, recibo } = await executarComandoCatalogProducao(process.argv.slice(2), {
+    const importarInventario = process.argv[2] === '--inventario';
+    const { codigo, recibo } = await executarComandoCatalogProducao(process.argv.slice(importarInventario ? 3 : 2), {
+      importarInventario,
       env: process.env, transporte: transporteFetch, signal: controle.signal,
     });
     if ('motivo' in recibo && recibo.motivo === 'parametros-invalidos') {

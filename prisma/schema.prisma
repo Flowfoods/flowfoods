@@ -667,6 +667,7 @@ model ParceiroFlow {
   erpIntegracaoConexoes       IntegracaoConexao[]
   erpIntegracaoConexaoModulos IntegracaoConexaoModulo[]
   erpAutorizacoesCatalog     AutorizacaoLeituraCatalog[]
+  erpInventariosCatalog      InventarioCatalogProducao[]
   erpIntegracaoExecucoes      IntegracaoExecucao[]
   erpIntegracaoPayloads       IntegracaoPayload[]
   erpIntegracaoSnapshots      IntegracaoSnapshot[]
@@ -3689,6 +3690,7 @@ model IntegracaoConexaoModulo {
 
   execucoes IntegracaoExecucao[]
   autorizacoesCatalog AutorizacaoLeituraCatalog[]
+  inventariosCatalog InventarioCatalogProducao[]
   consultasPeriodoReview ConsultaPeriodoReviewTest[]
   fontesFaturamento IntegracaoFaturamentoFonte[]
   recibosFinancial IntegracaoReciboFinancial[]
@@ -3713,9 +3715,25 @@ model AutorizacaoLeituraCatalog {
   expiraEm     DateTime @db.Timestamptz(3)
   consumidaEm  DateTime? @db.Timestamptz(3)
   revogadaEm   DateTime? @db.Timestamptz(3)
+  inventario   InventarioCatalogProducao?
 
   @@unique([parceiroId, id])
   @@index([parceiroId, moduloId])
+}
+
+// Uma captura imutável por autorização consumida, sem payload bruto ou referências a fichas.
+model InventarioCatalogProducao {
+  parceiroId    String
+  moduloId      String
+  autorizacaoId String
+  observadoEm   DateTime @default(now()) @db.Timestamptz(3)
+  dados         Json
+  parceiro      ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
+  modulo        IntegracaoConexaoModulo @relation(fields: [parceiroId, moduloId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "ICP_modulo_fk")
+  autorizacao   AutorizacaoLeituraCatalog @relation(fields: [parceiroId, autorizacaoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "ICP_autorizacao_fk")
+
+  @@id([parceiroId, autorizacaoId])
+  @@index([parceiroId, moduloId, observadoEm], map: "ICP_consulta_idx")
 }
 
 // INT-1.6: controle global do serviço, sem segredo nem relação navegável para tenant.

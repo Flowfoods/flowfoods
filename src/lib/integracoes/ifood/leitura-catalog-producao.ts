@@ -7,6 +7,7 @@ import { statusCatalog } from './catalog-item';
 import { chamadaDaListagemCatalog, conferirCatalogos } from './catalog-listagem';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { criarClienteIfood } from './http';
+import { lerInventario, type Inventario } from './inventario-producao';
 import type { Limitador } from './limitador';
 import type { Transporte } from './transporte';
 
@@ -28,7 +29,7 @@ const origem = z.strictObject({
   revisaoApp: instante, revisaoModulo: instante, revisaoConexao: instante,
 }).refine(o => (o.alvo.marcaId === null) === (o.marcaAtiva === null));
 export const consumoCatalog = z.strictObject({
-  autorizacaoId: id, operacao: z.literal('LISTAR_CATALOGOS'), origem,
+  autorizacaoId: id, operacao: z.enum(['LISTAR_CATALOGOS', 'IMPORTAR_INVENTARIO']), origem,
 });
 const permissao = consumoCatalog.extend({
   expiraEm: instante,
@@ -77,6 +78,17 @@ function contar(merchantId: string, dados: unknown) {
 }
 
 export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCatalogProducao) {
+  return executar(entrada, d, null);
+}
+
+type SalvarInventario = (cadastro: z.infer<typeof origem>, autorizacaoId: string, dados: Inventario) => Promise<boolean>;
+
+export function importarCatalogProducao(entrada: Pedido, d: DependenciasCatalogProducao, salvar: SalvarInventario) {
+  return executar(entrada, d, salvar);
+}
+
+// A seleção de operação é feita pelo comando, nunca pelo conteúdo recebido do iFood.
+async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar: SalvarInventario | null) {
   const leitura: { http: number | null; inicioGet: string | null; duracaoMs: number | null } = {
     http: null, inicioGet: null, duracaoMs: null,
   };
@@ -95,7 +107,9 @@ export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCa
     const tokenDesde = Math.max(cadastro.revisaoApp, cadastro.revisaoModulo, cadastro.revisaoConexao, cadastro.autorizadoEm);
     const agora = () => instante.parse(d.relogio());
     if (!isDeepStrictEqual(cadastro.alvo, destino) || tokenDesde > agora()) return falha('origem');
-    const solicitado = { autorizacaoId, operacao: 'LISTAR_CATALOGOS' as const, origem: cadastro };
+    const solicitado: z.infer<typeof consumoCatalog> = {
+      autorizacaoId, operacao: salvar ? 'IMPORTAR_INVENTARIO' : 'LISTAR_CATALOGOS', origem: cadastro,
+    };
     // A resposta pode se perder após o commit. Só null confirma que o consumo foi recusado.
     fase = 'consumo';
     const retorno = await d.consumirUmaVez(structuredClone(solicitado));
@@ -113,26 +127,39 @@ export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCa
       ambiente: cadastro.ambiente, homologacao: cadastro.homologacao };
     const chamada = chamadaDaListagemCatalog({ merchantId: destino.merchantId });
     const base = baseDaApiIfood(env);
+    const raiz = '/catalog/v2.0/merchants/' + destino.merchantId;
+    const visitadas = new Set<string>();
+    let esperada = base + chamada.caminho;
+    let primeiroGet: number | undefined;
     let autenticou = false;
     const transporte: Transporte = async p => {
-      if (leitura.inicioGet !== null || !await vigente()) throw new Error('Consulta bloqueada.');
-      if (!autenticou && p.metodo === 'POST' && p.url === base + '/authentication/v1.0/oauth/token') {
+      if (!await vigente()) throw new Error('Consulta bloqueada.');
+      if (!autenticou && !visitadas.size && p.metodo === 'POST' && p.url === base + '/authentication/v1.0/oauth/token') {
         autenticou = true;
         // O serviço grava o token ao receber a resposta. Não deixe uma revisão vencida entrar no cache.
         const resposta = await d.transporte(p).catch(() => { throw new Error('Autenticação interrompida.'); });
         if (resposta.status !== 200 || !await vigente()) throw new Error('Autenticação inconclusiva.');
         return resposta;
       }
-      if (p.metodo !== 'GET' || p.corpo !== undefined || p.url !== base + '/catalog/v2.0/merchants/' + destino.merchantId + '/catalogs') {
+      if (p.metodo !== 'GET' || p.corpo !== undefined || p.url !== esperada || visitadas.has(p.url)
+          || visitadas.size >= (salvar ? 400 : 1)) {
         throw new Error('Rota fora do escopo.');
       }
       const inicio = agora();
       if (!dentroDoPrazo(inicio)) throw new Error('Autorização fora do prazo.');
-      leitura.inicioGet = new Date(inicio).toISOString();
+      visitadas.add(p.url);
+      primeiroGet ??= inicio;
+      leitura.inicioGet ??= new Date(inicio).toISOString();
+      leitura.http = null;
+      const desde = primeiroGet;
       const resposta = await d.transporte(p).finally(() => {
-        leitura.duracaoMs = z.int().nonnegative().parse(agora() - inicio);
+        leitura.duracaoMs = z.int().nonnegative().parse(agora() - desde);
       });
       leitura.http = z.int().min(100).max(599).parse(resposta.status);
+      if (salvar && leitura.http === 200 && (/rel\s*=\s*"?next\b/i.test(resposta.cabecalhos.link ?? '')
+        || resposta.cabecalhos['x-next-page'] || resposta.cabecalhos['x-next-cursor'])) {
+        throw new Error('O catálogo tem outra página. Nenhum dado foi importado.');
+      }
       // O cliente renova em 401 mesmo com maxTentativas=1. Invalide só o token usado e pare.
       if (leitura.http === 401) {
         await tokens.invalidar(app, p.cabecalhos.Authorization.slice('Bearer '.length));
@@ -143,6 +170,28 @@ export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCa
     const opcoes = { transporte, limitador: d.limitador, env, relogio: agora };
     const tokens = new ServicoDeToken({ ...opcoes, armazem: d.armazem, emitidoDesde: tokenDesde, repetirAposLimite: false });
     const cliente = criarClienteIfood({ ...opcoes, app, tokens, maxTentativas: 1 });
+    if (salvar) {
+      const inventario = await lerInventario(destino.merchantId, async caminho => {
+        const rota = caminho.slice(raiz.length);
+        if (!caminho.startsWith(raiz + '/') || caminho.includes('..') ||
+          !/^\/(?:catalogs|catalogs\/[\w.~:-]+\/categories\?includeItems=false|categories\/[\w.~:-]+\/items|items\/[\w.~:-]+\/flat)$/.test(rota)) {
+          throw new Error('Rota de inventário inválida.');
+        }
+        esperada = base + caminho;
+        const resposta = await cliente.chamar({ metodo: 'GET', familia: 'catalog',
+          caminho: caminho.split('?')[0], consulta: rota.includes('?') ? { includeItems: 'false' } : undefined });
+        if (!resposta.ok || resposta.status !== 200) throw new Error('Leitura de inventário inconclusiva.');
+        return resposta.dados;
+      });
+      const itens = inventario.categorias.flatMap(c => c.itens);
+      if (!itens.length) return falha('sem-itens');
+      if (!await vigente()) return falha('origem-alterada');
+      if (!await salvar(cadastro, autorizacaoId, inventario)) return falha('gravacao');
+      return { codigo: 0, recibo: { estado: 'IMPORTADO', ...leitura, catalogos: 1, consultas: visitadas.size,
+        categorias: inventario.categorias.length, itens: itens.length,
+        produtos: new Set(itens.flatMap(i => i.produtoId ? [i.produtoId] : [])).size,
+        semProduto: itens.filter(i => !i.produtoId).length } };
+    }
     const resposta = await cliente.chamar(chamada);
     if (!resposta.ok || resposta.status !== 200) return falha('consulta');
     const catalogos = contar(destino.merchantId, resposta.dados);
