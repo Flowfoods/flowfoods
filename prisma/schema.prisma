@@ -668,6 +668,7 @@ model ParceiroFlow {
   erpIntegracaoConexaoModulos IntegracaoConexaoModulo[]
   erpAutorizacoesCatalog     AutorizacaoLeituraCatalog[]
   erpInventariosCatalog      InventarioCatalogProducao[]
+  erpVinculosInventarioCatalog VinculoInventarioCatalog[]
   erpIntegracaoExecucoes      IntegracaoExecucao[]
   erpIntegracaoPayloads       IntegracaoPayload[]
   erpIntegracaoSnapshots      IntegracaoSnapshot[]
@@ -1600,6 +1601,7 @@ model FichaTecnica {
   usadaComoSub   FichaItem[]         @relation("FichaSubficha")
   produtos       ProdutoVenda[]
   ordensProducao OrdemProducao[]
+  vinculosInventarioCatalog VinculoInventarioCatalog[]
   requisicoes    Requisicao[]
   itensDeLista   ListaProducaoItem[]
 
@@ -1656,6 +1658,7 @@ model ProdutoVenda {
   canais     ProdutoCanal[]
   embalagens ProdutoEmbalagem[]
   ofertasCatalog OfertaCatalogFicha[]
+  vinculosInventarioCatalog VinculoInventarioCatalog[]
 
   @@unique([parceiroId, id])
   @@unique([parceiroId, id, fichaId], map: "ProdutoVenda_tenant_id_ficha_key")
@@ -3731,9 +3734,36 @@ model InventarioCatalogProducao {
   parceiro      ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
   modulo        IntegracaoConexaoModulo @relation(fields: [parceiroId, moduloId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "ICP_modulo_fk")
   autorizacao   AutorizacaoLeituraCatalog @relation(fields: [parceiroId, autorizacaoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "ICP_autorizacao_fk")
+  vinculos      VinculoInventarioCatalog[]
 
   @@id([parceiroId, autorizacaoId])
+  @@unique([parceiroId, moduloId, autorizacaoId], map: "ICP_modulo_autorizacao_key")
   @@index([parceiroId, moduloId, observadoEm], map: "ICP_consulta_idx")
+}
+
+// Uma versão imutável por decisão humana. Remoções conservam a captura e o autor.
+model VinculoInventarioCatalog {
+  parceiroId    String
+  moduloId      String
+  autorizacaoId String
+  itemId        String
+  versao        Int
+  assinatura    String
+  produtoId     String?
+  fichaId       String?
+  produtoNome   String?
+  fichaNome     String?
+  autorId       String
+  autorNome     String
+  criadoEm      DateTime @default(now()) @db.Timestamptz(3)
+  parceiro      ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "VIC_parceiro_fk")
+  inventario    InventarioCatalogProducao @relation(fields: [parceiroId, moduloId, autorizacaoId], references: [parceiroId, moduloId, autorizacaoId], onDelete: Restrict, onUpdate: Restrict, map: "VIC_inventario_fk")
+  produto       ProdutoVenda? @relation(fields: [parceiroId, produtoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "VIC_produto_fk")
+  ficha         FichaTecnica? @relation(fields: [parceiroId, fichaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "VIC_ficha_fk")
+
+  @@id([parceiroId, moduloId, itemId, versao])
+  @@index([parceiroId, produtoId], map: "VIC_produto_idx")
+  @@index([parceiroId, fichaId], map: "VIC_ficha_idx")
 }
 
 // INT-1.6: controle global do serviço, sem segredo nem relação navegável para tenant.

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { salvarVinculo } from '@/app/rodolfo/(painel)/integracoes/[slug]/catalogo/acoes';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
+import { carregarRevisao, confirmarVinculo } from '@/lib/erp/vinculos-inventario';
 import { gravarInventario, lerInventarioSalvo, temInventarioSalvo } from '@/lib/integracoes/core/inventario-salvo';
 import { decidirLeituraCatalog, prepararDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
 import { executarComandoCatalogProducao } from '@/lib/integracoes/ifood/comando-catalog-producao';
@@ -14,7 +16,11 @@ import { criarAppCatalog, criarLojaCatalog, criarVinculoCatalog, limparCenarioCa
 import { perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
 const url = process.env.ERP_DB_TESTE;
-const teste = vi.hoisted(() => ({ db: null as PrismaClient | null }));
+const teste = vi.hoisted(() => ({ db: null as PrismaClient | null, sessao: vi.fn(), revalidar: vi.fn() }));
+vi.mock('next/cache', () => ({ revalidatePath: teste.revalidar }));
+vi.mock('@/lib/erp/contexto', async () => ({
+  exigirParceiro: teste.sessao, exigirPermissao: (await import('@/lib/erp/permissoes')).exigirPermissao,
+}));
 vi.mock('@/lib/erp/base', () => ({ baseDoErp: () => teste.db }));
 vi.mock('@/lib/db', async original => {
   const modulo = await original<typeof import('@/lib/db')>();
@@ -72,6 +78,189 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     const consumir = async () => expect(await consumirLeituraCatalog(pedido, db)).not.toBeNull();
     return { ctx, alvo, moduloId: modulo.id, gravar, consumir, origem, autorizacaoId };
   }
+
+  async function cardapio() {
+    const { ctx, moduloId, alvo, origem, consumir, autorizacaoId } = await cenario();
+    const { cliente, parceiro: { id: parceiroId } } = ctx;
+    const categoria = dados.categorias[0];
+    const base = { ...categoria.itens[0], status: 'AVAILABLE' as const, nome: null, codigoExterno: 'repetido' };
+    const captura: Inventario = { ...dados, grupoId: null, categorias: [
+      { ...categoria, itens: [base, { ...base, id: randomUUID(), pendencia: 'CONTEXTO_AMBIGUO' }] },
+      { ...categoria, id: randomUUID(), nome: 'Outra categoria', itens: [
+        { ...base, id: randomUUID(), codigoExterno: null },
+        { ...base, id: randomUUID(), produtoId: null, nomeProduto: null, pendencia: 'PRODUTO_DIVERGENTE' },
+        { ...base, id: randomUUID(), produtoId: null, nomeProduto: null },
+      ] },
+    ] };
+    await consumir();
+    expect(await gravarInventario(origem, autorizacaoId, captura, db)).toBe(true);
+    async function prato(nome: string, marcaId: string | null, tipo: 'PRATO' | 'PRE_PREPARO' = 'PRATO') {
+      const ficha = await cliente.fichaTecnica.create({ data: {
+        parceiroId, nome: 'Ficha ' + nome, tipo, rendimentoMilesimos: 1000, unidadeRendimento: 'UN',
+      } });
+      return cliente.produtoVenda.create({ data: { parceiroId, nome, fichaId: ficha.id, marcaId } });
+    }
+    const a = await prato('A', null);
+    const b = await prato('B', alvo.marcaId);
+    const consultar = async () => {
+      const tela = await carregarRevisao(ctx, moduloId);
+      if (!tela) throw new Error('Revisão de teste indisponível.');
+      return tela;
+    };
+    const { revisao } = await consultar();
+    const pedido = { revisao, produto: 0, versao: 0, confirmado: true as const, chave: '0-0' };
+    const confirmar = (mudancas: Record<string, unknown> = {}) => confirmarVinculo(ctx, moduloId, { ...pedido, ...mudancas });
+    const importar = async (novos: Inventario) => {
+      const id = randomUUID();
+      const entrada = { autorizacaoId: id, operacao: 'IMPORTAR_INVENTARIO', origem };
+      await cliente.autorizacaoLeituraCatalog.create({ data: {
+        id, parceiroId, moduloId, autorId: 'operador', origemSha256: identificarLeituraCatalog(entrada),
+        expiraEm: new Date(Date.now() + 60_000),
+      } });
+      expect(await consumirLeituraCatalog(entrada, db)).not.toBeNull();
+      expect(await gravarInventario(origem, id, novos, db)).toBe(true);
+    };
+    return { ctx, cliente, parceiroId, moduloId, pedido, captura, a, b, consultar, confirmar, importar, prato };
+  }
+
+  it('confirma por oferta, sem depender de SKU ou contexto, troca e remove sem apagar o histórico', async () => {
+    const { cliente, a, b, confirmar, consultar, pedido } = await cardapio();
+    expect((await Promise.all([confirmar(), confirmar()])).every(r => r.ok)).toBe(true);
+    expect(await cliente.vinculoInventarioCatalog.count()).toBe(1);
+    const tela = await consultar();
+    expect(tela.revisao).toBe(pedido.revisao);
+    expect(tela.estados['0-0']).toMatchObject({ vinculado: 0, versao: 1, desatualizado: false });
+    expect(tela.estados['1-0']).toMatchObject({ vinculado: null, versao: 0, historico: [] });
+    expect((await confirmar({ chave: '1-0' })).ok).toBe(true);
+    expect((await confirmar({ produto: 1 })).ok).toBe(false);
+    expect((await confirmar({ versao: 1, produto: 1 })).ok).toBe(true);
+    expect((await confirmar({ versao: 2, produto: null })).ok).toBe(true);
+    expect((await confirmar({ versao: 2, produto: null })).ok).toBe(true);
+    expect((await confirmar()).ok).toBe(false);
+    const final = await consultar();
+    expect(final.estados['0-0']).toMatchObject({ vinculado: null, desatualizado: false, versao: 3,
+      historico: [{ produto: null, ficha: null }, { produto: b.nome, ficha: 'Ficha B' }, { produto: a.nome, autor: 'Operador sintético' }] });
+    expect(final.estados['1-0'].vinculado).toBe(0);
+    expect(await cliente.vinculoInventarioCatalog.count()).toBe(4);
+    await expect(cliente.vinculoInventarioCatalog.deleteMany({})).rejects.toThrow();
+    await expect(cliente.vinculoInventarioCatalog.updateMany({ data: { autorNome: 'Alterado' } })).rejects.toThrow();
+    expect(await cliente.ofertaCatalogFicha.count()).toBe(0);
+  });
+
+  it('recusa escolha adulterada, oferta bloqueada, outro operador, parceiro, nível ou acesso sem escrita', async () => {
+    const { ctx, cliente, moduloId, confirmar, pedido, captura } = await cardapio();
+    for (const alteracao of [{ confirmado: false }, { confirmado: undefined }, { produto: -1 }, { produto: 2 }, { produto: null },
+      { produto: '0' }, { produtoId: randomUUID() }, { versao: 1 }, { revisao: '0'.repeat(64) },
+      ...['00-0', '0-1', '1-1', '1-2', '0-9', '2-0'].map(chave => ({ chave }))]) {
+      expect((await confirmar(alteracao)).ok).toBe(false);
+    }
+    const outro = await cenario();
+    for (const negado of [outro.ctx, { ...ctx, cliente: outro.ctx.cliente }, { ...ctx, podeEscrever: false },
+      { ...ctx, sessao: { ...ctx.sessao, userId: 'outro' } }, { ...ctx, bloqueio: 'Pausado' },
+      { ...ctx, alcance: { ...ctx.alcance, nivel: 'REDE' as const } }]) {
+      expect((await confirmarVinculo(negado, moduloId, pedido)).ok).toBe(false);
+    }
+    expect(await cliente.vinculoInventarioCatalog.count()).toBe(0);
+    expect((await confirmar()).ok).toBe(true);
+    expect(await outro.ctx.cliente.vinculoInventarioCatalog.count()).toBe(0);
+    const evento = await cliente.vinculoInventarioCatalog.findFirstOrThrow({});
+    for (const itemId of [captura.categorias[0].itens[1].id, captura.categorias[1].itens[1].id, randomUUID()]) {
+      await expect(cliente.vinculoInventarioCatalog.create({ data: { ...evento, itemId } })).rejects.toThrow();
+    }
+    await expect(cliente.vinculoInventarioCatalog.create({ data: { ...evento, versao: 3 } })).rejects.toThrow();
+    expect(await cliente.vinculoInventarioCatalog.count()).toBe(1);
+  });
+
+  it('revalida os pratos elegíveis, isola a marca e rejeita uma tela antiga mesmo com índice válido', async () => {
+    const { cliente, parceiroId, a, b, consultar, confirmar, prato } = await cardapio();
+    const marca = await cliente.marca.create({ data: { parceiroId, nome: 'Outra marca' } });
+    const terceiro = await prato('C', marca.id);
+    await prato('D', null, 'PRE_PREPARO');
+    expect((await consultar()).produtos.map(p => p.nome)).toEqual(['A', 'B']);
+    expect((await confirmar()).ok).toBe(true);
+    const evento = await cliente.vinculoInventarioCatalog.findFirstOrThrow({});
+    await expect(cliente.vinculoInventarioCatalog.create({ data: { ...evento, versao: 2, produtoId: terceiro.id,
+      produtoNome: terceiro.nome, fichaId: terceiro.fichaId, fichaNome: 'Ficha C' } })).rejects.toThrow();
+    await cliente.produtoCanal.create({ data: { parceiroId, produtoId: a.id, canal: 'IFOOD', ativo: false } });
+    expect((await confirmar({ chave: '1-0' })).ok).toBe(false);
+    const atual = await consultar();
+    expect(atual.produtos.map(p => p.nome)).toEqual(['B']);
+    expect(atual.estados['0-0']).toMatchObject({ vinculado: null, desatualizado: true });
+    expect((await confirmar({ versao: 1, revisao: atual.revisao })).ok).toBe(true);
+    await cliente.fichaTecnica.update({ where: { id: b.fichaId }, data: { ativa: false } });
+    expect((await consultar()).produtos).toEqual([]);
+    expect((await consultar()).estados['0-0'].desatualizado).toBe(true);
+  });
+
+  it('a ação usa a sessão, revalida só após sucesso e recusa remoção atribuída a uma captura sem a oferta', async () => {
+    const { cliente, ctx, pedido, moduloId, consultar, importar, captura } = await cardapio();
+    const { slug } = ctx.parceiro;
+    teste.sessao.mockResolvedValueOnce({ ...ctx, podeEscrever: false }).mockResolvedValueOnce(ctx);
+    expect((await salvarVinculo(slug, moduloId, pedido)).ok).toBe(false);
+    expect(teste.revalidar).not.toHaveBeenCalled();
+    expect((await salvarVinculo(slug, moduloId, pedido)).ok).toBe(true);
+    expect(teste.sessao).toHaveBeenCalledWith(slug);
+    expect(teste.revalidar).toHaveBeenCalledWith(`/rodolfo/integracoes/${slug}/catalogo`);
+    const evento = await cliente.vinculoInventarioCatalog.findFirstOrThrow({});
+    await importar({ ...captura, categorias: captura.categorias.slice(1) });
+    const { salvo, estados } = await consultar();
+    expect(estados['0-0'].vinculado).toBeNull();
+    await expect(cliente.vinculoInventarioCatalog.create({ data: { ...evento, versao: 2,
+      autorizacaoId: salvo.autorizacaoId, produtoId: null, produtoNome: null, fichaId: null, fichaNome: null,
+    } })).rejects.toThrow();
+    expect(await cliente.vinculoInventarioCatalog.count()).toBe(1);
+  });
+
+  it('reverte o evento se outra sessão mudar a ficha após a seleção e antes da trava', async () => {
+    const { ctx, cliente, a, moduloId, pedido } = await cardapio();
+    // A segunda conexão grava exatamente entre a conferência e o INSERT,
+    // sem temporizadores. Toda a persistência é feita pelos delegates reais.
+    const concorrente: ContextoDoParceiro = { ...ctx, cliente: { ...cliente,
+      transacao: (fn, opcoes) => cliente.transacao(tx => fn({
+        ...tx, vinculoInventarioCatalog: new Proxy({ ...tx.vinculoInventarioCatalog }, {
+          get(alvo, propriedade) {
+            if (propriedade !== 'create') return Reflect.get(alvo, propriedade);
+            return async (args: Parameters<typeof alvo.create>[0]) => {
+              await cliente.fichaTecnica.update({ where: { id: a.fichaId }, data: { modoPreparo: 'Preparo alterado' } });
+              return tx.vinculoInventarioCatalog.create(args);
+            };
+          },
+        }),
+      }), opcoes),
+    } };
+    expect((await confirmarVinculo(concorrente, moduloId, pedido)).ok).toBe(false);
+    expect(await cliente.fichaTecnica.findFirst({ where: { id: a.fichaId } })).toMatchObject({ modoPreparo: 'Preparo alterado' });
+    expect(await cliente.vinculoInventarioCatalog.count()).toBe(0);
+  });
+
+  it('serializa escolhas concorrentes e acompanha a identidade da oferta em nova leitura, nunca sua posição', async () => {
+    const { cliente, confirmar, consultar, importar, captura } = await cardapio();
+    const resultados = await Promise.all([confirmar(), confirmar({ produto: 1 })]);
+    expect(resultados.filter(r => r.ok)).toHaveLength(1);
+    const evento = await cliente.vinculoInventarioCatalog.findFirstOrThrow({});
+    const indice = (await consultar()).estados['0-0'].vinculado;
+    const novos = structuredClone(captura);
+    novos.categorias.reverse();
+    await importar(novos);
+    const depois = await consultar();
+    expect(depois.estados['0-0'].vinculado).toBeNull();
+    expect(depois.estados['1-0'].vinculado).toBe(indice);
+    expect((await confirmar()).ok).toBe(false);
+    await expect(cliente.vinculoInventarioCatalog.create({ data: { ...evento, versao: 2 } })).rejects.toThrow();
+    const item = novos.categorias[1].itens[0];
+    item.produtoId = randomUUID();
+    await importar(novos);
+    const mudanca = await consultar();
+    expect(mudanca.estados['1-0']).toMatchObject({ vinculado: null, desatualizado: true, versao: 1 });
+    expect((await confirmar({ chave: '1-0', versao: 1, revisao: mudanca.revisao })).ok).toBe(true);
+    item.pendencia = 'CONTEXTO_AMBIGUO';
+    await importar(novos);
+    const conflito = await consultar();
+    expect(conflito.estados['1-0']).toMatchObject({ vinculado: null, desatualizado: true, versao: 2 });
+    const atual = { chave: '1-0', versao: 2, revisao: conflito.revisao };
+    expect((await confirmar(atual)).ok).toBe(false);
+    expect((await confirmar({ ...atual, produto: null })).ok).toBe(true);
+  });
 
   it('exige consumo da operação correta e recusa campos estranhos sem gravação parcial', async () => {
     const a = await cenario('LISTAR_CATALOGOS');
