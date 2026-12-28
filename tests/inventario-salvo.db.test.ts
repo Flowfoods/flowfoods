@@ -117,7 +117,10 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     expect(await ctx.cliente.inventarioCatalogProducao.count()).toBe(0);
   });
 
-  it.each([200, 401, 429])('separa as duas decisões e importa só o lote completo (HTTP %i)', async status => {
+  it.each([
+    { status: 200, grupo: true }, { status: 200, grupo: false },
+    { status: 401, grupo: true }, { status: 429, grupo: true },
+  ])('separa decisões e importa só o lote completo (HTTP $status, grupo $grupo)', async ({ status, grupo }) => {
     const { ctx, alvo, moduloId, consumir, autorizacaoId } = await cenario('LISTAR_CATALOGOS');
     const { parceiroId, merchantId } = alvo;
     const raiz = 'https://merchant-api.ifood.com.br/catalog/v2.0/merchants/' + merchantId;
@@ -127,7 +130,7 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     const transporte = vi.fn(async (p: PedidoHttp) => {
       if (p.metodo === 'POST') return resposta({ accessToken: 'teste-local', expiresIn: 3600 });
       if (p.url === raiz + '/catalogs') return resposta([{
-        context: ['DEFAULT'], catalogId: 'cardapio', groupId: 'grupo', status: 'AVAILABLE', modifiedAt: 1, merchantId,
+        context: ['DEFAULT'], catalogId: 'cardapio', ...(grupo ? { groupId: 'grupo' } : {}), status: 'AVAILABLE', modifiedAt: 1, merchantId,
       }]);
       if (p.url === raiz + '/catalogs/cardapio/categories?includeItems=false') {
         return resposta([{ id: cat.id, name: cat.nome, index: 1, status: cat.status }]);
@@ -158,7 +161,7 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     expect(resultado.recibo.http).toBe(status);
     if (status === 200) {
       expect(resultado.recibo).toMatchObject({ estado: 'IMPORTADO', categorias: 1, produtos: 1, itens: 1, consultas: 3 });
-      expect((await lerInventarioSalvo(ctx, moduloId))?.dados).toEqual(dados);
+      expect((await lerInventarioSalvo(ctx, moduloId))?.dados).toEqual({ ...dados, grupoId: grupo ? 'grupo' : null });
     } else expect(await temInventarioSalvo(ctx, moduloId)).toBe(false);
     expect((await executar(id, true)).codigo).toBe(2);
     expect(transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST', 'GET', 'GET', 'GET']);
