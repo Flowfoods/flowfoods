@@ -465,23 +465,26 @@ export function FormDecisaoCatalog({ slug, pedido, loja }: { slug: string; pedid
   useFocoDoEnvio(estado, form);
   const { aberta, abrir, cancelar, abridor } = useConfirmacao();
   const revogar = pedido.acao === 'revogar';
+  const importar = pedido.acao === 'importar';
   return (
     <FormularioComAcao ref={form} action={enviar} className="space-y-2">
       {aberta ? (
         <>
           <input type="hidden" name="confirmado" value="sim" />
           <Confirmacao
-            titulo={revogar ? `Revogar a autorização de consulta de ${loja}?` : `Autorizar uma consulta de ${loja}?`}
+            titulo={revogar ? `Revogar a autorização de consulta de ${loja}?`
+              : importar ? `Importar categorias e produtos de ${loja}?` : `Autorizar uma consulta de ${loja}?`}
             detalhe={revogar ? 'A revogação impede o uso da autorização enquanto a consulta ainda não começou.'
+              : importar ? 'Uma importação manual em até 15 minutos. O ERP vai ler o catálogo padrão, categorias, itens e detalhes necessários (até 400 consultas) e guardar uma cópia para revisão. Não altera o iFood nem vincula fichas.'
               : 'Permite listar os catálogos desta loja uma vez nos próximos 15 minutos. A consulta é manual e não altera o cardápio.'}
-            confirmar={revogar ? 'Confirmar revogação' : 'Autorizar uma vez'}
+            confirmar={revogar ? 'Confirmar revogação' : importar ? 'Autorizar importação única' : 'Autorizar uma vez'}
             tipoConfirmar="submit"
             onCancelar={cancelar}
           />
         </>
       ) : (
         <button ref={abridor} type="button" onClick={abrir} className={classeDeBotao('secundario')}>
-          {revogar ? 'Revogar autorização de consulta' : 'Autorizar uma consulta'}
+          {revogar ? 'Revogar autorização de consulta' : importar ? 'Importar categorias e produtos' : 'Autorizar uma consulta'}
         </button>
       )}
       <Resposta estado={estado} />

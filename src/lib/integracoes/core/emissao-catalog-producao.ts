@@ -12,7 +12,7 @@ import { mudarModulo } from './conexoes';
 
 const id = z.string().regex(/^(?!--)[A-Za-z0-9_-]{1,128}$/);
 const pedido = z.strictObject({
-  moduloId: id, acao: z.enum(['emitir', 'revogar']), revisao: z.string().regex(/^[a-f0-9]{64}$/),
+  moduloId: id, acao: z.enum(['emitir', 'importar', 'revogar']), revisao: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type PedidoDecisaoCatalog = z.infer<typeof pedido>;
 const recusar = () => ({ ok: false as const, mensagem: 'Confira a loja e a autorização atual. Atualize a página antes de decidir novamente.' });
@@ -53,7 +53,8 @@ async function escopo(ctx: ContextoDoParceiro, moduloId: string) {
   if (!origem || origem.moduloId !== moduloId) return null;
   // O hash identifica a operação e a origem. O ID de uma nova autorização só é criado no aceite.
   const hash = identificarLeituraCatalog({ autorizacaoId: moduloId, operacao: 'LISTAR_CATALOGOS', origem });
-  return { hash, origem };
+  const inventario = identificarLeituraCatalog({ autorizacaoId: moduloId, operacao: 'IMPORTAR_INVENTARIO', origem });
+  return { hash, inventario, origem };
 }
 
 async function ultima(cliente: ClienteDoParceiro, moduloId: string) {
@@ -71,16 +72,20 @@ async function ultima(cliente: ClienteDoParceiro, moduloId: string) {
 
 /** A página autoriza uma decisão sobre a versão vista, inclusive se a anterior já foi usada.
  * A revogação continua disponível se o vínculo mudar ou a integração for bloqueada. */
-function proposta(ctx: ContextoDoParceiro, moduloId: string, anterior: Awaited<ReturnType<typeof ultima>>, hash?: string) {
+function proposta(ctx: ContextoDoParceiro, moduloId: string, anterior: Awaited<ReturnType<typeof ultima>>,
+  atual?: Awaited<ReturnType<typeof escopo>>) {
   const pendente = anterior?.estado === 'pendente';
-  if (!pendente && !hash) return null;
-  const revisao = createHash('sha256').update(JSON.stringify([
+  if (!pendente && !atual) return null;
+  const revisao = (hash?: string) => createHash('sha256').update(JSON.stringify([
     ctx.sessao.userId, ctx.parceiro.id, moduloId, anterior?.total, anterior?.id, anterior?.estado, pendente ? null : hash,
   ])).digest('hex');
-  const decisao: PedidoDecisaoCatalog = { moduloId, acao: pendente ? 'revogar' : 'emitir', revisao };
+  const decisao: PedidoDecisaoCatalog = { moduloId, acao: pendente ? 'revogar' : 'emitir', revisao: revisao(atual?.hash) };
+  const importar: PedidoDecisaoCatalog | null = !pendente && atual && pode(ctx.alcance, 'fichas.ver', { lojaId: atual.origem.alvo.lojaId })
+    ? { moduloId, acao: 'importar', revisao: revisao(atual.inventario) } : null;
+  const inventario = !!atual && anterior?.origemSha256 === atual.inventario;
   return {
-    decisao, anterior: anterior?.estado,
-    autorizacao: pendente && anterior.origemSha256 === hash && id.safeParse(anterior.id).success
+    decisao, importar, inventario, anterior: anterior?.estado,
+    autorizacao: pendente && (anterior.origemSha256 === atual?.hash || inventario) && id.safeParse(anterior.id).success
       ? { id: anterior.id, expiraEm: anterior.expiraEm } : null,
   };
 }
@@ -88,7 +93,7 @@ function proposta(ctx: ContextoDoParceiro, moduloId: string, anterior: Awaited<R
 export async function prepararDecisaoCatalog(ctx: ContextoDoParceiro, moduloId: string) {
   if (!nivel1(ctx) || !id.safeParse(moduloId).success) return null;
   const atual = await escopo(ctx, moduloId);
-  return proposta(ctx, moduloId, await ultima(ctx.cliente, moduloId), atual?.hash);
+  return proposta(ctx, moduloId, await ultima(ctx.cliente, moduloId), atual);
 }
 
 async function travarModulo(tx: ClienteDoParceiro, moduloId: string) {
@@ -132,7 +137,7 @@ export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: un
   if (!nivel1(ctx) || !dados.success || confirmado !== 'sim') return recusar();
   const { moduloId, acao, revisao } = dados.data;
   const parceiroId = ctx.parceiro.id;
-  const atual = acao === 'emitir' ? await escopo(ctx, moduloId) : null;
+  const atual = acao === 'revogar' ? null : await escopo(ctx, moduloId);
   try {
     return await ctx.cliente.transacao(async tx => {
       // Serializa decisões até entre processos. Releia o último aceite só depois de obter a trava.
@@ -140,8 +145,9 @@ export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: un
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${trava}, 0))::text AS trava`;
       if (!await travarModulo(tx, moduloId)) return recusar();
       const anterior = await ultima(tx, moduloId);
-      const esperado = proposta(ctx, moduloId, anterior, atual?.hash);
-      if (esperado?.decisao.revisao !== revisao || esperado.decisao.acao !== acao) return recusar();
+      const escolhas = proposta(ctx, moduloId, anterior, atual);
+      const esperado = acao === 'importar' ? escolhas?.importar : escolhas?.decisao;
+      if (esperado?.revisao !== revisao || esperado.acao !== acao) return recusar();
       if (acao === 'revogar') {
         if (!anterior) return recusar();
         const revogadas = await tx.sql`UPDATE "AutorizacaoLeituraCatalog" SET "revogadaEm" = clock_timestamp()
@@ -152,14 +158,15 @@ export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: un
         if (!atual || !await mesmaRevisao(tx, atual.origem)) return recusar();
         const emitidas = await tx.sql`
           INSERT INTO "AutorizacaoLeituraCatalog" (id, "parceiroId", "moduloId", "origemSha256", "autorId", "criadaEm", "expiraEm")
-          SELECT ${randomUUID()}, ${parceiroId}, ${moduloId}, ${atual.hash}, ${ctx.sessao.userId}, agora, agora + interval '15 minutes'
+          SELECT ${randomUUID()}, ${parceiroId}, ${moduloId}, ${acao === 'importar' ? atual.inventario : atual.hash}, ${ctx.sessao.userId}, agora, agora + interval '15 minutes'
             FROM (SELECT clock_timestamp() AS agora) t
            WHERE NOT EXISTS (SELECT 1 FROM "AutorizacaoLeituraCatalog" a WHERE a."parceiroId" = ${parceiroId}
              AND a."moduloId" = ${moduloId} AND a."consumidaEm" IS NULL AND a."revogadaEm" IS NULL AND a."expiraEm" > agora)
            RETURNING id`;
         if (emitidas.length !== 1) return recusar();
       }
-      const situacao = acao === 'emitir' ? 'Consulta única autorizada' : 'Autorização de consulta revogada';
+      const situacao = acao === 'importar' ? 'Importação única de categorias e produtos autorizada'
+        : acao === 'emitir' ? 'Consulta única autorizada' : 'Autorização de consulta revogada';
       await tx.historicoAlteracao.create({ data: {
         parceiroId, entidade: 'IntegracaoConexaoModulo', entidadeId: moduloId, acao: 'ALTEROU',
         autorNome: ctx.sessao.autorNome.trim().slice(0, 120), depois: { modulo: 'Cardápio', situacao },

@@ -16,6 +16,7 @@ import { listarApps } from '@/lib/integracoes/core/apps';
 import { ROTULO_DO_AMBIENTE, ROTULO_DO_MODULO } from '@/lib/integracoes/core/campos';
 import { conexoesDoParceiro } from '@/lib/integracoes/core/conexoes';
 import { prepararDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
+import { temInventarioSalvo } from '@/lib/integracoes/core/inventario-salvo';
 import { ROTULO_DO_ESTADO, transicao } from '@/lib/integracoes/core/estados';
 import { PageHeader } from '@/components/erp/ui/cabecalho';
 import { Aviso, Contagem, Painel, Selo, Vazio } from '@/components/erp/ui/superficies';
@@ -63,24 +64,33 @@ export default async function IntegracoesDoParceiroNoNivel1(
   const podeEscrever = ctx.podeEscrever;
   const catalogos = conexoes.flatMap(c => c.modulos.filter(m => m.modulo === 'CATALOG'));
   const consultas = new Map(await Promise.all(catalogos.map(async m => [m.id, await prepararDecisaoCatalog(ctx, m.id)] as const)));
+  const disponiveis = new Map(await Promise.all(catalogos.map(async m => [m.id, await temInventarioSalvo(ctx, m.id)] as const)));
   function consultaCatalogo(moduloId: string, c: (typeof conexoes)[number]) {
     const consulta = consultas.get(moduloId);
     if (!consulta) return null;
-    const { decisao, anterior, autorizacao } = consulta;
+    const { decisao, importar, inventario, anterior, autorizacao } = consulta;
+    const comando = inventario ? 'integracao:importar-inventario' : 'integracao:conferir-catalog-producao';
     const loja = [c.nomeExterno, c.loja.nome, c.marca?.nome, c.idCurto && 'iFood ' + c.idCurto, c.idExterno].filter(Boolean).join(' · ');
     return (
       <div className="space-y-2 text-[13px] text-suave">
         {autorizacao ? (
           <>
-            <p>Uma consulta autorizada até {QUANDO.format(autorizacao.expiraEm)} (horário de Brasília). Execute uma vez no console privado do worker em /app.</p>
+            <p>{inventario ? 'Importação autorizada até' : 'Uma consulta autorizada até'} {QUANDO.format(autorizacao.expiraEm)} (horário de Brasília). Execute uma vez no console privado do worker em /app.</p>
             <code className="block select-all break-all rounded-md bg-campo p-2 text-texto">
-              {`sh -c '. ./scripts/exportar-segredos.sh && npm run integracao:conferir-catalog-producao -- --parceiro ${parceiro.id} --autorizacao ${autorizacao.id}'`}
+              {`sh -c '. ./scripts/exportar-segredos.sh && npm run ${comando} -- --parceiro ${parceiro.id} --autorizacao ${autorizacao.id}'`}
             </code>
           </>
         ) : anterior === 'pendente' ? (
           <p>A loja ou o acesso mudou. Revogue a autorização pendente antes de solicitar outra.</p>
         ) : anterior && <p>A autorização anterior foi {anterior === 'vencida' ? 'encerrada por prazo' : anterior}.</p>}
-        <FormDecisaoCatalog key={decisao.revisao} slug={parceiro.slug} pedido={decisao} loja={loja} />
+        {disponiveis.get(moduloId) && (
+          <Link href={`${centralHref}/catalogo?modulo=${encodeURIComponent(moduloId)}`}
+            className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Revisar produtos e fichas técnicas</Link>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <FormDecisaoCatalog key={decisao.revisao} slug={parceiro.slug} pedido={decisao} loja={loja} />
+          {importar && <FormDecisaoCatalog key={importar.revisao} slug={parceiro.slug} pedido={importar} loja={loja} />}
+        </div>
       </div>
     );
   }
