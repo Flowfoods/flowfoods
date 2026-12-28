@@ -61,6 +61,22 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     expect(gravar).toHaveBeenCalledTimes(1);
   });
 
+  it('exibe somente indicadores fixos de repetição e distingue conflitos da terceira consulta', async () => {
+    const inicio = [resposta([catalogo]), resposta([categoria])];
+    const contextModifiers = ['DEFAULT', 'WHITELABEL'].map(catalogContext => ({ catalogContext, itemContextId: outro }));
+    const linha = { ...item, contextModifiers };
+    const products = [...envelope.products, ...envelope.products];
+    const repetida = { ...envelope, items: [linha, linha], products };
+    expect(await simular([...inicio, resposta(repetida)]))
+      .toMatchObject({ estado: 'IMPORTADO', consultas: 3, itens: 1, produtos: 1, produtoRepetido: true,
+        itemRepetido: true, contextoCompartilhado: true });
+    const conflito = { ...repetida, products: [...products, { id: outro, name: 'outro reservado' }] };
+    const gravar = vi.fn(async () => true);
+    expect(await simular([...inicio, resposta(conflito)], gravar))
+      .toMatchObject({ estado: 'INCONCLUSIVA', etapa: 'itens', consultas: 3, regra: 'contradicao', campo: 'products' });
+    expect(gravar).not.toHaveBeenCalled();
+  });
+
   it('distingue erro de campo de falha na gravação após vários retornos 200', async () => {
     const inicio = [resposta([catalogo]), resposta([categoria])];
     const falha = await simular([...inicio, resposta({ ...envelope, items: [{ ...item, id: 'reservado' }] })]);
