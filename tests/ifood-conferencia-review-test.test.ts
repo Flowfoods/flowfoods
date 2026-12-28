@@ -4,8 +4,9 @@ import type { AppDeIntegracao } from '@/lib/integracoes/core/apps';
 import { armazemEmMemoria, ServicoDeToken } from '@/lib/integracoes/ifood/auth';
 import { executarConferenciaReviewTest, type EvidenciaConferenciaReviewTest } from '@/lib/integracoes/ifood/conferencia-review-test';
 import { CAMINHO_DAS_LOJAS } from '@/lib/integracoes/ifood/leitura-test';
+import { conferirResumoReview } from '@/lib/integracoes/ifood/review-leitura';
 import { Limitador } from '@/lib/integracoes/ifood/limitador';
-import type { PedidoHttp, Transporte } from '@/lib/integracoes/ifood/transporte';
+import { FalhaDeRede, type PedidoHttp, type Transporte } from '@/lib/integracoes/ifood/transporte';
 
 const APP: AppDeIntegracao = {
   id: 'app-teste-registrado', provedor: 'IFOOD', ambiente: 'TEST', categoria: 'TEST', modulos: ['REVIEW'],
@@ -26,7 +27,7 @@ const API = '/review/v2.0/merchants/' + LOJA;
 const TOKEN_PATH = '/authentication/v1.0/oauth/token';
 const LISTA = API + '/reviews';
 const DETALHE = LISTA + '/' + AVALIACAO;
-const RESUMO = API + '/summary';
+const DISPENSADO = { estado: 'dispensado', http: null, requestId: null, origem: null };
 const DE = '2026-11-01T00:00:00-03:00';
 const ATE = '2026-11-25T23:59:59-03:00';
 const ARGUMENTOS = ['--app-id', APP.id, '--loja', LOJA.toUpperCase(), '--de', DE, '--ate', ATE];
@@ -57,7 +58,6 @@ function montar(opcoes: {
     [CAMINHO_DAS_LOJAS]: json([{ id: OUTRA_LOJA, name: 'Outra loja sintética' }, { id: LOJA.toUpperCase(), name: 'Loja sintética' }], 'lojas-1'),
     [LISTA]: json({ page: 0, size: 10, total: 1, pageCount: 1, reviews: [REVISAO] }, 'lista-1'),
     [DETALHE]: json({ ...REVISAO, merchant: { id: LOJA, name: 'Nome sintético na resposta' } }, 'detalhe-1'),
-    [RESUMO]: json({ totalReviewsCount: 18, validReviewsCount: 15, score: 4.1 }, 'resumo-1'),
     ...opcoes.respostas,
   };
   const pedidos: PedidoHttp[] = [];
@@ -140,7 +140,7 @@ describe('guardas da conferência Review TEST', () => {
   });
 });
 
-it('confere apenas a primeira página, um detalhe devolvido e o resumo com o mesmo token', async () => {
+it('confere a primeira página e um detalhe com o mesmo token e dispensa o resumo em TEST', async () => {
   const reviews = [REVISAO, ...Array.from({ length: 9 }, (_, i) => ({
     ...REVISAO, id: 'ab72fb80-5546-4ebd-8c2a-00000000001' + i,
   }))];
@@ -155,12 +155,12 @@ it('confere apenas a primeira página, um detalhe devolvido e o resumo com o mes
       lojas: { estado: 'loja-confirmada', lojasRecebidas: 2, http: 200, requestId: 'lojas-1' },
       listagem: { estado: 'observada', avaliacoesRecebidas: 10, total: 11, paginas: 2, http: 200, requestId: 'lista-1' },
       detalhe: { estado: 'conferido', http: 200, requestId: 'detalhe-1' },
-      resumo: { estado: 'conferido', totalAvaliacoes: 18, avaliacoesValidas: 15, notaDisponivel: true, http: 200, requestId: 'resumo-1' },
+      resumo: DISPENSADO,
     },
   });
   expect(m.buscarApp).toHaveBeenCalledExactlyOnceWith(APP.id);
   expect(m.registrar).toHaveBeenCalledExactlyOnceWith(prova);
-  expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE, RESUMO]);
+  expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
   for (const pedido of m.pedidos.slice(1)) {
     expect(pedido.metodo).toBe('GET');
     expect(pedido.corpo).toBeUndefined();
@@ -170,7 +170,8 @@ it('confere apenas a primeira página, um detalhe devolvido e o resumo com o mes
     page: '1', pageSize: '10', addCount: 'true', dateFrom: '2026-11-01T03:00:00.000Z',
     dateTo: '2026-11-26T02:59:59.000Z', sort: 'DESC', sortBy: 'CREATED_AT',
   });
-  expect(new URL(m.pedidos[4].url).search).toBe('');
+  expect(new URL(m.pedidos[3].url).search).toBe('');
+  expect(prova.passos.resumo).toEqual(DISPENSADO);
   for (const privado of [SEGREDO, TOKEN, APP.nome, APP.clientId, OUTRA_LOJA, AVALIACAO, COMENTARIO,
     'Nome sintético', 'pessoa@example.invalid', 'id-consumidor-sintetico', 'Resposta sintética privada', 'Loja sintética']) {
     expect(JSON.stringify(r)).not.toContain(privado);
@@ -178,14 +179,13 @@ it('confere apenas a primeira página, um detalhe devolvido e o resumo com o mes
   }
 });
 
-it('distingue janela vazia de uma página sem contagens e consulta o resumo em ambas', async () => {
+it('distingue janela vazia de uma página sem contagens, sem recorrer ao resumo', async () => {
   for (const [contagem, dados, codigo] of [
     ['vazia', { total: 0, pageCount: 0 }, 0],
     ['contagem-incompleta', { total: 0 }, 1],
   ] as const) {
     const m = montar({ respostas: {
       [LISTA]: json({ page: 0, size: 10, reviews: [], ...dados }),
-      [RESUMO]: json({ totalReviewsCount: 0, score: 0 }),
     } });
     const r = await m.executar();
     expect(r.codigo).toBe(codigo);
@@ -194,33 +194,24 @@ it('distingue janela vazia de uma página sem contagens e consulta o resumo em a
       passos: {
         listagem: { estado: contagem, avaliacoesRecebidas: 0, total: 0, paginas: codigo === 0 ? 0 : null },
         detalhe: { estado: 'sem-avaliacao-na-pagina' },
-        resumo: { estado: 'conferido', totalAvaliacoes: 0, avaliacoesValidas: null, notaDisponivel: false },
+        resumo: DISPENSADO,
       },
     });
-    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, RESUMO]);
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA]);
     expect(m.registrar).toHaveBeenCalledOnce();
   }
 });
 
 describe('conferência por amostra sem pedido', () => {
-  it.each([
-    { caso: 'nota zero isolada', dados: { score: 0 }, vazia: false },
-    { caso: 'agregados nulos', dados: { totalReviewsCount: null, validReviewsCount: null, score: null }, vazia: true },
-  ])('não confirma o recorte com resumo sem métricas ($caso)', async ({ dados, vazia }) => {
-    const m = montar({ respostas: {
-      ...(vazia ? { [LISTA]: json({ page: 1, size: 10, total: 0, pageCount: 0, reviews: [] }) } : {}),
-      [RESUMO]: json(dados, 'resumo-vazio'),
-    } });
+  it.each([404, 429])('preserva o HTTP %i do detalhe sem confundi-lo com a dispensa do resumo', async http => {
+    const m = montar({ respostas: { [DETALHE]: json({}, 'detalhe-falhou', http) } });
     const r = await m.executar();
     expect(r.codigo).toBe(1);
-    expect(evidencia(r)).toMatchObject({
-      resultado: 'inconclusiva',
-      passos: {
-        listagem: { estado: vazia ? 'vazia' : 'observada' },
-        resumo: { estado: 'sem-metricas', http: 200, requestId: 'resumo-vazio',
-          totalAvaliacoes: null, avaliacoesValidas: null, notaDisponivel: false },
-      },
-    });
+    expect(evidencia(r)).toMatchObject({ resultado: 'inconclusiva', passos: {
+      listagem: { estado: 'observada' }, detalhe: { estado: 'erro-http', http, requestId: 'detalhe-falhou' },
+      resumo: DISPENSADO,
+    } });
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
     expect(m.registrar).toHaveBeenCalledExactlyOnceWith(evidencia(r));
   });
 
@@ -237,7 +228,7 @@ describe('conferência por amostra sem pedido', () => {
     expect(r.codigo).toBe(1);
     expect(evidencia(r)).toMatchObject({ resultado: 'inconclusiva', passos: {
       listagem: { estado: 'erro-contrato', codigoContrato: codigo, http: 200 },
-      detalhe: { estado: 'nao-consultado' }, resumo: { estado: 'nao-consultado' },
+      detalhe: { estado: 'nao-consultado' }, resumo: DISPENSADO,
     } });
     expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA]);
   });
@@ -257,24 +248,23 @@ describe('conferência por amostra sem pedido', () => {
     const r = await m.executar();
     expect(r.codigo).toBe(1);
     expect(evidencia(r)).toMatchObject({ resultado: 'inconclusiva', passos: {
-      detalhe: { estado: 'erro-contrato', codigoContrato: codigo, http: 200 }, resumo: { estado: 'nao-consultado' },
+      detalhe: { estado: 'erro-contrato', codigoContrato: codigo, http: 200 }, resumo: DISPENSADO,
     } });
     expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
     expect(JSON.stringify(m.registrar.mock.calls)).not.toContain(AVALIACAO);
   });
 
-  it('aceita página 1, instantes equivalentes, campos opcionais ausentes e zero explícito', async () => {
+  it('aceita página 1, instantes equivalentes e campos opcionais ausentes', async () => {
     const item = { id: AVALIACAO, createdAt: REVISAO.createdAt, replies: [] };
     const m = montar({ respostas: {
       [LISTA]: json({ page: 1, size: 10, total: 1, pageCount: 1, reviews: [item] }),
       [DETALHE]: json({ ...item, merchant: { id: LOJA }, createdAt: '2026-11-12T18:10:05.123450-03:00' }),
-      [RESUMO]: json({ validReviewsCount: 0 }),
     } });
     const r = await m.executar();
     expect(r.codigo).toBe(0);
     expect(evidencia(r)).toMatchObject({ resultado: 'amostra-conferida', passos: {
       listagem: { paginaInformada: 1 }, detalhe: { estado: 'conferido' },
-      resumo: { estado: 'conferido', avaliacoesValidas: 0, totalAvaliacoes: null, notaDisponivel: false },
+      resumo: DISPENSADO,
     } });
   });
 });
@@ -288,10 +278,10 @@ it('mantém uma página com avaliações e contagens ausentes como inconclusiva 
     passos: {
       listagem: { estado: 'contagem-incompleta', avaliacoesRecebidas: 1, total: null, paginas: 1 },
       detalhe: { estado: 'conferido' },
-      resumo: { estado: 'conferido' },
+      resumo: DISPENSADO,
     },
   });
-  expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE, RESUMO]);
+  expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
 });
 
 it('para no Merchant se a loja for ausente ou a lista estiver fora do contrato', async () => {
@@ -358,7 +348,7 @@ it('renova um token vencido pelo serviço compartilhado antes da primeira consul
   await emitirToken(m.armazem, () => AGORA - 3_700_000, 'token-antigo-de-fixture');
   const r = await m.executar();
   expect(r.codigo).toBe(0);
-  expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE, RESUMO]);
+  expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
   expect(m.pedidos[1].cabecalhos.Authorization).toBe('Bearer ' + TOKEN);
 });
 
@@ -378,7 +368,7 @@ it('preserva o recibo e a auditoria se outra execução gravar um token entre Me
     lojas: { estado: 'loja-confirmada', http: 200, requestId: 'lojas-1' },
     listagem: { estado: 'autenticacao-inconclusiva', http: null, requestId: null },
     detalhe: { estado: 'nao-consultado' },
-    resumo: { estado: 'nao-consultado' },
+    resumo: DISPENSADO,
   });
   expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS]);
   expect(m.registrar).toHaveBeenCalledExactlyOnceWith(evidencia(r));
@@ -393,7 +383,7 @@ it.each([
   const m = montar({ respostas: { [DETALHE]: json({ ...REVISAO, ...campos }, 'pessoa@example.invalid') } });
   const r = await m.executar();
   expect(r.codigo).toBe(1);
-  expect(evidencia(r).passos).toMatchObject({ detalhe: { estado, http: 200, requestId: null }, resumo: { estado: 'nao-consultado' } });
+  expect(evidencia(r).passos).toMatchObject({ detalhe: { estado, http: 200, requestId: null }, resumo: DISPENSADO });
   expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
   expect(JSON.stringify(r)).not.toContain(OUTRA_LOJA);
   expect(JSON.stringify(r)).not.toContain(OUTRA_AVALIACAO);
@@ -407,19 +397,16 @@ it('informa falha de contrato na listagem em HTTP 200 e não consulta detalhe ou
   expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA]);
 });
 
-it('distingue resumo indisponível de zero com a listagem vazia confirmada', async () => {
-  const m = montar({ respostas: {
-    [LISTA]: json({ page: 0, size: 10, total: 0, pageCount: 0, reviews: [] }),
-    [RESUMO]: json({ error: { message: COMENTARIO } }, 'resumo-404', 404),
+it('separa a ausência de resposta HTTP de uma dispensa explícita no recibo', async () => {
+  const m = montar({ aposPedido: caminho => {
+    if (caminho === LISTA) throw new FalhaDeRede('tempo-esgotado');
   } });
   const r = await m.executar();
   expect(r.codigo).toBe(1);
-  expect(evidencia(r)).toMatchObject({
-    resultado: 'inconclusiva',
-    passos: { listagem: { estado: 'vazia' }, resumo: { estado: 'indisponivel', http: 404, requestId: 'resumo-404' } },
-  });
-  expect(evidencia(r).passos.resumo).not.toHaveProperty('totalAvaliacoes');
-  expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, RESUMO]);
+  expect(evidencia(r)).toMatchObject({ resultado: 'inconclusiva', passos: {
+    listagem: { estado: 'sem-resposta', http: null }, detalhe: { estado: 'nao-consultado' }, resumo: DISPENSADO,
+  } });
+  expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA]);
 });
 
 it('devolve o recibo sanitizado se a auditoria falhar', async () => {
@@ -465,7 +452,7 @@ describe('conferência da avaliação de um pedido específico', () => {
         pedido: { sha256: sha256(PEDIDO), paginasConferidas: 2, cobertura: 'completa', localizacao: 'localizada', reviewSha256: sha256(AVALIACAO) },
         passos: {
           detalhe: { estado: 'conferido', http: 200, criadaEm: detalhe.createdAt, nota: 2 },
-          resumo: { estado: 'conferido', totalAvaliacoes: 18, nota: 4.1 },
+          resumo: DISPENSADO,
         },
       },
     });
@@ -477,7 +464,7 @@ describe('conferência da avaliação de um pedido específico', () => {
         dateFrom: '2026-11-01T03:00:00.000Z', dateTo: '2026-11-26T02:59:59.000Z', sort: 'ASC', sortBy: 'CREATED_AT',
       });
     }
-    expect(m.caminhos().filter(c => c.startsWith(LISTA + '/'))).toEqual([DETALHE]);
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, LISTA, DETALHE]);
     expect(m.registrar).toHaveBeenCalledExactlyOnceWith(evidencia(r));
     const registro = JSON.stringify([r, m.registrar.mock.calls]);
     for (const privado of [PEDIDO, OUTRO_PEDIDO, AVALIACAO, OUTRA_AVALIACAO, COMENTARIO,
@@ -505,11 +492,11 @@ describe('conferência da avaliação de um pedido específico', () => {
         resultado: 'inconclusiva',
         pedido: { cobertura: 'completa', localizacao: 'localizada' },
         passos: {
-          resumo: { estado: 'conferido' },
+          resumo: DISPENSADO,
           detalhe: { http: 200, estado: 'erro-contrato', codigoContrato: 'DIVERGENCIA' },
         },
       } });
-      expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, RESUMO, LISTA, DETALHE]);
+      expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
       expect(m.registrar).toHaveBeenCalledExactlyOnceWith(evidencia(r));
       const registro = JSON.stringify([r, m.registrar.mock.calls]);
       for (const privado of [PEDIDO, AVALIACAO, COMENTARIO, 'pessoa@example.invalid', 'NOT_REPLIED', 'PRIVATE']) {
@@ -552,15 +539,13 @@ describe('conferência da avaliação de um pedido específico', () => {
     } });
   });
 
-  it('registra divergência no detalhe mesmo com o resumo da loja indisponível', async () => {
-    const m = montar({ respostas: {
-      [LISTA]: pagina([alvo]), [DETALHE]: json({ ...detalhe, replies: [{ from: 'MERCHANT' }] }),
-      [RESUMO]: json({}, 'resumo-ausente', 404),
-    } });
+  it('preserva o 404 do detalhe do pedido no próprio passo', async () => {
+    const m = montar({ respostas: { [LISTA]: pagina([alvo]), [DETALHE]: json({}, 'ausente', 404) } });
     const r = await m.executar(argumentos);
     expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva', passos: {
-      resumo: { estado: 'indisponivel', http: 404 }, detalhe: { estado: 'erro-contrato', codigoContrato: 'DIVERGENCIA' },
+      resumo: DISPENSADO, detalhe: { estado: 'erro-http', http: 404, requestId: sha256('ausente') },
     } } });
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
   });
 
   it('confirma a ausência no pedido com a resposta vazia numerada a partir de um', async () => {
@@ -574,16 +559,15 @@ describe('conferência da avaliação de um pedido específico', () => {
   });
 
   it('protege os UUIDs também quando o provedor os devolve nos cabeçalhos de correlação', async () => {
-    const idResumo = AVALIACAO.toUpperCase();
+    const idLista = AVALIACAO.toUpperCase();
     const idDetalhe = PEDIDO.toUpperCase();
     const m = montar({ respostas: {
-      [RESUMO]: json({ totalReviewsCount: 1 }, idResumo),
-      [LISTA]: pagina([alvo]),
+      [LISTA]: json({ page: 0, size: tamanho, total: 1, pageCount: 1, reviews: [alvo] }, idLista),
       [DETALHE]: json(detalhe, idDetalhe),
     } });
     const r = await m.executar(argumentos);
     expect(r).toMatchObject({ codigo: 0, evidencia: { passos: {
-      resumo: { requestId: sha256(idResumo) }, detalhe: { requestId: sha256(idDetalhe) },
+      listagem: { requestId: sha256(idLista) }, detalhe: { requestId: sha256(idDetalhe) },
     } } });
     expect(m.registrar).toHaveBeenCalledExactlyOnceWith(evidencia(r));
     const registro = JSON.stringify([r, m.registrar.mock.calls]).toLowerCase();
@@ -601,7 +585,7 @@ describe('conferência da avaliação de um pedido específico', () => {
     const r = await m.executar(argumentos);
     expect(r).toMatchObject({
       codigo: 1, evidencia: { resultado: 'inconclusiva', passos: {
-        detalhe: { http: 200, estado: 'erro-identidade' }, resumo: { estado: 'conferido' },
+        detalhe: { http: 200, estado: 'erro-identidade' }, resumo: DISPENSADO,
       } },
     });
   });
@@ -619,58 +603,32 @@ describe('conferência da avaliação de um pedido específico', () => {
     const r = await m.executar(argumentos);
     expect(r).toMatchObject({ codigo: 1, evidencia: {
       resultado: 'inconclusiva', pedido: { localizacao },
-      passos: { detalhe: { http: null }, resumo: { estado: 'conferido' } },
+      passos: { detalhe: { http: null }, resumo: DISPENSADO },
     } });
     expect(evidencia(r).pedido?.motivoIndeterminacao).toBe(motivo);
     expect(m.caminhos().filter(c => c.startsWith(LISTA + '/'))).toEqual([]);
   });
 
-  it('conserva o detalhe do pedido mesmo quando o resumo da loja retorna 404', async () => {
+  it('confirma o detalhe do pedido sem inventar métricas ou recibo HTTP para o resumo', async () => {
     const m = montar({ respostas: {
       [LISTA]: pagina([{ ...REVISAO, orderId: PEDIDO }]),
       [DETALHE]: json({ ...REVISAO, order: { id: PEDIDO }, merchant: { id: LOJA } }),
-      [RESUMO]: json({ error: { message: COMENTARIO } }, 'resumo-404', 404),
     } });
     const r = await m.executar(argumentos);
-    expect(r).toMatchObject({ codigo: 1, evidencia: {
-      resultado: 'inconclusiva', pedido: { localizacao: 'localizada' },
-      passos: { detalhe: { estado: 'conferido', http: 200 }, resumo: { estado: 'indisponivel', http: 404 } },
+    expect(r).toMatchObject({ codigo: 0, evidencia: {
+      resultado: 'pedido-conferido', pedido: { localizacao: 'localizada' },
+      passos: { detalhe: { estado: 'conferido', http: 200 } },
     } });
-    expect(evidencia(r).passos.resumo).not.toHaveProperty('notaDisponivel');
-    expect(evidencia(r).passos.resumo).not.toHaveProperty('totalAvaliacoes');
-  });
-
-  it.each([
-    { caso: 'merchantId de outra loja', dados: { totalReviewsCount: 1, merchantId: OUTRA_LOJA }, estado: 'erro-identidade' },
-    { caso: 'merchant.id conflitante', dados: { totalReviewsCount: 1, merchantId: LOJA, merchant: { id: OUTRA_LOJA } }, estado: 'erro-identidade' },
-    { caso: 'agregados nulos', dados: { totalReviewsCount: null, validReviewsCount: null, score: null }, estado: 'sem-metricas' },
-    { caso: 'apenas nota zero', dados: { score: 0 }, estado: 'sem-metricas' },
-    { caso: 'mais avaliações válidas que o total', dados: { totalReviewsCount: 1, validReviewsCount: 2 }, estado: 'erro-contrato' },
-    { caso: 'nota sem avaliações válidas', dados: { validReviewsCount: 0, score: 5 }, estado: 'erro-contrato' },
-    { caso: 'nota com total zero', dados: { totalReviewsCount: 0, score: 5 }, estado: 'erro-contrato' },
-  ])('mantém o detalhe confirmado e o resultado inconclusivo para resumo com $caso', async ({ dados, estado }) => {
-    const m = montar({ respostas: {
-      [LISTA]: pagina([alvo]), [DETALHE]: json(detalhe), [RESUMO]: json(dados),
-    } });
-    const r = await m.executar(argumentos);
-    expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva', passos: {
-      resumo: { http: 200, estado }, detalhe: { http: 200, estado: 'conferido' },
-    } } });
-  });
-
-  it('conserva a contagem zero explícita do resumo', async () => {
-    const m = montar({ respostas: { [LISTA]: pagina([]), [RESUMO]: json({ totalReviewsCount: 0, score: 0 }) } });
-    const r = await m.executar(argumentos);
-    expect(r).toMatchObject({ codigo: 1, evidencia: { pedido: { localizacao: 'ausente' }, passos: {
-      resumo: { estado: 'conferido', totalAvaliacoes: 0, notaDisponivel: false },
-    } } });
+    expect(evidencia(r).passos.resumo).toEqual(DISPENSADO);
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, DETALHE]);
+    expect(m.registrar).toHaveBeenCalledExactlyOnceWith(evidencia(r));
   });
 
   it.each([0, 6])('recusa o detalhe do pedido com nota fora da escala (%i)', async score => {
     const m = montar({ respostas: { [LISTA]: pagina([alvo]), [DETALHE]: json({ ...detalhe, score }) } });
     const r = await m.executar(argumentos);
     expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva', passos: {
-      detalhe: { http: 200, estado: 'erro-contrato' }, resumo: { estado: 'conferido' },
+      detalhe: { http: 200, estado: 'erro-contrato' }, resumo: DISPENSADO,
     } } });
     expect(evidencia(r).passos.detalhe).not.toHaveProperty('nota');
   });
@@ -685,7 +643,7 @@ describe('conferência da avaliação de um pedido específico', () => {
       ? pagina(avaliacoesDeOutrosPedidos(1), 51) : segunda });
     const r = await m.executar(argumentos);
     expect(r).toMatchObject({ codigo: 1, evidencia: { resultado: 'inconclusiva',
-      pedido: { localizacao: 'indeterminada', motivoIndeterminacao: motivo }, passos: { resumo: { estado: 'conferido' } } } });
+      pedido: { localizacao: 'indeterminada', motivoIndeterminacao: motivo }, passos: { resumo: DISPENSADO } } });
     expect(m.caminhos().filter(c => c.startsWith(LISTA + '/'))).toEqual([]);
   });
 
@@ -720,15 +678,49 @@ describe('conferência da avaliação de um pedido específico', () => {
       resultado: 'inconclusiva', pedido: { localizacao: 'indeterminada', cobertura: 'parcial' },
       passos: { listagem: { http: 200, estado: 'erro-contrato', codigoContrato: 'ESQUEMA' } },
     } });
-    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, RESUMO, LISTA]);
+    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA]);
     expect(JSON.stringify(m.registrar.mock.calls)).not.toContain(COMENTARIO);
   });
 
-  it.each([401, 403])('interrompe o modo por pedido após uma recusa %i no resumo', async http => {
-    const m = montar({ respostas: { [RESUMO]: json({}, 'recusa-resumo', http) } });
-    const r = await m.executar(argumentos);
-    expect(r.codigo).toBe(1);
-    expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, RESUMO]);
-    expect(evidencia(r).passos.resumo).toMatchObject({ estado: 'acesso-negado', http });
+  it.each([401, 403, 429])('interrompe o modo por pedido após HTTP %i na listagem ou no detalhe', async http => {
+    for (const passo of ['listagem', 'detalhe'] as const) {
+      const recusa = json({}, 'recusa', http);
+      const m = montar({ respostas: {
+        [LISTA]: passo === 'listagem' ? recusa : pagina([alvo]), [DETALHE]: recusa,
+      } });
+      const r = await m.executar(argumentos);
+      expect(r.codigo).toBe(1);
+      expect(m.caminhos()).toEqual([TOKEN_PATH, CAMINHO_DAS_LOJAS, LISTA, ...(passo === 'detalhe' ? [DETALHE] : [])]);
+      expect(evidencia(r).passos[passo]).toMatchObject({
+        estado: http === 429 ? 'erro-http' : 'acesso-negado', http, requestId: sha256('recusa'),
+      });
+      expect(evidencia(r).passos.resumo).toEqual(DISPENSADO);
+    }
+  });
+});
+
+// O contrato genérico permanece disponível para ler agregados fora da conferência TEST.
+describe('resumo por loja em dados sintéticos', () => {
+  const ler = (dados: unknown) => conferirResumoReview({ merchantId: LOJA }, dados);
+
+  it.each([
+    { score: 0 },
+    { totalReviewsCount: null, validReviewsCount: null, score: null },
+  ])('mantém a ausência de métricas em %j', dados => {
+    expect(ler(dados)).toMatchObject({ totalAvaliacoes: null, avaliacoesValidas: null, nota: null });
+  });
+
+  it.each([
+    { dados: { totalReviewsCount: 1, merchantId: OUTRA_LOJA }, codigo: 'IDENTIDADE' },
+    { dados: { totalReviewsCount: 1, merchantId: LOJA, merchant: { id: OUTRA_LOJA } }, codigo: 'IDENTIDADE' },
+    { dados: { totalReviewsCount: 1, validReviewsCount: 2 }, codigo: 'DIVERGENCIA' },
+    { dados: { validReviewsCount: 0, score: 5 }, codigo: 'DIVERGENCIA' },
+    { dados: { totalReviewsCount: 0, score: 5 }, codigo: 'DIVERGENCIA' },
+  ])('recusa agregados incompatíveis em $dados', ({ dados, codigo }) => {
+    expect(() => ler(dados)).toThrow(expect.objectContaining({ codigo }));
+  });
+
+  it('conserva a contagem zero explícita do resumo', () => {
+    expect(ler({ totalReviewsCount: 0, score: 0 })).toMatchObject({ totalAvaliacoes: 0, nota: null });
   });
 });

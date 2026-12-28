@@ -205,7 +205,7 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
       await expect(page.locator('body')).not.toContainText(textoAtualA);
     }
     await conferirCasos(2, 2);
-    expect(origem.leituras).toEqual({ lista: 4, resumo: 4 });
+    expect(origem.leituras).toEqual({ lista: 4, resumo: 0 });
   } finally {
     await revisao.close();
     const parceiros = await db.parceiroFlow.findMany({ where: { slug: { in: [slug, slugVizinho] } }, select: { id: true } });

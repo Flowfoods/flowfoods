@@ -82,12 +82,11 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const ler = async () => (await lerConsultaPeriodoReviewTest(ctx, lojaId))?.recibo;
     const chamadas: string[] = [];
     const gerar = async (notas: Array<number | null>, opcoes: {
-      resumo?: number; falhaSegunda?: boolean; duplicar?: boolean; limitar?: 'oauth/token' | 'merchants' | 'reviews' | 'summary'; retryAfter?: string;
-      divergir?: boolean; foraDoPeriodo?: boolean; semContagem?: boolean; duranteResumo?: () => Promise<void>; remote?: boolean; signal?: AbortSignal
+      falhaSegunda?: number; duplicar?: boolean; limitar?: 'oauth/token' | 'merchants' | 'reviews'; retryAfter?: string;
+      divergir?: boolean; foraDoPeriodo?: boolean; semContagem?: boolean; duranteLista?: () => Promise<void>; remote?: boolean; signal?: AbortSignal
       camposDoItem?: (indice: number) => Record<string, unknown>;
       paginaInformada?: (pagina: number) => number;
       respostaDaLista?: { status: number; corpo: string };
-      dadosDoResumo?: { totalReviewsCount?: number; validReviewsCount?: number; score?: number };
     } = {}) => {
       const avaliacoes = notas.map((score, indice) => ({
         id: randomUUID(), merchantId, createdAt: dia + 'T18:00:00Z', score,
@@ -116,22 +115,21 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
           expect(endereco.searchParams.get('dateFrom')).toBe(dia + 'T03:00:00.000Z');
           expect(endereco.searchParams.get('dateTo')).toBe('2026-11-02T02:59:59.999999999Z');
           const n = Number(endereco.searchParams.get('page')), inicio = (n - 1) * 50;
+          await opcoes.duranteLista?.();
           if (opcoes.respostaDaLista) return { ...opcoes.respostaDaLista, cabecalhos: {} };
-          if (opcoes.falhaSegunda && n === 2) return json({}, 503);
+          if (opcoes.falhaSegunda && n === 2) return json({}, opcoes.falhaSegunda);
           return json({
             reviews: avaliacoes.slice(inicio, inicio + 50), page: opcoes.paginaInformada?.(n) ?? inicio, size: 50,
             ...(!opcoes.semContagem && { total: avaliacoes.length, pageCount: Math.ceil(avaliacoes.length / 50) })
           });
         }
-        expect(caminho.endsWith('/summary')).toBe(true);
-        await opcoes.duranteResumo?.();
-        const dados = opcoes.dadosDoResumo ?? { totalReviewsCount: 80, validReviewsCount: 75, score: 4.8 };
-        return json({ merchantId, ...dados }, opcoes.resumo);
+        throw new Error('Rota inesperada na consulta de Avaliações TEST.');
       };
       await processarUmaConsultaPeriodoReviewTest(parceiro.id, {
         env, transporte, armazem: armazemEmMemoria(),
         buscarApp: id => banco.integracaoApp.findUnique({ where: { id } })
       }, banco, opcoes.signal);
+      expect(chamadas.some(c => c.endsWith('/summary'))).toBe(false);
     };
     return { ctx, entrada, solicitar, ler, gerar, cliente, modulo, chamadas, lojaId };
   }
@@ -202,7 +200,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
       const inicio = Date.now();
       expect(await q.solicitar()).toEqual({ ok: true });
       let prazo = 0;
-      await q.gerar([4], { duranteResumo: async () => {
+      await q.gerar([4], { duranteLista: async () => {
         const consulta = await q.cliente.consultaPeriodoReviewTest.findFirst({ where: { estado: 'EM_EXECUCAO' } });
         prazo = consulta?.expiraEm?.getTime() ?? 0;
       } });
@@ -226,7 +224,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     } finally { await banco.$disconnect(); }
   });
 
-  it('deduplica formulários e workers; concilia duas páginas e separa o resumo de três meses', async () => {
+  it('deduplica formulários e workers e conclui duas páginas sem repetir Merchant nem pedir o resumo', async () => {
     const q = await preparar();
     expect(await Promise.all([q.solicitar(), q.solicitar()])).toEqual([{ ok: true }, { ok: true }]);
     expect(await q.cliente.consultaPeriodoReviewTest.count()).toBe(1);
@@ -235,9 +233,12 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const resultado = await q.ler();
     expect(resultado).toMatchObject({
       estado: 'CONCLUIDA', cobertura: 'COMPLETA', paginas: 2, total: 52, distribuicao: [1, 0, 0, 49, 1], semNota: 1,
-      totalResumo: 80, validasResumo: 75, notaResumo: 4.8, httpLista: 200, httpResumo: 200
+      httpMerchant: 200, httpLista: 200, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null, motivo: null
     });
-    expect(q.chamadas.filter(c => c.endsWith('/reviews'))).toHaveLength(2);
+    expect(q.chamadas).toEqual([
+      expect.stringMatching(/\/oauth\/token$/), '/merchant/v1.0/merchants',
+      expect.stringMatching(/\/reviews$/), expect.stringMatching(/\/reviews$/),
+    ]);
     expect(JSON.stringify(resultado)).not.toMatch(/conteudo-pessoal|merchantId|fixture-token/);
     expect(await q.solicitar()).toMatchObject({ ok: false });
     expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: resultado!.id })).toEqual({ ok: true });
@@ -375,16 +376,18 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await aprovarRascunhoCasoReviewTest(q.ctx, c, { revisao: 3 })).toMatchObject({ ok: false });
   });
   const paginaVazia = { page: 1, size: 10, total: 0, pageCount: 0, reviews: [] };
-  it('confere a página vazia numerada em 1 e mantém independente o resumo 404', async () => {
+  it('confere a página vazia numerada em 1 sem atribuir uma nota ou um HTTP ao resumo', async () => {
     const q = await preparar();
     await q.solicitar();
-    await q.gerar([], { resumo: 404, respostaDaLista: {
+    await q.gerar([], { respostaDaLista: {
       status: 200, corpo: JSON.stringify(paginaVazia)
     } });
     expect(await q.ler()).toMatchObject({
       estado: 'CONCLUIDA', cobertura: 'COMPLETA', total: 0, distribuicao: [0, 0, 0, 0, 0], semNota: 0,
-      paginas: 1, httpLista: 200, httpResumo: 404, totalResumo: null, validasResumo: null, notaResumo: null
+      paginas: 1, httpLista: 200, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null, motivo: null
     });
+    expect(q.chamadas).toHaveLength(3);
+    expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
     expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toMatchObject({ itens: [], total: 0, paginas: 0, pagina: 1 });
   });
   it.each([
@@ -405,18 +408,17 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
   });
 
-  it.each([
-    { totalReviewsCount: 1, validReviewsCount: 2 },
-    { validReviewsCount: 0, score: 5 },
-    { totalReviewsCount: 0, score: 5 },
-  ])('preserva a lista e descarta as métricas de um resumo contraditório (%j)', async dadosDoResumo => {
+  it('descarta a lista quando o serviço é interrompido durante a resposta da última página', async () => {
     const q = await preparar();
     await q.solicitar();
-    await q.gerar([5], { dadosDoResumo });
+    const controle = new AbortController();
+    await q.gerar([5], { signal: controle.signal, duranteLista: async () => controle.abort() });
     expect(await q.ler()).toMatchObject({
-      estado: 'INCONCLUSIVA', cobertura: 'COMPLETA', total: 1, distribuicao: [0, 0, 0, 0, 1],
-      httpLista: 200, httpResumo: 200, totalResumo: null, validasResumo: null, notaResumo: null,
+      estado: 'INDISPONIVEL', cobertura: null, total: null, distribuicao: null,
+      httpLista: 200, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null,
     });
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toBeNull();
+    expect(q.chamadas).toHaveLength(3);
   });
 
   it('descarta a contagem e a caixa se um item da segunda página sinalizar erro', async () => {
@@ -437,14 +439,14 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
   });
 
-  it('preserva uma avaliação publicada de cinco estrelas quando o resumo retorna 404', async () => {
+  it('preserva a avaliação publicada de cinco estrelas sem inferir a nota da loja', async () => {
     const q = await preparar();
     await q.solicitar();
-    await q.gerar([5], { resumo: 404, camposDoItem: () => ({ status: 'PUBLISHED' }) });
+    await q.gerar([5], { camposDoItem: () => ({ status: 'PUBLISHED' }) });
     const leitura = await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId);
     expect(leitura?.recibo).toMatchObject({
       estado: 'CONCLUIDA', cobertura: 'COMPLETA', total: 1, distribuicao: [0, 0, 0, 0, 1], semNota: 0,
-      paginas: 1, httpLista: 200, httpResumo: 404, totalResumo: null, validasResumo: null, notaResumo: null,
+      paginas: 1, httpLista: 200, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null, motivo: null,
     });
     expect(leitura?.caixa?.itens).toMatchObject([{ nota: 5, status: 'PUBLISHED' }]);
     expect(JSON.stringify(leitura)).not.toMatch(/avaliacaoId|merchantId|conteudo-pessoal/);
@@ -587,6 +589,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     { status: 200, corpo: '{}', motivo: /fora do formato esperado/ },
     { status: 200, corpo: 'corpo-ficticio-invalido', motivo: /corpo da listagem não pôde ser interpretado/ },
     { status: 400, corpo: '{}', motivo: /não confirmou a listagem/ },
+    { status: 404, corpo: '{}', motivo: /não confirmou a listagem/ },
   ])('guarda o HTTP $status e a causa de uma lista sem cobertura ($motivo)', async ({ status, corpo, motivo }) => {
     const q = await preparar();
     await q.solicitar(); await q.gerar([], { respostaDaLista: { status, corpo } });
@@ -596,27 +599,28 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toBeNull();
     expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
   });
-  it.each(['lista', 'resumo'])('preserva somente o HTTP quando a autorização falha em %s', async etapa => {
+  it.each([1, 2])('descarta toda a lista quando a página %i retorna 403', async pagina => {
     const q = await preparar();
     await q.solicitar();
-    await q.gerar([5], etapa === 'lista' ? { respostaDaLista: { status: 403, corpo: '{}' } } : { resumo: 403 });
+    await q.gerar(Array(51).fill(5), pagina === 1 ? { respostaDaLista: { status: 403, corpo: '{}' } } : { falhaSegunda: 403 });
     expect(await q.ler()).toMatchObject({
       estado: 'INDISPONIVEL', cobertura: null, total: null, paginas: 0, semNota: null, distribuicao: null,
-      httpMerchant: 200, httpLista: etapa === 'lista' ? 403 : 200, httpResumo: etapa === 'lista' ? null : 403,
+      httpMerchant: 200, httpLista: 403, httpResumo: null,
     });
+    expect(q.chamadas).toHaveLength(2 + pagina);
     expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toBeNull();
   });
-  it('um resumo 429 preserva as estrelas da lista e encerra a rede na resposta limitada', async () => {
+  it('um 429 na segunda página encerra a rede sem publicar uma amostra parcial', async () => {
     const q = await preparar();
     await q.solicitar();
-    await q.gerar([3, 4], { resumo: 429 });
+    await q.gerar(Array(51).fill(4), { falhaSegunda: 429 });
     expect(await q.ler()).toMatchObject({
-      estado: 'INCONCLUSIVA', cobertura: 'COMPLETA', httpResumo: 429, paginas: 1,
-      total: 2, distribuicao: [0, 0, 1, 1, 0], notaResumo: null,
+      estado: 'INCONCLUSIVA', cobertura: 'PARCIAL', httpLista: 429, httpResumo: null, paginas: 1,
+      total: null, distribuicao: null, notaResumo: null,
     });
-    expect(q.chamadas.at(-1)).toMatch(/\/summary$/);
-    expect(q.chamadas.filter(c => c.endsWith('/summary'))).toHaveLength(1);
-    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa?.itens).toHaveLength(2);
+    expect(q.chamadas.at(-1)).toMatch(/\/reviews$/);
+    expect(q.chamadas.filter(c => c.endsWith('/reviews'))).toHaveLength(2);
+    expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.caixa).toBeNull();
   });
   it('mantém a identidade no servidor e pagina somente a projeção estável do recibo da loja', async () => {
     const q = await preparar(), outro = await preparar();
@@ -645,7 +649,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(JSON.stringify(armazenado)).toContain(id(20));
     expect(JSON.stringify(armazenado)).not.toMatch(/orderId|customer|replies|texto-ficticio|conteudo-pessoal/);
     expect((await lerConsultaPeriodoReviewTest(outro.ctx, q.lojaId, { recibo: primeira.reciboId, pagina: '2' }))?.caixa).toBeNull();
-    expect(q.chamadas).toHaveLength(5);
+    expect(q.chamadas).toHaveLength(3);
     expect(await solicitarConsultaPeriodoReviewTest(q.ctx, { ...q.entrada, anterior: primeira.reciboId })).toEqual({ ok: true });
     expect((await ler())?.caixa).toBeNull();
     await q.gerar(notas, { camposDoItem });
@@ -674,7 +678,10 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const leitura = await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId);
     expect(leitura?.caixa?.itens.map(item => item.status)).toEqual(maisRecentesPrimeiro);
   });
-  it('recibos antigos com ou sem avaliações conservam os agregados sem inferir uma caixa vazia', async () => {
+  it.each([
+    { httpResumo: 404, totalResumo: null, validasResumo: null, notaResumo: null },
+    { httpResumo: 200, totalResumo: 80, validasResumo: 75, notaResumo: 4.8 },
+  ])('recibos antigos preservam o resumo HTTP $httpResumo sem inferir uma caixa vazia', async historico => {
     for (const total of [0, 1]) {
       const q = await preparar();
       await q.solicitar();
@@ -685,10 +692,13 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
         } });
         await tx.consultaPeriodoReviewTest.update({ where: { id: recibo.id }, data: {
           estado: 'CONCLUIDA', posse: null, expiraEm: null, concluidoEm: new Date(), cobertura: 'COMPLETA', httpLista: 200,
-          httpResumo: 404, paginas: 1, total, semNota: 0, distribuicao: [total, 0, 0, 0, 0],
+          ...historico, paginas: 1, total, semNota: 0, distribuicao: [total, 0, 0, 0, 0],
         } });
       });
-      expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toMatchObject({ recibo: { total, cobertura: 'COMPLETA' }, caixa: null });
+      expect(await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId)).toMatchObject({
+        recibo: { total, cobertura: 'COMPLETA', ...historico }, caixa: null,
+      });
+      expect(q.chamadas).toEqual([]);
     }
   });
   it('o banco recusa dados pessoais, estado fora do contrato, nota incoerente e avaliação repetida no recibo', async () => {
@@ -711,14 +721,14 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     }
     expect(await q.cliente.consultaPeriodoReviewTest.findFirst()).toMatchObject({ estado: 'EM_EXECUCAO', itensCaixa: null });
   });
-  it.each(['oauth/token', 'merchants', 'reviews', 'summary'] as const)('preserva o Retry-After de %s entre solicitações da loja', async limitar => {
+  it.each(['oauth/token', 'merchants', 'reviews'] as const)('preserva o Retry-After de %s entre solicitações da loja', async limitar => {
     const q = await preparar();
     await q.solicitar();
     await q.gerar([5], { limitar, retryAfter: '90' });
     const recibo = (await q.ler())!;
     expect(recibo.retomarEm!.getTime()).toBeGreaterThan(Date.now() + 70_000);
     expect((await lerConsultaPeriodoReviewTest(q.ctx, q.lojaId))?.prazoAtivo).toEqual(recibo.retomarEm);
-    const http = { merchants: recibo.httpMerchant, reviews: recibo.httpLista, summary: recibo.httpResumo };
+    const http = { merchants: recibo.httpMerchant, reviews: recibo.httpLista };
     if (limitar === 'oauth/token') {
       expect(q.chamadas).toHaveLength(1);
       expect(recibo).toMatchObject({ motivo: expect.stringContaining('autenticação (HTTP 429)'), httpMerchant: null, httpLista: null });
@@ -749,7 +759,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const q = await preparar();
     await q.solicitar(); await q.gerar(Array<number>(51).fill(modo === 'nota-fora-da-escala' ? 6 : 3),
       {
-        falhaSegunda: modo === 'parcial', duplicar: modo === 'id-repetido', divergir: modo === 'outra-origem',
+        falhaSegunda: modo === 'parcial' ? 503 : undefined, duplicar: modo === 'id-repetido', divergir: modo === 'outra-origem',
         foraDoPeriodo: modo === 'fora-do-periodo', semContagem: modo === 'sem-contagem'
       });
     expect(await q.ler()).toMatchObject({ estado: 'INCONCLUSIVA', cobertura: 'PARCIAL', total: null, distribuicao: null, semNota: null });
@@ -765,12 +775,12 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(outra.chamadas).toEqual([]);
     expect(await outra.cliente.consultaPeriodoReviewTest.count()).toBe(0);
   });
-  it('revogação entre o resumo oficial e a publicação descarta resultados da loja', async () => {
+  it('revogação durante a última página descarta resultados da loja antes da publicação', async () => {
     const q = await preparar();
     expect(await mudarModulo(q.cliente, q.modulo.id, 'ativar', nome)).toMatchObject({ ok: true });
     await q.solicitar();
     await q.gerar([5], {
-      duranteResumo: async () => {
+      duranteLista: async () => {
         expect(await mudarModulo(q.cliente, q.modulo.id, 'pausar', nome)).toMatchObject({ ok: true });
       }
     });

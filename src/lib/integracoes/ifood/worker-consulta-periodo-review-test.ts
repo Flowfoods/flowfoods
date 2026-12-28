@@ -8,7 +8,7 @@ import { armazemDoBanco } from '../core/armazem-token';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { margemReview, mesmaOrigemReview, origemDoPeriodoReview, prazoAtivoDaOrigem } from '../core/consulta-periodo-review-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
-import { acompanharPaginacaoReview, chamadaDaListagemReview, chamadaDoResumoReview, conferirPaginaReviewDaLoja, conferirResumoReview, ErroContratoReview, itemDoReciboReviewTest } from './review-leitura';
+import { acompanharPaginacaoReview, chamadaDaListagemReview, conferirPaginaReviewDaLoja, ErroContratoReview, itemDoReciboReviewTest } from './review-leitura';
 import { transporteFetch } from './transporte';
 import { processarUmaOperacaoReviewTest } from './worker-operacao-review-test';
 import { lerRetryAfter } from './respostas';
@@ -22,8 +22,8 @@ const vazio = (): Resultado => ({
   estado: 'INCONCLUSIVA', motivo: null, cobertura: null, paginas: 0, total: null, distribuicao: [],
   semNota: null, httpLista: null, httpResumo: null, totalResumo: null, validasResumo: null, notaResumo: null, retomarEm: null, httpMerchant: null
 });
-const indisponivel = ({ httpMerchant, httpLista, httpResumo, retomarEm }: Resultado): Resultado => ({
-  ...vazio(), httpMerchant, httpLista, httpResumo, retomarEm, estado: 'INDISPONIVEL', motivo: 'A autorização da origem TEST não foi confirmada.'
+const indisponivel = ({ httpMerchant, httpLista, retomarEm }: Resultado): Resultado => ({
+  ...vazio(), httpMerchant, httpLista, retomarEm, estado: 'INDISPONIVEL', motivo: 'A autorização da origem TEST não foi confirmada.'
 });
 
 // Os timestamps sem fuso da consulta usam UTC no Prisma, inclusive na comparação final da posse.
@@ -55,7 +55,6 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
   const resultado = vazio();
   const alvo = { appId: r.appId, ambiente: 'TEST' as const, merchantId: r.merchantId };
   const lista = '/review/v2.0/merchants/' + r.merchantId + '/reviews';
-  const resumo = '/review/v2.0/merchants/' + r.merchantId + '/summary';
   let credencial: string | undefined;
   let acessoNegado = false;
   let limitado = false;
@@ -87,7 +86,6 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
       }
       if (req.metodo === 'GET' && caminho === '/merchant/v1.0/merchants') resultado.httpMerchant = resposta.status;
       if (req.metodo === 'GET' && caminho === lista) resultado.httpLista = resposta.status;
-      if (req.metodo === 'GET' && caminho === resumo) resultado.httpResumo = resposta.status;
       return resposta;
     }
   };
@@ -99,7 +97,7 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
     : indisponivel(resultado);
   const acesso = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
   if (resultado.motivo) return resultado;
-  if (acesso.falha) return falhaMerchant();
+  if (acesso.falha || acessoNegado) return falhaMerchant();
   const itens = new Map<string, ReturnType<typeof itemDoReciboReviewTest>>();
   const distribuicao = [0, 0, 0, 0, 0];
   let semNota = 0, total: number | null = null;
@@ -111,8 +109,8 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
     const parametros = { merchantId: r.merchantId, de: r.inicioApi, ate: r.fimApi, tamanho, ordem: 'ASC' as const, pagina };
     const resposta = await acesso.cliente.chamar(chamadaDaListagemReview(parametros));
     if (resultado.motivo) return resultado;
+    if (acessoNegado || signal?.aborted) return indisponivel(resultado);
     if (!resposta.ok || resposta.status !== 200) {
-      if (acessoNegado) return indisponivel(resultado);
       if (resposta.status === null) return parcial('A consulta não confirmou uma resposta HTTP da listagem.');
       if (resposta.status === 200) return parcial('O corpo da listagem não pôde ser interpretado.');
       return parcial('O iFood não confirmou a listagem com HTTP 200.');
@@ -138,28 +136,11 @@ async function conferir(r: Tarefa, cliente: ClienteDoParceiro, d: DependenciasMe
     if (pagina >= recebida.paginas) break;
   }
   if (total === null || itens.size !== total) return parcial('As páginas conferidas não cobriram o total de avaliações informado.');
-  // Fixa a prova da lista antes da última chamada; o limite do resumo não causa novas requisições.
-  const confirmado = await confirmarMerchantTest(alvo, deps, 'ate-encontrar');
-  if (resultado.motivo) return resultado;
-  if (confirmado.falha || acessoNegado) return falhaMerchant();
-  const oficial = await confirmado.cliente.chamar(chamadaDoResumoReview({ merchantId: r.merchantId }));
-  if (resultado.motivo) return resultado;
-  if (acessoNegado) return indisponivel(resultado);
-  let resumoConferido = false;
-  if (oficial.ok && oficial.status === 200) {
-    try {
-      const agregado = conferirResumoReview({ merchantId: r.merchantId }, oficial.dados);
-      resultado.totalResumo = agregado.totalAvaliacoes;
-      resultado.validasResumo = agregado.avaliacoesValidas;
-      resultado.notaResumo = agregado.nota;
-      resumoConferido = resultado.totalResumo !== null || resultado.validasResumo !== null || resultado.notaResumo !== null;
-    } catch { /* Um resumo divergente não alimenta as métricas da loja. */ }
-  }
+  // O resumo trimestral está desativado em TEST. A prova do período termina na última página válida.
   return {
     ...resultado, total, semNota, distribuicao, cobertura: 'COMPLETA',
     itensCaixa: [...itens.values()].sort((a, b) => b.criadaEm.localeCompare(a.criadaEm) || a.avaliacaoId.localeCompare(b.avaliacaoId)),
-    estado: resumoConferido || resultado.httpResumo === 404 ? 'CONCLUIDA' : 'INCONCLUSIVA',
-    motivo: resumoConferido ? null : 'O resumo oficial da loja está indisponível.'
+    estado: 'CONCLUIDA', motivo: null
   };
 }
 
