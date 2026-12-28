@@ -12,7 +12,7 @@ export async function registrarParecerApp(appId: string, versao: string, entrada
   if (!Number.isFinite(dataVersao.getTime()) || dataVersao.toISOString() !== versao) return { ok: false as const, erros: { geral: CONFLITO_PARECER } };
   const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
   return prisma.$transaction(async tx => {
-    const app = await tx.integracaoApp.findUnique({ where: { id: appId }, select: { ambiente: true, categoria: true, modulos: true, clientId: true, estadoHomologacao: true, atualizadoEm: true } });
+    const app = await tx.integracaoApp.findUnique({ where: { id: appId, encerradoEm: null }, select: { ambiente: true, categoria: true, modulos: true, clientId: true, estadoHomologacao: true, atualizadoEm: true } });
     if (!app || !appAceitaParecer(app)) return { ok: false as const, erros: { geral: ESCOPO_PARECER } };
     if (app.atualizadoEm.getTime() !== dataVersao.getTime()) return { ok: false as const, erros: { geral: CONFLITO_PARECER } };
     const lido = lerParecer(entrada, hoje, app.categoria);
@@ -21,7 +21,7 @@ export async function registrarParecerApp(appId: string, versao: string, entrada
     const atualizadoEm = new Date(Math.max(agora.getTime(), dataVersao.getTime() + 1));
     const mudou = await tx.integracaoApp.updateMany({
       // Confira a configuração lida, inclusive a ordem armazenada dos módulos, sem normalizar o cadastro.
-      where: { id: appId, atualizadoEm: dataVersao, ambiente: app.ambiente, categoria: app.categoria, clientId: app.clientId, modulos: { equals: app.modulos } },
+      where: { id: appId, encerradoEm: null, atualizadoEm: dataVersao, ambiente: app.ambiente, categoria: app.categoria, clientId: app.clientId, modulos: { equals: app.modulos } },
       data: { estadoHomologacao: lido.dados.estado, atualizadoEm },
     });
     if (mudou.count !== 1) return { ok: false as const, erros: { geral: CONFLITO_PARECER } };

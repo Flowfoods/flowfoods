@@ -70,9 +70,11 @@ describe.skipIf(!URL_TESTE || !temPsql)('INT-1.6 · migration, catálogo e SQL d
         const legado = async () => ({
           parceiros: await db.parceiroFlow.findMany({ orderBy: { id: 'asc' } }),
           lojas: await db.loja.findMany({ orderBy: { id: 'asc' } }),
-          apps: await db.integracaoApp.findMany(),
+          // Compara cada linha inteira do esquema histórico. O Prisma atual inclui
+          // encerradoEm, que ainda não existia nem antes nem depois da INT-1.6.
+          apps: await db.$queryRaw`SELECT to_jsonb(a)::text AS linha FROM "IntegracaoApp" a ORDER BY a.id`,
           conexoes: await db.integracaoConexao.findMany({ orderBy: { id: 'asc' } }),
-          modulos: await db.integracaoConexaoModulo.findMany({ orderBy: { id: 'asc' } }),
+          modulos: await db.$queryRaw`SELECT to_jsonb(m)::text AS linha FROM "IntegracaoConexaoModulo" m ORDER BY m.id`,
           // Fotografa todas as colunas de LiberacaoDeModulo na época desta migração.
           liberacoes: await db.liberacaoDeModulo.findMany({
             orderBy: { id: 'asc' },

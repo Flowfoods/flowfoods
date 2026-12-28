@@ -3389,6 +3389,7 @@ model IntegracaoApp {
   criadoEm          DateTime                 @default(now())
   criadoPorNome     String
   atualizadoEm      DateTime                 @updatedAt
+  encerradoEm       DateTime?                @db.Timestamptz(3)
 
   token IntegracaoToken?
 
@@ -3684,6 +3685,7 @@ model IntegracaoConexaoModulo {
   criadoEm       DateTime                   @default(now())
   criadoPorNome  String
   atualizadoEm   DateTime                   @updatedAt
+  encerradoEm    DateTime?                  @db.Timestamptz(3)
 
   execucoes IntegracaoExecucao[]
   autorizacoesCatalog AutorizacaoLeituraCatalog[]
@@ -3693,7 +3695,7 @@ model IntegracaoConexaoModulo {
   evidenciasEventosFinancial IntegracaoEvidenciaEventosFinancial[]
 
   @@unique([parceiroId, id])
-  @@unique([parceiroId, conexaoId, modulo])
+  // O índice SQL parcial reserva a combinação parceiro/conexão/módulo só enquanto vigente.
   @@index([parceiroId, appId])
 }
 

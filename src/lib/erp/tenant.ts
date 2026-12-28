@@ -533,6 +533,55 @@ export interface RegistroDeHistorico {
 
 export type DelegateParceiroFlow = Prisma.TransactionClient['parceiroFlow'];
 
+/** Mesma trava na emissão e no encerramento, antes de travar app ou módulo. */
+export const chaveDaDecisaoCatalog = (parceiroId: string, moduloId: string) =>
+  `erp-catalog-decisao:${parceiroId}:${moduloId}`;
+
+/** A sucessão de Catálogo exige um único commit entre o app global e o vínculo do parceiro.
+ * O código de integração recebe apenas os dois delegates globais necessários. A partir da
+ * troca de papel só se opera no parceiro indicado. A FK diferida recusa outro vínculo,
+ * inclusive de parceiro que a sessão não pode ver. */
+export async function arquivarVinculoCatalog(
+  parceiroId: string,
+  alvo: { appId: string; moduloId: string; conexaoId: string; revisao: Date },
+  arquivarApp: (globais: Pick<Prisma.TransactionClient, 'integracaoApp' | 'auditLog'>) => Promise<RegistroDeHistorico>,
+  base: PrismaClient = baseDoTenant(),
+) {
+  if (!parceiroId) throw new ErroDeTenant('parceiro não informado.');
+  const papel = await papelDisponivel(base);
+  await base.$transaction(async tx => {
+    const trava = chaveDaDecisaoCatalog(parceiroId, alvo.moduloId);
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${trava}, 0))::text AS trava`;
+    const [ativo] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "ParceiroFlow" WHERE id = ${parceiroId} AND status = 'ATIVO'
+        AND NOT "homologacaoDeIntegracao" FOR SHARE`;
+    if (!ativo) throw new ErroDeTenant('parceiro indisponível.');
+    const registro = await arquivarApp({ integracaoApp: tx.integracaoApp, auditLog: tx.auditLog });
+    await tx.$queryRaw(sqlDeContexto(parceiroId, false, papel));
+    await tx.$queryRaw(sqlDeStatus(parceiroId));
+    const [alvoAtivo] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT m.id FROM "IntegracaoConexaoModulo" m
+      JOIN "IntegracaoConexao" c ON c.id = m."conexaoId" AND c."parceiroId" = m."parceiroId"
+      JOIN "LiberacaoDeModulo" l ON l."parceiroId" = m."parceiroId" AND l.modulo = 'integracao'
+      WHERE m."parceiroId" = ${parceiroId} AND m.id = ${alvo.moduloId} AND m."appId" = ${alvo.appId}
+        AND c.id = ${alvo.conexaoId} AND c.estado = 'ATIVA' AND c.ambiente = 'PRODUCAO'
+        AND c.provedor = 'IFOOD' AND l.liberado AND m.modulo = 'CATALOG'
+        AND m.estado = 'AUTORIZADO' AND m."encerradoEm" IS NULL
+      FOR UPDATE OF m FOR SHARE OF c, l`;
+    if (!alvoAtivo) throw new ErroDeTenant('vínculo indisponível.');
+    const alterado = await tx.integracaoConexaoModulo.updateMany({
+      where: {
+        parceiroId, id: alvo.moduloId, appId: alvo.appId, conexaoId: alvo.conexaoId,
+        atualizadoEm: alvo.revisao, encerradoEm: null, modulo: 'CATALOG', estado: 'AUTORIZADO',
+        autorizacoesCatalog: { none: {} },
+      },
+      data: { encerradoEm: new Date() },
+    });
+    if (alterado.count !== 1) throw new ErroDeTenant('vínculo alterado ou com autorização de leitura.');
+    await fecharComHistorico(tx, parceiroId, [registro], papel);
+  });
+}
+
 /**
  * Nível 1 (FlowFoods) mexendo no próprio ParceiroFlow — criar, renomear,
  * ativar, suspender — com o antes/depois gravado no histórico DO parceiro, na

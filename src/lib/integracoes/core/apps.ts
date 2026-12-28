@@ -33,12 +33,25 @@ const SELECAO = {
 } as const;
 
 export async function listarApps(): Promise<AppDeIntegracao[]> {
-  return prisma.integracaoApp.findMany({ select: SELECAO, orderBy: [{ provedor: 'asc' }, { ambiente: 'asc' }, { nome: 'asc' }] });
+  return prisma.integracaoApp.findMany({ where: { encerradoEm: null }, select: SELECAO, orderBy: [{ provedor: 'asc' }, { ambiente: 'asc' }, { nome: 'asc' }] });
 }
 
 export async function appPorId(id: string): Promise<AppDeIntegracao | null> {
   if (typeof id !== 'string' || id.length === 0 || id.length > 60) return null;
-  return prisma.integracaoApp.findUnique({ where: { id }, select: SELECAO });
+  return prisma.integracaoApp.findUnique({ where: { id, encerradoEm: null }, select: SELECAO });
+}
+
+/** Somente para consultar os comprovantes na Central N1. O seletor operacional exclui os arquivados. */
+export async function appDoParecer(id: string) {
+  if (typeof id !== 'string' || id.length === 0 || id.length > 60) return null;
+  return prisma.integracaoApp.findUnique({ where: { id }, select: { ...SELECAO, encerradoEm: true } });
+}
+
+export async function listarCatalogosArquivados() {
+  return prisma.integracaoApp.findMany({
+    where: { categoria: 'CATALOG', encerradoEm: { not: null } },
+    select: { id: true, nome: true, encerradoEm: true }, orderBy: { encerradoEm: 'desc' },
+  });
 }
 
 const APP_IFOOD_DE_TESTE = { provedor: 'IFOOD', ambiente: 'TEST', categoria: 'TEST' } as const;

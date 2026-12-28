@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { prisma, travarTenant } from '@/lib/db';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { pode } from '@/lib/erp/permissoes';
-import { doParceiro, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
+import { chaveDaDecisaoCatalog, doParceiro, ehDeadlock, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { identificarLeituraCatalog } from '../ifood/autorizacao-catalog-producao';
 import { alvoCatalogProducao, type AlvoCatalogProducao } from '../ifood/leitura-catalog-producao';
 import { buscarOrigemCatalogProducao, type OrigemCatalog } from '../ifood/origem-catalog-producao';
@@ -23,12 +23,12 @@ export async function resolverAlvoCatalogProducao(
 ): Promise<AlvoCatalogProducao | null> {
   if (!id.safeParse(parceiroId).success || !id.safeParse(moduloId).success) return null;
   const m = await doParceiro(parceiroId, banco, { somenteLeitura: true }).integracaoConexaoModulo.findFirst({
-    where: { id: moduloId, modulo: 'CATALOG', estado: 'AUTORIZADO' },
+    where: { id: moduloId, modulo: 'CATALOG', estado: 'AUTORIZADO', encerradoEm: null },
     select: { appId: true, conexaoId: true, conexao: { select: { lojaId: true, marcaId: true, idExterno: true } } },
   });
   if (!m) return null;
   const app = await (banco ? travarTenant(banco) : prisma).integracaoApp.findFirst({
-    where: { id: m.appId, categoria: 'CATALOG', ambiente: 'PRODUCAO', provedor: 'IFOOD' },
+    where: { id: m.appId, categoria: 'CATALOG', ambiente: 'PRODUCAO', provedor: 'IFOOD', encerradoEm: null },
     select: { clientId: true },
   });
   if (!app) return null;
@@ -93,7 +93,7 @@ export async function prepararDecisaoCatalog(ctx: ContextoDoParceiro, moduloId: 
 
 async function travarModulo(tx: ClienteDoParceiro, moduloId: string) {
   const [m] = await tx.sql<{ id: string }>`SELECT id FROM "IntegracaoConexaoModulo"
-    WHERE "parceiroId" = ${tx.parceiroId} AND id = ${moduloId} AND modulo = 'CATALOG' FOR UPDATE`;
+    WHERE "parceiroId" = ${tx.parceiroId} AND id = ${moduloId} AND modulo = 'CATALOG' AND "encerradoEm" IS NULL FOR UPDATE`;
   return !!m;
 }
 
@@ -136,6 +136,8 @@ export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: un
   try {
     return await ctx.cliente.transacao(async tx => {
       // Serializa decisões até entre processos. Releia o último aceite só depois de obter a trava.
+      const trava = chaveDaDecisaoCatalog(parceiroId, moduloId);
+      await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${trava}, 0))::text AS trava`;
       if (!await travarModulo(tx, moduloId)) return recusar();
       const anterior = await ultima(tx, moduloId);
       const esperado = proposta(ctx, moduloId, anterior, atual?.hash);
@@ -165,7 +167,7 @@ export async function decidirLeituraCatalog(ctx: ContextoDoParceiro, entrada: un
       return { ok: true as const, mensagem: situacao + '.' };
     });
   } catch (erro) {
-    if (erro instanceof ErroDeTenant && erro.message.includes('parceiro não está ATIVO')) return recusar();
+    if (ehDeadlock(erro) || (erro instanceof ErroDeTenant && erro.message.includes('parceiro não está ATIVO'))) return recusar();
     throw erro;
   }
 }

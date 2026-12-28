@@ -14,12 +14,14 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
+import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { exigirNivel1, exigirParceiro } from '@/lib/erp/contexto';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
 import { incluirAvaliacoesNoAppDeTeste, incluirFinanceiroNoAppDeTeste, registrarApp } from '@/lib/integracoes/core/apps';
 import { registrarParecerApp } from '@/lib/integracoes/core/homologacao';
 import { decidirLeituraCatalog, type PedidoDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
+import { encerrarCatalogSemLeitura, type PedidoEncerramentoCatalog } from '@/lib/integracoes/core/encerrar-catalog-producao';
 import { solicitarReleituraAnalytics } from '@/lib/integracoes/core/releitura-analytics';
 import type { PedidoReleituraAnalytics } from '@/lib/integracoes/core/situacao-analytics-campos';
 import { marcarParceiroDeHomologacao } from '@/lib/integracoes/core/central';
@@ -45,6 +47,31 @@ function revalidar(slug?: string) {
 function voltarCom(slug: string, feito: CodigoFeito): never {
   revalidar(slug);
   redirect(`/rodolfo/integracoes/${encodeURIComponent(slug)}?feito=${feito}`);
+}
+
+const idCatalog = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const encerramento = z.strictObject({ moduloId: idCatalog, appId: idCatalog, versaoApp: z.iso.datetime({ precision: 3 }) });
+const confirmacaoEncerramento = z.strictObject({
+  confirmado: z.literal('sim'), identificador: z.string().regex(/^[A-Za-z0-9._:-]{1,100}$/),
+});
+
+export async function acaoEncerrarCatalogSemLeitura(
+  slug: string, pedido: PedidoEncerramentoCatalog, anterior: EstadoForm, form: FormData,
+): Promise<EstadoForm> {
+  const ctx = await exigirParceiro(slug);
+  const vez = proxima(anterior);
+  if (ctx.alcance.nivel !== 'FLOWFOODS' || !ctx.podeEscrever || ctx.cliente.somenteLeitura
+    || ctx.bloqueio !== null || ctx.parceiro.status !== 'ATIVO' || ctx.parceiro.homologacaoDeIntegracao) {
+    return recusa(vez, 'O arquivamento exige acesso de escrita de nível 1 a um parceiro de produção ativo.');
+  }
+  const alvo = encerramento.safeParse(pedido);
+  const dados = form instanceof FormData && Array.from(form.keys()).length === 2
+    ? confirmacaoEncerramento.safeParse(Object.fromEntries(form)) : null;
+  if (!alvo.success || !dados?.success) return recusa(vez, 'Confira o Client ID público e confirme a desativação no iFood.');
+  const r = await encerrarCatalogSemLeitura(ctx, alvo.data, dados.data.confirmado, dados.data.identificador);
+  if (!r.ok) return recusa(vez, r.mensagem);
+  revalidatePath(`/rodolfo/integracoes/apps/${encodeURIComponent(alvo.data.appId)}`);
+  voltarCom(ctx.parceiro.slug, 'catalogo-arquivado');
 }
 
 export async function acaoDecidirLeituraCatalog(slug: string, pedido: PedidoDecisaoCatalog, anterior: EstadoForm, form: FormData): Promise<EstadoForm> {
