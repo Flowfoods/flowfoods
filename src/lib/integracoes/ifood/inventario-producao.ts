@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { statusCatalog } from './catalog-item';
 import {
@@ -35,16 +36,18 @@ export const esquemaInventario = z.strictObject({
 export type Inventario = z.infer<typeof esquemaInventario>;
 
 type Regra = 'origem' | 'contexto' | 'cobertura' | 'contradicao' | 'repeticao' | 'limite' | 'estrutura';
+type Campo = 'products' | 'items' | 'itemContextId';
+type Observar = (campo: Campo) => void;
 
 export class ErroInventario extends ErroContratoCatalog {
-  constructor(public readonly regra: Regra) {
+  constructor(public readonly regra: Regra, public readonly campo?: Campo) {
     super('ESQUEMA', 'Inventário de catálogo não confirmado.');
     this.name = 'ErroInventario';
   }
 }
 
-function exigir(ok: unknown, regra: Regra): asserts ok {
-  if (!ok) throw new ErroInventario(regra);
+function exigir(ok: unknown, regra: Regra, campo?: Campo): asserts ok {
+  if (!ok) throw new ErroInventario(regra, campo);
 }
 
 // Conferir a resposta antes de remover os campos fora da projeção, inclusive em
@@ -90,7 +93,9 @@ const contexto = z.object({
   catalogContext: z.string().max(200).regex(/^[A-Z][A-Z0-9_]*$/),
   itemContextId: uuid.nullish(), status: statusCatalog.nullish(), externalCode: z.string().nullish(),
 });
-const produto = z.object({ id: uuid, name: z.string().nullish() });
+// Manter os demais campos apenas em memória para detectar divergências de SKU
+// e composição entre cópias. A projeção persistida continua fechada.
+const produto = z.looseObject({ id: uuid, name: z.string().nullish() });
 const campos = z.object({
   id: uuid.optional(), itemId: uuid.optional(), categoryId: segmento.optional(), productId: uuid.nullish(),
   name: z.string().nullish(), status: statusCatalog.optional(), externalCode: z.string().nullish(),
@@ -122,16 +127,37 @@ function unicoTexto(valores: (string | null | undefined)[]) {
 
 const textoOpcional = (valor: string | null) => texto.safeParse(valor).data ?? null;
 
-function indexar(produtos?: Produto[] | null) {
-  const lista = produtos ?? [];
-  const indice = new Map(lista.map(p => [p.id, p]));
-  exigir(indice.size === lista.length, 'repeticao');
+// Os registros do lote só detectam conflitos. Não são uma fonte auxiliar
+// para atribuir um produto que faltou na categoria ou no detalhe de uma venda.
+type Lote = {
+  observar: Observar;
+  donos: Map<string, string>;
+  declaracoes: Map<string, Map<string, unknown>>;
+};
+
+function indexar(produtos: Produto[] | null | undefined, lote: Lote) {
+  const indice = new Map<string, Produto>();
+  for (const p of produtos ?? []) {
+    const declarados = lote.declaracoes.get(p.id) ?? new Map<string, unknown>();
+    for (const [campo, valor] of Object.entries(p)) {
+      if (valor == null) continue;
+      exigir(!declarados.has(campo) || isDeepStrictEqual(declarados.get(campo), valor), 'contradicao', 'products');
+      declarados.set(campo, valor);
+    }
+    lote.declaracoes.set(p.id, declarados);
+    const anterior = indice.get(p.id);
+    if (!anterior) indice.set(p.id, p);
+    else {
+      exigir(isDeepStrictEqual(anterior, p), 'contradicao', 'products');
+      lote.observar('products');
+    }
+  }
   return indice;
 }
 
 // Cada canal pode sobrescrever apenas parte dos campos da raiz. A listagem e
 // o detalhe precisam concordar dentro de cada camada, mesmo nos campos herdados.
-function canalPadrao(partes: Campos[]) {
+function canalPadrao(partes: Campos[], itemId: string, lote: Lote) {
   const modificadores = partes.flatMap(p => {
     const lista = p.contextModifiers ?? [];
     exigir(unicos(lista.map(c => c.catalogContext)), 'contexto');
@@ -145,19 +171,43 @@ function canalPadrao(partes: Campos[]) {
       codigo: unicoTexto(registros.map(c => c.externalCode)),
     };
   });
-  exigir(unicos(canais.flatMap(c => c.id ? [c.id] : [])), 'repeticao');
-  return canais.find(c => c.canal === 'DEFAULT');
+  const padrao = canais.find(c => c.canal === 'DEFAULT');
+  const porId = new Map<string, string[]>();
+  for (const canal of canais) {
+    if (!canal.id) continue;
+    const nomes = porId.get(canal.id) ?? [];
+    nomes.push(canal.canal);
+    porId.set(canal.id, nomes);
+  }
+  for (const [id, nomes] of porId) {
+    // Nem mesmo um contexto omitido da prévia pode reaparecer como
+    // identidade de outra oferta, independentemente da ordem de leitura.
+    const dono = lote.donos.get(id);
+    exigir(!dono || dono === itemId, 'repeticao', 'itemContextId');
+    lote.donos.set(id, itemId);
+    if (nomes.length < 2) continue;
+    // Só é compartilhado se observado simultaneamente no mesmo item. Se
+    // listagem e detalhe atribuem o mesmo ID a canais diferentes, recusar.
+    for (const parte of partes) {
+      const presentes = parte.contextModifiers?.filter(c => c.itemContextId === id) ?? [];
+      exigir(!presentes.length || presentes.length === nomes.length, 'contradicao', 'itemContextId');
+    }
+    lote.observar('itemContextId');
+    // Não usar a identidade ambígua. Os demais campos são do DEFAULT explícito.
+    if (padrao?.id === id) padrao.id = null;
+  }
+  return padrao;
 }
 
-function projetar(linhas: Linha[], produtos: Map<string, Produto>) {
+function projetar(linhas: Linha[], produtos: Map<string, Produto>, lote: Lote) {
   const partes: Campos[] = linhas.flatMap(l => l.item ? [l, l.item] : [l]);
   const id = unico(partes.map(p => p.id));
   exigir(id, 'estrutura');
   exigir(partes.every(p => !p.itemId || p.itemId === id), 'contradicao');
-  const padrao = canalPadrao(partes);
+  const padrao = canalPadrao(partes, id, lote);
   const referencia = unico(partes.map(p => p.productId));
-  const principal = referencia ? [produtos, ...linhas.map(l => indexar(l.products))]
-    .flatMap(m => m.get(referencia) ?? []) : [];
+  const indices = [produtos, ...linhas.map(l => indexar(l.products, lote))];
+  const principal = referencia ? indices.flatMap(m => m.get(referencia) ?? []) : [];
   const status = unico(partes.map(p => p.status));
   const codigoBase = unicoTexto(partes.map(p => p.externalCode));
   return {
@@ -171,7 +221,9 @@ function projetar(linhas: Linha[], produtos: Map<string, Produto>) {
 }
 
 /** A autorização, o prazo e o transporte pertencem ao chamador. Cada rota é lida uma única vez. */
-export async function lerInventario(merchantId: string, ler: (caminho: string) => Promise<unknown>): Promise<Inventario> {
+export async function lerInventario(
+  merchantId: string, ler: (caminho: string) => Promise<unknown>, observar: Observar = () => {},
+): Promise<Inventario> {
   merchantId = uuid.parse(merchantId);
   const base = '/catalog/v2.0/merchants/' + merchantId;
   const { catalogId, grupoId } = selecionarCatalogo(merchantId, await ler(base + '/catalogs'));
@@ -185,6 +237,7 @@ export async function lerInventario(merchantId: string, ler: (caminho: string) =
   exigir(categorias.every(c => !c.categoryId || c.categoryId === c.id), 'origem');
   const saida: Inventario['categorias'] = [];
   const vistos = new Set<string>();
+  const lote: Lote = { observar, donos: new Map(), declaracoes: new Map() };
   let detalhes = 400 - 2 - categorias.length;
   for (const c of categorias) {
     const { id } = c;
@@ -192,12 +245,21 @@ export async function lerInventario(merchantId: string, ler: (caminho: string) =
     conferir(resposta, merchantId, catalogId, id);
     const lista = Array.isArray(resposta) ? { items: z.array(linha).parse(resposta), products: [] }
       : envelope.parse(resposta);
-    exigir([c.itemsCount, c.itemCount].every(q => q == null || q === lista.items.length), 'cobertura');
-    const produtos = indexar(lista.products);
+    const produtos = indexar(lista.products, lote);
+    const originais = Array.isArray(resposta) ? resposta : (resposta as { items: unknown[] }).items;
+    const originaisPorId = new Map<string, unknown>();
     const itens: Inventario['categorias'][number]['itens'] = [];
-    for (const l of lista.items) {
-      let item = projetar([l], produtos);
-      exigir(!vistos.has(item.id), 'repeticao');
+    for (const [n, l] of lista.items.entries()) {
+      let item = projetar([l], produtos, lote);
+      if (originaisPorId.has(item.id)) {
+        // Comparar a linha inteira antes de descartar preço, composição e
+        // outros campos. Nunca fazer uma segunda leitura do mesmo detalhe.
+        exigir(isDeepStrictEqual(originaisPorId.get(item.id), originais[n]), 'contradicao', 'items');
+        observar('items');
+        continue;
+      }
+      exigir(!vistos.has(item.id), 'repeticao', 'items');
+      originaisPorId.set(item.id, originais[n]);
       vistos.add(item.id);
       if (!item.status || !item.produtoId || !(l.item ?? l).categoryId) {
         exigir(detalhes-- > 0, 'limite');
@@ -207,10 +269,11 @@ export async function lerInventario(merchantId: string, ler: (caminho: string) =
         exigir(raiz.items === undefined && raiz.data === undefined && raiz.results === undefined, 'estrutura');
         const detalhe = linha.parse(flat);
         exigir((detalhe.item ?? detalhe).id === item.id && (detalhe.item ?? detalhe).categoryId === id, 'origem');
-        item = projetar([l, detalhe], produtos);
+        item = projetar([l, detalhe], produtos, lote);
       }
       itens.push(itemProjetado.parse(item));
     }
+    exigir([c.itemsCount, c.itemCount].every(q => q == null || q === itens.length), 'cobertura', 'items');
     // includeItems=false pode devolver uma coleção vazia por padrão. Se vierem IDs,
     // todos devem corresponder à listagem independente, sem confiar na ordem.
     if (c.items?.length) {

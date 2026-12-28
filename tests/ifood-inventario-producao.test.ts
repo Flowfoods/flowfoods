@@ -174,7 +174,6 @@ describe('Inventário de produção por loja, somente leitura', () => {
   });
   it.each([
     { regra: 'contexto', campo: { contextModifiers: [outroCanal, { ...outroCanal, itemContextId: id(4) }] } },
-    { regra: 'repeticao', campo: { contextModifiers: [contexto, { ...outroCanal, itemContextId: contexto.itemContextId }] } },
     { regra: 'origem', campo: { merchantId: id(50) } },
     { regra: 'estrutura', campo: { errorType: 'privado' } },
     { regra: 'contradicao', campo: { itemId: id(5) } },
@@ -203,10 +202,93 @@ describe('Inventário de produção por loja, somente leitura', () => {
     const { resultado } = simular([catalogo], [categoria], [item], { item, products: [produto], data: [] });
     await expect(resultado).rejects.toThrow();
   });
-  it('recusa resposta vazia global, lista truncada e produtos duplicados', async () => {
-    for (const entrada of [[], { ...envelope, next: 'continua' }, { ...envelope, products: [produto, produto] }]) {
+  it('recusa resposta vazia global, lista truncada e produtos conflitantes', async () => {
+    for (const entrada of [[], { ...envelope, next: 'continua' }, { ...envelope, products: [produto, { ...produto, name: 'Outro' }] }]) {
       await expect(simular([catalogo], [categoria], entrada).resultado).rejects.toThrow();
     }
+  });
+  it('consolida cópias equivalentes de produtos e adicionais sem misturar as vendas', async () => {
+    const outra = { ...item, id: id(44), contextModifiers: [] };
+    const lista = { ...envelope, items: [item, outra], products: [produto, adicional, { ...adicional }, { ...produto }] };
+    const { resultado, ler } = simular([catalogo], [categoria], lista);
+    const { itens } = (await resultado).categorias[0];
+    expect(itens.map(i => i.id)).toEqual([item.id, outra.id]);
+    expect(itens.map(i => i.produtoId)).toEqual([produto.id, produto.id]);
+    expect(JSON.stringify(itens)).not.toContain(produto.description);
+    expect(ler).toHaveBeenCalledTimes(3);
+  });
+  it('admite cópias do mesmo produto na linha e no detalhe', async () => {
+    const products = [produto, { ...produto, id: produto.id.toUpperCase() }];
+    expect(await simular([catalogo], [categoria], [{ ...item, products }]).resultado).toEqual(esperado);
+    expect(await simular([catalogo], [categoria], [item], { item, products }).resultado).toEqual(esperado);
+  });
+  it.each([{ optionGroups: [{ id: id(8) }] }, { externalCode: 'outro' }, { name: 'Outro' }])(
+    'recusa cópia de produto divergente sem escolher pela ordem (%#)', async campo => {
+      const outro = { ...produto, ...campo };
+      for (const products of [[produto, outro], [outro, produto]]) {
+        await expect(simular([catalogo], [categoria], { ...envelope, products }).resultado)
+          .rejects.toMatchObject({ regra: 'contradicao', campo: 'products' });
+      }
+    });
+  it('omite a identidade de contexto repetida simultaneamente em dois canais do mesmo item', async () => {
+    const canal = { ...outroCanal, itemContextId: contexto.itemContextId, externalCode: 'OUTRO', status: 'UNAVAILABLE' };
+    for (const contextModifiers of [[contexto, canal], [canal, contexto]]) {
+      const lista = { ...envelope, items: [{ ...item, contextModifiers }] };
+      const dados = await simular([catalogo], [categoria], lista).resultado;
+      expect(dados.categorias[0].itens).toEqual([{ ...projecao, itemContextoId: null }]);
+    }
+  });
+  it('lê um só detalhe de duas linhas iguais e conta a venda única confirmada', async () => {
+    const dupla = [{ id: item.id }, { id: item.id }];
+    const { resultado, ler } = simular([catalogo], [{ ...categoria, itemsCount: 1 }], dupla, { item, products: [produto] });
+    expect(await resultado).toEqual(esperado);
+    expect(ler).toHaveBeenCalledTimes(4);
+    const lista = { ...envelope, items: [item, { ...item }] };
+    await expect(simular([catalogo], [{ ...categoria, itemsCount: 2 }], lista).resultado)
+      .rejects.toMatchObject({ regra: 'cobertura' });
+  });
+  it.each([{ price: { value: 42 } }, { productId: id(45) }, { status: 'UNAVAILABLE' }, { externalCode: 'OUTRO-2' }])(
+    'não descarta divergência na mesma venda antes da projeção (%#)', async campo => {
+      const lista = { ...envelope, items: [item, { ...item, ...campo }] };
+      await expect(simular([catalogo], [categoria], lista).resultado)
+        .rejects.toMatchObject({ regra: 'contradicao', campo: 'items' });
+    });
+  it('continua verificando a origem de todas as cópias antes de descartar campos', async () => {
+    const lista = { ...envelope, products: [produto, { ...produto, merchantId: id(80) }] };
+    await expect(simular([catalogo], [categoria], lista).resultado).rejects.toMatchObject({ regra: 'origem' });
+  });
+  it('não atribui a outra venda um ID de contexto omitido, em qualquer ordem', async () => {
+    const canal = { ...outroCanal, itemContextId: contexto.itemContextId };
+    for (const modificadores of [[canal], [canal, contexto]]) {
+      const outra = { ...item, id: id(45), contextModifiers: modificadores };
+      for (const items of [[item, outra], [outra, item]]) {
+        await expect(simular([catalogo], [categoria], { ...envelope, items }).resultado)
+          .rejects.toMatchObject({ regra: 'repeticao', campo: 'itemContextId' });
+      }
+    }
+  });
+  it('recusa SKU contraditório em coleções separadas mesmo quando o nome é igual', async () => {
+    const a = [{ ...produto, externalCode: 'A' }], b = [{ ...produto, externalCode: 'B' }];
+    const primeira = { ...item, products: a };
+    const segunda = { ...item, products: b, id: id(88), contextModifiers: [] };
+    const recusa = { regra: 'contradicao', campo: 'products' };
+    for (const lista of [{ ...envelope, items: [primeira], products: b }, [primeira, segunda], [segunda, primeira]]) {
+      await expect(simular([catalogo], [categoria], lista).resultado).rejects.toMatchObject(recusa);
+    }
+    const reduzida = { ...primeira, categoryId: undefined };
+    await expect(simular([catalogo], [categoria], [reduzida], { item, products: b }).resultado)
+      .rejects.toMatchObject(recusa);
+    const semReferencia = { ...primeira, productId: null };
+    await expect(simular([catalogo], [categoria], [semReferencia],
+      { item: { ...item, productId: null }, products: b }).resultado).rejects.toMatchObject(recusa);
+  });
+  it('não preenche um produto ausente com o da venda anterior e confere os contextos do detalhe', async () => {
+    const a = { ...item, products: [produto] };
+    const b = { ...item, id: id(88), contextModifiers: [] };
+    const dados = await simular([catalogo], [categoria], [a, b], { item: b, products: [] }).resultado;
+    expect(dados.categorias[0].itens.map(i => i.produtoId)).toEqual([produto.id, null]);
+    await expect(simular([catalogo], [categoria], [a, b], { item: { ...b, contextModifiers: [contexto] }, products: [] }).resultado)
+      .rejects.toMatchObject({ regra: 'repeticao', campo: 'itemContextId' });
   });
   it('recusa o lote inteiro se a última categoria falhar', async () => {
     const { resultado } = simular([catalogo], [categoria, { ...categoria, id: 'outra' }], envelope, { error: 'falha' });
