@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { Limitador } from '@/lib/integracoes/ifood/limitador';
-import { conferirCatalogProducao, type DependenciasCatalogProducao } from '@/lib/integracoes/ifood/leitura-catalog-producao';
+import { conferirCatalogProducao, importarCatalogProducao, type DependenciasCatalogProducao } from '@/lib/integracoes/ifood/leitura-catalog-producao';
 import { FalhaDeRede, type PedidoHttp } from '@/lib/integracoes/ifood/transporte';
 
 const alvo = { parceiroId: 'rede', conexaoId: 'conexao', lojaId: 'unidade', marcaId: 'marca',
@@ -32,6 +32,57 @@ function cenario(lista = resposta([catalogo])) {
     relogio: vi.fn(() => 1000), limitador: new Limitador() };
   return { d, cadastro, executar: () => conferirCatalogProducao(entrada, d) };
 }
+
+describe('Recibo de inventário sem detalhes da loja', () => {
+  const categoria = { id: 'pratos', name: 'Nome reservado', status: 'AVAILABLE', index: 0 };
+  const item = { id: outro, productId: outro, categoryId: categoria.id, status: 'AVAILABLE' };
+  const envelope = { categoryId: categoria.id, items: [item], products: [{ id: outro, name: 'Reservado' }] };
+
+  async function simular(respostas: ReturnType<typeof resposta>[], gravar = vi.fn(async () => true)) {
+    const { d } = cenario();
+    d.transporte.mockImplementation(async p => {
+      if (p.metodo === 'POST') return acesso;
+      const proxima = respostas.shift();
+      if (!proxima) throw new Error('GET inesperado');
+      return proxima;
+    });
+    const resultado = await importarCatalogProducao(entrada, d, gravar);
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte).toHaveBeenCalledTimes(1 + Number('consultas' in resultado.recibo && resultado.recibo.consultas));
+    expect(JSON.stringify(resultado)).not.toMatch(/reservado|sintetico|catalogo-ficticio|merchant-api|pratos|00000000|autorizacao/i);
+    return resultado.recibo;
+  }
+
+  it('aceita catálogo sem grupo, mantém o recibo de sucesso e não lança GET adicional', async () => {
+    const gravar = vi.fn(async () => true);
+    const recibo = await simular([resposta([catalogo]), resposta([categoria]), resposta(envelope)], gravar);
+    expect(recibo).toMatchObject({ estado: 'IMPORTADO', consultas: 3, itens: 1, produtos: 1 });
+    expect(recibo).not.toHaveProperty('regra');
+    expect(gravar).toHaveBeenCalledTimes(1);
+  });
+
+  it('distingue erro de campo de falha na gravação após vários retornos 200', async () => {
+    const inicio = [resposta([catalogo]), resposta([categoria])];
+    const falha = await simular([...inicio, resposta({ ...envelope, items: [{ ...item, id: 'reservado' }] })]);
+    expect(falha).toMatchObject({ estado: 'INCONCLUSIVA', etapa: 'itens', consultas: 3, campo: 'id', http: 200 });
+    const banco = vi.fn(async () => { throw new Error('reservado'); });
+    expect(await simular([...inicio, resposta(envelope)], banco))
+      .toMatchObject({ estado: 'INCONCLUSIVA', etapa: 'gravacao', regra: 'execucao', consultas: 3, http: 200 });
+    expect(banco).toHaveBeenCalledTimes(1);
+  });
+
+  it('separa a resposta do detalhe, as chaves extras e a falha de requisição', async () => {
+    const inicio = [resposta([catalogo]), resposta([categoria])];
+    expect(await simular([...inicio, resposta([{ id: outro }]), resposta({ ...item, categoryId: 'reservado' })]))
+      .toMatchObject({ etapa: 'detalhe', consultas: 4, regra: 'origem' });
+    expect(await simular([...inicio, resposta({ ...envelope, reservado: 'reservado' })]))
+      .toMatchObject({ etapa: 'itens', consultas: 3, regra: 'unrecognized_keys' });
+    expect(await simular([resposta([catalogo]), resposta({}, 429)]))
+      .toMatchObject({ etapa: 'categorias', consultas: 2, regra: 'requisicao', http: 429 });
+    const parcial = { ...resposta([catalogo]), cabecalhos: { link: '<reservado>; rel="next"' } };
+    expect(await simular([parcial])).toMatchObject({ etapa: 'catalogos', consultas: 1, regra: 'paginacao' });
+  });
+});
 
 describe('Leitura única de Catalog em produção com dependências sintéticas', () => {
   it('consome uma única autorização antes do token e lê só os catálogos, sem Merchant', async () => {

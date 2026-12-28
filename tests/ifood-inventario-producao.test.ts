@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { esquemaInventario, lerInventario } from '@/lib/integracoes/ifood/inventario-producao';
+import { conferirGrupoCatalog } from '@/lib/integracoes/ifood/catalog-listagem';
+import { ErroInventario, esquemaInventario, lerInventario } from '@/lib/integracoes/ifood/inventario-producao';
 
 const id = (n: number) => 'abca0000-0000-4000-8000-' + String(n).padStart(12, '0');
 const loja = id(1);
@@ -7,6 +8,7 @@ const base = '/catalog/v2.0/merchants/' + loja;
 const catalogo = { catalogId: 'menu', groupId: 'grupo', merchantId: loja, context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1 };
 const categoria = { id: 'cat', name: 'Pratos', index: 0, status: 'AVAILABLE' };
 const contexto = { catalogContext: 'DEFAULT', itemContextId: id(3), status: 'AVAILABLE', externalCode: 'COD' };
+const outroCanal = { catalogContext: 'WHITELABEL', itemContextId: id(90), status: 'UNAVAILABLE', externalCode: 'B' };
 const item = { id: id(2), name: 'Prato da casa', status: 'AVAILABLE', categoryId: 'cat',
   productId: id(4), contextModifiers: [contexto], externalCode: 'OUTRO' };
 const produto = { id: id(4), name: 'Principal', description: 'Dado fora do escopo' };
@@ -26,6 +28,88 @@ function simular(...respostas: unknown[]) {
 }
 
 describe('Inventário de produção por loja, somente leitura', () => {
+  it('lista pelo catálogo DEFAULT sem groupId e sem index, preservando a exigência em vendáveis', async () => {
+    const menu = { catalogId: 'cat-main-001', context: ['DEFAULT'], status: 'AVAILABLE', modifiedAt: 1640000000.12345 };
+    const { ler, resultado } = simular([menu], [{ id: 'cat', name: 'Pratos', status: 'AVAILABLE' }], envelope);
+    expect(await resultado).toStrictEqual({ ...esperado, catalogoId: menu.catalogId, grupoId: null });
+    expect(ler.mock.calls.flat()).toEqual([base + '/catalogs', base + '/catalogs/cat-main-001/categories?includeItems=false',
+      base + '/categories/cat/items']);
+    expect(() => conferirGrupoCatalog({ merchantId: loja }, [menu])).toThrow();
+    expect(esquemaInventario.safeParse({ ...esperado, grupoId: undefined }).success).toBe(false);
+  });
+  it('não atribui ao DEFAULT o grupo informado em outro catálogo', async () => {
+    const outro = { ...catalogo, catalogId: 'secundario', context: ['INDOOR'] };
+    const { resultado } = simular([outro, { ...catalogo, groupId: null }], [categoria], envelope);
+    expect(await resultado).toStrictEqual({ ...esperado, grupoId: null });
+  });
+  it.each([
+    { index: '0' }, { name: '' }, { status: 'OUTRO' }, { catalogId: 'outro' }, { merchantId: id(80) },
+  ])('continua conferindo os campos declarados na categoria (%#)', async campo => {
+    const { ler, resultado } = simular([catalogo], [{ ...categoria, ...campo }], envelope);
+    await expect(resultado).rejects.toThrow();
+    expect(ler).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    { status: 'AVAILABLE', canais: [outroCanal], efetivo: 'AVAILABLE', codigo: item.externalCode, canal: null },
+    { status: 'AVAILABLE', canais: [{ ...outroCanal, catalogContext: 'NOVO_CANAL' }],
+      efetivo: 'AVAILABLE', codigo: item.externalCode, canal: null },
+    { status: 'UNAVAILABLE', canais: [outroCanal, contexto], efetivo: 'AVAILABLE', codigo: 'COD', canal: id(3) },
+    { status: undefined, canais: [contexto], efetivo: 'AVAILABLE', codigo: 'COD', canal: id(3) },
+    { status: 'UNAVAILABLE', canais: [{ catalogContext: 'DEFAULT', externalCode: 'LOCAL' }],
+      efetivo: 'UNAVAILABLE', codigo: 'LOCAL', canal: null },
+    { status: 'AVAILABLE', canais: [{ catalogContext: 'DEFAULT', status: 'UNAVAILABLE' }, outroCanal],
+      efetivo: 'UNAVAILABLE', codigo: item.externalCode, canal: null },
+  ])('herda por campo e usa o status explícito de DEFAULT mesmo sem status na raiz (%#)', async caso => {
+    const { ler, resultado } = simular([catalogo], [categoria], {
+      ...envelope, items: [{ ...item, status: caso.status, contextModifiers: caso.canais }],
+    });
+    expect((await resultado).categorias[0].itens[0]).toEqual({
+      ...projecao, status: caso.efetivo, codigoExterno: caso.codigo, itemContextoId: caso.canal,
+    });
+    expect(ler).toHaveBeenCalledTimes(3);
+  });
+  it('não herda de outro canal o único status informado', async () => {
+    const semStatus = { ...item, status: undefined, contextModifiers: [outroCanal] };
+    const { ler, resultado } = simular([catalogo], [categoria], { ...envelope, items: [semStatus] }, { item: semStatus });
+    await expect(resultado).rejects.toThrow();
+    expect(ler).toHaveBeenCalledTimes(4);
+  });
+  it.each([' DEFAULT', 'DEFAULT ', 'default', ''])('não confunde modificador inválido com DEFAULT (%#)', async catalogContext => {
+    const { resultado } = simular([catalogo], [categoria],
+      { ...envelope, items: [{ ...item, contextModifiers: [{ ...contexto, catalogContext }] }] });
+    await expect(resultado).rejects.toThrow();
+  });
+  it('classifica ausência de itens como falha na cobertura', async () => {
+    await expect(simular([catalogo], [categoria], []).resultado).rejects.toMatchObject({ regra: 'cobertura' });
+  });
+  it('completa produtos ausentes com o detalhe e aceita coleções auxiliares nulas', async () => {
+    const { ler, resultado } = simular([catalogo], [categoria],
+      { ...envelope, products: null, optionGroups: null, options: null, items: [{ ...item, products: null }] },
+      { item, products: [produto], optionGroups: null, options: null });
+    expect(await resultado).toEqual(esperado);
+    expect(ler.mock.calls.at(-1)).toEqual([base + '/items/' + item.id + '/flat']);
+  });
+  it.each([{ products: {} }, { optionGroups: false }, { options: 2 }, { items: null }, { products: [{ id: 'x' }] }])(
+    'não confunde coleções inválidas com ausentes (%#)', async campo => {
+      const { ler, resultado } = simular([catalogo], [categoria], { ...envelope, ...campo });
+      await expect(resultado).rejects.toThrow();
+      expect(ler).toHaveBeenCalledTimes(3);
+    });
+  it.each(['a'.repeat(201), 'a\nb', '\ttexto', 'texto\u007f', '\t', '  ', ''])(
+    'descarta textos opcionais impróprios sem truncar nem substituir o código de canal (%#)', async ruim => {
+      const { resultado } = simular([catalogo], [categoria], {
+        ...envelope, products: [{ ...produto, name: ruim }],
+        items: [{ ...item, name: ruim, contextModifiers: [{ ...contexto, externalCode: ruim }] }],
+      });
+      expect((await resultado).categorias[0].itens[0]).toEqual({
+        ...projecao, nome: null, nomeProduto: null, codigoExterno: null,
+      });
+    });
+  it('não descarta divergência entre nome impróprio e nome distinto no detalhe', async () => {
+    const { resultado } = simular([catalogo], [categoria], [{ ...item, name: 'nome\ninválido' }],
+      { item, products: [produto] });
+    await expect(resultado).rejects.toMatchObject({ regra: 'contradicao' });
+  });
   it('usa somente o ID padrão na rota e confirma pelo detalhe a categoria ausente na linha', async () => {
     const outro = { ...catalogo, catalogId: 'opaco/002', context: ['OUTRO'] };
     const { ler, resultado } = simular([catalogo, outro], [categoria],
@@ -71,7 +155,8 @@ describe('Inventário de produção por loja, somente leitura', () => {
   it.each([
     [{ ...catalogo, catalogId: '../fora' }], [{ ...catalogo, context: ['OUTRO'] }],
     [catalogo, { ...catalogo, catalogId: 'segundo' }], [{ ...catalogo, merchantId: id(5) }],
-    [{ ...catalogo, groupId: undefined }], [],
+    [{ ...catalogo, groupId: '../grupo' }], [{ ...catalogo, groupId: '' }],
+    [{ ...catalogo, context: ['DEFAULT', 'DEFAULT'] }], [{ ...catalogo, groupId: null, status: 'OUTRO' }], [],
   ])('não consulta categorias se o catálogo for ambíguo ou inválido (%#)', async (...catalogos) => {
     const { ler, resultado } = simular(catalogos);
     await expect(resultado).rejects.toThrow();
@@ -80,9 +165,23 @@ describe('Inventário de produção por loja, somente leitura', () => {
   it.each([
     { id: id(99) }, { productId: id(99) }, { categoryId: 'outra' }, { status: 'UNAVAILABLE' },
     { contextModifiers: [contexto, contexto] }, { contextModifiers: [{ ...contexto, itemContextId: id(99) }] },
+    { externalCode: 'DIFERENTE' }, { contextModifiers: [{ ...contexto, externalCode: 'DIFERENTE' }] },
+    { contextModifiers: [{ ...contexto, status: 'UNAVAILABLE' }] },
+    { contextModifiers: [{ ...outroCanal, itemContextId: contexto.itemContextId }] },
   ])('não publica uma listagem que contradiz o detalhe (%#)', async campo => {
     const { resultado } = simular([catalogo], [categoria], [item], { item: { ...item, ...campo }, products: [produto] });
     await expect(resultado).rejects.toThrow();
+  });
+  it.each([
+    { regra: 'contexto', campo: { contextModifiers: [outroCanal, { ...outroCanal, itemContextId: id(4) }] } },
+    { regra: 'repeticao', campo: { contextModifiers: [contexto, { ...outroCanal, itemContextId: contexto.itemContextId }] } },
+    { regra: 'origem', campo: { merchantId: id(50) } },
+    { regra: 'estrutura', campo: { errorType: 'privado' } },
+    { regra: 'contradicao', campo: { itemId: id(5) } },
+  ])('classifica a recusa sem expor conteúdo da resposta ($regra)', async ({ regra, campo }) => {
+    const { resultado } = simular([catalogo], [categoria], { ...envelope, items: [{ ...item, ...campo }] });
+    await expect(resultado).rejects.toBeInstanceOf(ErroInventario);
+    await expect(resultado).rejects.toMatchObject({ regra, codigo: 'ESQUEMA', message: 'Inventário de catálogo não confirmado.' });
   });
   it('não aceita a mesma oferta em duas categorias', async () => {
     const { resultado } = simular([catalogo], [categoria, { ...categoria, id: 'outra' }], envelope,
@@ -116,7 +215,7 @@ describe('Inventário de produção por loja, somente leitura', () => {
   it('não excede 400 GETs e reserva a leitura de todas as categorias', async () => {
     const categorias = Array.from({ length: 398 }, (_, i) => ({ ...categoria, id: 'cat' + i }));
     const { ler, resultado } = simular([catalogo], categorias, [{ id: item.id }]);
-    await expect(resultado).rejects.toThrow();
+    await expect(resultado).rejects.toMatchObject({ regra: 'limite' });
     expect(ler).toHaveBeenCalledTimes(3);
   });
   it('valida novamente a projeção serializada, sem campos extras ou identidade ambígua', () => {

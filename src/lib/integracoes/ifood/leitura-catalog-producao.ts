@@ -4,10 +4,10 @@ import { REFERENCIA_CATALOG as segredo } from '../core/campos';
 import { baseDaApiIfood, exigirConfiguracao, lerSegredo } from '../core/cofre';
 import { ServicoDeToken, type ArmazemDeToken } from './auth';
 import { statusCatalog } from './catalog-item';
-import { chamadaDaListagemCatalog, conferirCatalogos } from './catalog-listagem';
+import { chamadaDaListagemCatalog, conferirCatalogos, ErroContratoCatalog } from './catalog-listagem';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { criarClienteIfood } from './http';
-import { lerInventario, type Inventario } from './inventario-producao';
+import { ErroInventario, lerInventario, type Inventario } from './inventario-producao';
 import type { Limitador } from './limitador';
 import type { Transporte } from './transporte';
 
@@ -83,6 +83,26 @@ export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCa
 
 type SalvarInventario = (cadastro: z.infer<typeof origem>, autorizacaoId: string, dados: Inventario) => Promise<boolean>;
 
+// Não serializar a exceção, chaves desconhecidas, índices, IDs, campos livres ou o corpo HTTP.
+const campoPublico = z.enum([
+  'catalogId', 'groupId', 'context', 'merchantId', 'merchant', 'modifiedAt', 'items', 'products', 'options',
+  'optionGroups', 'categoryId', 'itemId', 'id', 'item', 'productId', 'status', 'name', 'index', 'itemCount',
+  'itemsCount', 'contextModifiers', 'catalogContext', 'itemContextId', 'externalCode', 'categorias', 'itens',
+  'nome', 'nomeProduto', 'codigoExterno', 'produtoId', 'itemContextoId', 'catalogoId', 'grupoId',
+]);
+function falhaDeInventario(erro: unknown) {
+  if (erro instanceof ErroInventario) {
+    const regra = z.enum(['origem', 'contexto', 'cobertura', 'contradicao', 'repeticao', 'limite', 'estrutura']);
+    return { regra: regra.safeParse(erro.regra).data ?? 'estrutura' };
+  }
+  if (erro instanceof ErroContratoCatalog) return { regra: 'contrato' };
+  if (!(erro instanceof z.ZodError)) return { regra: 'execucao' };
+  const causa = erro.issues[0];
+  const campo = campoPublico.safeParse(causa?.path.at(-1)).data ?? 'colecao';
+  const codigo = z.enum(['invalid_type', 'invalid_format', 'invalid_value', 'too_big', 'too_small', 'unrecognized_keys']);
+  return { regra: codigo.safeParse(causa?.code).data ?? 'estrutura', campo };
+}
+
 export function importarCatalogProducao(entrada: Pedido, d: DependenciasCatalogProducao, salvar: SalvarInventario) {
   return executar(entrada, d, salvar);
 }
@@ -93,6 +113,10 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
     http: null, inicioGet: null, duracaoMs: null,
   };
   let fase: 'preparo' | 'consumo' | 'consulta' = 'preparo';
+  let etapa: 'inicio' | 'catalogos' | 'categorias' | 'itens' | 'detalhe' | 'revalidacao' | 'gravacao' = 'inicio';
+  let consultas = 0;
+  let paginada = false;
+  let recebida = false;
   const falha = (motivo: string, codigo: 1 | 2 = fase === 'preparo' ? 2 : 1) => ({
     codigo,
     recibo: { estado: codigo === 2 ? 'RECUSADA' : 'INCONCLUSIVA', motivo, ...leitura, catalogos: null },
@@ -148,6 +172,7 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
       const inicio = agora();
       if (!dentroDoPrazo(inicio)) throw new Error('Autorização fora do prazo.');
       visitadas.add(p.url);
+      consultas = visitadas.size;
       primeiroGet ??= inicio;
       leitura.inicioGet ??= new Date(inicio).toISOString();
       leitura.http = null;
@@ -158,6 +183,7 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
       leitura.http = z.int().min(100).max(599).parse(resposta.status);
       if (salvar && leitura.http === 200 && (/rel\s*=\s*"?next\b/i.test(resposta.cabecalhos.link ?? '')
         || resposta.cabecalhos['x-next-page'] || resposta.cabecalhos['x-next-cursor'])) {
+        paginada = true;
         throw new Error('O catálogo tem outra página. Nenhum dado foi importado.');
       }
       // O cliente renova em 401 mesmo com maxTentativas=1. Invalide só o token usado e pare.
@@ -173,6 +199,9 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
     if (salvar) {
       const inventario = await lerInventario(destino.merchantId, async caminho => {
         const rota = caminho.slice(raiz.length);
+        etapa = rota === '/catalogs' ? 'catalogos' : rota.startsWith('/catalogs/') ? 'categorias'
+          : rota.startsWith('/categories/') ? 'itens' : 'detalhe';
+        recebida = false;
         if (!caminho.startsWith(raiz + '/') || caminho.includes('..') ||
           !/^\/(?:catalogs|catalogs\/[\w.~:-]+\/categories\?includeItems=false|categories\/[\w.~:-]+\/items|items\/[\w.~:-]+\/flat)$/.test(rota)) {
           throw new Error('Rota de inventário inválida.');
@@ -181,11 +210,14 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
         const resposta = await cliente.chamar({ metodo: 'GET', familia: 'catalog',
           caminho: caminho.split('?')[0], consulta: rota.includes('?') ? { includeItems: 'false' } : undefined });
         if (!resposta.ok || resposta.status !== 200) throw new Error('Leitura de inventário inconclusiva.');
+        recebida = true;
         return resposta.dados;
       });
       const itens = inventario.categorias.flatMap(c => c.itens);
       if (!itens.length) return falha('sem-itens');
+      etapa = 'revalidacao';
       if (!await vigente()) return falha('origem-alterada');
+      etapa = 'gravacao';
       if (!await salvar(cadastro, autorizacaoId, inventario)) return falha('gravacao');
       return { codigo: 0, recibo: { estado: 'IMPORTADO', ...leitura, catalogos: 1, consultas: visitadas.size,
         categorias: inventario.categorias.length, itens: itens.length,
@@ -199,7 +231,12 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
     if (!await vigente()) return falha('origem-alterada');
     if (!catalogos) return falha('lista-vazia');
     return { codigo: 0, recibo: { estado: 'OBSERVADA', ...leitura, catalogos } };
-  } catch {
+  } catch (erro) {
+    if (salvar && fase === 'consulta') {
+      const resultado = falha(fase);
+      const detalhe = paginada ? { regra: 'paginacao' } : !recebida ? { regra: 'requisicao' } : falhaDeInventario(erro);
+      return { ...resultado, recibo: { ...resultado.recibo, etapa, consultas, ...detalhe } };
+    }
     return falha(fase);
   }
 }
