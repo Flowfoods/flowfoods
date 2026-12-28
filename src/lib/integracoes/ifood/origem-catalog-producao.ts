@@ -26,10 +26,10 @@ export async function buscarOrigemCatalogProducao(
 
   const vinculo = await doParceiro(parceiroId, banco, { somenteLeitura: true }).transacao(async tx => {
     if (!await moduloLiberado(tx, 'integracao')) return null;
-    // O banco garante um único módulo por parceiro, conexão e tipo de módulo.
+    // O banco garante um único módulo vigente por parceiro, conexão e tipo de módulo.
     return tx.integracaoConexaoModulo.findFirst({
       where: {
-        parceiroId, conexaoId, appId, modulo: 'CATALOG', estado: 'AUTORIZADO',
+        parceiroId, conexaoId, appId, modulo: 'CATALOG', estado: 'AUTORIZADO', encerradoEm: null,
         conexao: {
           provedor: 'IFOOD', ambiente: 'PRODUCAO', estado: 'ATIVA', idExterno: merchantId,
           lojaId, loja: { ativa: true }, marcaId, ...(marcaId === null ? {} : { marca: { ativa: true } }),
@@ -45,7 +45,7 @@ export async function buscarOrigemCatalogProducao(
 
   const app = await cadastro.integracaoApp.findFirst({
     where: {
-      id: appId, clientId, provedor: 'IFOOD', ambiente: 'PRODUCAO', categoria: 'CATALOG',
+      id: appId, clientId, provedor: 'IFOOD', ambiente: 'PRODUCAO', categoria: 'CATALOG', encerradoEm: null,
       estadoHomologacao: 'HOMOLOGADO', nomeDoSegredo: REFERENCIA_CATALOG,
     },
     select: { ambiente: true, categoria: true, modulos: true, atualizadoEm: true },

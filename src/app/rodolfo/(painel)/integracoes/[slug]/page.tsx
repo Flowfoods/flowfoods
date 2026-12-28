@@ -23,7 +23,7 @@ import { ListaHistorico } from '@/components/erp/telas/historico/lista-historico
 import { Voltar } from '@/components/erp/telas/cadastro/partes';
 import { TrilhaDaPagina } from '@/components/erp/shell/trilha';
 import { AvisoDoFeito } from '../aviso-feito';
-import { FormAcoesDoModulo, FormDecisaoCatalog, FormDesligar, FormHomologacao, FormLiberacao, FormLigarLoja, FormPrepararModulo, FormReleituraAnalytics } from '../forms';
+import { FormAcoesDoModulo, FormDecisaoCatalog, FormDesligar, FormEncerrarCatalog, FormHomologacao, FormLiberacao, FormLigarLoja, FormPrepararModulo, FormReleituraAnalytics } from '../forms';
 import { ACOES_NA_TELA, ehCodigoFeito, FEITO, QUANDO, TOM_DO_ESTADO } from '../rotulos';
 import { lerSituacaoAnalyticsDaLoja } from '@/lib/integracoes/core/situacao-analytics';
 import { PainelSituacaoAnalytics } from '@/components/erp/telas/integracoes/painel-situacao-analytics';
@@ -184,6 +184,14 @@ export default async function IntegracoesDoParceiroNoNivel1(
                                 )}
                                 {podeEscrever && acoes.length > 0 && <FormAcoesDoModulo key={`${m.id}-${m.estado}`} slug={parceiro.slug} moduloId={m.id} acoes={acoes} catalogo={m.modulo === 'CATALOG'} />}
                                 {m.modulo === 'CATALOG' && consultaCatalogo(m.id, c)}
+                                {m.modulo === 'CATALOG' && m.estado === 'AUTORIZADO' && m._count?.autorizacoesCatalog === 0
+                                  && ctx.alcance.nivel === 'FLOWFOODS' && podeEscrever && !cliente.somenteLeitura
+                                  && ctx.bloqueio === null && parceiro.status === 'ATIVO' && !parceiro.homologacaoDeIntegracao
+                                  && c.ambiente === 'PRODUCAO' && c.provedor === 'IFOOD' && app?.categoria === 'CATALOG'
+                                  && app.ambiente === 'PRODUCAO' && app.provedor === 'IFOOD' && catalogos.filter(x => x.appId === app.id).length === 1
+                                  && <FormEncerrarCatalog key={app.atualizadoEm.toISOString()} slug={parceiro.slug}
+                                    pedido={{ moduloId: m.id, appId: app.id, versaoApp: app.atualizadoEm.toISOString() }}
+                                    nome={app.nome} clientId={app.clientId} />}
                               </li>
                             );
                           })}

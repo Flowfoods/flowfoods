@@ -139,7 +139,12 @@ export async function prepararModulo(cliente: ClienteDoParceiro, conexaoId: stri
         return { ok: false, erro: `O app ${app.nome} não serve a esta loja: outro ambiente ou sem o módulo ${ROTULO_DO_MODULO[modulo]}.` };
       }
       await tx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`erp-integracao-modulo:${tx.parceiroId}:${c.id}:${modulo}`}, 0))::text AS "trava"`;
-      const ja = await tx.integracaoConexaoModulo.findUnique({ where: { parceiroId_conexaoId_modulo: { parceiroId: tx.parceiroId, conexaoId: c.id, modulo } }, select: { id: true, estado: true } });
+      // A unicidade agora vale entre vínculos vigentes. Nunca reaproveitar uma concessão de outro app.
+      const ja = await tx.integracaoConexaoModulo.findFirst({
+        where: { parceiroId: tx.parceiroId, conexaoId: c.id, modulo, encerradoEm: null },
+        select: { id: true, estado: true, appId: true },
+      });
+      if (ja && modulo === 'CATALOG' && ja.appId !== app.id) return { ok: false, erro: 'Confira o app vigente do Catálogo.' };
       if (ja) return { ok: true, id: ja.id, estado: ja.estado, mudou: false };
       const criado = await tx.integracaoConexaoModulo.create({ data: { parceiroId: tx.parceiroId, conexaoId: c.id, appId: app.id, modulo, criadoPorNome: nome }, select: { id: true, estado: true } });
       await tx.historicoAlteracao.create({
@@ -196,7 +201,7 @@ export async function mudarModulo(
 function mudarModuloNaTransacao(cliente: ClienteDoParceiro, moduloId: string, acao: AcaoDoModulo, nome: string, erro: string, agora: Date, conferiuCatalog: boolean): Promise<ResultadoDoModulo> {
   return cliente.transacao(async (tx): Promise<ResultadoDoModulo> => {
     const m = await tx.integracaoConexaoModulo.findUnique({
-      where: { id: moduloId },
+      where: { id: moduloId, encerradoEm: null },
       select: { id: true, estado: true, modulo: true, appId: true, conexao: { select: { estado: true, ambiente: true } } },
     });
     if (!m) return { ok: false, erro: 'Módulo não encontrado.' };
@@ -234,7 +239,7 @@ function mudarModuloNaTransacao(cliente: ClienteDoParceiro, moduloId: string, ac
     if (acao === 'retomar') data.pausadoEm = null;
     if (acao === 'pausar') data.pausadoEm = agora;
     if (acao === 'erro-permissao') Object.assign(data, { ultimoErro: erro, ultimoErroEm: agora, verificadoEm: agora });
-    const r = await tx.integracaoConexaoModulo.updateMany({ where: { id: m.id, estado: m.estado }, data });
+    const r = await tx.integracaoConexaoModulo.updateMany({ where: { id: m.id, estado: m.estado, encerradoEm: null }, data });
     if (r.count !== 1) return { ok: false, erro: MENSAGEM_CONFLITO, conflito: true };
     await tx.historicoAlteracao.create({
       data: {
@@ -263,7 +268,7 @@ export interface ConexaoNaTela {
   estado: 'ATIVA' | 'DESLIGADA';
   criadoEm: Date;
   criadoPorNome: string;
-  modulos: { id: string; modulo: Modulo; estado: EstadoDoModulo; appId: string; ultimoErro: string | null; verificadoEm: Date | null; ativadoEm: Date | null }[];
+  modulos: { id: string; modulo: Modulo; estado: EstadoDoModulo; appId: string; ultimoErro: string | null; verificadoEm: Date | null; ativadoEm: Date | null; _count?: { autorizacoesCatalog: number } }[];
 }
 
 /** As conexões deste parceiro (ativas primeiro), com loja, marca e módulos. Só lê. */
@@ -281,7 +286,14 @@ export async function conexoesDoParceiro(cliente: ClienteDoParceiro): Promise<Co
       criadoPorNome: true,
       loja: { select: { id: true, nome: true } },
       marca: { select: { id: true, nome: true } },
-      modulos: { select: { id: true, modulo: true, estado: true, appId: true, ultimoErro: true, verificadoEm: true, ativadoEm: true }, orderBy: { modulo: 'asc' } },
+      modulos: {
+        where: { encerradoEm: null },
+        select: {
+          id: true, modulo: true, estado: true, appId: true, ultimoErro: true, verificadoEm: true, ativadoEm: true,
+          _count: { select: { autorizacoesCatalog: true } },
+        },
+        orderBy: { modulo: 'asc' },
+      },
     },
     orderBy: [{ estado: 'asc' }, { criadoEm: 'desc' }],
   });

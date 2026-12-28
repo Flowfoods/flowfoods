@@ -22,9 +22,11 @@ import { AJUDA, CAMPO, Erro, MARCAR, ROTULO, Resultado, type EstadoForm } from '
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Confirmacao } from '@/components/erp/telas/equipe/escolhas';
 import type { PedidoDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
+import type { PedidoEncerramentoCatalog } from '@/lib/integracoes/core/encerrar-catalog-producao';
 import type { PedidoReleituraAnalytics } from '@/lib/integracoes/core/situacao-analytics-campos';
 import {
   acaoDecidirLeituraCatalog,
+  acaoEncerrarCatalogSemLeitura,
   acaoDesligarConexao,
   acaoIncluirAvaliacoesNoAppDeTeste,
   acaoIncluirFinanceiroNoAppDeTeste,
@@ -400,6 +402,60 @@ export function FormDesligar({ slug, conexaoId, nome }: { slug: string; conexaoI
       )}
       <Resposta estado={estado} />
     </FormularioComAcao>
+  );
+}
+
+export function FormEncerrarCatalog({ slug, pedido, nome, clientId }: {
+  slug: string; pedido: PedidoEncerramentoCatalog; nome: string; clientId: string;
+}) {
+  const [estado, enviar, pendente] = useActionState<EstadoForm, FormData>(acaoEncerrarCatalogSemLeitura.bind(null, slug, pedido), null);
+  const form = useRef<HTMLFormElement>(null);
+  const id = useId();
+  const [copia, setCopia] = useState('');
+  const [divergente, setDivergente] = useState(false);
+  const confere = !!clientId && copia === clientId;
+  useFocoDoEnvio(estado, form);
+
+  return (
+    <details className="border-t border-linha pt-2 text-[13px] text-suave" onToggle={event => {
+      if (!event.currentTarget.open) {
+        setCopia('');
+        setDivergente(false);
+        form.current?.reset();
+      }
+    }}>
+      <summary className="cursor-pointer py-2 font-medium text-texto">Arquivar app de Catálogo desativado</summary>
+      <FormularioComAcao ref={form} className="space-y-3 py-2" action={dados => {
+        // O campo de cópia não tem nome. Só o identificador público já conferido sai do navegador.
+        if (!confere || dados.get('confirmado') !== 'sim') return;
+        const envio = new FormData();
+        envio.set('confirmado', 'sim');
+        envio.set('identificador', clientId);
+        enviar(envio);
+      }}>
+        <p>Use apenas se o iFood já desativou <strong className="text-texto">{nome}</strong>. O ERP arquiva o app em todo o sistema e seu único vínculo, nesta loja. O histórico e as demais integrações ficam preservados.</p>
+        <p>Depois, cadastre o substituto e registre o novo parecer e o acesso da loja. O novo app não herda aprovações.</p>
+        <div>
+          <label className={ROTULO} htmlFor={id}>Client ID público do app desativado</label>
+          <input id={id} className={`${CAMPO} font-mono`} type="text" autoComplete="off" autoCapitalize="none"
+            spellCheck={false} required value={copia} aria-invalid={divergente} aria-describedby={`${id}-ajuda ${id}-erro`}
+            onChange={event => {
+              const valor = event.currentTarget.value;
+              const valido = clientId.startsWith(valor);
+              setCopia(valido ? valor : '');
+              setDivergente(!valido);
+            }} />
+          <p className={AJUDA} id={`${id}-ajuda`}>Copie do cadastro do app no iFood. Nunca cole o Client Secret.</p>
+          <Erro id={`${id}-erro`} texto={divergente ? 'O identificador difere do cadastro. Confira o app e copie o Client ID público.' : undefined} />
+        </div>
+        <label className="flex min-h-11 items-center gap-2 text-texto">
+          <input className={MARCAR} type="checkbox" name="confirmado" value="sim" required />
+          Confirmei que o iFood desativou este app e quero arquivá-lo no ERP.
+        </label>
+        <BotaoEnviar variante="secundario" disabled={!confere || pendente} pendente="Arquivando…">Arquivar app e vínculo</BotaoEnviar>
+        <Resposta estado={estado} />
+      </FormularioComAcao>
+    </details>
   );
 }
 

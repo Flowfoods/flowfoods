@@ -13,7 +13,7 @@ import { exigirNivel1, leituraDoParceiro } from '@/lib/erp/contexto';
 import { moduloLiberado } from '@/lib/erp/liberacao';
 import { COR } from '@/lib/erp/modulos';
 import { STATUS_DO_PARCEIRO } from '@/lib/erp/parceiros';
-import { ehAppIfoodDeTeste, listarApps } from '@/lib/integracoes/core/apps';
+import { ehAppIfoodDeTeste, listarApps, listarCatalogosArquivados } from '@/lib/integracoes/core/apps';
 import { appAceitaParecer } from '@/lib/integracoes/core/homologacao';
 import { ROTULO_DO_AMBIENTE, ROTULO_DO_MODULO } from '@/lib/integracoes/core/campos';
 import { ultimasLeiturasDeTeste, validadeDosTokens } from '@/lib/integracoes/core/central';
@@ -27,8 +27,9 @@ export const dynamic = 'force-dynamic';
 
 export default async function CentralDeIntegracoesPage() {
   await exigirNivel1();
-  const [apps, tokens, leituras, parceiros] = await Promise.all([
+  const [apps, arquivados, tokens, leituras, parceiros] = await Promise.all([
     listarApps(),
+    listarCatalogosArquivados(),
     validadeDosTokens(),
     ultimasLeiturasDeTeste(5),
     prisma.parceiroFlow.findMany({ orderBy: [{ status: 'asc' }, { nome: 'asc' }], select: { id: true, slug: true, nome: true, status: true, homologacaoDeIntegracao: true } }),
@@ -101,6 +102,18 @@ export default async function CentralDeIntegracoesPage() {
             )}
           </Painel>
 
+          {arquivados.length > 0 && (
+            <HistoricoRecolhivel chave="nivel1/apps-arquivados" titulo="Apps de Catálogo arquivados" quantidade={arquivados.length}>
+              <ul className="divide-y divide-linha">
+                {arquivados.map(a => <li key={a.id} className="py-2 text-sm">
+                  <Link href={`/rodolfo/integracoes/apps/${a.id}`} className="underline underline-offset-4">
+                    Ver pareceres de {a.nome}
+                  </Link>
+                  {a.encerradoEm && <span className="text-suave"> · Arquivado em {QUANDO.format(a.encerradoEm)}</span>}
+                </li>)}
+              </ul>
+            </HistoricoRecolhivel>
+          )}
           <Painel titulo="Parceiros" acessorio={<Contagem>{parceiros.length}</Contagem>} semRespiro>
             {linhas.length === 0 ? (
               <Vazio titulo="Nenhum Parceiro Flow ainda." />

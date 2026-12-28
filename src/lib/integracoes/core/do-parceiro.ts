@@ -67,7 +67,7 @@ export async function integracoesParaOParceiro(cliente: ClienteDoParceiro, alcan
       criadoEm: true,
       loja: { select: { nome: true } },
       marca: { select: { nome: true } },
-      modulos: { select: { id: true, modulo: true, estado: true }, orderBy: { modulo: 'asc' } },
+      modulos: { where: { encerradoEm: null }, select: { id: true, modulo: true, estado: true }, orderBy: { modulo: 'asc' } },
     },
     orderBy: [{ criadoEm: 'asc' }],
   });
@@ -119,7 +119,7 @@ export async function capacidadesIfoodPorLoja(
         where: { provedor: 'IFOOD', ambiente },
         select: {
           id: true, estado: true, nomeExterno: true, desligadaEm: true,
-          modulos: { select: { id: true, modulo: true, estado: true, pausadoEm: true, ultimoErroEm: true }, orderBy: { modulo: 'asc' } },
+          modulos: { where: { encerradoEm: null }, select: { id: true, modulo: true, estado: true, pausadoEm: true, ultimoErroEm: true }, orderBy: { modulo: 'asc' } },
         },
         orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
       },

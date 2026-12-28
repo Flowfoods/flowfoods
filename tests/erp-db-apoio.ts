@@ -34,7 +34,7 @@ const ORDEM_DE_LIMPEZA = [
 
 /** Tabelas com gatilho que recusa o DELETE (a limpeza desliga só na transação dela). */
 const SEM_GATILHO_NA_LIMPEZA = [
-  'AutorizacaoLeituraCatalog',
+  'AutorizacaoLeituraCatalog', 'IntegracaoConexaoModulo',
   'CasoReview', 'OperacaoReviewTest',
   'GestaoCatalogTest',
   'ReleituraCatalogTest',
