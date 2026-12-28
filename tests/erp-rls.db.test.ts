@@ -112,6 +112,12 @@ describe.skipIf(!URL_TESTE)('ERP 0.2 · RLS, status e Parceiro Flow (Postgres re
                has_table_privilege(${PAPEL_DE_TENANT}, quote_ident(${t}), 'INSERT') AS ins`;
       expect(p, t).toEqual({ upd: false, del: false, ins: true });
     }
+    const [vinculo] = await db.$queryRaw<{ ler: boolean; incluir: boolean; outros: boolean; funcao: boolean }[]>`
+      SELECT has_table_privilege(${PAPEL_DE_TENANT}, '"VinculoInventarioCatalog"', 'SELECT') AS ler,
+             has_table_privilege(${PAPEL_DE_TENANT}, '"VinculoInventarioCatalog"', 'INSERT') AS incluir,
+             has_table_privilege(${PAPEL_DE_TENANT}, '"VinculoInventarioCatalog"', 'UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS outros,
+             has_function_privilege(${PAPEL_DE_TENANT}, 'erp_validar_vinculo_inventario_catalog()', 'EXECUTE') AS funcao`;
+    expect(vinculo).toEqual({ ler: true, incluir: true, outros: false, funcao: false });
     // 2.2b: a fotografia do fechamento só se inclui e se lê; o único UPDATE é nas três colunas da reabertura, nunca DELETE.
     for (const t of ['DreFotografia', 'DreFotografiaLinha']) {
       const [p] = await db.$queryRaw<{ upd: boolean; del: boolean; ins: boolean; sel: boolean }[]>`

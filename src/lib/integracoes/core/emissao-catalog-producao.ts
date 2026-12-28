@@ -111,11 +111,15 @@ async function mesmaRevisao(tx: ClienteDoParceiro, origem: OrigemCatalog) {
   return atual?.ok === true;
 }
 
+export async function travarOrigemCatalog(tx: ClienteDoParceiro, origem: OrigemCatalog) {
+  return await travarModulo(tx, origem.moduloId) && await mesmaRevisao(tx, origem);
+}
+
 /** Uma resposta tardia não pode retirar uma aprovação posterior ou atingir outra vitrine. */
 export function registrarRecusaCatalog(origem: OrigemCatalog, banco: PrismaClient) {
   const { alvo, moduloId } = origem;
   return doParceiro(alvo.parceiroId, banco).transacao(async tx => {
-    if (!await travarModulo(tx, moduloId) || !await mesmaRevisao(tx, origem)) return false;
+    if (!await travarOrigemCatalog(tx, origem)) return false;
     const mesmoVinculo = await tx.integracaoConexaoModulo.findFirst({
       where: {
         id: moduloId, appId: alvo.appId, conexaoId: alvo.conexaoId, autorizadoEm: new Date(origem.autorizadoEm),
