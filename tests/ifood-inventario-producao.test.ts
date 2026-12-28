@@ -16,6 +16,7 @@ const adicional = { id: id(5), name: 'Adicional' };
 const envelope = { categoryId: 'cat', items: [item], products: [adicional, produto], options: [], optionGroups: [] };
 const projecao = { id: item.id, nome: item.name, status: item.status, produtoId: produto.id, nomeProduto: produto.name,
   codigoExterno: contexto.externalCode, itemContextoId: contexto.itemContextId };
+const divergente = { produtoId: null, nomeProduto: null, pendencia: 'PRODUTO_DIVERGENTE' };
 const esperado = { catalogoId: 'menu', grupoId: 'grupo', categorias: [
   { id: 'cat', nome: 'Pratos', status: 'AVAILABLE', itens: [projecao] },
 ] };
@@ -141,7 +142,7 @@ describe('Inventário de produção por loja, somente leitura', () => {
   it('não inventa produto ou contexto se o detalhe também não os comprova', async () => {
     const { resultado } = simular([catalogo], [categoria], [{ id: item.id }],
       { ...item, contextModifiers: [], products: [adicional] });
-    expect((await resultado).categorias[0].itens[0]).toEqual({
+    expect((await resultado).categorias[0].itens[0]).toStrictEqual({
       ...projecao, produtoId: null, nomeProduto: null, itemContextoId: null, codigoExterno: item.externalCode,
     });
   });
@@ -202,8 +203,9 @@ describe('Inventário de produção por loja, somente leitura', () => {
     const { resultado } = simular([catalogo], [categoria], [item], { item, products: [produto], data: [] });
     await expect(resultado).rejects.toThrow();
   });
-  it('recusa resposta vazia global, lista truncada e produtos conflitantes', async () => {
-    for (const entrada of [[], { ...envelope, next: 'continua' }, { ...envelope, products: [produto, { ...produto, name: 'Outro' }] }]) {
+  it('recusa resposta vazia global e lista truncada mesmo com produto conflitante', async () => {
+    const products = [produto, { ...produto, name: 'Outro' }];
+    for (const entrada of [[], { ...envelope, next: 'continua', products }]) {
       await expect(simular([catalogo], [categoria], entrada).resultado).rejects.toThrow();
     }
   });
@@ -223,19 +225,79 @@ describe('Inventário de produção por loja, somente leitura', () => {
     expect(await simular([catalogo], [categoria], [item], { item, products }).resultado).toEqual(esperado);
   });
   it.each([{ optionGroups: [{ id: id(8) }] }, { externalCode: 'outro' }, { name: 'Outro' }])(
-    'recusa cópia de produto divergente sem escolher pela ordem (%#)', async campo => {
-      const outro = { ...produto, ...campo };
+    'separa cópias divergentes na mesma coleção sem escolher pela ordem nem consultar o detalhe (%#)', async campo => {
+      const outro = { ...produto, id: produto.id.toUpperCase(), ...campo };
       for (const products of [[produto, outro], [outro, produto]]) {
-        await expect(simular([catalogo], [categoria], { ...envelope, products }).resultado)
-          .rejects.toMatchObject({ regra: 'contradicao', campo: 'products' });
+        const { resultado, ler } = simular([catalogo], [categoria], { ...envelope, products });
+        expect((await resultado).categorias[0].itens).toStrictEqual([{ ...projecao, ...divergente }]);
+        expect(ler).toHaveBeenCalledTimes(3);
       }
     });
+  it('preserva vendas e produtos confirmados mesmo com adicionais contraditórios no mesmo lote', async () => {
+    const products = [adicional, produto, { ...adicional, name: 'Outro adicional' }];
+    const { resultado, ler } = simular([catalogo], [categoria], { ...envelope, products });
+    expect(await resultado).toStrictEqual(esperado);
+    expect(ler).toHaveBeenCalledTimes(3);
+  });
+  it('marca todas as vendas do produto em conflito descoberto em outra categoria, inclusive a anterior', async () => {
+    const segunda = { ...categoria, id: 'segunda', name: 'Outros', itemsCount: 2 };
+    const venda = { ...item, id: id(31), categoryId: segunda.id, contextModifiers: [{ ...contexto, itemContextId: id(32) }] };
+    const integra = { ...venda, id: id(33), productId: id(34), contextModifiers: [] };
+    const products = [{ ...produto, name: 'Divergente' }, { id: integra.productId, name: 'Confirmado' }];
+    const lista = { categoryId: segunda.id, items: [venda, integra], products };
+    for (const ordem of [[0, 1], [1, 0]]) {
+      const { resultado, ler } = simular([catalogo], ordem.map(i => [categoria, segunda][i]), ...ordem.map(i => [envelope, lista][i]));
+      const dados = await resultado;
+      expect(dados.categorias.map(c => c.id)).toEqual(ordem.map(i => [categoria.id, segunda.id][i]));
+      expect(dados.categorias[ordem.indexOf(0)].itens).toStrictEqual([{ ...projecao, ...divergente }]);
+      expect(dados.categorias[ordem.indexOf(1)].itens).toStrictEqual([
+        { ...projecao, ...divergente, id: venda.id, itemContextoId: id(32) },
+        { ...projecao, id: integra.id, itemContextoId: null, codigoExterno: item.externalCode,
+          produtoId: integra.productId, nomeProduto: 'Confirmado' },
+      ]);
+      expect(ler).toHaveBeenCalledTimes(4);
+    }
+  });
+  it('um conflito só entre adicionais posteriores alcança uma venda anterior do mesmo produto', async () => {
+    const segunda = { ...categoria, id: 'segunda' };
+    const venda = { ...item, id: id(35), categoryId: segunda.id, productId: adicional.id, contextModifiers: [] };
+    const lista = { categoryId: segunda.id, items: [venda], products: [adicional, produto, { ...produto, name: 'Outro' }] };
+    const dados = await simular([catalogo], [categoria, segunda], envelope, lista).resultado;
+    expect(dados.categorias[0].itens).toStrictEqual([{ ...projecao, ...divergente }]);
+    expect(dados.categorias[1].itens[0]).toMatchObject({ id: venda.id, produtoId: adicional.id, nomeProduto: adicional.name });
+    expect(dados.categorias[1].itens[0]).not.toHaveProperty('pendencia');
+  });
+  it('reconhece referência em conflito no lote mesmo sem produto comprovado na própria categoria', async () => {
+    const segunda = { ...categoria, id: 'segunda' };
+    const venda = { ...item, id: id(35), categoryId: segunda.id, productId: adicional.id, contextModifiers: [] };
+    const lista = { categoryId: segunda.id, items: [venda], products: [adicional, produto, { ...produto, name: 'Outro' }] };
+    const dados = await simular([catalogo], [categoria, segunda], [item], { item, products: [] }, lista).resultado;
+    expect(dados.categorias[0].itens).toStrictEqual([{ ...projecao, ...divergente }]);
+    expect(dados.categorias[1].itens[0]).not.toHaveProperty('pendencia');
+  });
   it('omite a identidade de contexto repetida simultaneamente em dois canais do mesmo item', async () => {
     const canal = { ...outroCanal, itemContextId: contexto.itemContextId, externalCode: 'OUTRO', status: 'UNAVAILABLE' };
     for (const contextModifiers of [[contexto, canal], [canal, contexto]]) {
       const lista = { ...envelope, items: [{ ...item, contextModifiers }] };
       const dados = await simular([catalogo], [categoria], lista).resultado;
-      expect(dados.categorias[0].itens).toEqual([{ ...projecao, itemContextoId: null }]);
+      expect(dados.categorias[0].itens).toStrictEqual([{ ...projecao, itemContextoId: null, pendencia: 'CONTEXTO_AMBIGUO' }]);
+    }
+  });
+  it('prioriza divergência de produto sem expor o identificador de contexto compartilhado', async () => {
+    const contextModifiers = [contexto, { ...outroCanal, itemContextId: contexto.itemContextId }];
+    const lista = { ...envelope, items: [{ ...item, contextModifiers }], products: [produto, { ...produto, name: 'Outro' }] };
+    const dados = await simular([catalogo], [categoria], lista).resultado;
+    expect(dados.categorias[0].itens).toStrictEqual([{ ...projecao, ...divergente, itemContextoId: null }]);
+  });
+  it('mantém a venda pendente se dois canais simultâneos fora do DEFAULT compartilham identidade', async () => {
+    const compartilhados = [outroCanal, { ...outroCanal, catalogContext: 'INDOOR' }];
+    for (const contextModifiers of [compartilhados, [contexto, ...compartilhados]]) {
+      const lista = { ...envelope, items: [{ ...item, contextModifiers }] };
+      const dados = await simular([catalogo], [categoria], lista).resultado;
+      expect(dados.categorias[0].itens).toStrictEqual([{
+        ...projecao, itemContextoId: null, pendencia: 'CONTEXTO_AMBIGUO',
+        codigoExterno: contextModifiers.includes(contexto) ? contexto.externalCode : item.externalCode,
+      }]);
     }
   });
   it('lê um só detalhe de duas linhas iguais e conta a venda única confirmada', async () => {
@@ -267,26 +329,39 @@ describe('Inventário de produção por loja, somente leitura', () => {
       }
     }
   });
-  it('recusa SKU contraditório em coleções separadas mesmo quando o nome é igual', async () => {
+  it('isola SKU contraditório em coleções separadas mesmo quando o nome é igual', async () => {
     const a = [{ ...produto, externalCode: 'A' }], b = [{ ...produto, externalCode: 'B' }];
     const primeira = { ...item, products: a };
     const segunda = { ...item, products: b, id: id(88), contextModifiers: [] };
-    const recusa = { regra: 'contradicao', campo: 'products' };
     for (const lista of [{ ...envelope, items: [primeira], products: b }, [primeira, segunda], [segunda, primeira]]) {
-      await expect(simular([catalogo], [categoria], lista).resultado).rejects.toMatchObject(recusa);
+      const dados = await simular([catalogo], [categoria], lista).resultado;
+      const vendas = Array.isArray(lista) ? lista : lista.items;
+      expect(dados.categorias[0].itens.map(i => i.id)).toEqual(vendas.map(v => v.id));
+      for (const venda of dados.categorias[0].itens) expect(venda).toMatchObject(divergente);
     }
     const reduzida = { ...primeira, categoryId: undefined };
-    await expect(simular([catalogo], [categoria], [reduzida], { item, products: b }).resultado)
-      .rejects.toMatchObject(recusa);
+    const leitura = await simular([catalogo], [categoria], [reduzida], { item, products: b }).resultado;
+    expect(leitura.categorias[0].itens).toStrictEqual([{ ...projecao, ...divergente }]);
     const semReferencia = { ...primeira, productId: null };
-    await expect(simular([catalogo], [categoria], [semReferencia],
-      { item: { ...item, productId: null }, products: b }).resultado).rejects.toMatchObject(recusa);
+    const semProduto = await simular([catalogo], [categoria], [semReferencia],
+      { item: { ...item, productId: null }, products: b }).resultado;
+    expect(semProduto.categorias[0].itens).toStrictEqual([{ ...projecao, produtoId: null, nomeProduto: null }]);
+  });
+  it('não escolhe entre nomes incompatíveis no envelope, na venda ou no detalhe', async () => {
+    const products = [{ ...produto, name: 'Outro' }];
+    const naLinha = { ...item, products };
+    const noEnvelope = await simular([catalogo], [categoria], { ...envelope, items: [naLinha] }).resultado;
+    expect(noEnvelope.categorias[0].itens).toStrictEqual([{ ...projecao, ...divergente }]);
+    const reduzida = { ...naLinha, categoryId: undefined };
+    const noDetalhe = await simular([catalogo], [categoria], [reduzida], { item, products: [produto] }).resultado;
+    expect(noDetalhe.categorias[0].itens).toStrictEqual([{ ...projecao, ...divergente }]);
   });
   it('não preenche um produto ausente com o da venda anterior e confere os contextos do detalhe', async () => {
     const a = { ...item, products: [produto] };
     const b = { ...item, id: id(88), contextModifiers: [] };
     const dados = await simular([catalogo], [categoria], [a, b], { item: b, products: [] }).resultado;
     expect(dados.categorias[0].itens.map(i => i.produtoId)).toEqual([produto.id, null]);
+    expect(dados.categorias[0].itens[1]).not.toHaveProperty('pendencia');
     await expect(simular([catalogo], [categoria], [a, b], { item: { ...b, contextModifiers: [contexto] }, products: [] }).resultado)
       .rejects.toMatchObject({ regra: 'repeticao', campo: 'itemContextId' });
   });
@@ -303,6 +378,8 @@ describe('Inventário de produção por loja, somente leitura', () => {
   it('valida novamente a projeção serializada, sem campos extras ou identidade ambígua', () => {
     expect(esquemaInventario.parse(esperado)).toEqual(esperado);
     for (const itens of [[{ ...projecao, raw: {} }], [{ ...projecao, produtoId: null }],
+      [{ ...projecao, pendencia: 'PRODUTO_DIVERGENTE' }], [{ ...projecao, pendencia: 'CONTEXTO_AMBIGUO' }],
+      [{ ...projecao, pendencia: 'OUTRA' }], [{ ...projecao, ...divergente, nomeProduto: 'Resíduo' }],
       [projecao, { ...projecao, id: id(9), nomeProduto: 'Outro', itemContextoId: id(10) }],
       [projecao, { ...projecao, id: id(9) }], [projecao, { ...projecao, itemContextoId: null }]]) {
       expect(esquemaInventario.safeParse({ ...esperado, categorias: [{ ...esperado.categorias[0], itens }] }).success).toBe(false);

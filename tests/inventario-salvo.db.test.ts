@@ -118,14 +118,16 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
   });
 
   it.each([
-    { status: 200, grupo: true }, { status: 200, grupo: false },
-    { status: 401, grupo: true }, { status: 429, grupo: true },
-  ])('separa decisões e importa só o lote completo (HTTP $status, grupo $grupo)', async ({ status, grupo }) => {
+    { status: 200, grupo: true, conflito: false }, { status: 200, grupo: false, conflito: false },
+    { status: 200, grupo: true, conflito: true },
+    { status: 401, grupo: true, conflito: false }, { status: 429, grupo: true, conflito: false },
+  ])('só importa o lote completo (HTTP $status, grupo $grupo, divergência $conflito)', async ({ status, grupo, conflito }) => {
     const { ctx, alvo, moduloId, consumir, autorizacaoId } = await cenario('LISTAR_CATALOGOS');
     const { parceiroId, merchantId } = alvo;
     const raiz = 'https://merchant-api.ifood.com.br/catalog/v2.0/merchants/' + merchantId;
     const cat = dados.categorias[0];
     const item = cat.itens[0];
+    const outro = { ...item, id: randomUUID(), produtoId: randomUUID(), nome: 'Outra oferta', nomeProduto: 'Principal divergente' };
     const resposta = (corpo: unknown, http = 200) => ({ status: http, cabecalhos: {}, corpo: JSON.stringify(corpo) });
     const transporte = vi.fn(async (p: PedidoHttp) => {
       if (p.metodo === 'POST') return resposta({ accessToken: 'teste-local', expiresIn: 3600 });
@@ -136,8 +138,12 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
         return resposta([{ id: cat.id, name: cat.nome, index: 1, status: cat.status }]);
       }
       if (p.url === raiz + '/categories/' + cat.id + '/items') return resposta({
-        categoryId: cat.id, items: [{ id: item.id, name: item.nome, categoryId: cat.id, productId: item.produtoId, status: item.status }],
-        products: [{ id: item.produtoId, name: item.nomeProduto }],
+        categoryId: cat.id, items: (conflito ? [item, outro] : [item]).map(i => ({
+          id: i.id, name: i.nome, categoryId: cat.id, productId: i.produtoId, status: i.status,
+        })),
+        products: [{ id: item.produtoId, name: item.nomeProduto }, ...(conflito ? [
+          { id: outro.produtoId, name: outro.nomeProduto }, { id: outro.produtoId, name: 'Contestado' },
+        ] : [])],
       }, status);
       throw new Error('Rota inesperada');
     });
@@ -160,8 +166,14 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     expect(resultado.codigo).toBe(status === 200 ? 0 : 1);
     expect(resultado.recibo.http).toBe(status);
     if (status === 200) {
-      expect(resultado.recibo).toMatchObject({ estado: 'IMPORTADO', categorias: 1, produtos: 1, itens: 1, consultas: 3 });
-      expect((await lerInventarioSalvo(ctx, moduloId))?.dados).toEqual({ ...dados, grupoId: grupo ? 'grupo' : null });
+      expect(resultado.recibo).toMatchObject({ estado: 'IMPORTADO', categorias: 1, produtos: 1, itens: conflito ? 2 : 1,
+        pendentes: conflito ? 1 : 0, produtosDivergentes: conflito ? 1 : 0, consultas: 3 });
+      const captura = (await lerInventarioSalvo(ctx, moduloId))?.dados;
+      const pendente = { ...outro, pendencia: 'PRODUTO_DIVERGENTE', produtoId: null, nomeProduto: null };
+      expect(captura).toEqual({ ...dados, grupoId: grupo ? 'grupo' : null,
+        categorias: [{ ...cat, itens: conflito ? [item, pendente] : [item] }] });
+      expect(JSON.stringify(captura)).not.toContain(outro.produtoId);
+      expect(JSON.stringify(captura)).not.toContain(outro.nomeProduto);
     } else expect(await temInventarioSalvo(ctx, moduloId)).toBe(false);
     expect((await executar(id, true)).codigo).toBe(2);
     expect(transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST', 'GET', 'GET', 'GET']);

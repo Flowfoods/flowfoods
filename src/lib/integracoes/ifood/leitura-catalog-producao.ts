@@ -199,6 +199,7 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
     const cliente = criarClienteIfood({ ...opcoes, app, tokens, maxTentativas: 1 });
     if (salvar) {
       const repetidos = new Set<string>();
+      let produtosDivergentes = 0;
       const inventario = await lerInventario(destino.merchantId, async caminho => {
         const rota = caminho.slice(raiz.length);
         etapa = rota === '/catalogs' ? 'catalogos' : rota.startsWith('/catalogs/') ? 'categorias'
@@ -214,7 +215,10 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
         if (!resposta.ok || resposta.status !== 200) throw new Error('Leitura de inventário inconclusiva.');
         recebida = true;
         return resposta.dados;
-      }, campo => repetidos.add(campo));
+      }, campo => {
+        if (campo === 'produtoDivergente') produtosDivergentes++;
+        else repetidos.add(campo);
+      });
       const itens = inventario.categorias.flatMap(c => c.itens);
       if (!itens.length) return falha('sem-itens');
       etapa = 'revalidacao';
@@ -225,6 +229,7 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
         categorias: inventario.categorias.length, itens: itens.length,
         produtos: new Set(itens.flatMap(i => i.produtoId ? [i.produtoId] : [])).size,
         semProduto: itens.filter(i => !i.produtoId).length,
+        pendentes: itens.filter(i => i.pendencia || !i.produtoId).length, produtosDivergentes,
         produtoRepetido: repetidos.has('products'), itemRepetido: repetidos.has('items'),
         contextoCompartilhado: repetidos.has('itemContextId') } };
     }
