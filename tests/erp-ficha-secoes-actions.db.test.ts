@@ -18,6 +18,7 @@ vi.mock('@/lib/erp/contexto', async () => {
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { resolverAlcance } from '@/lib/erp/permissoes';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+import { termoRestritoNaClassificacao } from './erp-classificacao-isolamento-apoio';
 import * as erp from '@/app/erp/fichas/actions';
 import * as n1 from '@/app/rodolfo/(painel)/erp/[slug]/fichas/actions';
 
@@ -53,10 +54,11 @@ describe.skipIf(!URL_TESTE)('3A · gates atuais nas actions (Postgres real)', { 
 
   it('fichas.editar sem preços permite gestão; formulário não troca tenant e sucesso não redireciona a receita', async () => {
     permissoes = ['fichas.editar']; bloqueio = null;
-    const r = await erp.acaoGerirClassificacao(null, await formulario('Editada sem preço'));
-    expect(r).toMatchObject({ ok: true, alterado: { nivel: 'secao', registro: { id: secaoId, nome: 'Editada sem preço' } } });
-    expect(await a.secaoFicha.findUnique({ where: { id: secaoId } })).toMatchObject({ parceiroId: parceiro.id, nome: 'Editada sem preço' });
-    expect(JSON.stringify(r)).not.toMatch(/preco|cmv|parceiroId|custo/i);
+    const nome = 'Bebidas frias';
+    const r = await erp.acaoGerirClassificacao(null, await formulario(nome));
+    expect(r).toMatchObject({ ok: true, alterado: { nivel: 'secao', registro: { id: secaoId, nome } } });
+    expect(await a.secaoFicha.findUnique({ where: { id: secaoId } })).toMatchObject({ parceiroId: parceiro.id, nome });
+    expect(termoRestritoNaClassificacao(r, [secaoId])).toBeNull();
   });
 
   it('busca de filtro exige ver; busca de formulário/gestão exige editar sem presumir uma permissão pela outra', async () => {
