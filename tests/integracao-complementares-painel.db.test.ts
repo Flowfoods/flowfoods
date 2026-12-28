@@ -142,7 +142,9 @@ describe.skipIf(!URL_TESTE)('INT-1.8D · horários e primeiro pedido com cobertu
     } });
     expect(await ler(a, a.cliente, al(a.lojaId), { merchants: [b.merchantId] })).toMatchObject({ painel: {
       resumo: { indicadores: { taxaCancelamento: d({ numerador: '1', denominador: '8' }) } },
-      complementares: { horarios: { total: d('4') } },
+      complementares: { horarios: { total: d('4'), distribuicao: d([
+        { termo: '9', ocorrencias: '3' }, { termo: '23', ocorrencias: '0' }, { termo: '09:15', ocorrencias: '1' },
+      ]) } },
     } });
   });
   it('duas origens preservam termos desconhecidos e exatidão sem inferir clientes únicos', async () => {
