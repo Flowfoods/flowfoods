@@ -28,10 +28,28 @@ const dados: Inventario = {
   ],
 };
 const previa = previaInventario(dados);
+const comPendencias: Inventario = {
+  ...dados,
+  categorias: [
+    { ...dados.categorias[0], itens: [
+      item,
+      { ...item, id: 'privado-a', itemContextoId: 'privado-a-canal', nome: 'Bolo de maçã', produtoId: null,
+        nomeProduto: null, pendencia: 'PRODUTO_DIVERGENTE' },
+      { ...item, id: 'privado-b', itemContextoId: null, nome: 'Bolo de fubá', pendencia: 'CONTEXTO_AMBIGUO' },
+    ] },
+    dados.categorias[1],
+    { ...dados.categorias[2], itens: [
+      { ...item, id: 'privado-c', itemContextoId: null, nome: 'Bolo de milho', produtoId: null,
+        nomeProduto: null, codigoExterno: 'XYZ-001', status: 'UNAVAILABLE' },
+    ] },
+  ],
+};
 
 describe('Revisão local de catálogo', () => {
   it('preserva categorias vazias, homônimos e itens sem nome e omite identificadores', () => {
     expect(previa.categorias.map(c => c.total)).toEqual([1, 0, 1]);
+    expect(previa.pendentes).toBe(0);
+    expect(filtrarInventario(previa, '', '', true)).toEqual([]);
     expect(previa.itens.map(i => i.disponivel)).toEqual([true, false]);
     expect(JSON.stringify(previa)).not.toContain('privado-');
     expect(filtrarInventario(previa, '1', '')).toEqual([]);
@@ -44,6 +62,30 @@ describe('Revisão local de catálogo', () => {
     expect(filtrarInventario(previa, '', 'porcao')).toHaveLength(2);
     expect(filtrarInventario(previa, '', 'abc-12')).toEqual([previa.itens[0]]);
     expect(filtrarInventario(previa, '', 'privado')).toEqual([]);
+  });
+
+  it('conta itens pendentes uma vez, inclusive os de leituras sem produto identificado', () => {
+    const revisao = previaInventario(comPendencias);
+    expect(revisao.categorias.map(c => c.total)).toEqual([3, 0, 1]);
+    expect(revisao.pendentes).toBe(3);
+    expect(revisao.itens.map(i => i.pendencia)).toEqual([
+      null, 'PRODUTO_DIVERGENTE', 'CONTEXTO_AMBIGUO', 'PRODUTO_AUSENTE',
+    ]);
+    expect(revisao.itens[1]).toMatchObject({ nome: 'Bolo de maçã', codigo: 'ABC-123', produto: null });
+    expect(revisao.itens[3]).toMatchObject({ nome: 'Bolo de milho', codigo: 'XYZ-001', disponivel: false });
+    expect(JSON.stringify(revisao)).not.toContain('privado-');
+  });
+
+  it('combina pendência, categoria e busca mantendo as chaves e posições originais', () => {
+    const revisao = previaInventario(comPendencias);
+    const [, divergente, ambiguo, ausente] = revisao.itens;
+    expect(filtrarInventario(revisao, '', '', true)).toEqual([divergente, ambiguo, ausente]);
+    expect(filtrarInventario(revisao, '0', 'abc-123', true)).toEqual([divergente, ambiguo]);
+    expect(filtrarInventario(revisao, '0', 'maca', true)).toEqual([divergente]);
+    expect(filtrarInventario(revisao, '', 'porcao', true)).toEqual([ambiguo]);
+    expect(filtrarInventario(revisao, '2', 'milho', true)).toEqual([ausente]);
+    expect(filtrarInventario(revisao, '1', '', true)).toEqual([]);
+    expect(filtrarInventario(revisao, '', '', false)).toEqual(revisao.itens);
   });
 });
 
@@ -80,6 +122,30 @@ describe('Catálogo no nível 1', () => {
     expect(html).toContain('Comparar ficha');
     expect(html).toContain('Nenhum vínculo é salvo');
     expect(html).not.toMatch(/privado-|Ficha candidata|<form|type="submit"/);
+  });
+
+  it('mostra os totais e bloqueia todas as pendências mesmo com código igual ao da ficha', async () => {
+    lerInventarioSalvo.mockResolvedValue({ ...salvo, dados: comPendencias });
+    const html = renderToStaticMarkup(await abrir());
+    expect(html).toMatch(/Categorias<\/div><div[^>]*>3<\/div>/);
+    expect(html).toMatch(/Itens do iFood<\/div><div[^>]*>4<\/div>/);
+    expect(html).toMatch(/Itens pendentes<\/div><div[^>]*>3<\/div>/);
+    expect(html).toMatch(/Produtos com ficha elegível<\/div><div[^>]*>1<\/div>/);
+    expect(html).toContain('Somente pendências');
+    expect(html).toContain('Itens pendentes não permitem escolher uma ficha');
+    expect(html).not.toMatch(/privado-|Ficha candidata|<form|type="submit"/);
+    const linhas = html.match(/<li\b[\s\S]*?<\/li>/g) ?? [];
+    expect(linhas).toHaveLength(4);
+    expect(linhas[0]).toContain('Comparar ficha');
+    expect(linhas[1]).toContain('Os dados do produto divergem');
+    expect(linhas[1]).toContain('Bolo de maçã');
+    expect(linhas[1]).toContain('Código ABC-123');
+    expect(linhas[2]).toContain('O identificador do canal de entrega é ambíguo');
+    expect(linhas[3]).toContain('Não foi possível confirmar o produto principal');
+    for (const linha of linhas.slice(1)) {
+      expect(linha).toContain('Pendente');
+      expect(linha).not.toMatch(/<button|<select|Comparar ficha|Rever ficha|Prévia ·/);
+    }
   });
 
   it('não mistura produtos de marcas em loja sem marca', async () => {

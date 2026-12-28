@@ -48,13 +48,15 @@ export default async function CatalogoNoNivel1(props: {
     <Voltar href={`/rodolfo/integracoes/${encodeURIComponent(parceiro.slug)}`}>Voltar para Integrações</Voltar>
     <PageHeader icone="canais" cor={COR.parceiros} titulo={`Catálogo iFood · ${salvo.vitrine || salvo.loja}`}
       subtitulo={`${parceiro.nome} · ${salvo.loja} · Leitura de ${data.format(salvo.observadoEm)} (horário de Brasília)`} />
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       <Metrica rotulo="Categorias" valor={previa.categorias.length} />
       <Metrica rotulo="Itens do iFood" valor={previa.itens.length} />
+      <Metrica rotulo="Itens pendentes" valor={previa.pendentes} />
       <Metrica rotulo="Produtos com ficha elegível" valor={produtos.length} />
     </div>
     <Aviso titulo="Prévia de vínculos">
-      Compare cada item com a ficha do produto no ERP. As escolhas ficam só nesta tela e se perdem ao recarregar.
+      Compare os itens com as fichas do ERP. {previa.pendentes > 0 && 'Itens pendentes não permitem escolher uma ficha. '}
+      As escolhas ficam só nesta tela e se perdem ao recarregar.
       Nenhum vínculo é salvo e nada é enviado ao iFood.
     </Aviso>
     <RevisaoCatalogo key={revisao} previa={previa} produtos={produtos} />

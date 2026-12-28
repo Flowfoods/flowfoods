@@ -13,7 +13,10 @@ const texto = z.string().max(200).regex(/^[^\p{Cc}]+$/u).trim().min(1);
 const itemProjetado = z.strictObject({
   id: uuid, nome: texto.nullable(), produtoId: uuid.nullable(), nomeProduto: texto.nullable(),
   codigoExterno: texto.nullable(), itemContextoId: uuid.nullable(), status: statusCatalog,
-}).refine(i => i.produtoId !== null || i.nomeProduto === null);
+  pendencia: z.enum(['PRODUTO_DIVERGENTE', 'CONTEXTO_AMBIGUO']).optional(),
+}).refine(i => (i.produtoId !== null || i.nomeProduto === null)
+  && (i.pendencia !== 'PRODUTO_DIVERGENTE' || i.produtoId === null)
+  && (i.pendencia !== 'CONTEXTO_AMBIGUO' || i.itemContextoId === null));
 const categoriaProjetada = z.strictObject({
   id: segmento, nome: texto, status: statusCatalog, itens: z.array(itemProjetado),
 });
@@ -37,7 +40,7 @@ export type Inventario = z.infer<typeof esquemaInventario>;
 
 type Regra = 'origem' | 'contexto' | 'cobertura' | 'contradicao' | 'repeticao' | 'limite' | 'estrutura';
 type Campo = 'products' | 'items' | 'itemContextId';
-type Observar = (campo: Campo) => void;
+type Observar = (campo: Campo | 'produtoDivergente') => void;
 
 export class ErroInventario extends ErroContratoCatalog {
   constructor(public readonly regra: Regra, public readonly campo?: Campo) {
@@ -133,6 +136,9 @@ type Lote = {
   observar: Observar;
   donos: Map<string, string>;
   declaracoes: Map<string, Map<string, unknown>>;
+  divergentes: Set<string>;
+  referencias: Map<string, string>;
+  contextosAmbiguos: Set<string>;
 };
 
 function indexar(produtos: Produto[] | null | undefined, lote: Lote) {
@@ -141,14 +147,14 @@ function indexar(produtos: Produto[] | null | undefined, lote: Lote) {
     const declarados = lote.declaracoes.get(p.id) ?? new Map<string, unknown>();
     for (const [campo, valor] of Object.entries(p)) {
       if (valor == null) continue;
-      exigir(!declarados.has(campo) || isDeepStrictEqual(declarados.get(campo), valor), 'contradicao', 'products');
-      declarados.set(campo, valor);
+      if (!declarados.has(campo)) declarados.set(campo, valor);
+      else if (!isDeepStrictEqual(declarados.get(campo), valor)) lote.divergentes.add(p.id);
     }
     lote.declaracoes.set(p.id, declarados);
     const anterior = indice.get(p.id);
     if (!anterior) indice.set(p.id, p);
     else {
-      exigir(isDeepStrictEqual(anterior, p), 'contradicao', 'products');
+      if (!isDeepStrictEqual(anterior, p)) lote.divergentes.add(p.id);
       lote.observar('products');
     }
   }
@@ -193,8 +199,10 @@ function canalPadrao(partes: Campos[], itemId: string, lote: Lote) {
       exigir(!presentes.length || presentes.length === nomes.length, 'contradicao', 'itemContextId');
     }
     lote.observar('itemContextId');
-    // Não usar a identidade ambígua. Os demais campos são do DEFAULT explícito.
-    if (padrao?.id === id) padrao.id = null;
+    // Suspender a comparação de toda a oferta, inclusive se a ambiguidade
+    // ocorrer entre canais secundários. Os outros campos continuam do DEFAULT.
+    if (padrao) padrao.id = null;
+    lote.contextosAmbiguos.add(itemId);
   }
   return padrao;
 }
@@ -206,6 +214,7 @@ function projetar(linhas: Linha[], produtos: Map<string, Produto>, lote: Lote) {
   exigir(partes.every(p => !p.itemId || p.itemId === id), 'contradicao');
   const padrao = canalPadrao(partes, id, lote);
   const referencia = unico(partes.map(p => p.productId));
+  if (referencia) lote.referencias.set(id, referencia);
   const indices = [produtos, ...linhas.map(l => indexar(l.products, lote))];
   const principal = referencia ? indices.flatMap(m => m.get(referencia) ?? []) : [];
   const status = unico(partes.map(p => p.status));
@@ -213,7 +222,8 @@ function projetar(linhas: Linha[], produtos: Map<string, Produto>, lote: Lote) {
   return {
     id, nome: textoOpcional(unicoTexto(partes.map(p => p.name))),
     produtoId: principal.length ? referencia : null,
-    nomeProduto: textoOpcional(unicoTexto(principal.map(p => p.name))),
+    nomeProduto: referencia && lote.divergentes.has(referencia)
+      ? null : textoOpcional(unicoTexto(principal.map(p => p.name))),
     codigoExterno: textoOpcional(padrao?.codigo ?? codigoBase),
     itemContextoId: padrao?.id ?? null,
     status: padrao?.status ?? status,
@@ -237,7 +247,10 @@ export async function lerInventario(
   exigir(categorias.every(c => !c.categoryId || c.categoryId === c.id), 'origem');
   const saida: Inventario['categorias'] = [];
   const vistos = new Set<string>();
-  const lote: Lote = { observar, donos: new Map(), declaracoes: new Map() };
+  const lote: Lote = {
+    observar, donos: new Map(), declaracoes: new Map(),
+    divergentes: new Set(), referencias: new Map(), contextosAmbiguos: new Set(),
+  };
   let detalhes = 400 - 2 - categorias.length;
   for (const c of categorias) {
     const { id } = c;
@@ -284,5 +297,25 @@ export async function lerInventario(
     saida.push({ id, nome: c.name, status: c.status, itens });
   }
   exigir(vistos.size > 0, 'cobertura');
+  // A última categoria pode invalidar um produto da primeira. Isolar todas
+  // as vendas afetadas só depois de conferir cobertura e identidade do lote.
+  // O ID em disputa permanece apenas em memória e não chega ao navegador.
+  const isolados = new Set<string>();
+  for (const categoria of saida) {
+    for (const venda of categoria.itens) {
+      const produtoId = lote.referencias.get(venda.id);
+      if (produtoId && lote.divergentes.has(produtoId)) {
+        venda.produtoId = null;
+        venda.nomeProduto = null;
+        venda.pendencia = 'PRODUTO_DIVERGENTE';
+        if (!isolados.has(produtoId)) {
+          isolados.add(produtoId);
+          observar('produtoDivergente');
+        }
+      } else if (lote.contextosAmbiguos.has(venda.id)) {
+        venda.pendencia = 'CONTEXTO_AMBIGUO';
+      }
+    }
+  }
   return esquemaInventario.parse({ catalogoId: catalogId, grupoId, categorias: saida });
 }

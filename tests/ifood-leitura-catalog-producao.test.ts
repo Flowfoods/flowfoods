@@ -37,13 +37,17 @@ describe('Recibo de inventário sem detalhes da loja', () => {
   const categoria = { id: 'pratos', name: 'Nome reservado', status: 'AVAILABLE', index: 0 };
   const item = { id: outro, productId: outro, categoryId: categoria.id, status: 'AVAILABLE' };
   const envelope = { categoryId: categoria.id, items: [item], products: [{ id: outro, name: 'Reservado' }] };
+  const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const segunda = { ...categoria, id: 'segunda', index: 1 };
+  const conflito = { ...envelope, products: [...envelope.products, { id: outro, name: 'Outro reservado' }] };
 
-  async function simular(respostas: ReturnType<typeof resposta>[], gravar = vi.fn(async () => true)) {
+  async function simular(respostas: (ReturnType<typeof resposta> | FalhaDeRede)[], gravar = vi.fn(async () => true)) {
     const { d } = cenario();
     d.transporte.mockImplementation(async p => {
       if (p.metodo === 'POST') return acesso;
       const proxima = respostas.shift();
       if (!proxima) throw new Error('GET inesperado');
+      if (proxima instanceof FalhaDeRede) throw proxima;
       return proxima;
     });
     const resultado = await importarCatalogProducao(entrada, d, gravar);
@@ -56,7 +60,8 @@ describe('Recibo de inventário sem detalhes da loja', () => {
   it('aceita catálogo sem grupo, mantém o recibo de sucesso e não lança GET adicional', async () => {
     const gravar = vi.fn(async () => true);
     const recibo = await simular([resposta([catalogo]), resposta([categoria]), resposta(envelope)], gravar);
-    expect(recibo).toMatchObject({ estado: 'IMPORTADO', consultas: 3, itens: 1, produtos: 1 });
+    expect(recibo).toMatchObject({ estado: 'IMPORTADO', consultas: 3, itens: 1, produtos: 1,
+      pendentes: 0, produtosDivergentes: 0, semProduto: 0 });
     expect(recibo).not.toHaveProperty('regra');
     expect(gravar).toHaveBeenCalledTimes(1);
   });
@@ -69,11 +74,78 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     const repetida = { ...envelope, items: [linha, linha], products };
     expect(await simular([...inicio, resposta(repetida)]))
       .toMatchObject({ estado: 'IMPORTADO', consultas: 3, itens: 1, produtos: 1, produtoRepetido: true,
-        itemRepetido: true, contextoCompartilhado: true });
-    const conflito = { ...repetida, products: [...products, { id: outro, name: 'outro reservado' }] };
+        itemRepetido: true, contextoCompartilhado: true, pendentes: 1, semProduto: 0, produtosDivergentes: 0 });
+    const dupla = { ...repetida, products: [...products, { id: outro, name: 'outro reservado' }] };
     const gravar = vi.fn(async () => true);
-    expect(await simular([...inicio, resposta(conflito)], gravar))
-      .toMatchObject({ estado: 'INCONCLUSIVA', etapa: 'itens', consultas: 3, regra: 'contradicao', campo: 'products' });
+    expect(await simular([...inicio, resposta(dupla)], gravar))
+      .toMatchObject({ estado: 'IMPORTADO', consultas: 3, itens: 1, produtos: 0, pendentes: 1, produtosDivergentes: 1, semProduto: 1 });
+    expect(gravar).toHaveBeenCalledTimes(1);
+    expect(gravar).toHaveBeenCalledWith(expect.anything(), entrada.autorizacaoId, expect.objectContaining({
+      categorias: [expect.objectContaining({ itens: [expect.objectContaining({
+        id: item.id, produtoId: null, nomeProduto: null, itemContextoId: null, pendencia: 'PRODUTO_DIVERGENTE',
+      })] })],
+    }));
+  });
+
+  it('não conta como pendência cópias conflitantes exclusivas de adicionais', async () => {
+    const products = [...envelope.products, { id: id(3), name: 'Reservado' }, { id: id(3), name: 'Outro reservado' }];
+    const gravar = vi.fn(async () => true);
+    const recibo = await simular([resposta([catalogo]), resposta([categoria]), resposta({ ...envelope, products })], gravar);
+    expect(recibo).toMatchObject({ estado: 'IMPORTADO', consultas: 3, categorias: 1, itens: 1, produtos: 1,
+      pendentes: 0, produtosDivergentes: 0, semProduto: 0 });
+    expect(gravar).toHaveBeenCalledTimes(1);
+  });
+
+  it('conta produtos distintos e vendas pendentes depois de revisar também as categorias anteriores', async () => {
+    const venda = (n: number, productId: string | null) => ({ ...item, id: id(n), categoryId: segunda.id, productId });
+    const compartilhado = ['DEFAULT', 'WHITELABEL'].map(catalogContext => ({ catalogContext, itemContextId: id(30) }));
+    const ausente = venda(14, null);
+    const lista = {
+      categoryId: segunda.id,
+      items: [venda(10, outro), venda(11, id(20)), { ...venda(12, id(20)), contextModifiers: compartilhado },
+        venda(13, id(21)), ausente],
+      products: [
+        { id: outro, name: 'Outra versão reservada' }, { id: id(20), name: 'Confirmado reservado' },
+        { id: id(21), externalCode: 'A' }, { id: id(21), externalCode: 'B' },
+        { id: id(22), name: 'Adicional reservado' }, { id: id(22), name: 'Outro adicional reservado' },
+      ],
+    };
+    const gravar = vi.fn(async () => true);
+    const recibo = await simular([resposta([catalogo]), resposta([categoria, segunda]), resposta(envelope),
+      resposta(lista), resposta({ item: ausente, products: [] })], gravar);
+    expect(recibo).toMatchObject({ estado: 'IMPORTADO', consultas: 5, categorias: 2, itens: 6,
+      produtos: 1, semProduto: 4, pendentes: 5, produtosDivergentes: 2 });
+    expect(gravar).toHaveBeenCalledTimes(1);
+    const divergente = expect.objectContaining({ produtoId: null, nomeProduto: null, pendencia: 'PRODUTO_DIVERGENTE' });
+    expect(gravar).toHaveBeenCalledWith(expect.anything(), entrada.autorizacaoId, expect.objectContaining({
+      categorias: [
+        expect.objectContaining({ id: categoria.id, itens: [divergente] }),
+        expect.objectContaining({ id: segunda.id, itens: [
+          divergente, expect.objectContaining({ produtoId: id(20) }),
+          expect.objectContaining({ produtoId: id(20), itemContextoId: null, pendencia: 'CONTEXTO_AMBIGUO' }),
+          divergente, expect.objectContaining({ id: ausente.id, produtoId: null, nomeProduto: null }),
+        ] }),
+      ],
+    }));
+  });
+
+  it.each([
+    { caso: 'HTTP', ultima: resposta({}, 503), regra: 'requisicao' },
+    { caso: 'rede', ultima: new FalhaDeRede('tempo-esgotado'), regra: 'requisicao' },
+    { caso: 'origem', ultima: resposta({ ...envelope, merchantId: outro }), regra: 'origem' },
+    { caso: 'categoria', ultima: resposta(envelope), regra: 'origem' },
+    { caso: 'paginação', ultima: { ...resposta([]), cabecalhos: { link: '<reservado>; rel="next"' } }, regra: 'paginacao' },
+  ])('não grava pendências parciais se a categoria seguinte falhar por $caso', async ({ ultima, regra }) => {
+    const gravar = vi.fn(async () => true);
+    const recibo = await simular([resposta([catalogo]), resposta([categoria, segunda]), resposta(conflito), ultima], gravar);
+    expect(recibo).toMatchObject({ estado: 'INCONCLUSIVA', consultas: 4, etapa: 'itens', regra });
+    expect(gravar).not.toHaveBeenCalled();
+  });
+
+  it('recusa o lote se a quantidade declarada divergir, mesmo quando o produto está pendente', async () => {
+    const gravar = vi.fn(async () => true);
+    const recibo = await simular([resposta([catalogo]), resposta([{ ...categoria, itemsCount: 2 }]), resposta(conflito)], gravar);
+    expect(recibo).toMatchObject({ estado: 'INCONCLUSIVA', consultas: 3, etapa: 'itens', regra: 'cobertura' });
     expect(gravar).not.toHaveBeenCalled();
   });
 
