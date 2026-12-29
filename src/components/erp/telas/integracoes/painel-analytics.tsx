@@ -10,6 +10,7 @@ import { FiltrosPainelAnalytics } from './painel-filtros';
 import { AUSENCIA_ANALYTICS, MedidaDoPainel } from './painel-medidas';
 import { SerieDoPainelAnalytics } from './painel-serie';
 import { VendasPorFonteDoDia } from './painel-fontes-dia';
+import { VendasPorFonteDoPeriodo } from './painel-fontes-periodo';
 import { PagamentosDoPainel } from './painel-pagamentos';
 import { ComplementaresDoPainel } from './painel-complementares';
 
@@ -79,7 +80,9 @@ export function PainelAnalytics({ resultado, base, baseSituacao, teste = false }
           <p className="text-[12px] leading-relaxed text-suave">Sem leitura não significa que a loja não vendeu. Uma revisão pendente não substitui a versão publicada anterior; as datas de publicação aparecem nas fontes de cada dia.</p>
         </div>
       </Painel>
-      {p.vendasPorFonte && p.fontes.length > 0 && <VendasPorFonteDoDia dia={p.cobertura.dias[0]} fontes={p.fontes} rotulos={rotulos} vendas={p.vendasPorFonte} />}
+      {p.fontes.length > 0 && (p.vendasPorFonteEDia
+        ? <VendasPorFonteDoPeriodo painel={p} rotulos={rotulos} />
+        : p.vendasPorFonte && <VendasPorFonteDoDia dia={p.cobertura.dias[0]} fontes={p.fontes} rotulos={rotulos} vendas={p.vendasPorFonte} />)}
       <section aria-label="Indicadores do período" className="min-w-0 space-y-3">
         <dl className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <Cartao titulo="GMV · todos os status" detalhe="Soma do GMV no conjunto publicado, incluindo cancelados."><MedidaDoPainel medida={i.gmv} formatar={dinheiroAnalytics} destaque /></Cartao>
