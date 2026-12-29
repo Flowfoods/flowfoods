@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { pode } from '@/lib/erp/permissoes';
+import type { ResumoPausas } from './itens-pausados';
 import { doParceiro, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { identificarLeituraCatalog } from '../ifood/autorizacao-catalog-producao';
 import { esquemaInventario, type Inventario } from '../ifood/inventario-producao';
@@ -89,6 +90,41 @@ async function lerCaptura(cliente: ClienteDoParceiro, origem: OrigemCatalog) {
     dados: dados.data, observadoEm: registro.observadoEm, lojaId: alvo.lojaId, marcaId: alvo.marcaId,
     loja: registro.modulo.conexao.loja.nome, vitrine: registro.modulo.conexao.nomeExterno, merchantId: alvo.merchantId,
   };
+}
+
+/** Leitura mínima do ERP. A consulta integral, a comparação com fichas e
+ * as alterações de vínculo continuam exclusivas do nível 1. */
+export async function lerPausasDaCaptura(ctx: ContextoDoParceiro, moduloId: string, lojaId: string) {
+  const { alcance, cliente, parceiro } = ctx;
+  if (alcance.nivel === 'FLOWFOODS' || parceiro.status !== 'ATIVO' || parceiro.homologacaoDeIntegracao
+      || !lojaId || parceiro.id !== cliente.parceiroId || !pode(alcance, 'integracao.ver', { lojaId })
+      || !pode(alcance, 'fichas.ver', { lojaId })) return null;
+  const alvo = await resolverAlvoCatalogProducao(parceiro.id, moduloId);
+  if (!alvo || alvo.lojaId !== lojaId) return null;
+  // Revalida inclusive liberação da integração, app, parecer, marca e loja.
+  const origem = await buscarOrigemCatalogProducao(alvo);
+  if (!origem || origem.moduloId !== moduloId) return null;
+  const salvo = await lerCaptura(cliente, origem);
+  if (!salvo) return null;
+
+  const resumo: ResumoPausas = { totalItens: 0, categorias: [], itens: [] };
+  for (const grupo of salvo.dados.categorias) {
+    const pausada = grupo.status === 'UNAVAILABLE';
+    const categoria = resumo.categorias.length;
+    resumo.categorias.push({ nome: grupo.nome, pausada, total: grupo.itens.length });
+    resumo.totalItens += grupo.itens.length;
+    for (const item of grupo.itens) {
+      const itemPausado = item.status === 'UNAVAILABLE';
+      if (!itemPausado && !pausada) continue;
+      resumo.itens.push({
+        categoria, itemPausado, codigo: item.codigoExterno,
+        nome: item.nome ?? (item.pendencia === 'PRODUTO_DIVERGENTE' ? null : item.nomeProduto),
+        contexto: item.pendencia === 'CONTEXTO_AMBIGUO' ? 'ambiguo' : item.itemContextoId ? 'padrao' : 'nao-confirmado',
+        pendente: !!item.pendencia || !item.produtoId,
+      });
+    }
+  }
+  return { observadoEm: salvo.observadoEm, resumo };
 }
 
 export async function lerInventarioSalvo(ctx: ContextoDoParceiro, moduloId: string) {

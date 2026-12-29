@@ -47,6 +47,8 @@ export default async function ErpIntegracoesPage(props: { searchParams?: Promise
   ]);
   const lojaDaConsulta = resultado.ok ? resultado.situacao?.loja.id : undefined;
   const vePainel = pode(ctx.alcance, 'faturamento.ver', lojaDaConsulta ? { lojaId: lojaDaConsulta } : undefined);
+  const vePausas = ambiente === 'PRODUCAO' && pode(ctx.alcance, 'fichas.ver')
+    && capacidades.some(loja => loja.modulosCadastrados.includes('CATALOG'));
   const painelHref = `/erp/integracoes/analytics${lojaDaConsulta ? `?loja=${encodeURIComponent(lojaDaConsulta)}` : ''}`;
   return (
     <div className="space-y-6">
@@ -56,9 +58,14 @@ export default async function ErpIntegracoesPage(props: { searchParams?: Promise
         titulo="Integrações"
         subtitulo={`${escopo} · ${integracoes.length} ${integracoes.length === 1 ? 'loja do iFood ligada' : 'lojas do iFood ligadas'}`}
       />
-      {vePainel && <nav aria-label="Conferências iFood" className="flex flex-wrap gap-x-6">
-        <Link href={painelHref} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Ver painel iFood por período</Link>
-        <Link href={`/erp/integracoes/financial${lojaDaConsulta ? `?loja=${encodeURIComponent(lojaDaConsulta)}` : ''}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Conferir financeiro do iFood</Link>
+      {(vePainel || vePausas) && <nav aria-label="Conferências iFood" className="flex flex-wrap gap-x-6">
+        {vePainel && <>
+          <Link href={painelHref} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Ver painel iFood por período</Link>
+          <Link href={`/erp/integracoes/financial${lojaDaConsulta ? `?loja=${encodeURIComponent(lojaDaConsulta)}` : ''}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Conferir financeiro do iFood</Link>
+        </>}
+        {vePausas && <Link href={'/erp/integracoes/itens-pausados' + (typeof filtro.loja === 'string' && filtro.loja
+          ? '?loja=' + encodeURIComponent(filtro.loja) : '')} prefetch={false}
+          className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Itens pausados no iFood</Link>}
       </nav>}
       <TelaIntegracoes integracoes={integracoes} capacidades={capacidades}
         painel={<PainelSituacaoAnalytics resultado={resultado} teste={ctx.parceiro.homologacaoDeIntegracao} base="/erp/integracoes" baseFaturamento="/erp/faturamento" />} />
