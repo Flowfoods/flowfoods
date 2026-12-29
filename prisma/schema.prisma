@@ -4138,7 +4138,7 @@ model IntegracaoEventoIfoodAck {
   @@index([parceiroId, appId, ackAceitoEm, recebidoEm], map: "IfoodEventoAck_pendencias_idx")
 }
 
-// Pedido recebido da origem, independente de quantas conexões/apps o tenham observado.
+// Recibo de uma ação ou da consulta de motivos na cozinha de homologação.
 model ComandoCozinhaTest {
   id             String       @id @default(cuid())
   parceiroId     String
@@ -4160,9 +4160,14 @@ model ComandoCozinhaTest {
   concluidoEm    DateTime?    @db.Timestamptz(3)
   http           Int?
   motivo         String?
+  // Somente o GET guarda a lista. A escolha aponta para o recibo imutável do mesmo pedido.
+  motivosCancelamento Json?
+  consultaMotivosId   String?
+  codigoCancelamento  String?
   parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   pedido         PedidoVenda  @relation(fields: [parceiroId, pedidoId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "ComandoCozinhaTest_pedido_fk")
 
+  @@unique([parceiroId, consultaMotivosId], map: "CCT_consulta_usada_key")
   @@index([parceiroId, situacao, solicitadoEm], map: "ComandoCozinhaTest_fila_idx")
   @@index([parceiroId, pedidoId, solicitadoEm], map: "ComandoCozinhaTest_pedido_idx")
 }

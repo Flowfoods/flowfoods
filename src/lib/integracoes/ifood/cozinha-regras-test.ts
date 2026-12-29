@@ -1,5 +1,14 @@
+import { z } from 'zod';
+
 export const ACOES_COZINHA_TEST = ['CONFIRMAR', 'PREPARAR', 'PRONTO', 'DESPACHAR'] as const;
 export type AcaoCozinhaTest = typeof ACOES_COZINHA_TEST[number];
+export type AcaoDoFluxoTest = AcaoCozinhaTest | 'MOTIVOS' | 'CANCELAR';
+
+export const esquemaMotivosCancelamentoTest = z.array(z.strictObject({
+  codigo: z.string().regex(/^[0-9]{1,12}$/),
+  descricao: z.string().min(1).max(240).regex(/^[^\p{Cc}]+$/u).refine(t => t.trim() === t),
+})).max(100).refine(lista => new Set(lista.map(m => m.codigo)).size === lista.length);
+export type MotivoCancelamentoTest = z.infer<typeof esquemaMotivosCancelamentoTest>[number];
 
 const eventos = {
   CONFIRMAR: 'CONFIRMED',
@@ -18,6 +27,11 @@ export interface PedidoCozinhaTest {
   criadoNoIfoodEm: Date;
   orderTiming?: string | null;
   deliveredBy?: string | null;
+}
+
+/** Somente a fase inicial de uma entrega imediata de homologação. */
+export function podeConsultarCancelamentoTest(p: PedidoCozinhaTest, agora: Date) {
+  return (p.estado === 'PLACED' || p.estado === 'CONFIRMED') && acoesCozinhaTest(p, agora).length > 0;
 }
 
 /** Ações manuais para o estado observado em Events. Pedidos sem logística conhecida ficam só para leitura. */

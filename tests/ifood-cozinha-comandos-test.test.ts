@@ -32,11 +32,19 @@ const detalhe = {
 };
 const oauth = '/authentication/v1.0/oauth/token', merchants = '/merchant/v1.0/merchants';
 const orders = '/order/v1.0/orders/' + pedidoExternoId;
+const rotaMotivos = orders + '/cancellationReasons', rotaCancelar = orders + '/requestCancellation';
+const pedirMotivos = { ...alvo, estado: 'CONFIRMED', acao: 'MOTIVOS' } as const;
+const escolha = { codigo: '902', descricao: 'Segundo motivo sintético' };
+const cancelar = { ...pedirMotivos, acao: 'CANCELAR', motivoCancelamento: escolha } as const;
+const primeiro = { code: '901', description: 'Primeiro motivo sintético' };
+const segundo = { code: escolha.codigo, description: escolha.descricao };
 const depois = (ms: number) => new Date(criadoNoIfoodEm.getTime() + ms);
 
 function massa() {
   const loja = { id: merchantId };
   const consulta = { status: 200, corpo: JSON.stringify(detalhe), cabecalhos: {} };
+  const motivos = { status: 200, corpo: JSON.stringify({ reasons: [primeiro, segundo] }), cabecalhos: {} as Record<string, string> };
+  const consultarMotivos = vi.fn(async () => motivos);
   const resposta = { status: 202, corpo: '', cabecalhos: { 'x-request-id': 'DADO_PRIVADO' } };
   const executar = vi.fn(async () => resposta);
   const transporte = vi.fn<Transporte>(async p => {
@@ -44,6 +52,7 @@ function massa() {
     if (rota === oauth) return { status: 200, corpo: '{"accessToken":"token-local","expiresIn":3600}', cabecalhos: {} };
     if (rota === merchants) return { status: 200, corpo: JSON.stringify([loja]), cabecalhos: {} };
     if (rota === orders) return consulta;
+    if (rota === rotaMotivos) return consultarMotivos();
     return executar();
   });
   const d = {
@@ -52,7 +61,8 @@ function massa() {
     env: { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true',
       IFOOD_TEST_CLIENT_SECRET: 'fixture-local', INTEGRACAO_CHAVE_CIFRAGEM: 'b'.repeat(64) },
   };
-  return { d, loja, consulta, resposta, executar, rotas: () => transporte.mock.calls.map(([p]) => new URL(p.url).pathname) };
+  return { d, loja, consulta, motivos, consultarMotivos, resposta, executar,
+    rotas: () => transporte.mock.calls.map(([p]) => new URL(p.url).pathname) };
 }
 
 it('limita a confirmação aos oito primeiros minutos desde a criação', () => {
@@ -215,6 +225,198 @@ it('aguarda reconciliação sem repetir após exceção ou falha de transporte d
     const { d, executar } = massa();
     executar.mockRejectedValueOnce(erro);
     expect(await enviarComandoCozinhaTest(alvo, d)).toEqual({ situacao: 'INCERTO', motivo: 'conferir-eventos', http: null });
+    expect(executar).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('consulta somente os motivos do pedido TEST reservado, inclusive uma lista vazia, sem cancelar', async () => {
+  for (const vazio of [false, true]) {
+    const { d, motivos, rotas } = massa();
+    if (vazio) motivos.corpo = '{"reasons":[]}';
+    expect(await enviarComandoCozinhaTest(pedirMotivos, d)).toEqual({
+      situacao: 'CONSULTADO', motivo: 'motivos-consultados', http: 200,
+      motivos: vazio ? [] : [{ codigo: primeiro.code, descricao: primeiro.description }, escolha],
+    });
+    expect(rotas()).toEqual([oauth, merchants, orders, rotaMotivos]);
+    expect(d.confirmar).toHaveBeenCalledTimes(4);
+    expect(d.antesDeEnviar).toHaveBeenCalledTimes(1);
+    expect(d.antesDeEnviar.mock.invocationCallOrder[0]).toBeGreaterThan(d.transporte.mock.invocationCallOrder[2]);
+    expect(d.antesDeEnviar.mock.invocationCallOrder[0]).toBeLessThan(d.transporte.mock.invocationCallOrder[3]);
+    const get = d.transporte.mock.calls[3][0];
+    expect(get).toMatchObject({ metodo: 'GET', cabecalhos: { 'x-request-homologation': 'true' } });
+    expect(get.corpo).toBeUndefined();
+    expect(new URL(get.url).search).toBe('');
+  }
+});
+
+it('reconfere as opções da mesma venda e reserva um único POST com o motivo escolhido, sem presumir cancelamento', async () => {
+  const { d, rotas, resposta } = massa();
+  resposta.corpo = '{"status":"ACCEPTED"}';
+  expect(await enviarComandoCozinhaTest(cancelar, d)).toEqual({ situacao: 'ACEITO', motivo: 'aguardando-evento', http: 202 });
+  expect(rotas()).toEqual([oauth, merchants, orders, rotaMotivos, rotaCancelar]);
+  expect(d.confirmar).toHaveBeenCalledTimes(5);
+  expect(d.antesDeEnviar).toHaveBeenCalledTimes(1);
+  expect(d.antesDeEnviar.mock.invocationCallOrder[0]).toBeGreaterThan(d.transporte.mock.invocationCallOrder[3]);
+  expect(d.antesDeEnviar.mock.invocationCallOrder[0]).toBeLessThan(d.transporte.mock.invocationCallOrder[4]);
+  const [get, post] = d.transporte.mock.calls.slice(3).map(([p]) => p);
+  expect(get.metodo).toBe('GET');
+  expect(get.corpo).toBeUndefined();
+  for (const p of [get, post]) {
+    expect(p.cabecalhos).toMatchObject({ Authorization: 'Bearer token-local', 'x-request-homologation': 'true' });
+    expect(new URL(p.url).search).toBe('');
+  }
+  expect(post).toMatchObject({ metodo: 'POST', cabecalhos: { 'Content-Type': 'application/json' } });
+  expect(JSON.parse(post.corpo!)).toEqual({ cancellationCode: escolha.codigo, reason: escolha.descricao });
+});
+
+it('lê a lista da referência Order v1 e trata 202 sem corpo como aceite pendente de evento', async () => {
+  const lista = [{ cancelCodeId: '503', description: 'Item indisponível' }];
+  const opcao = { codigo: '503', descricao: 'Item indisponível' };
+  const consulta = massa();
+  consulta.motivos.corpo = JSON.stringify(lista);
+  expect(await enviarComandoCozinhaTest(pedirMotivos, consulta.d)).toMatchObject({
+    situacao: 'CONSULTADO', motivos: [opcao],
+  });
+  const envio = massa();
+  envio.motivos.corpo = JSON.stringify(lista);
+  envio.resposta.corpo = '';
+  expect(await enviarComandoCozinhaTest({ ...cancelar, motivoCancelamento: opcao }, envio.d))
+    .toEqual({ situacao: 'ACEITO', motivo: 'aguardando-evento', http: 202 });
+  expect(envio.executar).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(envio.d.transporte.mock.calls[4][0].corpo!))
+    .toEqual({ cancellationCode: '503', reason: 'Item indisponível' });
+});
+
+it('admite cancelar pedido PLACED de entrega iFood só dentro do prazo e com motivo oficial', async () => {
+  for (const entrada of [pedirMotivos, cancelar]) {
+    const { d, consulta, resposta, rotas } = massa();
+    const pedido = { ...entrada, estado: 'PLACED', deliveredBy: 'IFOOD' };
+    resposta.corpo = '{"status":"ACCEPTED"}';
+    consulta.corpo = JSON.stringify({ ...detalhe, delivery: { deliveredBy: 'IFOOD' } });
+    d.agora.mockReturnValue(depois(480_000));
+    expect(await enviarComandoCozinhaTest(pedido, d)).toMatchObject({ situacao: 'BLOQUEADO' });
+    expect(rotas()).toEqual([]);
+    d.agora.mockReturnValue(depois(479_999));
+    expect(await enviarComandoCozinhaTest(pedido, d)).toMatchObject({
+      situacao: entrada === pedirMotivos ? 'CONSULTADO' : 'ACEITO',
+    });
+    expect(rotas().slice(3)).toEqual(entrada === pedirMotivos ? [rotaMotivos] : [rotaMotivos, rotaCancelar]);
+  }
+});
+
+it('exige escolha válida exclusivamente no cancelamento e recusa origens ou etapas indevidas antes da rede', async () => {
+  const { d } = massa();
+  for (const entrada of [
+    { ...cancelar, motivoCancelamento: undefined }, { ...cancelar, motivoCancelamento: { ...escolha, codigo: 'livre' } },
+    { ...cancelar, motivoCancelamento: { ...escolha, descricao: ' ' } }, { ...pedirMotivos, motivoCancelamento: escolha },
+    { ...alvo, motivoCancelamento: escolha }, { ...cancelar, ambiente: 'PRODUCAO' }, { ...pedirMotivos, ambiente: 'PRODUCAO' },
+    { ...pedirMotivos, estado: 'CANCELLED' }, { ...cancelar, estado: 'DISPATCHED' }, { ...cancelar, orderTiming: 'SCHEDULED' },
+  ]) {
+    expect(await enviarComandoCozinhaTest(entrada as AlvoComandoCozinhaTest, d)).toMatchObject({ situacao: 'BLOQUEADO' });
+  }
+  expect(d.transporte).not.toHaveBeenCalled();
+});
+
+it('recusa motivos e cancelamento se a releitura não confirmar exatamente loja e venda TEST', async () => {
+  for (const entrada of [pedirMotivos, cancelar]) {
+    for (const divergencia of [{ isTest: false }, { id: merchantId }, { merchant: { id: pedidoExternoId } }]) {
+      const { d, consulta, rotas } = massa();
+      consulta.corpo = JSON.stringify({ ...detalhe, ...divergencia });
+      expect(await enviarComandoCozinhaTest(entrada, d)).toMatchObject({ situacao: 'BLOQUEADO' });
+      expect(rotas()).toEqual([oauth, merchants, orders]);
+      expect(d.antesDeEnviar).not.toHaveBeenCalled();
+    }
+  }
+});
+
+it('nunca substitui a escolha por outro motivo, mesmo que apenas a descrição tenha mudado', async () => {
+  for (const opcoes of [[], [primeiro], [{ ...segundo, description: 'Outro' }], [{ ...segundo, code: '903' }]]) {
+    const { d, motivos, rotas } = massa();
+    motivos.corpo = JSON.stringify({ reasons: opcoes });
+    expect(await enviarComandoCozinhaTest(cancelar, d))
+      .toEqual({ situacao: 'BLOQUEADO', motivo: 'motivo-indisponivel', http: 200 });
+    expect(d.antesDeEnviar).not.toHaveBeenCalled();
+    expect(rotas()).toEqual([oauth, merchants, orders, rotaMotivos]);
+  }
+});
+
+it('rejeita todo o conjunto de motivos em caso de ambiguidade, erro, truncamento ou entrada malformada', async () => {
+  for (const entrada of [pedirMotivos, cancelar]) {
+    for (const dados of [
+      { error: 'DADO_PRIVADO' }, [segundo], { reasons: [segundo], success: false }, { reasons: [segundo, segundo] },
+      [{ cancelCodeId: 503, description: 'Texto' }], [{ ...segundo, cancelCodeId: '503' }],
+      [{ cancelCodeId: '503', description: 'Texto' }, { cancelCodeId: '503', description: 'Outro' }],
+      [{ cancelCodeId: '503', description: 'Texto' }, segundo],
+      { reasons: [segundo, { ...segundo, description: 'Outro' }] }, { reasons: [{ ...segundo, code: 902 }] },
+      { reasons: [segundo, { ...primeiro, code: 'X' }] }, { reasons: [segundo, { ...primeiro, description: 'não\naceitar' }] },
+      { reasons: [segundo, { ...primeiro, description: ' ' }] }, { reasons: [segundo, { ...primeiro, description: 'a'.repeat(241) }] },
+      { reasons: Array.from({ length: 101 }, (_, i) => ({ ...segundo, code: String(900 + i) })) },
+      { reasons: [{ ...segundo, orderId: merchantId }] }, null, 'incompleto', 'paginado',
+    ]) {
+      const { d, motivos, rotas } = massa();
+      if (dados === 'paginado') motivos.cabecalhos.link = '<proxima>; rel="next"';
+      else motivos.corpo = dados === 'incompleto' ? '[' : JSON.stringify(dados);
+      expect(await enviarComandoCozinhaTest(entrada, d)).toEqual({
+        situacao: entrada === pedirMotivos ? 'RECUSADO' : 'BLOQUEADO', motivo: 'motivos-invalidos', http: 200,
+      });
+      expect(rotas()).toEqual([oauth, merchants, orders, rotaMotivos]);
+      expect(d.antesDeEnviar).toHaveBeenCalledTimes(entrada === pedirMotivos ? 1 : 0);
+    }
+  }
+});
+
+it('não divulga opções nem envia cancelamento com falha na consulta de motivos', async () => {
+  for (const entrada of [pedirMotivos, cancelar]) {
+    for (const http of [null, 204, 401, 403, 429, 503]) {
+      const { d, motivos, consultarMotivos, rotas } = massa();
+      if (http === null) consultarMotivos.mockRejectedValueOnce(new FalhaDeRede('tempo-esgotado'));
+      else motivos.status = http;
+      expect(await enviarComandoCozinhaTest(entrada, d)).toEqual({
+        situacao: entrada === pedirMotivos ? 'RECUSADO' : 'BLOQUEADO', motivo: 'consulta-motivos', http,
+      });
+      expect(rotas()).toEqual([oauth, merchants, orders, rotaMotivos]);
+      expect(d.antesDeEnviar).toHaveBeenCalledTimes(entrada === pedirMotivos ? 1 : 0);
+    }
+  }
+});
+
+it('não inicia a operação final se a posse, o prazo ou a reserva falharem', async () => {
+  for (const entrada of [pedirMotivos, cancelar]) {
+    for (const falha of ['posse', 'prazo', 'reserva']) {
+      const { d, rotas } = massa();
+      const anteriores = entrada === pedirMotivos ? [oauth, merchants, orders] : [oauth, merchants, orders, rotaMotivos];
+      if (falha === 'posse') d.confirmar.mockImplementation(async () => rotas().length < anteriores.length);
+      if (falha === 'prazo') d.antesDeEnviar.mockImplementationOnce(async () => {
+        d.agora.mockReturnValue(depois(60 * 60_000));
+        return true;
+      });
+      if (falha === 'reserva') d.antesDeEnviar.mockResolvedValueOnce(false);
+      const r = await enviarComandoCozinhaTest(entrada, d);
+      expect(r.situacao).toBe(falha !== 'prazo' ? 'BLOQUEADO' : entrada === pedirMotivos ? 'RECUSADO' : 'INCERTO');
+      expect(rotas()).toEqual(anteriores);
+    }
+  }
+});
+
+it.each(['null', '{}', '{"status":"FAILED"}', '{"status":"ACCEPTED","error":true}'])
+('rejeita um corpo ambíguo no aceite 202 e nunca repete um envio incerto #%#', async corpo => {
+  const { d, resposta, executar } = massa();
+  resposta.corpo = corpo;
+  expect(await enviarComandoCozinhaTest(cancelar, d))
+    .toEqual({ situacao: 'INCERTO', motivo: 'conferir-eventos', http: 202 });
+  expect(executar).toHaveBeenCalledTimes(1);
+});
+
+it('não repete o POST nem confunde o HTTP da consulta com o resultado do cancelamento', async () => {
+  for (const http of [null, 400, 401, 403, 404, 409, 429, 503, 202]) {
+    const { d, resposta, executar, rotas } = massa();
+    if (http === null) executar.mockRejectedValueOnce(new FalhaDeRede('tempo-esgotado'));
+    else resposta.status = http;
+    resposta.corpo = '{"error":{"code":"DADO_PRIVADO"}}';
+    expect(await enviarComandoCozinhaTest(cancelar, d)).toEqual(http && [401, 403, 404, 429].includes(http)
+      ? { situacao: 'RECUSADO', motivo: 'comando-recusado', http }
+      : { situacao: 'INCERTO', motivo: 'conferir-eventos', http });
+    expect(rotas()).toEqual([oauth, merchants, orders, rotaMotivos, rotaCancelar]);
     expect(executar).toHaveBeenCalledTimes(1);
   }
 });
