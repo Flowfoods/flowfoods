@@ -259,6 +259,9 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     expect(venda).toMatchObject({ orderTiming: 'IMMEDIATE', deliveredBy: 'MERCHANT' });
     const entrada = { lojaId: venda.lojaId, pedidoId: venda.id, estado: 'PLACED', revisao: venda.revisao, acao: 'CONFIRMAR' } as const;
     const envios: string[] = [];
+    const consultas: string[] = [];
+    const motivos = [{ code: '503', description: 'Item indisponível' }];
+    const corpos: string[] = [];
     const executar = (status = 202, antes?: () => Promise<void>) => processarUmComandoCozinhaTest(cliente.parceiroId, {
       ...consultar(alvo).deps, env: { ...env, DATABASE_URL: url },
       transporte: async req => {
@@ -267,12 +270,18 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         if (rota === '/authentication/v1.0/oauth/token') return json({ accessToken: 'fixture', expiresIn: 3600 });
         if (rota === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
         if (req.metodo === 'GET') {
+          if (rota.endsWith('/cancellationReasons')) {
+            consultas.push(rota);
+            return json({ reasons: motivos });
+          }
           await antes?.();
           return json(detalhe);
         }
         envios.push(rota);
+        if (rota.endsWith('/requestCancellation')) corpos.push(req.corpo ?? '');
         if (status === 0) throw new Error('Falha de rede simulada');
-        return { status, cabecalhos: {}, corpo: '' };
+        return { status, cabecalhos: {}, corpo: rota.endsWith('/requestCancellation') && status === 202
+          ? JSON.stringify({ status: 'ACCEPTED' }) : '' };
       },
     }, db);
     const observar = async (codigo: string) => {
@@ -280,8 +289,56 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       await enviarAckPendenteIfood(cliente, fonte, async () => ({ status: 202 }));
     };
     const ler = () => lerOperacaoCozinhaTest(ctx, venda.lojaId, venda.id);
-    return { ...base, ctx, entrada, executar, observar, ler, envios };
+    return { ...base, ctx, entrada, executar, observar, ler, envios, consultas, corpos, motivos };
   }
+
+  it.each(['cancelado', 'falha', 'incerto', 'motivo alterado', 'revogado'])(
+    'cozinha TEST confere a escolha e revalida o cancelamento uma única vez em caso de %s', async caso => {
+      const { ctx, entrada, executar, observar, ler, envios, consultas, motivos, corpos, pedidoId, cliente } = await prepararComandos();
+      const consultar = () => solicitarComandoCozinhaTest(ctx, { ...entrada, acao: 'MOTIVOS' });
+      expect((await ler())?.cancelamento?.podeConsultar).toBe(true);
+      expect((await Promise.all([consultar(), consultar()])).filter(r => r.ok)).toHaveLength(1);
+      await Promise.all([executar(), executar()]);
+      const tela = await ler();
+      expect(consultas).toEqual(['/order/v1.0/orders/' + pedidoId + '/cancellationReasons']);
+      expect(envios).toEqual([]);
+      expect(tela?.comandos[0]).toMatchObject({ acao: 'MOTIVOS', situacao: 'CONSULTADO' });
+      const consulta = tela?.cancelamento?.consulta;
+      expect(consulta?.motivos).toEqual([{ codigo: '503', descricao: 'Item indisponível' }]);
+      expect(tela?.acompanharAte).toBeNull();
+      const opcao = { consultaId: consulta!.id, codigo: '503', confirmado: true };
+      const cancelar = (cancelamento: unknown = opcao) => solicitarComandoCozinhaTest(ctx, { ...entrada, acao: 'CANCELAR', cancelamento });
+      expect((await cancelar({ ...opcao, confirmado: false })).ok).toBe(false);
+      expect((await cancelar({ ...opcao, consultaId: randomUUID() })).ok).toBe(false);
+      expect((await cancelar({ ...opcao, codigo: '501' })).ok).toBe(false);
+      expect((await consultar()).ok).toBe(false);
+      expect((await Promise.all([cancelar(), cancelar()])).filter(r => r.ok)).toHaveLength(1);
+      if (caso === 'motivo alterado') motivos[0].description = 'Outro motivo';
+      if (caso === 'revogado') await cliente.liberacaoDeModulo.updateMany({ where: { modulo: 'pedidos-na-cozinha' }, data: { liberado: false } });
+      await executar(caso === 'incerto' ? 0 : 202);
+      await executar();
+      expect((await cancelar()).ok).toBe(false);
+      expect(await cliente.comandoCozinhaTest.count()).toBe(2);
+      expect(await (await parceiro()).comandoCozinhaTest.count()).toBe(0);
+      const recibo = await cliente.comandoCozinhaTest.findFirstOrThrow({ where: { acao: 'CANCELAR' } });
+      expect(recibo).toMatchObject({ consultaMotivosId: consulta!.id, codigoCancelamento: '503' });
+      if (caso === 'motivo alterado' || caso === 'revogado') {
+        expect(envios).toEqual([]);
+        expect(recibo.situacao).toBe('BLOQUEADO');
+        return;
+      }
+      expect(consultas).toHaveLength(2);
+      expect(envios).toEqual(['/order/v1.0/orders/' + pedidoId + '/requestCancellation']);
+      expect(JSON.parse(corpos[0])).toEqual({ reason: '503' });
+      expect(recibo.situacao).toBe(caso === 'incerto' ? 'INCERTO' : 'ACEITO');
+      expect((await ler())?.acoes).toEqual([]);
+      expect((await solicitarComandoCozinhaTest(ctx, entrada)).ok).toBe(false);
+      await observar(caso === 'falha' ? 'CANCELLATION_REQUEST_FAILED' : 'CANCELLED');
+      expect((await ler())?.comandos[0]).toMatchObject({ acao: 'CANCELAR', situacao: caso === 'falha' ? 'FALHA_CANCELAMENTO' : 'ENCERRADO' });
+      expect((await consultar()).ok).toBe(false);
+      await executar();
+      expect(envios).toHaveLength(1);
+    }, 30_000);
 
   it('cozinha TEST serializa cliques, envia uma vez por ação e só confirma por Events até a conclusão', async () => {
     const { ctx, entrada, executar, observar, ler, envios, pedidoId, cliente } = await prepararComandos();

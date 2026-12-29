@@ -63,7 +63,7 @@ async function alvoDaCozinha(tx: ClienteDoParceiro, janelaId: string | null, lot
     ) ultima ON ultima.id=j.id OR (ultima."acompanhamentoPedidoId"=p.id AND ultima."ofertaId"=j."ofertaId"
       AND ultima."lojaId"=j."lojaId" AND ultima."merchantId"=j."merchantId" AND ultima."marcaId" IS NOT DISTINCT FROM j."marcaId"
       AND ultima."usuarioId"=c."usuarioId")
-    WHERE c."parceiroId"=${tx.parceiroId} AND c.situacao IN ('ENVIANDO','ACEITO','INCERTO')
+    WHERE c."parceiroId"=${tx.parceiroId} AND c.acao<>'MOTIVOS' AND c.situacao IN ('ENVIANDO','ACEITO','INCERTO')
       AND (${origem?.conexaoId ?? null}::text IS NULL OR (c."conexaoId",c."appId")=(${origem?.conexaoId ?? null},${origem?.appId ?? null}))
       AND CASE WHEN ${consultaPedidoId}::text IS NULL THEN c."solicitadoEm">statement_timestamp()-interval '60 minutes'
                ELSE c."pedidoId"=${consultaPedidoId} END
@@ -115,7 +115,7 @@ export async function situacaoAcompanhamentoCozinha(tx: ClienteDoParceiro, pedid
   const alvo = await alvoDaCozinha(tx, null, false, pedidoId);
   if (!alvo) {
     const enviado = await tx.comandoCozinhaTest.findFirst({ where: {
-      pedidoId, enviadoEm: { not: null }, situacao: { in: ['ENVIANDO','ACEITO','INCERTO'] },
+      pedidoId, acao: { not: 'MOTIVOS' }, enviadoEm: { not: null }, situacao: { in: ['ENVIANDO','ACEITO','INCERTO'] },
     }, select: { id: true } });
     return enviado ? 'INTERROMPIDO' : null;
   }

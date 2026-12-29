@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { ComandoCozinhaTest, PrismaClient } from '@prisma/client';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { integracaoIfoodAtiva } from '../core/cofre';
-import { conferirCozinhaTest, travarComandosCozinhaTest, type AcaoCozinhaTest } from '../core/comando-cozinha-test';
+import { conferirCozinhaTest, travarComandosCozinhaTest, type AcaoDoFluxoTest } from '../core/comando-cozinha-test';
+import { esquemaMotivosCancelamentoTest } from './cozinha-regras-test';
 import { comPossePedidoIfoodTest, type PosseAnalytics } from '../core/posse-analytics';
 import { enviarComandoCozinhaTest, type ResultadoComandoCozinhaTest } from './cozinha-comandos-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
@@ -21,12 +22,18 @@ async function revalidar(cliente: ClienteDoParceiro, c: ComandoCozinhaTest, envi
   return cliente.transacao(async tx => {
     await travarComandosCozinhaTest(tx, c.pedidoId);
     const atual = await conferirCozinhaTest(tx, c.usuarioId, c.lojaId, c.pedidoId, c.id);
-    const acao = c.acao as AcaoCozinhaTest;
-    if (!atual || atual.operacao.agora >= c.limiteEm || !atual.operacao.acoes.includes(acao)) return null;
+    const acao = c.acao as AcaoDoFluxoTest;
+    if (!atual || atual.operacao.agora >= c.limiteEm) return null;
+    const consulta = atual.operacao.cancelamento?.consulta;
+    const motivoCancelamento = acao === 'CANCELAR' && consulta?.id === c.consultaMotivosId
+      ? consulta.motivos.find(m => m.codigo === c.codigoCancelamento) : undefined;
+    if (acao === 'CANCELAR' ? !motivoCancelamento : acao === 'MOTIVOS'
+      ? !atual.operacao.cancelamento?.podeConsultar : !atual.operacao.acoes.includes(acao)) return null;
     const { pedido: p, observado } = atual;
     if (p.revisao !== c.revisao || p.detalheSha256 !== c.detalheSha256 || observado.estado !== c.estadoObservado ||
         p.appId !== c.appId || p.conexaoId !== c.conexaoId || p.merchantId !== c.merchantId) return null;
-    // Este commit antecede o único POST. A partir dele nem uma queda do worker autoriza reenviar.
+    // A consulta também tem uma reserva, mas nunca inicia acompanhamento de Events.
+    // Para comandos, este commit antecede o único POST. Uma queda não autoriza reenviar.
     const linhas = enviar
       ? await tx.sql`UPDATE "ComandoCozinhaTest" SET situacao='ENVIANDO',"enviadoEm"=clock_timestamp()
           WHERE "parceiroId"=${tx.parceiroId} AND id=${c.id} AND posse=${c.posse}::uuid AND situacao='PENDENTE'
@@ -36,7 +43,7 @@ async function revalidar(cliente: ClienteDoParceiro, c: ComandoCozinhaTest, envi
     if (!linhas.length) return null;
     return { appId: p.appId, ambiente: 'TEST' as const, merchantId: p.merchantId, pedidoExternoId: p.pedidoExternoId,
       numeroExibicao: p.numeroExibicao, criadoNoIfoodEm: p.criadoNoIfoodEm, estado: observado.estado, modalidade: p.modalidade,
-      orderTiming: p.orderTiming, deliveredBy: p.deliveredBy, detalheSha256: p.detalheSha256, acao };
+      orderTiming: p.orderTiming, deliveredBy: p.deliveredBy, detalheSha256: p.detalheSha256, acao, motivoCancelamento };
   });
 }
 
@@ -58,10 +65,16 @@ async function executar(cliente: ClienteDoParceiro, c: ComandoCozinhaTest, posse
   } catch {
     // O banco distingue uma interrupção antes do envio de uma resposta perdida após o commit.
   }
+  const motivos = c.acao === 'MOTIVOS' && resultado.situacao === 'CONSULTADO' && resultado.http === 200 && !limitado
+    ? esquemaMotivosCancelamentoTest.safeParse(resultado.motivos).data : undefined;
+  if (resultado.situacao === 'CONSULTADO' && !motivos) {
+    resultado = { situacao: 'RECUSADO', motivo: 'motivos-invalidos', http: resultado.http };
+  }
   const motivo = /^[a-z0-9-]{1,64}$/.test(resultado.motivo) ? resultado.motivo : 'falha';
   await cliente.sql`UPDATE "ComandoCozinhaTest" SET
     situacao=CASE WHEN "enviadoEm" IS NULL THEN 'BLOQUEADO' WHEN ${resultado.situacao}='BLOQUEADO' THEN 'INCERTO'
-      ELSE ${resultado.situacao} END, motivo=${motivo}, http=${limitado ? 429 : resultado.http}::integer, "concluidoEm"=clock_timestamp(), posse=NULL
+      ELSE ${resultado.situacao} END, motivo=${motivo}, http=${limitado ? 429 : resultado.http}::integer,
+      "motivosCancelamento"=${motivos ? JSON.stringify(motivos) : null}::jsonb, "concluidoEm"=clock_timestamp(), posse=NULL
     WHERE "parceiroId"=${cliente.parceiroId} AND id=${c.id} AND posse=${c.posse}::uuid
       AND situacao IN ('PENDENTE','ENVIANDO') RETURNING id`;
 }
