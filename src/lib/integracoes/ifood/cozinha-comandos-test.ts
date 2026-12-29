@@ -18,10 +18,14 @@ const alvoSchema = z.object({
   acao: z.enum([...ACOES_COZINHA_TEST, 'MOTIVOS', 'CANCELAR']), detalheSha256: z.string().regex(/^[a-f0-9]{64}$/),
   motivoCancelamento: esquemaMotivosCancelamentoTest.element.optional(),
 }).refine(a => (a.acao === 'CANCELAR') === (a.motivoCancelamento !== undefined));
-const motivosOficiais = z.strictObject({
-  reasons: z.array(z.strictObject({ code: z.string(), description: z.string() })
-    .transform(m => ({ codigo: m.code, descricao: m.description }))).pipe(esquemaMotivosCancelamentoTest),
-});
+// Order v1 publica uma lista na referência OpenAPI e um envelope no guia Food.
+// Normalizar só as leituras. Na escrita há um único contrato (CancellationRequest).
+const motivosOficiais = z.union([
+  z.array(z.strictObject({ cancelCodeId: z.string(), description: z.string() })
+    .transform(m => ({ codigo: m.cancelCodeId, descricao: m.description }))).max(100),
+  z.strictObject({ reasons: z.array(z.strictObject({ code: z.string(), description: z.string() })
+    .transform(m => ({ codigo: m.code, descricao: m.description }))).max(100) }).transform(r => r.reasons),
+]).pipe(esquemaMotivosCancelamentoTest);
 const rotas: Record<Exclude<AcaoDoFluxoTest, 'MOTIVOS'>, string> = {
   CONFIRMAR: 'confirm', PREPARAR: 'startPreparation', PRONTO: 'readyToPickup', DESPACHAR: 'dispatch',
   CANCELAR: 'requestCancellation',
@@ -153,10 +157,10 @@ export async function enviarComandoCozinhaTest(entrada: AlvoComandoCozinhaTest,
       const opcoes = motivosOficiais.safeParse(lista.dados);
       if (!opcoes.success) return semMotivos('motivos-invalidos');
       if (alvo.acao === 'MOTIVOS') {
-        return { situacao: 'CONSULTADO', motivo: 'motivos-consultados', http: 200, motivos: opcoes.data.reasons };
+        return { situacao: 'CONSULTADO', motivo: 'motivos-consultados', http: 200, motivos: opcoes.data };
       }
       const selecionado = alvo.motivoCancelamento;
-      escolha = opcoes.data.reasons.find(m => m.codigo === selecionado?.codigo && m.descricao === selecionado.descricao);
+      escolha = opcoes.data.find(m => m.codigo === selecionado?.codigo && m.descricao === selecionado.descricao);
       if (!escolha) return bloqueado('motivo-indisponivel', 200);
     }
     if (!comando) return bloqueado('acao-indisponivel');
@@ -164,11 +168,10 @@ export async function enviarComandoCozinhaTest(entrada: AlvoComandoCozinhaTest,
     const resposta = await acesso.cliente.chamar({
       metodo: 'POST', familia: 'orders', caminho: comando,
       ...(alvo.acao === 'DESPACHAR' && { corpo: { deliveredBy: 'MERCHANT' } }),
-      ...(escolha && { corpo: { reason: escolha.codigo } }),
+      ...(escolha && { corpo: { cancellationCode: escolha.codigo, reason: escolha.descricao } }),
     });
     if (!reservado) return bloqueado(motivo, resposta.status);
-    if (resposta.ok && resposta.status === 202 &&
-        ((semCorpo && alvo.acao !== 'CANCELAR') || aceite.safeParse(resposta.dados).success)) {
+    if (resposta.ok && resposta.status === 202 && (semCorpo || aceite.safeParse(resposta.dados).success)) {
       return { situacao: 'ACEITO', motivo: 'aguardando-evento', http: 202 };
     }
     return semAceite(http, alvo.acao);

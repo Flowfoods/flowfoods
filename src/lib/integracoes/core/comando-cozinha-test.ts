@@ -74,14 +74,47 @@ export async function conferirCozinhaTest(tx: ClienteDoParceiro, operador: strin
       AND e."codigoCompleto" IN ('CONFIRMED','PREPARATION_STARTED','READY_TO_PICKUP','DISPATCHED','CANCELLATION_REQUEST_FAILED')
     GROUP BY e."codigoCompleto"` : [];
   const acompanhamento = await situacaoAcompanhamentoCozinha(tx, id);
+  if (registros.some(c => c.acao !== 'MOTIVOS' && c.usuarioId !== operador &&
+      ['ENVIANDO','ACEITO','INCERTO'].includes(c.situacao))) return null;
   if (!acompanhamento) {
     // O primeiro POST precisa conseguir iniciar a cadeia de Events da mesma janela de importação.
-    const ultima = await tx.janelaEventsTest.findFirst({ where: { appId: pedido.appId, conexaoId: pedido.conexaoId },
-      orderBy: [{ solicitadoEm: 'desc' }, { id: 'desc' }], select: { estado: true, acompanhamentoPedidoId: true,
-        ofertaId: true, lojaId: true, marcaId: true, merchantId: true, appId: true, conexaoId: true,
-        importacoes: { where: { estado: { in: ['IMPORTADO','JA_IMPORTADO'] }, recebimento: { pedidosVenda: { some: { id } } } },
-          select: { id: true }, take: 1 } } });
-    if (!ultima || ultima.estado !== 'COM_EVENTOS' || ultima.acompanhamentoPedidoId || !ultima.importacoes.length) return null;
+    const escopo = { appId: pedido.appId, conexaoId: pedido.conexaoId };
+    const ordem = [{ solicitadoEm: 'desc' }, { id: 'desc' }] as const;
+    const ultima = await tx.janelaEventsTest.findFirst({ where: escopo, orderBy: [...ordem] });
+    if (!ultima) return null;
+    let manual = ultima;
+    if (ultima.acompanhamentoPedidoId) {
+      // Outro pedido do lote pode ter iniciado a recepção durante a conferência.
+      if (ultima.usuarioId !== operador || ultima.importarPedidos) return null;
+      const inicial = await tx.janelaEventsTest.findFirst({
+        where: { ...escopo, acompanhamentoPedidoId: null }, orderBy: [...ordem],
+      });
+      if (!inicial || inicial.ofertaId !== ultima.ofertaId || !mesmaOrigemOferta(inicial, ultima)) return null;
+      const estado = await situacaoAcompanhamentoCozinha(tx, ultima.acompanhamentoPedidoId);
+      if (estado !== 'ATIVO' && estado !== 'AGUARDANDO' &&
+          !(estado === 'ENCERRADO' && ultima.estado === 'COM_EVENTOS' && ultima.ack === 'aceito')) return null;
+      manual = inicial;
+    }
+    if (manual.estado !== 'COM_EVENTOS' || !manual.importarPedidos) return null;
+    // A primeira rodada automática ainda pode não ter começado. O worker
+    // confere o operador do lote sob a trava da origem antes de cada envio.
+    const [outroOperador] = await tx.sql`SELECT 1 FROM "ComandoCozinhaTest" c
+      JOIN "PedidoVenda" v ON v."parceiroId"=c."parceiroId" AND v.id=c."pedidoId" AND v.ambiente='TEST'
+      JOIN "IntegracaoEventoIfoodAck" a ON a."parceiroId"=v."parceiroId" AND a."appId"=v."appId"
+        AND a."eventoInternoId"=v."eventoInternoId"
+      JOIN "ImportacaoRecebimentoJanelaTest" i ON i."parceiroId"=a."parceiroId" AND i."recebimentoId"=a.id
+      WHERE c."parceiroId"=${tx.parceiroId} AND i."janelaId"=${manual.id} AND i.estado IN ('IMPORTADO','JA_IMPORTADO')
+        AND c."usuarioId"<>${operador} AND c.acao<>'MOTIVOS' AND c.situacao IN ('ENVIANDO','ACEITO','INCERTO')
+        AND c."enviadoEm">=i."concluidoEm" LIMIT 1`;
+    if (outroOperador) return null;
+    const ids = ultima.acompanhamentoPedidoId ? [id, ultima.acompanhamentoPedidoId] : [id];
+    for (const venda of ids) {
+      const recibo = await tx.importacaoRecebimentoJanelaTest.findFirst({ where: {
+        janelaId: manual.id, estado: { in: ['IMPORTADO','JA_IMPORTADO'] },
+        recebimento: { ackAceitoEm: { not: null }, pedidosVenda: { some: { id: venda } } },
+      }, select: { id: true } });
+      if (!recibo) return null;
+    }
     const oferta = await ofertaDaReleitura(tx, ultima.ofertaId);
     if (!oferta?.atual || !mesmaOrigemOferta(ultima, oferta)) return null;
   }

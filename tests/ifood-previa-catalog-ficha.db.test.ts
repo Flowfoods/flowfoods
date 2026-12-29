@@ -1,5 +1,6 @@
 import { solicitarComandoCozinhaTest, lerOperacaoCozinhaTest } from '@/lib/integracoes/core/comando-cozinha-test';
 import { processarUmComandoCozinhaTest } from '@/lib/integracoes/ifood/worker-comando-cozinha-test';
+import { processarUmaRodadaJanelaEventsTest } from '@/lib/integracoes/ifood/worker-janela-events-test';
 import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -190,12 +191,19 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
 
   // Relógio de fixtures restrito ao banco de teste local, sob o dono das migrations.
   // Os gatilhos e a RLS estão ativos em todas as chamadas das APIs sob teste.
-  async function simularTempoJanela(id: string, situacao: 'rodada-devida' | 'posse-expirada' | 'janela-expirada') {
+  async function simularTempoJanela(id: string, situacao: 'rodada-devida' | 'posse-expirada' | 'janela-expirada' | 'intervalo-entre-janelas') {
     await db.$transaction(async tx => {
       if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" NO FORCE ROW LEVEL SECURITY`;
       await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" DISABLE TRIGGER "JanelaEventsTest_confere"`;
       if (situacao === 'rodada-devida') {
         await tx.$executeRaw`UPDATE "JanelaEventsTest" SET "proximaEm"="solicitadoEm" WHERE id=${id}`;
+      } else if (situacao === 'intervalo-entre-janelas') {
+        // O intervalo de polling precisa transcorrer para todo o histórico da mesma fixture.
+        await tx.$executeRaw`UPDATE "JanelaEventsTest" SET
+          "solicitadoEm"="solicitadoEm"-interval '34 seconds', "limiteEm"="limiteEm"-interval '34 seconds',
+          "proximaEm"="proximaEm"-interval '34 seconds', "concluidoEm"="concluidoEm"-interval '34 seconds',
+          "expiraEm"="expiraEm"-interval '34 seconds', "amostraAte"="amostraAte"-interval '34 seconds'
+          WHERE "parceiroId"=(SELECT "parceiroId" FROM "JanelaEventsTest" WHERE id=${id})`;
       } else if (situacao === 'posse-expirada') {
         await tx.$executeRaw`UPDATE "JanelaEventsTest" SET "expiraEm"="solicitadoEm" WHERE id=${id}`;
       } else {
@@ -260,7 +268,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
     const entrada = { lojaId: venda.lojaId, pedidoId: venda.id, estado: 'PLACED', revisao: venda.revisao, acao: 'CONFIRMAR' } as const;
     const envios: string[] = [];
     const consultas: string[] = [];
-    const motivos = [{ code: '503', description: 'Item indisponível' }];
+    const motivos = [{ cancelCodeId: '503', description: 'Item indisponível' }];
     const corpos: string[] = [];
     const executar = (status = 202, antes?: () => Promise<void>) => processarUmComandoCozinhaTest(cliente.parceiroId, {
       ...consultar(alvo).deps, env: { ...env, DATABASE_URL: url },
@@ -272,7 +280,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         if (req.metodo === 'GET') {
           if (rota.endsWith('/cancellationReasons')) {
             consultas.push(rota);
-            return json({ reasons: motivos });
+            return json(motivos);
           }
           await antes?.();
           return json(detalhe);
@@ -280,8 +288,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
         envios.push(rota);
         if (rota.endsWith('/requestCancellation')) corpos.push(req.corpo ?? '');
         if (status === 0) throw new Error('Falha de rede simulada');
-        return { status, cabecalhos: {}, corpo: rota.endsWith('/requestCancellation') && status === 202
-          ? JSON.stringify({ status: 'ACCEPTED' }) : '' };
+        return { status, cabecalhos: {}, corpo: '' };
       },
     }, db);
     const observar = async (codigo: string) => {
@@ -329,7 +336,7 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       }
       expect(consultas).toHaveLength(2);
       expect(envios).toEqual(['/order/v1.0/orders/' + pedidoId + '/requestCancellation']);
-      expect(JSON.parse(corpos[0])).toEqual({ reason: '503' });
+      expect(JSON.parse(corpos[0])).toEqual({ cancellationCode: '503', reason: 'Item indisponível' });
       expect(recibo.situacao).toBe(caso === 'incerto' ? 'INCERTO' : 'ACEITO');
       expect((await ler())?.acoes).toEqual([]);
       expect((await solicitarComandoCozinhaTest(ctx, entrada)).ok).toBe(false);
@@ -339,6 +346,101 @@ describe.skipIf(!url)('prévia de correspondência com Catalog TEST no PostgreSQ
       await executar();
       expect(envios).toHaveLength(1);
     }, 30_000);
+
+  it.each(['cancelar primeiro', 'despachar primeiro', 'segundo aceite após a primeira rodada'])(
+    'cozinha TEST mantém os dois pedidos do mesmo lote no acompanhamento automático · %s', async caso => {
+      const { cliente, alvo, ctx: sessao, rodada, evento, receber, fonte, detalhe: a } = await prepararImportacaoDaJanela();
+      const admin = await db.user.create({ data: { email: randomUUID() + '@example.invalid' } });
+      operadores.push(admin.id);
+      const ctx = { ...sessao, sessao: { ...sessao.sessao, userId: admin.id } };
+      const b = { ...a, id: randomUUID(), displayId: '4321', items: [{ ...a.items[0], uniqueId: randomUUID() }] };
+      const criar = (pedido: typeof a, codigo: string) =>
+        ({ ...evento(randomUUID(), codigo), orderId: pedido.id, createdAt: new Date().toISOString() });
+      await receber([criar(a, 'PLACED'), criar(b, 'PLACED')]);
+      expect(await enviarAckPendenteIfood(cliente, fonte, async () => ({ status: 202 })))
+        .toMatchObject({ situacao: 'aceito', quantidade: 2 });
+      expect(await registrarRodadaJanelaEventsTest(cliente, rodada,
+        { situacao: 'OK', novos: 2, reentregues: 0, httpPolling: 200, ack: 'aceito' })).toBe(true);
+
+      let lote: ReturnType<typeof criar>[] = [], ultima = rodada.id;
+      const envios: string[] = [];
+      const rotaA = '/order/v1.0/orders/' + a.id, rotaB = '/order/v1.0/orders/' + b.id;
+      const transporte: Transporte = async req => {
+        const rota = new URL(req.url).pathname;
+        const json = (dados: unknown) => ({ status: 200, cabecalhos: {}, corpo: JSON.stringify(dados) });
+        const aceito = { status: 202, cabecalhos: {}, corpo: '' };
+        if (rota === '/authentication/v1.0/oauth/token') return json({ accessToken: 'fixture', expiresIn: 3600 });
+        if (rota === '/merchant/v1.0/merchants') return json([{ id: alvo.merchant }]);
+        if (rota === '/events/v1.0/events:polling' && req.metodo === 'GET') return json(lote);
+        if (rota === '/events/v1.0/events/acknowledgment' && req.metodo === 'POST') {
+          expect(JSON.parse(req.corpo!).map((e: { id: string }) => e.id).sort()).toEqual(lote.map(e => e.id).sort());
+          return aceito;
+        }
+        if (req.metodo === 'GET') {
+          if (rota === rotaA + '/cancellationReasons') return json([{ cancelCodeId: '503', description: 'Item indisponível' }]);
+          expect([rotaA, rotaB]).toContain(rota);
+          return json(rota === rotaA ? a : b);
+        }
+        envios.push(rota);
+        return aceito;
+      };
+      const deps = { ...consultar(alvo).deps, env: { ...env, DATABASE_URL: url }, transporte };
+      for (let i = 0; i < 2; i++) await processarUmaImportacaoJanelaTest(cliente.parceiroId, deps, db);
+      const [cancelar, despachar] = await Promise.all([a, b].map(pedido =>
+        cliente.pedidoVenda.findFirstOrThrow({ where: { pedidoExternoId: pedido.id } })));
+      const ler = (v: typeof cancelar) => lerOperacaoCozinhaTest(ctx, v.lojaId, v.id);
+      const enviar = async (v: typeof cancelar, estado: string, acao: Parameters<typeof solicitarComandoCozinhaTest>[1]['acao'],
+        cancelamento?: unknown) => {
+        expect(await solicitarComandoCozinhaTest(ctx,
+          { lojaId: v.lojaId, pedidoId: v.id, revisao: v.revisao, estado, acao, cancelamento }), acao).toMatchObject({ ok: true });
+        await processarUmComandoCozinhaTest(cliente.parceiroId, deps, db);
+        expect((await ler(v))?.comandos[0]).toMatchObject({ acao, situacao: acao === 'MOTIVOS' ? 'CONSULTADO' : 'ACEITO' });
+      };
+      const observar = async (...eventos: typeof lote) => {
+        await simularTempoJanela(ultima, 'intervalo-entre-janelas');
+        lote = eventos;
+        await processarUmaRodadaJanelaEventsTest(cliente.parceiroId, deps, db);
+        const j = await cliente.janelaEventsTest.findFirstOrThrow({ orderBy: { solicitadoEm: 'desc' } });
+        expect(j.id).not.toBe(ultima);
+        expect(j).toMatchObject({ estado: 'COM_EVENTOS', ack: 'aceito', novos: lote.length, importarPedidos: false });
+        expect([cancelar.id, despachar.id]).toContain(j.acompanhamentoPedidoId);
+        ultima = j.id;
+      };
+      const ordem = caso === 'despachar primeiro' ? [despachar, cancelar] : [cancelar, despachar];
+      const aguardar = caso === 'segundo aceite após a primeira rodada';
+      await enviar(ordem[0], 'PLACED', 'CONFIRMAR');
+      const outro = await db.user.create({ data: { email: randomUUID() + '@example.invalid' } });
+      operadores.push(outro.id);
+      const terceiro = { ...ctx, sessao: { ...ctx.sessao, userId: outro.id } };
+      for (const v of ordem) {
+        expect((await solicitarComandoCozinhaTest(terceiro, {
+          lojaId: v.lojaId, pedidoId: v.id, revisao: v.revisao, estado: 'PLACED', acao: 'CONFIRMAR',
+        })).ok).toBe(false);
+      }
+      if (aguardar) await observar(criar(a, 'CONFIRMED'));
+      await enviar(ordem[1], 'PLACED', 'CONFIRMAR');
+      if (aguardar) await observar(criar(b, 'CONFIRMED'));
+      else await observar(criar(a, 'CONFIRMED'), criar(b, 'CONFIRMED'));
+      expect((await ler(despachar))?.acoes).toContain('PREPARAR');
+      await enviar(cancelar, 'CONFIRMED', 'MOTIVOS');
+      const consultaId = (await ler(cancelar))?.cancelamento?.consulta?.id;
+      await enviar(cancelar, 'CONFIRMED', 'CANCELAR', { consultaId, codigo: '503', confirmado: true });
+      await observar(criar(a, 'CANCELLED'));
+      expect(await ler(cancelar)).toMatchObject({ estado: 'CANCELLED', acoes: [], acompanharAte: null });
+      await enviar(despachar, 'CONFIRMED', 'PREPARAR');
+      await observar(criar(b, 'PREPARATION_STARTED'));
+      await enviar(despachar, 'PREPARATION_STARTED', 'PRONTO');
+      await observar(criar(b, 'READY_TO_PICKUP'));
+      await enviar(despachar, 'READY_TO_PICKUP', 'DESPACHAR');
+      await observar(criar(b, 'DISPATCHED'));
+      await observar(criar(b, 'CONCLUDED'));
+      expect(await ler(despachar)).toMatchObject({ estado: 'CONCLUDED', acoes: [], acompanharAte: null });
+      expect(envios.sort()).toEqual([rotaA + '/confirm', rotaB + '/confirm', rotaA + '/requestCancellation',
+        rotaB + '/startPreparation', rotaB + '/readyToPickup', rotaB + '/dispatch'].sort());
+      expect(await cliente.pedidoVenda.count()).toBe(2);
+      await simularTempoJanela(ultima, 'intervalo-entre-janelas');
+      expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    }, 90_000);
 
   it('cozinha TEST serializa cliques, envia uma vez por ação e só confirma por Events até a conclusão', async () => {
     const { ctx, entrada, executar, observar, ler, envios, pedidoId, cliente } = await prepararComandos();

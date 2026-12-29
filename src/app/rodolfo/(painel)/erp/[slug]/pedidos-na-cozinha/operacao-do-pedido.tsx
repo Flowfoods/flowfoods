@@ -235,7 +235,7 @@ export function OperacaoDoPedido({ loja, numero, estado, conflito, recente, limi
       <p role="status" className={resposta.ok ? 'text-suave' : 'text-erro'}>{resposta.mensagem}</p>}
     {operacao && <Historico comandos={operacao.comandos} />}
     {operacao?.ultimaJanela && <div className="space-y-1 text-sm text-suave">
-      <p><strong>Última janela automática</strong> · {estadosDaJanela[operacao.ultimaJanela.estado]}</p>
+      <p><strong>Última janela automática iniciada por este pedido</strong> · {estadosDaJanela[operacao.ultimaJanela.estado]}</p>
       <p>Início em {dataHora.format(operacao.ultimaJanela.solicitadoEm)} (Brasília).</p>
       <p>{operacao.ultimaJanela.rodadasConfirmadas} de {operacao.ultimaJanela.tentativas}{' '}
         {operacao.ultimaJanela.tentativas === 1 ? 'tentativa' : 'tentativas'} com confirmação do sistema.</p>

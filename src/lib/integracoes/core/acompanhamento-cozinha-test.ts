@@ -41,7 +41,7 @@ async function alvoDaCozinha(tx: ClienteDoParceiro, janelaId: string | null, lot
           AND (ultima.posse IS NULL OR ultima."expiraEm">clock_timestamp()) THEN 'ATIVO'
         WHEN ultima.estado IN ('COM_EVENTOS','SEM_EVENTOS') OR (
           ultima.estado IN ('ABERTA','EXPIRADA') AND ultima."limiteEm"<=clock_timestamp()
-          AND ultima."acompanhamentoPedidoId"=p.id AND ultima.posse IS NULL AND ultima.tentativas>0
+          AND ultima."acompanhamentoPedidoId" IS NOT NULL AND ultima.posse IS NULL AND ultima.tentativas>0
           AND ultima.tentativas=ultima."rodadasConfirmadas" AND ultima."httpPolling" IN (200,204)
           AND ultima.ack IN ('aceito','sem-lote-disponivel')
         ) THEN 'AGUARDANDO'
@@ -60,10 +60,28 @@ async function alvoDaCozinha(tx: ClienteDoParceiro, janelaId: string | null, lot
       SELECT x.* FROM "JanelaEventsTest" x
       WHERE x."parceiroId"=j."parceiroId" AND x."conexaoId"=j."conexaoId" AND x."appId"=j."appId"
       ORDER BY x."solicitadoEm" DESC,x.id DESC LIMIT 1
-    ) ultima ON ultima.id=j.id OR (ultima."acompanhamentoPedidoId"=p.id AND ultima."ofertaId"=j."ofertaId"
+    ) ultima ON ultima.id=j.id OR (ultima."acompanhamentoPedidoId" IS NOT NULL AND ultima."ofertaId"=j."ofertaId"
       AND ultima."lojaId"=j."lojaId" AND ultima."merchantId"=j."merchantId" AND ultima."marcaId" IS NOT DISTINCT FROM j."marcaId"
-      AND ultima."usuarioId"=c."usuarioId")
+      AND ultima."usuarioId"=c."usuarioId"
+      -- O polling é da loja. Compartilhar o resultado apenas entre pedidos que
+      -- vieram juntos na última janela manual, nunca entre janelas sucessivas.
+      AND NOT EXISTS (
+        SELECT 1 FROM "JanelaEventsTest" m WHERE m."parceiroId"=j."parceiroId"
+          AND m."conexaoId"=j."conexaoId" AND m."appId"=j."appId" AND m."acompanhamentoPedidoId" IS NULL
+          AND (m."solicitadoEm",m.id)>(j."solicitadoEm",j.id)
+      )
+      AND (ultima."acompanhamentoPedidoId"=p.id OR EXISTS (
+        SELECT 1 FROM "PedidoVenda" outro
+        JOIN "IntegracaoEventoIfoodAck" r ON r."parceiroId"=outro."parceiroId" AND r."appId"=outro."appId"
+          AND r."eventoInternoId"=outro."eventoInternoId" AND r."ackAceitoEm" IS NOT NULL
+        JOIN "ImportacaoRecebimentoJanelaTest" ir ON ir."parceiroId"=r."parceiroId" AND ir."recebimentoId"=r.id
+          AND ir."janelaId"=j.id AND ir.estado IN ('IMPORTADO','JA_IMPORTADO')
+        WHERE outro."parceiroId"=j."parceiroId" AND outro.id=ultima."acompanhamentoPedidoId" AND outro.ambiente='TEST'
+          AND (outro."lojaId",outro."conexaoId",outro."appId",outro."merchantId")=(j."lojaId",j."conexaoId",j."appId",j."merchantId")
+      )))
     WHERE c."parceiroId"=${tx.parceiroId} AND c.acao<>'MOTIVOS' AND c.situacao IN ('ENVIANDO','ACEITO','INCERTO')
+      -- Durante uma rodada só o pedido que a abriu pode validar sua posse.
+      AND (${janelaId}::text IS NULL OR ultima."acompanhamentoPedidoId"=p.id)
       AND (${origem?.conexaoId ?? null}::text IS NULL OR (c."conexaoId",c."appId")=(${origem?.conexaoId ?? null},${origem?.appId ?? null}))
       AND CASE WHEN ${consultaPedidoId}::text IS NULL THEN c."solicitadoEm">statement_timestamp()-interval '60 minutes'
                ELSE c."pedidoId"=${consultaPedidoId} END

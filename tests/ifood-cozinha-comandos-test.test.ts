@@ -266,7 +266,25 @@ it('reconfere as opções da mesma venda e reserva um único POST com o motivo e
     expect(new URL(p.url).search).toBe('');
   }
   expect(post).toMatchObject({ metodo: 'POST', cabecalhos: { 'Content-Type': 'application/json' } });
-  expect(JSON.parse(post.corpo!)).toEqual({ reason: escolha.codigo });
+  expect(JSON.parse(post.corpo!)).toEqual({ cancellationCode: escolha.codigo, reason: escolha.descricao });
+});
+
+it('lê a lista da referência Order v1 e trata 202 sem corpo como aceite pendente de evento', async () => {
+  const lista = [{ cancelCodeId: '503', description: 'Item indisponível' }];
+  const opcao = { codigo: '503', descricao: 'Item indisponível' };
+  const consulta = massa();
+  consulta.motivos.corpo = JSON.stringify(lista);
+  expect(await enviarComandoCozinhaTest(pedirMotivos, consulta.d)).toMatchObject({
+    situacao: 'CONSULTADO', motivos: [opcao],
+  });
+  const envio = massa();
+  envio.motivos.corpo = JSON.stringify(lista);
+  envio.resposta.corpo = '';
+  expect(await enviarComandoCozinhaTest({ ...cancelar, motivoCancelamento: opcao }, envio.d))
+    .toEqual({ situacao: 'ACEITO', motivo: 'aguardando-evento', http: 202 });
+  expect(envio.executar).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(envio.d.transporte.mock.calls[4][0].corpo!))
+    .toEqual({ cancellationCode: '503', reason: 'Item indisponível' });
 });
 
 it('admite cancelar pedido PLACED de entrega iFood só dentro do prazo e com motivo oficial', async () => {
@@ -326,6 +344,9 @@ it('rejeita todo o conjunto de motivos em caso de ambiguidade, erro, truncamento
   for (const entrada of [pedirMotivos, cancelar]) {
     for (const dados of [
       { error: 'DADO_PRIVADO' }, [segundo], { reasons: [segundo], success: false }, { reasons: [segundo, segundo] },
+      [{ cancelCodeId: 503, description: 'Texto' }], [{ ...segundo, cancelCodeId: '503' }],
+      [{ cancelCodeId: '503', description: 'Texto' }, { cancelCodeId: '503', description: 'Outro' }],
+      [{ cancelCodeId: '503', description: 'Texto' }, segundo],
       { reasons: [segundo, { ...segundo, description: 'Outro' }] }, { reasons: [{ ...segundo, code: 902 }] },
       { reasons: [segundo, { ...primeiro, code: 'X' }] }, { reasons: [segundo, { ...primeiro, description: 'não\naceitar' }] },
       { reasons: [segundo, { ...primeiro, description: ' ' }] }, { reasons: [segundo, { ...primeiro, description: 'a'.repeat(241) }] },
@@ -377,8 +398,8 @@ it('não inicia a operação final se a posse, o prazo ou a reserva falharem', a
   }
 });
 
-it.each(['', '{}', '{"status":"FAILED"}', '{"status":"ACCEPTED","error":true}'])
-('exige o aceite explícito do cancelamento em 202 e nunca repete um envio incerto #%#', async corpo => {
+it.each(['null', '{}', '{"status":"FAILED"}', '{"status":"ACCEPTED","error":true}'])
+('rejeita um corpo ambíguo no aceite 202 e nunca repete um envio incerto #%#', async corpo => {
   const { d, resposta, executar } = massa();
   resposta.corpo = corpo;
   expect(await enviarComandoCozinhaTest(cancelar, d))
