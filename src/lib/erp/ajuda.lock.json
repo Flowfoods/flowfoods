@@ -316,12 +316,16 @@
     "hash": "fd7c1b48f168f693"
   },
   "integracoes": {
-    "versao": 5,
-    "hash": "1c08237bd80df968"
+    "versao": 6,
+    "hash": "685ff18e6c93587c"
+  },
+  "integracoes-itens-pausados": {
+    "versao": 1,
+    "hash": "39f4c3b9aed4dc3c"
   },
   "integracoes-analytics": {
-    "versao": 3,
-    "hash": "49cf8306e8a172df"
+    "versao": 5,
+    "hash": "62239d7dff655d3e"
   },
   "integracoes-financial": {
     "versao": 2,

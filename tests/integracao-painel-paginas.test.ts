@@ -57,10 +57,15 @@ describe('Painel Analytics: fronteiras de página e contexto do servidor', () =>
     const pagina = await ErpPage({ searchParams: Promise.resolve({ loja: 'loja-autorizada', inicio: '2026-10-01', fim: '2026-10-31', merchant, parceiroId: 'outro', homologacaoDeIntegracao: 'true' }) });
     expect(atual.leitor).toHaveBeenCalledExactlyOnceWith(atual.contexto.cliente, atual.contexto.alcance,
       { parceiroId: 'parceiro-autenticado', homologacaoDeIntegracao: false },
-      { lojaId: 'loja-autorizada', inicio: '2026-10-01', fim: '2026-10-31', merchants: merchant }, 'fontes-do-dia');
+      { lojaId: 'loja-autorizada', inicio: '2026-10-01', fim: '2026-10-31', merchants: merchant }, 'fontes-por-dia');
     const html = renderToStaticMarkup(pagina);
     expect(html).toContain('data-base="/erp/integracoes/analytics"');
     expect(html).toContain('data-teste="false"');
+  });
+
+  it('o período padrão do ERP também solicita a composição diária de cada fonte', async () => {
+    await ErpPage({});
+    expect(atual.leitor.mock.calls[0][4]).toBe('fontes-por-dia');
   });
 
   it('parâmetros escalares repetidos chegam ao parser como arrays, sem escolher um valor silenciosamente', async () => {

@@ -1968,7 +1968,7 @@ export const ENTRADAS: EntradaDeAjuda[] = [
     area: 'integracao',
     rotas: ['integracoes'],
     titulo: 'Integrações',
-    versao: 5,
+    versao: 6,
     aula: [
       { texto: 'Escolha a loja e um dia até ontem para conferir o acesso, a tentativa de leitura, a versão disponível e a aplicação no faturamento.' },
       { texto: 'Aqui só se consulta: ligar e ativar é com a FlowFoods.' },
@@ -1985,20 +1985,42 @@ export const ENTRADAS: EntradaDeAjuda[] = [
           { texto: 'As datas são mostradas separadamente, no horário de Brasília; uma espera informa o limite mínimo, sem garantir a hora da próxima tentativa.' },
           { texto: 'Se uma atualização fica pendente, a aplicação anterior permanece identificada. Sem leitura disponível não significa que a loja não vendeu.' },
           { texto: 'Os detalhes de aplicação não substituem os números da tela Faturamento.' },
+          { texto: 'Se o atalho Itens pausados no iFood aparecer, abra a última leitura do cardápio para conferir as pausas da vitrine.', para: ['fichas.ver'] },
         ],
       },
     ],
+  },
+  {
+    chave: 'integracoes-itens-pausados',
+    area: 'integracao',
+    rotas: ['integracoes/itens-pausados'],
+    titulo: 'Itens pausados no iFood',
+    versao: 1,
+    aula: [
+      { texto: 'Confira a loja, a vitrine e a data da leitura antes de consultar as pausas.' },
+      { texto: 'Busque pelo nome ou pelo código do item e filtre por categoria ou tipo de pausa.' },
+      { texto: 'A consulta mostra o último cardápio importado e não altera a disponibilidade no iFood.' },
+    ],
+    secoes: [{
+      id: 'entender-as-pausas',
+      titulo: 'Como interpretar as pausas',
+      blocos: [
+        { texto: 'Uma categoria pausada afeta todas as ofertas dela. Se o item também estiver pausado, ele aparece uma vez com as duas indicações.' },
+        { texto: 'A leitura não informa se houve pausa manual, falta de estoque ou restrição de horário. Ela também não mostra adicionais e opções.' },
+        { texto: 'Sem leitura disponível, não é possível saber se há itens pausados.' },
+      ],
+    }],
   },
   {
     chave: 'integracoes-analytics',
     area: 'integracao',
     rotas: ['integracoes/analytics'],
     titulo: 'Painel iFood',
-    versao: 3,
+    versao: 5,
     aula: [
       { texto: 'Escolha uma loja, as fontes e um período até ontem; sem datas, são consultados os últimos 30 dias.' },
       { texto: 'Os valores mostram vendas informadas pelo iFood, não repasse nem lucro.' },
-      { texto: 'Totais do período exigem leitura de todas as fontes selecionadas em cada dia; os dias completos continuam disponíveis na série.' },
+      { texto: 'O total da loja exige leitura de todas as fontes selecionadas em cada dia.' },
       { texto: 'Falta de leitura não equivale a zero.' },
     ],
     secoes: [
@@ -2009,6 +2031,8 @@ export const ENTRADAS: EntradaDeAjuda[] = [
           { texto: 'O GMV de todos os status inclui cancelados. O ticket usa somente o GMV e os pedidos concluídos.' },
           { texto: 'A taxa divide os cancelados pelo total observado; status não classificados deixam essa taxa sem dado.' },
           { texto: 'Canal, status e logística descrevem os mesmos pedidos em distribuições separadas.' },
+          { texto: 'Uma vitrine com leitura em todos os dias mostra seu total mesmo se faltar um dia em outra vitrine.' },
+          { texto: 'Para conferir os repasses, abra o mês na seção financeira. A consulta mensal considera a loja inteira, sem o filtro de vitrines.' },
         ],
       },
       {
