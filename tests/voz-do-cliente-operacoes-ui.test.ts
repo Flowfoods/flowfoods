@@ -26,7 +26,7 @@ const recibo = (dados: Partial<OperacaoRegistradaReview> = {}): OperacaoRegistra
     { etapa: 'RELEITURA', metodo: 'GET', http: null, inicio: '2026-12-01T15:00:06.000Z', ms: 90, requestId: null }], ...dados });
 const operacoes = (dados: Partial<PainelOperacoesReview> = {}): PainelOperacoesReview => ({ clientId: 'app-de-teste', merchantId: 'merchant-7815',
   operacoes: ['RESPONDER', 'AUSENTE', 'LIMITE'], aviso: null, revisao: 2, textoAprovado: painel.caso.rascunho.texto,
-  emCurso: false, retomarEm: null, historico: [], ...dados });
+  emCurso: false, retomarEm: null, historico: [], leituraAvulsa: false, ...dados });
 const alvo = { lojaId: 'unidade', recibo: 'recibo', item: 1 } as const;
 const html = async () => renderToStaticMarkup(await VozDoCliente({ params: Promise.resolve({ slug: 'rede-local' }),
   searchParams: Promise.resolve({ loja: 'unidade', recibo: 'recibo', item: '1' }) }));
@@ -40,6 +40,20 @@ beforeEach(() => {
 });
 
 describe('Resposta oficial na loja TEST · tela', () => {
+  it('isola as duas leituras avulsas da aprovação e oculta até botões de escrita indevidos', async () => {
+    api.operacoes.mockResolvedValue(operacoes({ leituraAvulsa: true, revisao: 0, textoAprovado: 'Texto vedado',
+      operacoes: ['RESPONDER', 'CONFERIR', 'CONFLITO', 'AUSENTE', 'LIMITE'] }));
+    const tela = await html();
+    expect(tela).toContain('Leituras avulsas no iFood TEST');
+    expect(tela).toContain('O envio pelo ERP está desativado.');
+    expect(tela).toContain('A revisão fica registrada apenas no ERP.');
+    expect(tela).toContain('90 segundos');
+    expect(tela).toContain('value="LEITURA_AVULSA/AUSENTE"');
+    expect(tela).toContain('value="LEITURA_AVULSA/LIMITE"');
+    expect(tela.match(/name="confirmado"/g)).toHaveLength(2);
+    expect(tela).not.toMatch(/Texto vedado|Resposta aprovada · versão|Conferir resposta por leitura|O envio ao iFood TEST é outro passo/);
+  });
+
   it('sem a liberação do ambiente, a tela continua sem caminho de envio', async () => {
     api.operacoes.mockResolvedValue(null);
     const tela = await html();
@@ -181,6 +195,19 @@ describe('Resposta oficial na loja TEST · tela', () => {
 describe('Resposta oficial na loja TEST · pedido', () => {
   const formulario = (...pares: [string, string][]) => { const dados = new FormData(); for (const [k, v] of pares) dados.append(k, v); return dados; };
   const pedir = (dados: FormData) => solicitarOperacao('rede-local', alvo, 'RESPONDER', 2, 'op-0', dados);
+
+  it('a autorização avulsa vale apenas para o teste lido e confirmado na tela', async () => {
+    api.solicitar.mockResolvedValue({ ok: true, mensagem: 'Registrado.' });
+    for (const tipo of ['RESPONDER', 'CONFLITO', 'CONFERIR', 'LIMITE'] as const) {
+      const dados = formulario(['confirmado', 'LEITURA_AVULSA/' + (tipo === 'LIMITE' ? 'AUSENTE' : tipo)]);
+      expect(await solicitarOperacao('rede-local', alvo, tipo, 0, null, dados)).toMatchObject({ ok: false });
+    }
+    expect(api.solicitar).not.toHaveBeenCalled();
+    for (const tipo of ['AUSENTE', 'LIMITE'] as const) {
+      await solicitarOperacao('rede-local', alvo, tipo, 0, null, formulario(['confirmado', 'LEITURA_AVULSA/' + tipo]));
+      expect(api.solicitar).toHaveBeenLastCalledWith(ctx, alvo, { operacao: tipo, revisao: 0, anterior: null, leituraAvulsa: true });
+    }
+  });
 
   it('repassa a operação confirmada, com a versão e o último recibo vistos na tela', async () => {
     api.solicitar.mockResolvedValue({ ok: true, mensagem: 'Operação registrada.' });

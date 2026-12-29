@@ -691,6 +691,7 @@ model ParceiroFlow {
   erpJanelasEventsTest         JanelaEventsTest[]
   erpComandosCozinhaTest       ComandoCozinhaTest[]
   erpOperacoesReviewTest       OperacaoReviewTest[]
+  erpCotacoesShippingTest      CotacaoShippingTest[]
   erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
@@ -2770,6 +2771,7 @@ model CasoReview {
 
 // Operação manual de Avaliações na loja TEST. Cada chamada ao iFood deixa método, HTTP e horário, sem corpo nem token.
 model OperacaoReviewTest {
+  leituraAvulsa Boolean  @default(false)
   id           String    @id @default(cuid())
   parceiroId   String
   parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -2795,6 +2797,39 @@ model OperacaoReviewTest {
 
   @@index([parceiroId, situacao, solicitadoEm], map: "OperacaoReviewTest_fila_idx")
   @@index([parceiroId, sugestaoId, solicitadoEm], map: "OperacaoReviewTest_caso_idx")
+}
+
+// Uma leitura solicitada manualmente na Central, sem endereço de cliente nem autorização de despacho.
+model CotacaoShippingTest {
+  id             String       @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lojaId         String
+  conexaoId      String
+  moduloId       String
+  marcaId        String?
+  appId          String
+  merchantId     String
+  usuarioId      String
+  ponto          String
+  situacao       String    @default("PENDENTE")
+  solicitadoEm   DateTime  @default(now()) @db.Timestamptz(3)
+  limiteEm       DateTime  @default(now()) @db.Timestamptz(3)
+  posse          String?   @db.Uuid
+  concluidoEm    DateTime? @db.Timestamptz(3)
+  http           Int?
+  motivo         String?
+  cotacaoId      String?   @db.Uuid
+  criadaEm       DateTime? @db.Timestamptz(3)
+  expiraEm       DateTime? @db.Timestamptz(3)
+  distanciaMetros Int?
+  minSegundos    Int?
+  maxSegundos    Int?
+  liquidoCentavos Int?
+
+  @@unique([parceiroId, appId, merchantId, ponto], map: "CotacaoShippingTest_unica")
+  @@index([parceiroId, lojaId, solicitadoEm], map: "CotacaoShippingTest_loja_idx")
+  @@index([parceiroId, situacao, solicitadoEm], map: "CotacaoShippingTest_fila_idx")
 }
 
 model ReviewPolitica {

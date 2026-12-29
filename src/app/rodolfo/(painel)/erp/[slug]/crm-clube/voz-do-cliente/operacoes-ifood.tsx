@@ -83,12 +83,14 @@ function Recibo({ linha }: { linha: OperacaoRegistradaReview }) {
 export function OperacoesNoIfood({ painel, slug, alvo, loja, podeEditar }: {
   painel: PainelOperacoesReview; slug: string; alvo: AlvoCasoReview; loja: string; podeEditar: boolean;
 }) {
-  const { historico, revisao, textoAprovado, emCurso, retomarEm, aviso } = painel;
+  const { historico, revisao, textoAprovado, emCurso, retomarEm, aviso, leituraAvulsa } = painel;
   const [ultima, ...anteriores] = historico;
   const final = painel.merchantId.slice(-4);
   const formulario = (operacao: TipoOperacaoReview) => {
-    const chave = `${operacao}/${ultima?.id ?? ''}/${revisao}`;
-    const confirmar = <FormularioConfirmado key={chave} valor={operacao}
+    const valor = leituraAvulsa ? `LEITURA_AVULSA/${operacao}` : operacao;
+    // Mudar de loja, recibo ou avaliação também limpa uma confirmação ainda marcada.
+    const chave = JSON.stringify([slug, alvo, valor, ultima?.id, revisao]);
+    const confirmar = <FormularioConfirmado key={chave} valor={valor}
       rotulo={operacoes[operacao].rotulo} aviso={operacoes[operacao].aviso(final, revisao)} perigo={operacao === 'CONFLITO'}
       solicitar={solicitarOperacao.bind(null, slug, alvo, operacao, revisao, ultima?.id ?? null)} />;
     if (!enviaRespostaReview(operacao)) return confirmar;
@@ -100,20 +102,21 @@ export function OperacoesNoIfood({ painel, slug, alvo, loja, podeEditar }: {
     </fieldset>;
   };
   const erros = painel.operacoes.filter(o => o === 'AUSENTE' || o === 'LIMITE');
-  return <Painel id="operacoes-ifood" titulo="Resposta no iFood TEST" subtitulo={`${loja} · Loja TEST final ${final}`}>
+  return <Painel id="operacoes-ifood" titulo={leituraAvulsa ? 'Leituras avulsas no iFood TEST' : 'Resposta no iFood TEST'} subtitulo={`${loja} · Loja TEST final ${final}`}>
     <div className="space-y-4 break-words text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-campo bg-preenchimento px-3 py-2">
         <div className="min-w-0"><p className="text-[12px] text-suave">Aplicativo TEST · client_id</p>
           <p className="break-all font-mono">{painel.clientId}</p></div>
         <div><p className="text-[12px] text-suave">Horário do computador</p><RelogioLocal /></div>
       </div>
+      {leituraAvulsa && <p>Somente consultas. Cada confirmação vale para um teste nesta loja por até 90 segundos. O envio de respostas continua desativado.</p>}
       {aviso && <p role="status">{aviso}</p>}
       {retomarEm && <p role="status">O iFood limitou as chamadas. Aguarde até {horario.format(retomarEm)}.</p>}
       {/* 70 releituras locais a cada 3 s cobrem pedido (90 s), envio (90 s) e fechamento do recibo (25 s). */}
       {emCurso ? <AcompanharFila releituras={70} /> : podeEditar && <>
         {!!painel.operacoes.length && <p className="text-suave">Antes de cada operação, o ERP confirma a loja no iFood e, se preciso, renova o acesso.</p>}
-        {painel.operacoes.filter(o => o !== 'AUSENTE' && o !== 'LIMITE').map(formulario)}
-        {!!erros.length && <details>
+        {!leituraAvulsa && painel.operacoes.filter(o => o !== 'AUSENTE' && o !== 'LIMITE').map(formulario)}
+        {!!erros.length && <details open={leituraAvulsa}>
           <summary className="cursor-pointer py-2 font-medium">Conferir o tratamento de erros</summary>
           <div className="space-y-4 pt-2">{erros.map(formulario)}</div>
         </details>}

@@ -3,17 +3,18 @@ import type { OperacaoReviewTest, PrismaClient } from '@prisma/client';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { origemDoPeriodoReview, prazoAtivoDaOrigem, travarReviewDaLoja } from '../core/consulta-periodo-review-test';
-import { destinoReviewTeste, encerrarOperacoesVencidas } from '../core/operacao-review-test';
+import { destinoReviewTeste, ehLeituraAvulsaReview, encerrarOperacoesVencidas } from '../core/operacao-review-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { executarOperacaoReview, type AlvoOperacaoReview, type DependenciasOperacaoReview, type ResultadoOperacaoReview } from './review-operacao-test';
 import type { TipoOperacaoReview } from './review-resposta';
 
 type Dependencias = DependenciasMerchantTest & Pick<DependenciasOperacaoReview, 'aguardar' | 'signal'>;
 
-async function reservar(cliente: ClienteDoParceiro) {
+async function reservar(cliente: ClienteDoParceiro, comAlvo: boolean) {
   const [tarefa] = await cliente.sql<OperacaoReviewTest>`UPDATE "OperacaoReviewTest" SET posse=${randomUUID()}::uuid
     WHERE "parceiroId"=${cliente.parceiroId} AND id=(
       SELECT id FROM "OperacaoReviewTest" WHERE "parceiroId"=${cliente.parceiroId} AND situacao='PENDENTE'
+        AND (${comAlvo} OR ("leituraAvulsa" AND operacao IN ('AUSENTE','LIMITE')))
         AND posse IS NULL AND "limiteEm">clock_timestamp()
       ORDER BY "solicitadoEm",id LIMIT 1 FOR UPDATE SKIP LOCKED
     ) RETURNING *`;
@@ -23,10 +24,13 @@ async function reservar(cliente: ClienteDoParceiro) {
 /** A releitura exige a mesma posse do envio e nunca volta à etapa que autoriza o POST. */
 async function revalidar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, env: Dependencias['env'],
   etapa: 'consulta' | 'enviar' | 'reler' = 'consulta'): Promise<AlvoOperacaoReview | null> {
+  if (r.leituraAvulsa && (etapa !== 'consulta' || !!env.IFOOD_REVIEW_TEST_ALVO ||
+      !ehLeituraAvulsaReview(r.operacao) || r.revisao !== null || r.enviadoEm !== null)) return null;
   return cliente.transacao(async tx => {
     await travarReviewDaLoja(tx, r.lojaId);
     const origem = await origemDoPeriodoReview(tx, r.lojaId, true);
-    if (!origem || !destinoReviewTeste(env, tx.parceiroId, origem, r.usuarioId) || await prazoAtivoDaOrigem(tx, origem)) return null;
+    if (!origem || (!r.leituraAvulsa && !destinoReviewTeste(env, tx.parceiroId, origem, r.usuarioId)) ||
+        await prazoAtivoDaOrigem(tx, origem)) return null;
     const [alvo] = await tx.sql<Pick<AlvoOperacaoReview, 'avaliacaoId' | 'de' | 'ate' | 'texto' | 'fatosVersao'>>`
       SELECT c."avaliacaoRef" AS "avaliacaoId",q."inicioApi" AS de,q."fimApi" AS ate,v.texto,v."fatosVersao"
       FROM "OperacaoReviewTest" o
@@ -34,6 +38,8 @@ async function revalidar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, env:
       JOIN "ConsultaPeriodoReviewTest" q ON q."parceiroId"=o."parceiroId" AND q.id=o."reciboId"
       LEFT JOIN "ReviewSugestaoRevisao" v ON v."parceiroId"=o."parceiroId" AND v."sugestaoId"=o."sugestaoId" AND v.numero=o.revisao
       WHERE o."parceiroId"=${tx.parceiroId} AND o.id=${r.id} AND o.posse=${r.posse}::uuid
+        AND o."leituraAvulsa"=${r.leituraAvulsa} AND o.operacao=${r.operacao} AND o."usuarioId"=${r.usuarioId}
+        AND (NOT o."leituraAvulsa" OR erp_autor_leitura_avulsa_review_test(o."lojaId",o."reciboId",o."sugestaoId",o."usuarioId"))
         AND CASE WHEN ${etapa === 'reler'} THEN o.situacao='ENVIANDO' AND o."enviadoEm">clock_timestamp()-interval '90 seconds'
           ELSE o.situacao='PENDENTE' AND o."limiteEm">clock_timestamp() END
         AND erp_operacao_review_test_valida(o.operacao,o."lojaId",o."reciboId",o."sugestaoId",o.revisao,o."usuarioId")`;
@@ -54,7 +60,7 @@ async function executar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, d: De
     const alvo = await revalidar(cliente, r, d.env);
     if (alvo) resultado = await executarOperacaoReview(alvo, { ...d,
       confirmar: async aposEnvio => Boolean(await revalidar(cliente, r, d.env, aposEnvio ? 'reler' : 'consulta')),
-      antesDeEnviar: async () => Boolean(await revalidar(cliente, r, d.env, 'enviar')),
+      antesDeEnviar: async () => !r.leituraAvulsa && Boolean(await revalidar(cliente, r, d.env, 'enviar')),
     });
   } catch {
     // O banco distingue uma interrupção antes do envio de uma resposta perdida depois do commit.
@@ -68,14 +74,15 @@ async function executar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, d: De
       AND situacao IN ('PENDENTE','ENVIANDO') RETURNING id`;
 }
 
-/** Somente o worker tem acesso à credencial. Sem a variável do destino, nem consulta a fila. */
+/** Sem alvo de envio, o worker só pode assumir as leituras autorizadas individualmente. */
 export async function processarUmaOperacaoReviewTest(parceiroId: string, d: Dependencias, banco?: PrismaClient) {
-  if (d.signal?.aborted || !d.env.IFOOD_REVIEW_TEST_ALVO || d.env.SERVICO_DA_INTEGRACAO !== '1' || !integracaoIfoodAtiva(d.env)) return;
+  if (d.signal?.aborted || d.env.SERVICO_DA_INTEGRACAO !== '1' || !integracaoIfoodAtiva(d.env)) return;
+  const comAlvo = !!d.env.IFOOD_REVIEW_TEST_ALVO;
   const cliente = doParceiro(parceiroId, banco);
   const pendencias = await cliente.sql`SELECT id FROM "OperacaoReviewTest" WHERE "parceiroId"=${parceiroId}
-    AND situacao IN ('PENDENTE','ENVIANDO') LIMIT 1`;
+    AND situacao IN ('PENDENTE','ENVIANDO') AND (${comAlvo} OR ("leituraAvulsa" AND operacao IN ('AUSENTE','LIMITE'))) LIMIT 1`;
   if (!pendencias.length) return;
   await encerrarOperacoesVencidas(cliente);
-  const tarefa = await reservar(cliente);
+  const tarefa = await reservar(cliente, comAlvo);
   if (tarefa) await executar(cliente, tarefa, d);
 }

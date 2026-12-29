@@ -108,9 +108,14 @@ export default async function IntegracoesDoParceiroNoNivel1(
         <Link href={painelHref} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Ver painel iFood por período</Link>
         <Link href={`/rodolfo/integracoes/${encodeURIComponent(parceiro.slug)}/financial${lojaDaConsulta ? `?loja=${encodeURIComponent(lojaDaConsulta)}` : ''}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>Conferir financeiro do iFood</Link>
         {parceiro.homologacaoDeIntegracao && (
-          <Link href={`${centralHref}/review${consultaDaLoja}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
-            Consultar avaliações do iFood TEST
-          </Link>
+          <>
+            <Link href={`${centralHref}/review${consultaDaLoja}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
+              Consultar avaliações do iFood TEST
+            </Link>
+            <Link href={`${centralHref}/shipping${consultaDaLoja}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
+              Cotação de entrega do iFood TEST
+            </Link>
+          </>
         )}
       </nav>}
       <PainelSituacaoAnalytics resultado={situacao} teste={parceiro.homologacaoDeIntegracao} base={centralHref} baseFaturamento={`/rodolfo/erp/${encodeURIComponent(parceiro.slug)}/faturamento`}

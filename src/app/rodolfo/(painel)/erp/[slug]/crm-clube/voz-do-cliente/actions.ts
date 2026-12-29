@@ -37,11 +37,13 @@ export async function aprovarRascunho(slug: string, alvo: AlvoCasoReview, revisa
 export async function solicitarOperacao(slug: string, alvo: AlvoCasoReview, operacao: TipoOperacaoReview, revisao: number,
   anterior: string | null, dados: FormData) {
   const ctx = await exigirParceiro(slug);
-  if (!(dados instanceof FormData) || Array.from(dados.keys()).length !== 1 || dados.get('confirmado') !== operacao) {
+  const avulsa = dados instanceof FormData && (operacao === 'AUSENTE' || operacao === 'LIMITE') &&
+    dados.get('confirmado') === `LEITURA_AVULSA/${operacao}`;
+  if (!(dados instanceof FormData) || Array.from(dados.keys()).length !== 1 || (!avulsa && dados.get('confirmado') !== operacao)) {
     return { ok: false, mensagem: 'Confirme a operação na loja TEST antes de continuar.' };
   }
   try {
-    const resposta = await solicitarOperacaoReviewTest(ctx, alvo, { operacao, revisao, anterior });
+    const resposta = await solicitarOperacaoReviewTest(ctx, alvo, { operacao, revisao, anterior, ...(avulsa && { leituraAvulsa: true as const }) });
     if (resposta.ok) revalidatePath(`/rodolfo/erp/${encodeURIComponent(ctx.parceiro.slug)}/crm-clube/voz-do-cliente`);
     return resposta;
   } catch {
