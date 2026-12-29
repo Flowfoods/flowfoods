@@ -4,11 +4,19 @@ A Voz do Cliente já consulta as avaliações, abre o caso e aprova a resposta. 
 
 ## Ativação restrita
 
-Sem a variável `IFOOD_REVIEW_TEST_ALVO`, nenhum caminho de envio aparece, o pedido é recusado e o worker não procura operações. A consulta por período é a única parte antiga que passou a ler a tabela nova, para respeitar um prazo de espera pedido pelo iFood. Por isso a migração vem antes do web e do worker.
+Sem a variável `IFOOD_REVIEW_TEST_ALVO`, o envio permanece desligado. O worker só pode assumir leituras avulsas confirmadas individualmente. Aplique a migração antes de atualizar o web e o worker. Os registros anteriores continuam no modo original.
 
 O valor é o resumo de uma única combinação autorizada: `sha256:` seguido do SHA-256, em hexadecimal, de `JSON.stringify([parceiroId, lojaId, appId, merchantId, usuarioId])`. Use o mesmo valor no serviço web e no worker. Ele não contém credencial. Não reutilize em outro aplicativo, loja ou pessoa. Para desligar, retire o valor dos dois serviços depois de conferir se há operação em andamento. Desligar não apaga uma resposta já publicada.
 
 Além da variável, cada pedido exige nível FlowFoods, administrador ativo, parceiro ativo de homologação, loja ativa e origem Review TEST autorizada. O worker confere esses requisitos e a posse da operação antes de cada chamada, inclusive nas releituras após o POST. A confirmação de envio mostra o texto integral da versão aprovada, separado do editor.
+
+## Leituras avulsas com envio desligado
+
+Na Voz do Cliente, use a última consulta completa de uma única origem de Avaliações TEST. O administrador que solicitou essa consulta precisa ser o responsável pela abertura do caso oficial e ter permissão de escrita no ERP. A origem da consulta e a do caso precisam coincidir, inclusive a conexão, o aplicativo e a marca. A demonstração e uma configuração de envio apontando para outro destino não habilitam o painel.
+
+Em **Leituras avulsas no iFood TEST**, confirme apenas o cenário escolhido. **Consultar avaliação inexistente** verifica o detalhe válido, o identificador de zeros e o detalhe válido novamente. **Pedir 100 avaliações por página** testa primeiro o tamanho 100 e depois o tamanho 50, no período do recibo. O ERP mostra no recibo o resultado real de cada chamada. Uma falha de autorização ou limite interrompe o teste.
+
+Cada confirmação cria uma operação por até 90 segundos, vinculada ao operador, à avaliação e ao recibo. O servidor recusa o reenvio de uma tela desatualizada. O worker revalida a autorização antes de cada chamada e usa apenas GET no módulo Review. A autenticação do aplicativo pode exigir renovação de token. A leitura avulsa dispensa aprovação de texto e mantém bloqueados o envio, a tentativa de conflito e a conferência de uma resposta. Nenhum vínculo permanente é criado.
 
 ## Operações
 

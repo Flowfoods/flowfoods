@@ -854,7 +854,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
   });
 
   /** Avaliação oficial com caso aberto e resposta aprovada, liberada para uma única pessoa. O iFood é simulado. */
-  async function prepararOperacao({ status = 'NOT_REPLIED', nota = 2, texto = 'Obrigado pelo retorno. Vamos rever a embalagem.', outras = 0 } = {}) {
+  async function prepararOperacao({ status = 'NOT_REPLIED', nota = 2, texto = 'Obrigado pelo retorno. Vamos rever a embalagem.', outras = 0, avulsa = false } = {}) {
     const q = await preparar();
     const operador = await db.user.create({ data: { email: randomUUID() + '@example.invalid', role: 'ADMIN' } });
     operadores.push(operador.id);
@@ -862,7 +862,8 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await cadastrarPrimeiraPoliticaReviewTest(ctx, q.lojaId, dadosDaPolitica())).toEqual({ ok: true });
     const id = randomUUID(), campos = { id, status, visibility: 'PUBLIC', version: 'V2' };
     const ids = [id, ...Array.from({ length: outras }, () => randomUUID())];
-    await q.solicitar();
+    if (avulsa) expect(await solicitarConsultaPeriodoReviewTest(ctx, { lojaId: q.lojaId, de: dia, ate: dia, anterior: null })).toEqual({ ok: true });
+    else await q.solicitar();
     await q.gerar(ids.map(() => nota), { camposDoItem: indice => ({ ...campos, id: ids[indice] }) });
     const recibo = await q.cliente.consultaPeriodoReviewTest.findFirstOrThrow();
     const itens = recibo.itensCaixa as { avaliacaoId: string }[];
@@ -872,7 +873,7 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     const aprovarSalvo = async () => { expect(await aprovarRascunhoCasoReviewTest(ctx, alvo, { revisao })).toEqual({ ok: true }); };
     const aprovar = async (novo: string) => { await salvar(novo); await aprovarSalvo(); };
     expect(await abrirCasoReviewTest(ctx, alvo)).toEqual({ ok: true });
-    await aprovar(texto);
+    if (!avulsa) await aprovar(texto);
     const { merchantId } = recibo, parceiroId = q.cliente.parceiroId;
     const resumo = (ids: string[]) => 'sha256:' + createHash('sha256').update(JSON.stringify(ids)).digest('hex');
     const liberado: Record<string, string> = { ...env, IFOOD_REVIEW_TEST_ALVO: resumo([parceiroId, q.lojaId, appId, merchantId, operador.id]) };
@@ -930,6 +931,85 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     return { ...q, ctx, alvo, outrosAlvos, salvar, aprovarSalvo, aprovar, ler, solicitar, executar, linhas, envelhecer, mudar,
       envios, rotas, detalhe, texto, operador, resumo, parceiroId, merchantId, liberado };
   }
+
+  it('com envio desligado, cada leitura avulsa gera um recibo próprio e só usa GET em Avaliações', async () => {
+    const o = await prepararOperacao({ status: 'PUBLISHED', nota: 5, avulsa: true });
+    const entrada = { leituraAvulsa: true, operacao: 'AUSENTE', revisao: 0, anterior: null } as const;
+    const ler = () => lerOperacoesReviewTest(o.ctx, o.alvo, env);
+    const pedir = () => solicitarOperacaoReviewTest(o.ctx, o.alvo, entrada, env);
+    expect(await ler()).toMatchObject({ leituraAvulsa: true, operacoes: ['AUSENTE', 'LIMITE'], revisao: 0, textoAprovado: null });
+    expect(await envioReviewLiberado(o.ctx, o.lojaId, env)).toBe(false);
+    for (const operacao of ['RESPONDER', 'CONFLITO', 'CONFERIR'] as const) {
+      expect((await solicitarOperacaoReviewTest(o.ctx, o.alvo, { ...entrada, operacao }, env)).ok).toBe(false);
+    }
+    expect((await solicitarOperacaoReviewTest(o.ctx, o.alvo, { ...entrada, leituraAvulsa: undefined }, env)).ok).toBe(false);
+    expect((await solicitarOperacaoReviewTest(o.ctx, o.alvo, entrada, o.liberado)).ok).toBe(false);
+    expect(await lerOperacoesReviewTest(o.ctx, { lojaId: o.lojaId, exemplo: 1 }, env)).toBeNull();
+    expect((await Promise.all([pedir(), pedir()])).filter(r => r.ok)).toHaveLength(1);
+    const [primeira] = await o.linhas();
+    expect(primeira).toMatchObject({ operacao: 'AUSENTE', leituraAvulsa: true, revisao: null, enviadoEm: null, usuarioId: o.operador.id });
+    expect(primeira.limiteEm.getTime() - primeira.solicitadoEm.getTime()).toBe(90_000);
+    await expect(o.mudar(primeira.id, '"leituraAvulsa"=false, posse=gen_random_uuid()')).rejects.toThrow();
+    await Promise.all([o.executar({ ambiente: env }), o.executar({ ambiente: env })]);
+    expect(await pedir()).toMatchObject({ ok: false });
+    const painel = await ler();
+    expect(painel?.historico[0].chamadas.map(c => [c.metodo, c.http])).toEqual([['GET', 200], ['GET', 200], ['GET', 404], ['GET', 200]]);
+    expect(await solicitarOperacaoReviewTest(o.ctx, o.alvo, { ...entrada, operacao: 'LIMITE', anterior: primeira.id }, env)).toMatchObject({ ok: true });
+    await o.executar({ ambiente: env });
+    expect((await ler())?.historico[0].chamadas.map(c => [c.metodo, c.http])).toEqual([['GET', 200], ['GET', 400], ['GET', 200]]);
+    expect(await o.linhas()).toMatchObject([
+      { leituraAvulsa: true, situacao: 'CONFIRMADA', http: 404, enviadoEm: null },
+      { leituraAvulsa: true, situacao: 'CONFIRMADA', http: 400, enviadoEm: null },
+    ]);
+    expect(o.envios).toEqual([]);
+    expect((await lerCasoReviewTest(o.ctx, o.alvo))?.caso?.rascunho.estado).toBe('RASCUNHO');
+    const { parceiroId, lojaId, reciboId, sugestaoId, usuarioId } = primeira;
+    await o.aprovarSalvo();
+    for (const operacao of ['RESPONDER', 'CONFLITO', 'CONFERIR']) {
+      await expect(o.cliente.operacaoReviewTest.create({ data: {
+        parceiroId, lojaId, reciboId, sugestaoId, usuarioId, operacao, revisao: 1, leituraAvulsa: true,
+      } })).rejects.toThrow();
+    }
+  }, 30_000);
+
+  it('o mesmo administrador precisa solicitar o período, abrir o caso e confirmar o teste avulso', async () => {
+    const o = await prepararOperacao({ avulsa: true });
+    const outro = await db.user.create({ data: { email: randomUUID() + '@example.invalid', role: 'ADMIN' } });
+    operadores.push(outro.id);
+    const entrada = { leituraAvulsa: true, operacao: 'LIMITE', revisao: 0, anterior: null } as const;
+    for (const ctx of [{ ...o.ctx, sessao: { ...o.ctx.sessao, userId: outro.id } }, { ...o.ctx, podeEscrever: false },
+      { ...o.ctx, bloqueio: 'Bloqueado' }]) {
+      expect(await lerOperacoesReviewTest(ctx, o.alvo, env)).toBeNull();
+      expect((await solicitarOperacaoReviewTest(ctx, o.alvo, entrada, env)).ok).toBe(false);
+    }
+    const caso = await o.cliente.casoReview.findFirstOrThrow();
+    await expect(o.cliente.operacaoReviewTest.create({ data: {
+      parceiroId: o.parceiroId, lojaId: o.lojaId, reciboId: o.alvo.recibo, sugestaoId: caso.sugestaoId,
+      usuarioId: outro.id, operacao: 'AUSENTE', leituraAvulsa: true,
+    } })).rejects.toThrow();
+    expect(await o.linhas()).toEqual([]);
+  }, 30_000);
+
+  it.each(['operador', 'origem', 'recibo', 'prazo'] as const)('a leitura avulsa perde autorização se mudar o %s', async causa => {
+    const o = await prepararOperacao({ avulsa: true });
+    expect((await solicitarOperacaoReviewTest(o.ctx, o.alvo, {
+      leituraAvulsa: true, operacao: 'AUSENTE', revisao: 0, anterior: null,
+    }, env)).ok).toBe(true);
+    if (causa === 'prazo') await o.envelhecer((await o.linhas())[0].id);
+    await o.executar({ ambiente: env, antesDoDetalhe: async () => {
+      if (causa === 'operador') await db.user.delete({ where: { id: o.operador.id } });
+      if (causa === 'origem') {
+        await mudarModulo(o.cliente, o.modulo.id, 'ativar', nome);
+        await mudarModulo(o.cliente, o.modulo.id, 'pausar', nome);
+      }
+      if (causa === 'recibo') await solicitarConsultaPeriodoReviewTest(o.ctx, {
+        lojaId: o.lojaId, de: dia, ate: dia, anterior: o.alvo.recibo,
+      });
+    } });
+    expect(o.rotas.filter(r => r.includes('/reviews'))).toHaveLength(causa === 'prazo' ? 0 : 1);
+    expect(o.envios).toEqual([]);
+    expect(await o.linhas()).toMatchObject([{ leituraAvulsa: true, situacao: causa === 'prazo' ? 'BLOQUEADA' : 'INCERTA', enviadoEm: null }]);
+  }, 30_000);
 
   it('envia a resposta aprovada uma única vez, mesmo com cliques e workers simultâneos', async () => {
     const o = await prepararOperacao();
