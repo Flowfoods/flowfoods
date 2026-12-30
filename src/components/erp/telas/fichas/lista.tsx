@@ -1,3 +1,4 @@
+import { ICONE_DE_ACAO } from './acao-quadrada';
 // Scanner avoid-ai-design, SD4d (P2) aceito: "Prato · rende 1 porção" e "R$ 3,20 · R$ 1,60 por porção" seguem o subtítulo do contrato ("Rede Completa · N fichas") como linha de apoio, igual aos insumos da 1.1. (O ignore do scanner não aceita id com minúscula.)
 /**
  * Lista de fichas técnicas (1.2), a MESMA para o nível 1 e para a pessoa do
@@ -54,9 +55,6 @@ function hrefDoDetalhe(base: string, id: string, f: FiltrosDeFicha): string {
 }
 
 /** F4: caneta e lixeira de 44 x 44, com o nome da ficha no rótulo (o leitor de tela diz qual linha é). */
-const ICONE_DE_ACAO =
-  'ff-transicao inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[7px] border border-linha-forte text-texto hover:border-texto/35 hover:bg-texto/5';
-
 function AcoesDaFicha({ l, base, f, empilhado = false }: { l: { id: string; nome: string; ativa: boolean }; base: string; f: FiltrosDeFicha; empilhado?: boolean }) {
   const q = queryDosFiltrosDeFicha(f);
   const de = q ? `?de=${encodeURIComponent(q)}` : '';

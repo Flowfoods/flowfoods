@@ -1,20 +1,22 @@
 'use client';
 
 import { useContext, useEffect, useId, useRef, useState } from 'react';
-import { ArrowRight, Info, ChartPie, ChevronRight, ImageOff, Puzzle, SlidersHorizontal, Star, X, Zap } from 'lucide-react';
+import { ArrowRight, Info, ChartPie, ChevronRight, ImageOff, Puzzle, Eye, Star, X, Zap } from 'lucide-react';
 import './engenharia.css';
 import { calcularMatriz, periodoAnterior, dimensoes, grupos, type CortesMatriz, type Dimensao, type LinhaEngenharia, type PontoEngenharia, type Recorte } from '@/lib/erp/cardapio-engenharia';
 import { FAIXAS_DO_CMV } from '@/lib/erp/cmv-faixas-campos';
 import { formatarDinheiro } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
 import { COR } from '@/lib/erp/modulos';
+import { CAMPO, MARCAR, ROTULO } from '../../ui/campos';
+import { ICONE_DE_ACAO } from './acao-quadrada';
 import { Dialogo } from '../../ui/Dialogo';
 import { BotaoFiltro } from '../../ui/filtro-popup';
 import { RodapeDoFiltro } from '../../ui/filtros';
 import { FecharFiltro } from '../../ui/limpar-filtro';
 import { classeDeBotao } from '../../ui/estilos';
 import { Aviso } from '../../ui/superficies';
-import { APRESENTACAO_DA_FAIXA, corDoAnel, type CorDaFaixa } from './farol';
+import { APRESENTACAO_DA_FAIXA, SeloDaFaixa, corDoAnel, type CorDaFaixa } from './farol';
 
 const anel = (cor: CorDaFaixa | null) => ({ '--ring': corDoAnel(cor) } as React.CSSProperties);
 
@@ -34,7 +36,8 @@ const rotulos: Record<Dimensao, string> = {
 const canais = { IFOOD: 'iFood', DELIVERY_PROPRIO: 'Delivery próprio', LOJA: 'Salão' };
 const percentual = (bp: number | null) => bp === null ? 'Pendente' :
   (bp / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
-const campo = 'min-h-11 w-full rounded-campo border border-linha bg-fundo px-3 text-texto';
+const campo = CAMPO + ' sm:!min-h-11';
+const normalizar = (s: string) => s.trim().normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
 
 function Filtros({ linhas, inicial, selecao, aplicar }: {
   linhas: readonly LinhaEngenharia[]; inicial: CortesMatriz; selecao: Selecao; aplicar: (s: Selecao) => void;
@@ -70,7 +73,7 @@ function Filtros({ linhas, inicial, selecao, aplicar }: {
           <legend className="font-semibold">{rotulos[c]}</legend>
           <div className="flex flex-wrap gap-x-4">{[...opcoes].map(([valor, nome]) =>
             <label key={valor} className="inline-flex min-h-11 items-center gap-2">
-              <input name={c} value={valor} type="checkbox" defaultChecked={selecao.filtro[c]?.includes(valor)} />{nome}
+              <input className={MARCAR} name={c} value={valor} type="checkbox" defaultChecked={selecao.filtro[c]?.includes(valor)} />{nome}
             </label>)}</div>
         </fieldset>;
       })}
@@ -99,52 +102,31 @@ const orientacao = [
   { acao: 'Revisar custo e preço', leitura: 'Vende muito e tem baixa contribuição por unidade.', dica: 'Confira o custo dos ingredientes, as porções, a embalagem e as taxas. Simule o efeito de um ajuste de preço antes de decidir.' },
 ] as const;
 
-function Quadrantes({ pontos, total, cortes, largo }: {
-  pontos: Ponto[]; total: number | null; cortes: CortesMatriz; largo: boolean;
+function Orientacao({ ativo, cortes, largo, origem, painel, voltar }: {
+  ativo: number; cortes: CortesMatriz; largo: boolean; origem: React.RefObject<HTMLButtonElement | null>;
+  painel: string; voltar: () => void;
 }) {
-  const [ativo, escolher] = useState<number | null>(null);
-  const origem = useRef<HTMLButtonElement>(null);
   const fechar = useRef<HTMLButtonElement>(null);
-  const painel = useId();
-  const titulo = ativo === null ? '' : grupos[ativo];
-  const guia = ativo === null ? null : orientacao[ativo];
+  const titulo = grupos[ativo], guia = orientacao[ativo];
   useEffect(() => {
-    if (ativo !== null && largo) fechar.current?.focus({ preventScroll: true });
+    if (largo) fechar.current?.focus({ preventScroll: true });
   }, [ativo, largo]);
-  function voltar() {
-    escolher(null);
-    origem.current?.focus({ preventScroll: true });
-  }
-  const texto = guia && <div className="eng-texto">
+  const texto = <div className="eng-texto">
     <p><strong>{guia.leitura}</strong> {guia.dica}</p>
     <p>Os cortes deste recorte são {percentual(cortes.mixBp)} das unidades vendidas e {formatarDinheiro(cortes.contribuicao)} de contribuição por unidade.
       O anel mostra o CMV separadamente. Nenhuma mudança é automática.</p>
   </div>;
-  return <>
-    <div className="eng-categorias">{grupos.map((grupo, i) => {
-      const Icone = icones[i];
-      const n = pontos.filter(p => p.grupo === grupo).length;
-      const quantidade = total === null ? 'Pendente' : n + (n === 1 ? ' item' : ' itens');
-      return <button type="button" key={grupo} data-quadrante={i} aria-haspopup="dialog"
-        aria-label={'Entender ' + grupo + ' · ' + quantidade + ' · ' + orientacao[i].acao}
-        aria-expanded={ativo === i} aria-controls={ativo === i ? painel : undefined}
-        onClick={e => { origem.current = e.currentTarget; escolher(i); }}>
-        <Icone aria-hidden/><span><strong>{grupo}</strong><small>{orientacao[i].acao}</small></span>
-        <b>{total === null ? '—' : n}</b><Info aria-hidden/>
-      </button>;
-    })}</div>
-    {largo && guia && <section className="eng-guia" role="dialog" aria-label={titulo} id={painel}
-      onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); voltar(); } }}>
-      <div><h2>{titulo}</h2>{texto}</div>
-      <button ref={fechar} type="button" aria-label="Fechar orientação" onClick={voltar}><X size={18}/></button>
-    </section>}
-    <Dialogo aberto={!largo && !!guia} aoFechar={voltar} titulo={titulo} voltarPara={origem}
-      id={!largo ? painel : undefined} sheet className="w-[min(30rem,calc(100vw-2rem))]">
-      <div className="p-5">{texto}</div>
-    </Dialogo>
-  </>;
+  if (largo) return <section className="eng-guia" role="dialog" aria-label={titulo} id={painel}
+    onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); voltar(); } }}>
+    <div className="flex items-center justify-between gap-3"><h2>{titulo}</h2>
+      <button ref={fechar} type="button" aria-label="Fechar orientação" onClick={voltar}><X size={18}/></button></div>
+    {texto}
+  </section>;
+  return <Dialogo aberto aoFechar={voltar} titulo={titulo} voltarPara={origem}
+    id={painel} sheet className="w-[min(30rem,calc(100vw-2rem))]">
+    <div className="p-5">{texto}</div>
+  </Dialogo>;
 }
-
 
 function Foto({ ponto, fotos }: { ponto: Ponto; fotos?: Dados['fotosJpeg'] }) {
   const jpeg = fotos?.[ponto.itemId];
@@ -205,7 +187,7 @@ function Matriz({ escala, pontos, anteriores, cortes, abrir, escolhido }: {
       </svg>
       {pontos.map(p => <button key={p.itemId} type="button" className="eng-bolha" data-quadrante={grupos.indexOf(p.grupo)}
         aria-pressed={escolhido === p}
-        aria-label={p.nome + ' · ' + p.grupo + ' · ' + percentual(p.mixBp) + ' · ' + formatarDinheiro(p.contribuicao) + ' · ' + base(p)}
+        aria-label={p.nome + ' · ' + p.grupo + ' · ' + percentual(p.mixBp) + ' · ' + formatarDinheiro(p.contribuicao) + ' · ' + base(p) + ' · CMV ' + APRESENTACAO_DA_FAIXA[p.faixa].rotulo}
         onClick={e => abrir(p, e.currentTarget)} style={{ ...anel(APRESENTACAO_DA_FAIXA[p.faixa].cor), left: x(p.mixBp) + '%', top: y(p.contribuicao) + '%' }}>
         <span className="eng-circulo" />
         <span className="eng-etiqueta" data-lado={x(p.mixBp) > 75 ? 'direita' : x(p.mixBp) < 25 ? 'esquerda' : undefined}>{p.nome}</span>
@@ -228,8 +210,8 @@ function Detalhe({ ponto, anterior, comparar, fotos, fechar, ficha }: {
           <h2>{ponto.nome}</h2>
           {fechar && <button className="eng-fechar" aria-label="Fechar detalhe" type="button" onClick={fechar}><X size={23} /></button>}
         </div>
-        <div className="eng-selos"><span className="eng-grupo">{singular[indice]}</span>
-          <span className="eng-faixa">{faixa.cor ? 'CMV ' + faixa.rotulo.toLowerCase() : faixa.rotulo}</span></div>
+        <div className="eng-selos"><span className="eng-grupo" title="Categoria">{singular[indice]}</span>
+          <SeloDaFaixa faixa={ponto.faixa}/></div>
         <dl>{[['Vendas', ponto.unidades], ['CMV', percentual(ponto.cmvBp)], ['Margem', formatarDinheiro(ponto.contribuicao)]].map(([rotulo, valor]) =>
           <div key={rotulo}><dt>{rotulo}</dt><dd>{valor}</dd></div>)}</dl>
       </div>
@@ -239,7 +221,11 @@ function Detalhe({ ponto, anterior, comparar, fotos, fechar, ficha }: {
       <ArrowRight size={16} aria-hidden /><strong>{percentual(ponto.cmvBp)}</strong></> : 'Sem base para comparar'}</div>}
     <div className="eng-recomendacao" data-revisar={revisar}><ChartPie size={21} aria-hidden />
       {revisar ? 'Revisar custo e preço' : faixa.cor ? 'Acompanhar evolução do CMV' : 'Conferir dados do CMV'}</div>
-    <button className={classeDeBotao('primario', 'w-full')} type="button" onClick={ficha}>Abrir ficha técnica</button>
+    <div className="flex items-center justify-between gap-3"><span className="text-sm text-suave">Ficha técnica · Consulta</span>
+      <button type="button" aria-label="Abrir ficha" title="Abrir ficha" onClick={ficha} className={ICONE_DE_ACAO}>
+        <Eye size={16} aria-hidden/>
+      </button>
+    </div>
   </div>;
 }
 
@@ -263,6 +249,11 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   const [id, setId] = useState<string | null>(dados?.destaqueInicial ?? null);
   const [ficha, setFicha] = useState(false);
   const [largo, setLargo] = useState(false);
+  const [busca, setBusca] = useState('');
+  const [termo, setTermo] = useState('');
+  const buscaId = useId(), guiaId = useId();
+  const origemGuia = useRef<HTMLButtonElement>(null);
+  const [guia, setGuia] = useState<number | null>(null);
   const [tocou, setTocou] = useState(false);
   const raiz = useRef<HTMLDivElement>(null);
   const alvo = useRef<HTMLButtonElement>(null);
@@ -281,6 +272,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   }, [dados]);
   function abrir(p: Ponto, botao: HTMLButtonElement) {
     alvo.current = botao;
+    setGuia(null);
     setId(p.itemId);
     setTocou(true);
     if (largo) requestAnimationFrame(() => {
@@ -298,8 +290,9 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   const { filtro, cortes } = recorte ?? { filtro: {} as Recorte, cortes: dados.cortes };
   const { pontos, pendentes, total } = calcularMatriz(dados.atual, filtro, cortes);
   const anterior = periodoAnterior(dados.atual, dados.anterior, filtro, cortes);
-  const visiveis = pontos.filter(p => !filtro.itemId?.length || filtro.itemId.includes(p.itemId));
-  const aberto = (largo || tocou) ? visiveis.find(p => p.itemId === id) : undefined;
+  const visiveis = pontos.filter(p => (!filtro.itemId?.length || filtro.itemId.includes(p.itemId))
+    && (!termo || normalizar(p.nome).includes(termo)));
+  const aberto = guia === null && (largo || tocou) ? visiveis.find(p => p.itemId === id) : undefined;
   const previos = new Map(anterior.pontos.map(p => [p.itemId, p]));
   const motivo = anterior.aviso ?? (!anterior.total ? 'Faltam vendas elegíveis no período anterior.'
     : !visiveis.some(p => previos.has(p.itemId)) ? 'Não há produtos com dados válidos nos dois períodos.' : null);
@@ -321,11 +314,12 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
     }
     return [];
   });
-  const filtros = dimensoes.filter(c => filtro[c]?.length).length + Number(!!(filtro.de || filtro.ate))
-    + Number(cortes.mixBp !== dados.cortes.mixBp) + Number(cortes.contribuicao !== dados.cortes.contribuicao);
+  const ajuda = guia !== null && <Orientacao ativo={guia} largo={largo} origem={origemGuia} painel={guiaId} cortes={cortes}
+    voltar={() => { setGuia(null); origemGuia.current?.focus({ preventScroll: true }); }}/>;
   const detalhes = aberto && <Detalhe ponto={aberto} anterior={antes} comparar={mostrar} fotos={dados.fotosJpeg}
     fechar={largo ? fechar : undefined} ficha={() => {
       if (document.activeElement instanceof HTMLButtonElement) paraFicha.current = document.activeElement;
+      setGuia(null);
       setFicha(true);
     }} />;
   return <div className="eng-matriz" ref={raiz} onKeyDown={e => {
@@ -335,22 +329,51 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       subtitulo={<span className="eng-recorte">
         {['Dados ilustrativos', ...resumo, periodo].map((valor, i) => <span key={i}>{valor}</span>)}
       </span>}
-      acao={<div className="eng-comandos">
-        <label><input type="checkbox" role="switch" disabled={!!motivo} aria-describedby={motivo ? motivoId : undefined}
-          checked={mostrar} onChange={e => setComparar(e.target.checked)} />
-          <span aria-hidden />Comparar períodos</label>
-        <BotaoFiltro id={dialogoId} rotulo={<><SlidersHorizontal size={18} aria-hidden />Filtros{filtros > 0 && ' · ' + filtros}</>}>
+    >
+      <div className="flex min-w-0 flex-wrap items-end gap-2 [&>button]:!min-h-11">
+        <form role="search" className="flex min-w-0 max-w-xl flex-1 basis-52 items-end gap-2" onSubmit={e => {
+          e.preventDefault();
+          setTermo(normalizar(busca)); setId(null); setTocou(false); setGuia(null);
+        }}>
+          <div className="min-w-0 flex-1">
+            <label htmlFor={buscaId} className={ROTULO}>Buscar produto pelo nome</label>
+            <input id={buscaId} type="search" value={busca} maxLength={80} className={campo} placeholder="Nome do produto"
+              onChange={e => { setBusca(e.target.value); if (!e.target.value) setTermo(''); }}/>
+          </div>
+          <button type="submit" className={classeDeBotao('secundario', 'min-h-11 !whitespace-normal sm:!min-h-11')}>Buscar</button>
+        </form>
+        <BotaoFiltro id={dialogoId}>
           <Filtros linhas={dados.atual} inicial={dados.cortes} selecao={{ filtro, cortes }} aplicar={s => {
-            setRecorte(s); setId(null); setTocou(false); setFicha(false);
+            setRecorte(s); setId(null); setTocou(false); setFicha(false); setGuia(null);
+            if (!Object.keys(s.filtro).length) { setBusca(''); setTermo(''); }
           }} />
         </BotaoFiltro>
-      </div>} />
+        <div className="eng-comandos">
+          <label><input type="checkbox" role="switch" disabled={!!motivo} aria-describedby={motivo ? motivoId : undefined}
+            checked={mostrar} onChange={e => setComparar(e.target.checked)} />
+            <span aria-hidden />Comparar períodos</label>
+        </div>
+      </div>
+    </PageHeader>
     {motivo && <div id={motivoId} className="mb-3"><Aviso titulo="Comparação indisponível">{motivo}</Aviso></div>}
-    <Quadrantes pontos={pontos} total={total} cortes={cortes} largo={largo}/>
+    <div className="eng-categorias">{grupos.map((grupo, i) => {
+      const Icone = icones[i];
+      const n = pontos.filter(p => p.grupo === grupo).length;
+      const quantidade = total === null ? 'Pendente' : n + (n === 1 ? ' item' : ' itens');
+      return <button type="button" key={grupo} data-quadrante={i} aria-haspopup="dialog"
+        aria-label={'Entender ' + grupo + ' · ' + quantidade + ' · ' + orientacao[i].acao}
+        aria-expanded={guia === i} aria-controls={guia === i ? guiaId : undefined}
+        onClick={e => { origemGuia.current = e.currentTarget; setTocou(false); setGuia(i); }}>
+        <Icone aria-hidden/><span><strong>{grupo}</strong><small>{orientacao[i].acao}</small></span>
+        <b>{total === null ? '—' : n}</b><Info aria-hidden/>
+      </button>;
+    })}</div>
+    {(!largo || !visiveis.length) && ajuda}
     {!visiveis.length ? <Aviso titulo="Sem produtos elegíveis neste recorte." /> :
       <div className="eng-painel">
         <div className="eng-corpo">
           <Matriz pontos={visiveis} escala={pontos} anteriores={mostrar ? anterior.pontos : []} cortes={cortes} abrir={abrir} escolhido={aberto} />
+          {largo && ajuda && <aside>{ajuda}</aside>}
           {largo && aberto && <aside ref={painel} tabIndex={-1} aria-label={'Detalhe de ' + aberto.nome}>{detalhes}</aside>}
         </div>
         <div className="eng-legenda"><strong>Farol CMV</strong>
@@ -362,7 +385,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       <button type="button" aria-expanded={pendencias} aria-controls={pendentesId} onClick={() => setPendencias(!pendencias)}>
         <ChevronRight size={15} aria-hidden />Itens sem dados · {pendentes.length}
       </button>
-      <p role="status">{total === null ? 'Cobertura pendente' : total + ' unidades elegíveis'} · {visiveis.length} de {pontos.length} produtos · Cortes em {percentual(cortes.mixBp)} e {formatarDinheiro(cortes.contribuicao)}</p>
+      <p role="status">{total === null ? 'Cobertura pendente' : total + ' unidades elegíveis'} · Lista · {visiveis.length} de {pontos.length} produtos · Cortes em {percentual(cortes.mixBp)} e {formatarDinheiro(cortes.contribuicao)}</p>
     </div>
     <div id={pendentesId} hidden={!pendencias} className="eng-pendencias">
       {pendentes.length ? pendentes.map(p => <p key={p.itemId}>{p.nome} · {p.motivo}</p>) : total === null ? 'Cobertura pendente neste recorte.' : 'Todos os produtos têm dados suficientes.'}
@@ -371,14 +394,14 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       <table aria-label="Indicadores dos produtos">
         <thead><tr>{['Item', 'Categoria', 'Popularidade', 'Margem por unidade (R$)', 'CMV', 'Farol CMV'].map(t => <th key={t} scope="col">{t}</th>)}</tr></thead>
         <tbody>{visiveis.map(p => {
-          const faixa = APRESENTACAO_DA_FAIXA[p.faixa], i = grupos.indexOf(p.grupo);
-          return <tr key={p.itemId} data-quadrante={i} style={anel(faixa.cor)} data-escolhido={aberto === p}>
+          const i = grupos.indexOf(p.grupo);
+          return <tr key={p.itemId} data-quadrante={i} data-escolhido={aberto === p}>
             <th scope="row"><button type="button" onClick={e => abrir(p, e.currentTarget)}><Foto ponto={p} fotos={dados.fotosJpeg} />{p.nome}</button></th>
             <td><span className="eng-grupo">{singular[i]}</span></td>
             <td data-rotulo="Mix">{percentual(p.mixBp)}</td>
             <td data-rotulo="Margem">{formatarDinheiro(p.contribuicao)} <small>{base(p)}</small></td>
             <td data-rotulo="CMV">{percentual(p.cmvBp)}</td>
-            <td><span className="eng-status"><i />{faixa.rotulo}</span></td>
+            <td><SeloDaFaixa faixa={p.faixa}/></td>
           </tr>;
         })}</tbody>
       </table>

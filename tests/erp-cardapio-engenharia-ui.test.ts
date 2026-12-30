@@ -70,4 +70,29 @@ describe('Leitura visual da engenharia', () => {
     }
     expect(render(dados)).not.toMatch(/role="switch"[^>]*disabled/);
   });
+  it('reutiliza as cinco faixas das fichas e distingue o total da lista', () => {
+    const atual = [1629, 639, 1339, 1148, 1060].map((custo, i) => ({
+      ...linha, custo, preco: [4500, 2250, 4210, 3790, 4000][i], id: String(i), itemId: 'p' + i,
+      nome: 'Produto ' + i, farol: { aBp: 2700, bBp: 2900, cBp: 3100, dBp: 3500 },
+    }));
+    const html = render({ ...dados, atual, anterior: [] });
+    const tabela = html.slice(html.indexOf('<tbody'), html.indexOf('</tbody>'));
+    const linhas = tabela.split('<tr ').slice(1);
+    expect(html).toContain('Lista · 5 de 5 produtos');
+    for (const [i, [cor, texto, cmv]] of [
+      ['vermelho', 'Crítico', '36,2%'], ['verde', 'Favorável', '28,4%'], ['laranja', 'Atenção', '31,81%'],
+      ['amarelo', 'Confortável', '30,29%'], ['azul', 'Muito favorável', '26,5%'],
+    ].entries()) {
+      expect(linhas[i]).toContain('bg-cmv-' + cor);
+      expect(linhas[i]).toContain(texto);
+      expect(linhas[i]).toContain(cmv);
+    }
+  });
+  it('usa a busca e o botão de filtros da lista e identifica a demonstração', () => {
+    const html = render(dados);
+    expect(html).toContain('Buscar produto pelo nome');
+    expect(html).toMatch(/>Filtro<\/button>/);
+    expect(html).toContain('Dados ilustrativos');
+    expect(html).not.toContain('Editar ficha');
+  });
 });
