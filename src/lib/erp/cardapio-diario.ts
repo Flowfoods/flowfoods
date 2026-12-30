@@ -60,7 +60,7 @@ const brasilia = new Intl.DateTimeFormat('sv-SE', {
 });
 
 /** Sete dias civis incluindo a data do resumo. Não contar novamente uma reentrega. */
-function validarHistorico(l: FonteDiaria['lojas'][number], dia: string) {
+function validarHistorico(l: FonteDiaria['lojas'][number], dia: string, limite: number) {
   const h = l.historico;
   if (!h) return;
   const inicio = new Date(dia + 'T00:00:00Z');
@@ -71,7 +71,7 @@ function validarHistorico(l: FonteDiaria['lojas'][number], dia: string) {
   for (const entrada of h.entradas) {
     const data = brasilia.format(new Date(entrada.em));
     exigir(data >= h.de && data <= h.ate);
-    if (l.observadoEm) exigir(Date.parse(entrada.em) <= Date.parse(l.observadoEm));
+    exigir(Date.parse(entrada.em) <= limite);
     const anterior = unicos.get(entrada.eventoId);
     exigir(!anterior || isDeepStrictEqual(anterior, entrada));
     unicos.set(entrada.eventoId, entrada);
@@ -79,24 +79,26 @@ function validarHistorico(l: FonteDiaria['lojas'][number], dia: string) {
   h.entradas = [...unicos.values()].sort((a, b) => porId(a.eventoId, b.eventoId));
 }
 
-
-function renderizar(d: ReturnType<typeof autorizar>, dados: z.infer<typeof resumo>) {
+function renderizar(d: ReturnType<typeof autorizar>, dados: FonteDiaria, referencia: number) {
+  exigir(dados.dia <= brasilia.format(referencia));
   const fontes = new Map(dados.lojas.map(l => [l.lojaId, l]));
   exigir(dados.parceiroId === d.parceiroId && fontes.size === dados.lojas.length);
   for (const l of dados.lojas) {
     exigir(l.parceiroId === d.parceiroId && d.lojas.includes(l.lojaId));
-    validarHistorico(l, dados.dia);
-    if (l.observadoEm) {
-      const em = Date.parse(l.observadoEm);
-      exigir(brasilia.format(em) === dados.dia);
-      exigir(l.pausas.every(p => !p.inicio || Date.parse(p.inicio) <= em));
+    const limite = l.observadoEm ? Date.parse(l.observadoEm) : referencia;
+    if (l.observadoEm) exigir(limite <= referencia && brasilia.format(limite) === dados.dia);
+    validarHistorico(l, dados.dia, limite);
+    for (const p of l.pausas) {
+      if (!p.inicio) continue;
+      const inicio = Date.parse(p.inicio);
+      exigir(inicio <= limite && (!p.retorno || Date.parse(p.retorno) > inicio));
     }
     exigir(new Set(l.pausas.map(p => p.ocorrenciaId)).size === l.pausas.length);
     exigir(['COMPLETA', 'PARCIAL'].includes(l.cobertura) || !l.pausas.length);
   }
   return {
     assunto: '[Simulação] Disponibilidade · ' + dados.dia.split('-').reverse().join('/'),
-    html: htmlDiario(dados, d.lojas, d.papel === 'ADMIN'),
+    html: htmlDiario(dados, d.lojas, d.papel === 'ADMIN', referencia),
   };
 }
 
@@ -137,12 +139,17 @@ export class CaixaDiariaSimulada {
     // Ordenar a cópia validada. O ID também desempata pausas com a mesma frequência.
     dados.lojas.sort((a, b) => porId(a.lojaId, b.lojaId));
     for (const l of dados.lojas) l.pausas.sort((a, b) => porId(a.ocorrenciaId, b.ocorrenciaId));
-    const conteudo = renderizar(d, dados);
+    const agora = Date.parse(instante.parse(em));
     const chave = JSON.stringify([d.parceiroId, d.pessoaId, dados.dia, d.papel === 'ADMIN' ? null : d.lojas[0]]);
+    // A prévia é um recibo do primeiro preparo. Uma repetição não recalcula prazos já vencidos.
+    const primeira = this.entradas.get(chave)?.historico[0].em;
+    const referencia = primeira ? Date.parse(primeira) : agora;
+    exigir(agora >= referencia);
+    const conteudo = renderizar(d, dados, referencia);
     if (!this.entradas.has(chave)) {
       this.entradas.set(chave, {
         destino: d, fonte: dados, previa: { chave, ...conteudo },
-        historico: [{ estado: 'NA_FILA', tentativa: 0, em: instante.parse(em) }],
+        historico: [{ estado: 'NA_FILA', tentativa: 0, em }],
       });
     }
     const { previa, fonte: anterior } = this.obter(destinatario, chave);

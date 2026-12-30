@@ -14,6 +14,8 @@ O histórico é opcional e separado da lista atual. Cada loja informa a cobertur
 
 O botão da loja aponta para a consulta autenticada de itens pausados, com nova verificação do acesso no ERP. O perfil administrativo recebe o consolidado e abre a entrada do Barney, onde ainda não há consulta filtrada equivalente. Ambos os destinos usam o domínio reservado da simulação, sem token ou comando. Um link direto para Disponibilidade depende de a tela preservar o filtro e validar a loja no servidor. Nenhuma alteração de disponibilidade é executada pelo e-mail.
 
+O instante da primeira preparação fixa a referência para a prévia. O início e as entradas em pausa não podem ultrapassar a leitura ou, na falta dela, a referência. A previsão vencida aparece em laranja e fica fora dos retornos futuros. Repetir uma preparação idêntica devolve o recibo original.
+
 ## Contrato de fila e recibos
 
 A chave combina parceiro, pessoa, dia e loja ou consolidado. Alterar o conteúdo na mesma chave requer revisão. Um aceite tem um recibo exclusivo e não confirma entrega. Entrega e devolução dependem de evidência da mesma tentativa. Uma falha definitiva permite a tentativa seguinte. Timeout, devolução e resultado incerto não geram reenvio automático. O histórico registra a pessoa, o recorte, o horário, a tentativa e o estado.

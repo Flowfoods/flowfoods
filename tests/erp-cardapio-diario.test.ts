@@ -102,6 +102,30 @@ describe('Resumo diário de disponibilidade · simulação', () => {
   });
 
 
+  it('bloqueia fatos após o preparo mesmo sem horário de leitura e recusa prazos impossíveis', () => {
+    const manha = '2026-12-29T08:00:00-03:00';
+    const depois = '2026-12-29T22:00:00-03:00';
+    for (const campos of [
+      { observadoEm: agora },
+      { pausas: [{ ...pausa, inicio: depois }] },
+      { pausas: [{ ...pausa, inicio: manha, retorno: '2026-12-29T03:00:00-03:00' }] },
+      { historico: { ...transicoes, entradas: [{ ...evento, em: depois }] } },
+    ]) expect(() => fila().preparar(destino, { ...resumo, lojas: [{ ...loja, ...campos }] }, manha)).toThrow();
+  });
+
+  it('marca previsão vencida sem contar retorno futuro e conserva a primeira prévia', () => {
+    const fonte = { ...resumo, lojas: [{ ...loja, pausas: [{ ...pausa, retorno: agora }] }] };
+    const caixa = fila();
+    const inicial = caixa.preparar(destino, fonte, '2026-12-29T22:00:00-03:00');
+    expect(inicial.html).toContain('Retorno previsto em');
+    expect(caixa.preparar(destino, fonte, agora)).toEqual(inicial);
+    expect(() => caixa.preparar(destino, fonte, 'inválido')).toThrow();
+    const vencida = fila().preparar(destino, fonte, agora).html;
+    expect(vencida).toContain('Previsão vencida em');
+    expect(vencida).toContain('Sem previsão válida');
+    expect(vencida).toMatch(/>0<\/strong>\s*<div[^>]*>Retornos previstos/);
+  });
+
   it('só parabeniza com todas as lojas confirmadas e sem pausas', () => {
     expect(fila().preparar(destino, resumo, agora).html).toContain('Parabéns');
     for (const fonte of ['PARCIAL', 'AUSENTE', 'ERRO', 'TIMEOUT']) {

@@ -23,16 +23,21 @@ function duracao(inicio: string | null | undefined, leitura: string | null | und
   return 'Pausado há ' + tempo.join(' ');
 }
 
-function linha(p: Pausa, leitura: Loja['observadoEm']) {
+function retornoFuturo(p: Pausa, referencia: number) {
+  return !!p.retorno && Date.parse(p.retorno) > referencia;
+}
+
+function linha(p: Pausa, leitura: Loja['observadoEm'], referencia: number) {
   const tipo = p.tipo === 'COMPLEMENTO' ? 'Complemento' : p.tipo === 'ITEM' ? 'Produto' : 'Oferta';
+  const futuro = retornoFuturo(p, referencia);
   const previsao = p.retorno
-    ? 'Retorno previsto em ' + horario.format(new Date(p.retorno)) + ' (Brasília)'
+    ? (futuro ? 'Retorno previsto em ' : 'Previsão vencida em ') + horario.format(new Date(p.retorno)) + ' (Brasília)'
     : 'Sem previsão';
   return `<li style="border-top:1px solid #e9e5dd;padding:15px 0;list-style:none">
 <div style="font-size:13px;color:#66675f">${tipo}</div>
 <strong style="display:block;font-size:18px;margin:2px 0">${escapar(p.nome)}</strong>
 <div style="color:#56574f">${escapar(p.motivo ?? 'Motivo não informado')} · ${duracao(p.inicio, leitura)}</div>
-<span style="display:inline-block;margin-top:6px;font-size:14px;font-weight:bold;color:${p.retorno ? '#326247' : '#984100'};background:${p.retorno ? '#edf6ef' : '#fff0de'};border-radius:6px;padding:4px 8px">${previsao}</span>
+<span style="display:inline-block;margin-top:6px;font-size:14px;font-weight:bold;color:${futuro ? '#326247' : '#984100'};background:${futuro ? '#edf6ef' : '#fff0de'};border-radius:6px;padding:4px 8px">${previsao}</span>
 </li>`;
 }
 
@@ -58,7 +63,7 @@ function ranking(h: Loja['historico']) {
     (i.quantidade === 1 ? ' vez' : ' vezes') + '</strong></li>').join('') + '</ol>';
 }
 
-function secao(l: Loja) {
+function secao(l: Loja, referencia: number) {
   const lista = [...l.pausas].sort((a, b) => (b.transicoes ?? -1) - (a.transicoes ?? -1));
   const numero = lista.length === 1 ? '1 pausa' : lista.length + ' pausas';
   const resumo = l.cobertura !== 'COMPLETA' ? problemas[l.cobertura] + ' · Conferência pendente'
@@ -66,7 +71,7 @@ function secao(l: Loja) {
   const quando = l.observadoEm ? ' · Leitura de ' + horario.format(new Date(l.observadoEm)) + ' (Brasília)' : '';
   return `<h2 style="font-size:20px;line-height:1.25;margin:24px 0 4px">${escapar(l.nome)}</h2>
 <p style="margin:0 0 12px;color:#66675f;font-size:14px">${resumo}${quando}</p>
-${lista.length ? '<ul style="list-style:none;margin:0;padding:0">' + lista.map(p => linha(p, l.observadoEm)).join('') + '</ul>' : ''}
+${lista.length ? '<ul style="list-style:none;margin:0;padding:0">' + lista.map(p => linha(p, l.observadoEm, referencia)).join('') + '</ul>' : ''}
 ${ranking(l.historico)}`;
 }
 
@@ -78,12 +83,13 @@ function indicador(rotulo: string, valor: number | null, cor: string, fundo: str
 }
 
 /** Exclusivamente para a prévia em memória. O chamador já validou lojas, pessoa e permissão. */
-export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], admin: boolean) {
+export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], admin: boolean, referencia: number) {
   const fontes = new Map(dados.lojas.map(l => [l.lojaId, l]));
   const pendentes = autorizadas.filter(id => fontes.get(id)?.cobertura !== 'COMPLETA').length;
   const pausas = dados.lojas.flatMap(l => l.pausas);
   const n = pausas.length;
-  const semPrazo = pausas.filter(p => !p.retorno).length;
+  const semPrazo = pausas.filter(p => !retornoFuturo(p, referencia)).length;
+  const vencida = pausas.some(p => p.retorno && !retornoFuturo(p, referencia));
   const dia = dados.dia.split('-').reverse().join('/');
   const cobertura = (autorizadas.length - pendentes) + ' de ' + autorizadas.length;
   const escopo = admin ? 'Rede · ' + (autorizadas.length === 1 ? '1 loja' : autorizadas.length + ' lojas')
@@ -94,12 +100,12 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
   const visivel = (valor: number) => !valor && pendentes ? null : valor;
   const leitura = admin ? '<p style="font-size:14px;margin:12px 0">Lojas com leitura completa · <strong>' + cobertura + '</strong></p>' : '';
   const cards = indicador('Itens pausados', visivel(n), '#912d25', '#fcece9')
-    + indicador('Sem previsão', visivel(semPrazo), '#984100', '#fff0de')
+    + indicador(vencida ? 'Sem previsão válida' : 'Sem previsão', visivel(semPrazo), '#984100', '#fff0de')
     + (pendentes ? indicador('Lojas pendentes', pendentes, '#55564e', '#f2f0ea')
       : indicador('Retornos previstos', n - semPrazo, '#326247', '#edf6ef'));
   const secoes = autorizadas.map(id => {
     const l = fontes.get(id);
-    return l ? secao(l) : '<p>Uma loja está sem leitura. Conferência pendente.</p>';
+    return l ? secao(l, referencia) : '<p>Uma loja está sem leitura. Conferência pendente.</p>';
   }).join('');
   // O Barney ainda não dispõe da consulta filtrada do parceiro. Não trocar de perfil pelo link.
   const caminho = admin ? '/rodolfo/erp' : '/erp/integracoes/itens-pausados?loja=' + encodeURIComponent(autorizadas[0]);
