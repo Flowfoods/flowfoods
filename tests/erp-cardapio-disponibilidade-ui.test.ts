@@ -42,6 +42,9 @@ describe('Disponibilidade de cadastro em modo de consulta', () => {
     const pausado = abrir({ ...dados, linhas: [{ ...dados.linhas[0], pausas: ['item'] }] });
     expect(pausado).toContain('Retorno a confirmar');
     expect(pausado).not.toContain('Restrição observada');
+    const indefinido = abrir({ ...dados, linhas: [{ ...dados.linhas[0], pausas: ['item'], previsao: 'Sem previsão' }] });
+    expect(indefinido).toContain('text-atencao');
+    expect(indefinido).toContain('Sem previsão');
   });
   it('não transforma a falta de captura em zero', () => {
     const h = abrir({ ...dados, cobertura: null, linhas: [], observadoEm: null });

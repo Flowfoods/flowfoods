@@ -62,7 +62,7 @@ function Estado({ linha }: { linha: LinhaGrade }) {
     <div className="text-suave">{linha.pausas.join(' · ')}{linha.pendente && ' · Identificação pendente'}</div>
     {propria && linha.duracao && <div>Pausa observada há {linha.duracao}</div>}
     {propria && <div className={'flex items-center gap-1.5 ' + (linha.previsao === 'Sem previsão'
-      ? 'text-farol-laranja' : linha.previsao === 'Vencido' ? 'text-erro' : 'text-suave')}>
+      ? 'text-atencao' : linha.previsao === 'Vencido' ? 'text-erro' : 'text-suave')}>
       <Clock3 size={15} aria-hidden/>{linha.previsao ?? 'Retorno a confirmar'}
     </div>}
   </div>;
