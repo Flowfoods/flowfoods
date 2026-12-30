@@ -2,10 +2,13 @@
 
 import { useContext, useMemo, useRef, useState } from 'react';
 import {
-  CirclePause, Clock3, CookingPot, Ellipsis, FileText, FileX2, GlassWater, Sandwich, ImageOff,
-  Layers, LayoutGrid, List, LockKeyhole, Play, Puzzle, Search, Utensils,
+  CirclePause, Clock3, CookingPot, FileText, FileX2, GlassWater, Sandwich, ImageOff,
+  Layers, LayoutGrid, List, Puzzle, Utensils,
 } from 'lucide-react';
 import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
+import { COR } from '@/lib/erp/modulos';
+import { PageHeader } from '../../ui/cabecalho';
+import { CAMPO, ROTULO } from '../../ui/campos';
 import { BotaoFiltro } from '../../ui/filtro-popup';
 import { FecharFiltro } from '../../ui/limpar-filtro';
 import { Dialogo } from '../../ui/Dialogo';
@@ -43,7 +46,7 @@ function Estado({ linha: l }: { linha: LinhaGrade }) {
     : <span className="gi-selo gi-ativo"><i/> Ativo</span>;
   return <span className="gi-estados">
     <span className="gi-selo gi-pausa"><CirclePause/> Pausado{l.duracao && ' há ' + l.duracao}</span>
-    <span className="gi-selo gi-volta"><Clock3/> {l.previsao ?? 'Retorno pendente'}</span>
+    <span className={l.previsao === 'Sem previsão' ? 'gi-selo gi-indefinida' : 'gi-selo'}><Clock3/> {l.previsao ?? 'Retorno pendente'}</span>
   </span>;
 }
 
@@ -67,7 +70,7 @@ function FiltrosGrade({ dados, atual, aplicar }: {
       <option value="" disabled>Escolha uma vitrine</option>
       {dados.vitrines.map((v, i) => <option key={v.chave} value={v.chave}>{i + 1} · {v.nome}</option>)}
     </select></label>
-    {trocar ? <p>A troca de vitrine limpa os filtros e a seleção atual.</p> : dados.linhas.length > 0 && <>
+    {trocar ? <p>A troca de vitrine limpa os filtros.</p> : dados.linhas.length > 0 && <>
       {dados.cobertura === 'itensEComplementos'
         ? campo('tipo', 'Tipo', { item: 'Itens', opcao: 'Complementos' })
         : <p>{avisoCobertura}</p>}
@@ -111,12 +114,11 @@ function iconeCategoria(nome: string) {
 export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }: {
   dados: Grade; base: string | null; parceiro: string; categoriaInicial?: string;
 }) {
-  const [escolha, mudar] = useState({ ...semFiltros, categoria: categoriaInicial });
+  const [escolha, aplicar] = useState({ ...semFiltros, categoria: categoriaInicial });
   const comComplementos = dados.cobertura === 'itensEComplementos';
   const busca = comComplementos ? 'Buscar produto ou complemento' : 'Buscar produto';
   const f = useMemo(() => comComplementos || !escolha.tipo ? escolha : { ...escolha, tipo: '' }, [comComplementos, escolha]);
   const [modo, ver] = useState<'Grade' | 'Tabela'>('Grade');
-  const [marcas, marcar] = useState<string[]>([]);
   const [aberto, abrir] = useState<{ id: string; largo: boolean } | null>(null);
   const origem = useRef<HTMLButtonElement>(null);
   const { linhas: universo, categorias, total } = useMemo(() => recortarGrade(dados.linhas, { ...f, categoria: '' }), [dados.linhas, f]);
@@ -140,13 +142,6 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
     return mapa;
   }, [dados.linhas]);
   const titulo = (l: LinhaGrade) => [l.nome, repetidos.get(l.chave) ?? l.categoria, l.principal, l.grupo, l.contexto].filter(Boolean).join(' · ');
-  const aplicar = (novo: Filtros) => {
-    if (Object.keys(novo).every(k => novo[k as keyof Filtros] === f[k as keyof Filtros])) return;
-    mudar(novo);
-    marcar([]);
-  };
-  const selecionar = (l: LinhaGrade) => <label className="gi-selecionar"><input type="checkbox" aria-label={'Selecionar ' + titulo(l)}
-    checked={marcas.includes(l.chave)} onChange={e => marcar(e.target.checked ? [...marcas, l.chave] : marcas.filter(c => c !== l.chave))}/></label>;
   const mostrar = (l: LinhaGrade) => (e: React.MouseEvent<HTMLButtonElement>) => {
     origem.current = e.currentTarget;
     abrir({ id: l.chave, largo: window.matchMedia('(min-width: 760px)').matches });
@@ -156,14 +151,22 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
     {l.principal && <small>{l.grupo} · {l.principal}</small>}{l.contexto !== 'Padrão' && <small>{l.contexto}</small>}</>;
   const ficha = (l: LinhaGrade) => l.ficha ? <><FileText/> Ficha</> : <><FileX2/> Sem ficha</>;
   return <section className="gi">
-    <header className="gi-topo">
-      <div><div className="gi-titulo"><h1>Cardápio integrado</h1>
-        <span>{base ? 'Somente leitura' : 'Dados ilustrativos'}</span></div>
-        <p>{selecionada?.nome ?? parceiro} · iFood</p></div>
-      {!!dados.vitrines.length && <BotaoFiltro id="gi-filtros">
-        <FiltrosGrade dados={dados} atual={f} aplicar={aplicar}/>
-      </BotaoFiltro>}
-    </header>
+    <PageHeader titulo="Cardápio integrado" icone="fichas" cor={COR.fichas}
+      subtitulo={<span className="break-words">
+        Empresa: {parceiro}{selecionada && selecionada.nome !== parceiro && ' · ' + selecionada.nome} · iFood
+        {' · '}{base ? 'Somente leitura' : 'Dados ilustrativos'}
+      </span>}>
+      <div className="flex min-w-0 flex-wrap items-end gap-2 [&>button]:!min-h-11">
+        {!!dados.linhas.length && <div className="min-w-0 max-w-xl flex-1 basis-52">
+          <label className={ROTULO} htmlFor="gi-busca">{busca}</label>
+          <input id="gi-busca" type="search" className={CAMPO + ' sm:!min-h-11'} placeholder="Nome do produto"
+            aria-label={busca} value={f.busca} onChange={e => aplicar({ ...f, busca: e.target.value })}/>
+        </div>}
+        {!!dados.vitrines.length && <BotaoFiltro id="gi-filtros">
+          <FiltrosGrade dados={dados} atual={f} aplicar={aplicar}/>
+        </BotaoFiltro>}
+      </div>
+    </PageHeader>
     {dados.cobertura === 'itens' && <p className="gi-cobertura">{avisoCobertura}</p>}
     {!dados.linhas.length ? <div className="gi-vazio">
       <Utensils/>
@@ -173,8 +176,6 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
       {base && <a className={classeDeBotao('secundario')} href={base + '/fichas'}>Ver fichas técnicas</a>}
     </div> : <>
       <div className="gi-controles">
-        <label className="gi-busca"><Search/><input type="search" placeholder={busca}
-          aria-label={busca} value={f.busca} onChange={e => aplicar({ ...f, busca: e.target.value })}/></label>
         <div className="gi-modos">{(['Grade', 'Tabela'] as const).map(m =>
           <button key={m} type="button" aria-pressed={modo === m} onClick={() => ver(m)}>
             {m === 'Grade' ? <LayoutGrid/> : <List/>}{m}</button>)}</div>
@@ -182,7 +183,7 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
           <small>Todas as categorias</small>
           <span>Todos <b>{total}</b></span>
           <span className="gi-pausa">Pausados <b>{universo.filter(l => l.pausas.length).length}</b></span>
-          <span className="gi-volta">Sem ficha <b>{universo.filter(l => !l.ficha).length}</b></span>
+          <span className="gi-sem-ficha">Sem ficha <b>{universo.filter(l => !l.ficha).length}</b></span>
         </div>
       </div>
       <div className="gi-corpo">
@@ -196,29 +197,28 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
         </nav>
         <div className="gi-lista">
           <div className="gi-acoes">
-            <div role="status">{linhas.length} de {dados.linhas.length} · {marcas.length} selecionados
+            <div role="status">{linhas.length} de {dados.linhas.length}
               {filtros > 0 && (filtros === 1 ? ' · 1 filtro ativo' : ' · ' + filtros + ' filtros ativos')}</div>
             {recorte && <button type="button" onClick={() => aplicar(semFiltros)}>Limpar</button>}
-            <button type="button" disabled><LockKeyhole/> Pausar selecionados</button>
-            <button type="button" disabled><Play/> Reativar selecionados</button>
           </div>
           {!linhas.length ? <p className="gi-vazio">Nenhum resultado para este recorte.</p>
             : modo === 'Grade' ? <div className="gi-cartoes">{linhas.map(l =>
               <article key={l.chave}>
-                <div>{selecionar(l)}<button type="button" aria-label={'Detalhes de ' + titulo(l)} onClick={mostrar(l)}><Ellipsis/></button></div>
                 <button type="button" className="gi-card" onClick={mostrar(l)}>
-                  <Foto linha={l} base={base}/>{nome(l)}
+                  <span className="sr-only">{'Detalhes de ' + titulo(l)}</span>
+                  <Foto linha={l} base={base}/><span aria-hidden="true" className="contents">{nome(l)}</span>
                   {l.financeiro && <span className="gi-preco">{preco(l)}</span>}
                   <Estado linha={l}/>
                   <span className="gi-ficha">{ficha(l)}</span>
                 </button>
               </article>)}</div>
               : <div className="gi-tabela" tabIndex={0} role="region" aria-label="Ofertas do recorte"><table>
-                <thead><tr><th>Seleção</th><th>{comComplementos ? 'Item ou complemento' : 'Item'}</th><th>Categoria</th>
+                <thead><tr><th>{comComplementos ? 'Item ou complemento' : 'Item'}</th><th>Categoria</th>
                   {financeiro && <><th>Preço</th><th>CMV da ficha</th></>}<th>Estado</th><th>Ficha</th></tr></thead>
                 <tbody>{linhas.map(l => <tr key={l.chave}>
-                  <td>{selecionar(l)}</td><th scope="row"><button type="button" onClick={mostrar(l)}>
-                    <Foto linha={l} base={base}/><span>{nome(l)}</span></button></th>
+                  <th scope="row"><button type="button" onClick={mostrar(l)}>
+                    <span className="sr-only">{'Detalhes de ' + titulo(l)}</span>
+                    <Foto linha={l} base={base}/><span aria-hidden="true">{nome(l)}</span></button></th>
                   <td>{l.categoria}</td>{financeiro && <><td>{preco(l)}</td><td>{farol(l)}</td></>}
                   <td><Estado linha={l}/></td><td>{l.ficha?.nome ?? 'Sem ficha'}</td>
                 </tr>)}</tbody>

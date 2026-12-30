@@ -6,39 +6,32 @@
   --gi-prata: color-mix(in srgb, rgb(var(--ff-suave)) 9%, transparent);
   --gi-fundo: rgb(var(--ff-painel) / .55);
   --gi-sombra: 0 2px 5px rgb(30 40 80 / .05);
-  line-height: 1.28;
-  letter-spacing: -.025em;
 }
-.gi :is(h1,h2,p) { margin: 0 }
+.gi :is(.gi-corpo,.gi-controles) { line-height: 1.28 }
+.gi :is(h2,p):where(.gi-corpo *, .gi-nota, .gi-cobertura) { margin: 0 }
 .gi :is(button, input, select, a):focus-visible { outline: 3px solid rgb(var(--ff-acao)); outline-offset: 2px }
-.gi :is(input,button,select) { font: inherit; letter-spacing: inherit }
+.gi :where(.gi-corpo,.gi-controles) button { font-family: inherit }
 .gi svg { flex: none }
-.gi :is(button, select, input[type=checkbox]) { cursor: pointer }
+.gi :is(button, select) { cursor: pointer }
 .gi :is(button, select):disabled { cursor: not-allowed }
-.gi-topo, .gi-titulo, .gi-controles, .gi-busca, .gi-modos, .gi-modos button, .gi-totais,
+.gi-controles, .gi-modos, .gi-modos button, .gi-totais,
 .gi-categorias button, .gi-acoes, .gi-acoes button, .gi-ficha, .gi-selo, .gi-legenda, .gi-legenda span,
-.gi-cartoes article>div, .gi-tabela button { display: flex; align-items: center; gap: clamp(8px,1cqw,17px) }
-.gi-topo { justify-content: space-between; align-items: flex-start; flex-wrap: wrap; margin-bottom: clamp(14px,1.8cqw,28px) }
-.gi-topo h1 { font: 790 clamp(26px,2.95cqw,44px)/1.15 var(--font-franklin),sans-serif; letter-spacing: -.048em }
-.gi-titulo { flex-wrap: wrap }
-.gi-titulo span, .gi-categorias b { padding: 5px 13px; border-radius: 99px; background: var(--gi-prata); font-weight: 580; font-size: clamp(13px,1.2cqw,17px) }
-.gi-topo p { margin-top: 4px; font-size: clamp(15px,1.4cqw,20px); font-weight: 520; overflow-wrap: anywhere }
+.gi-tabela button { display: flex; align-items: center; gap: clamp(8px,1cqw,17px) }
+.gi-categorias b { padding: 5px 13px; border-radius: 99px; background: var(--gi-prata); font-weight: 580; font-size: clamp(13px,1.2cqw,17px) }
 .gi .gi-cobertura { margin-bottom: 16px; font-size: 14px; color: rgb(var(--ff-suave)) }
 .gi :is(.gi-controles,.gi-corpo) button:not(:disabled):not([aria-pressed=true]):hover { background-color: var(--gi-prata) }
-.gi-controles { gap: 1.55cqw; flex-wrap: wrap; font-size: clamp(15px,1.37cqw,20px); margin-bottom: clamp(16px,2.3cqw,34px) }
-.gi-busca { padding-inline: 16px; border: 1px solid var(--gi-borda); background: var(--gi-fundo); border-radius: 15px; flex: 1 1 29%; min-width: 0 }
-.ff-app .gi .gi-busca input[type=search] { padding: 0; width: 100%; min-width: 0; border: none; color: inherit; background: transparent; height: clamp(45px,3.7cqw,54px) }
-.gi-busca input::placeholder { color: rgb(var(--ff-suave)) }
+.gi-controles { gap: 1.55cqw; flex-wrap: wrap; font-size: 16px; margin-block: 24px 16px }
 .gi-modos { border-radius: 17px; padding: 4px; gap: 3px; border: 1px solid var(--gi-borda) }
-.gi-modos button,.gi-totais span { justify-content: center; min-height: clamp(42px,3.2cqw,48px); border-radius: 13px; padding-inline: 1.65cqw; font-weight: 630 }
+.gi-modos button,.gi-totais span { justify-content: center; min-height: 44px; border-radius: 13px; padding-inline: 1.65cqw; font-weight: 630 }
 .gi-modos [aria-pressed=true] { color: white; background: color-mix(in srgb,rgb(var(--ff-marca)) 48%,#a50017); box-shadow: inset 0 1px 4px rgb(0 0 0 / .1) }
-.gi-totais { position: relative; flex: 1 1 39%; gap: 1.7cqw; padding-left: 1.7cqw; border-left: 1px solid var(--gi-borda) }
+.gi-totais { position: relative; flex: 0 1 650px; margin-left: auto; gap: 1.7cqw; padding-left: 1.7cqw; border-left: 1px solid var(--gi-borda) }
 .gi-totais small { position: absolute; left: 1.7cqw; bottom: calc(100% + 5px); font-size: 13px; color: rgb(var(--ff-suave)) }
 .gi-totais span { flex: 1 auto; display: flex; gap: 1.1cqw; align-items: center; padding-inline: .6cqw }
 .gi-totais b { font-size: 1.21em }
 .gi-totais span:first-of-type, .gi-preco { background: rgb(180 126 40 / .10) }
 .gi .gi-pausa { background: rgb(255 60 65 / .13); --gi-tom: rgb(var(--ff-erro)) }
-.gi .gi-volta { background: rgb(255 193 10 / .18); --gi-tom: rgb(166 77 0) }
+.gi .gi-indefinida { background: rgb(249 115 22 / .19); --gi-tom: rgb(229 97 8) }
+.gi .gi-sem-ficha { background: rgb(255 193 10 / .18); --gi-tom: rgb(166 77 0) }
 .gi .gi-ativo { background: rgb(30 205 24 / .12) }
 .gi-totais span b { color: color-mix(in srgb, var(--gi-tom, currentColor) 50%, currentColor) }
 .gi-corpo { display: grid; grid-template-columns: max(220px,19%) minmax(0,1fr); gap: 1cqw; align-items: start }
@@ -52,14 +45,9 @@
 .gi-acoes { flex-wrap: wrap; margin-bottom: 1.8cqw; font-size: clamp(14px,1.23cqw,18px); color: rgb(var(--ff-suave)) }
 .gi-acoes div { margin-right: auto }
 .gi-acoes button { border: 1px solid var(--gi-borda); border-radius: 13px; background: var(--gi-prata); padding: 8px 1.4cqw; min-height: 44px; font-weight: 610 }
-.gi-acoes button:disabled { color: color-mix(in srgb, currentColor 86%, transparent) }
 .gi-acoes svg, .gi-selo svg, .gi-ficha svg { width: 1.15em; height: 1.15em }
 .gi-cartoes { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: .62cqw }
-.gi-cartoes article { overflow-wrap: anywhere; padding: 0 .56cqw .8cqw; min-width: 0 }
-.gi-cartoes article>div { justify-content: space-between; padding-left: 0 }
-.gi-cartoes article>div button { display: grid; place-items: center; width: 44px; height: 42px; border-radius: 50% }
-.gi .gi-selecionar { display: inline-grid; place-items: center; cursor: pointer; min-width: 44px; min-height: 44px }
-.gi input[type=checkbox] { width: 23px; height: 23px; accent-color: #a16207 }
+.gi-cartoes article { overflow-wrap: anywhere; padding: 1.1cqw .56cqw .8cqw; min-width: 0 }
 .gi-card,.gi-estados,.gi-detalhe,.gi-vazio { width: 100%; display: flex; flex-direction: column; align-items: center; text-align: center; gap: .68cqw }
 .gi button.gi-card { border-radius: 14px; font-size: clamp(14px,1.23cqw,18px); letter-spacing: -.04em }
 .gi-card strong { font-size: clamp(17px,1.72cqw,25px); line-height: 1.14; font-weight: 760; letter-spacing: -.05em }
@@ -97,18 +85,14 @@
   .gi-categorias b { font-size: 14px; padding: 4px 8px }
   .gi-categorias svg { width: 20px }
   .gi-modos button { padding-inline: 1.3cqw }
-  .gi-busca input::placeholder { font-size: 14px }
 }
 @container grade (max-width: 1080px) {
   .gi-corpo { grid-template-columns: 218px minmax(0,1fr) }
   .gi-cartoes { grid-template-columns: repeat(auto-fill,minmax(186px,1fr)); gap: 12px }
   .gi-card { gap: 10px }
-  .gi-cartoes article { padding: 0 9px 14px }
-  .gi-acoes button:disabled { display: none }
+  .gi-cartoes article { padding: 14px 9px }
   .gi-legenda { padding: 16px }
-  .gi-topo { gap: 12px }
   .gi-categorias button { gap: 9px }
-  .gi-busca { flex-basis: 260px }
 }
 @container grade (max-width: 940px) {
   .gi-totais { flex: 1 1 100%; padding: 0; margin-top: 20px; border: none }
@@ -124,20 +108,12 @@
 }
 @container grade (max-width: 560px) {
   .gi-controles { font-size: 14px; gap: 9px }
-  .gi-titulo { flex-direction: column; align-items: flex-start }
-  .gi-topo { position: relative; display: block; margin-bottom: 12px }
-  .gi-topo p { margin-top: 16px; font-size: 14px }
-  .gi-topo>button { position: absolute; right: 0; top: 28px; min-height: 44px }
-  .gi-titulo span { padding: 6px 9px; font-size: 12px }
-  .gi-busca { flex-basis: 100%; padding-inline: 9px }
-  .gi-busca input { font-size: 16px }
-  .gi-busca input::placeholder { font-size: clamp(12px,4.1cqw,15px) }
   .gi-modos { flex: 1 }
   .gi-modos button { flex: 1 }
   .gi-totais { gap: 5px; font-size: clamp(12px,3.5cqw,14px) }
   .gi-totais span { flex-direction: column-reverse; gap: 1px; padding: 6px 2px }
   .gi-cartoes { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
-  .gi-cartoes article { padding: 0 6px 12px; border-radius: 14px }
+  .gi-cartoes article { padding: 12px 6px; border-radius: 14px }
   .gi-card strong { font-size: 17px }
   .gi-selo { font-size: 12px; padding: 6px }
   .gi-ficha { font-size: 12px; padding: 6px }
@@ -150,5 +126,4 @@
 }
 @container grade (max-width: 279px) {
   .gi-cartoes, .gi-legenda { grid-template-columns: 1fr }
-  .gi-topo>button { position: static; margin-top: 8px }
 }
