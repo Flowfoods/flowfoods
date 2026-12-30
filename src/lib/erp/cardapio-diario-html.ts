@@ -67,7 +67,7 @@ function secao(l: Loja, referencia: number) {
   const lista = [...l.pausas].sort((a, b) => (b.transicoes ?? -1) - (a.transicoes ?? -1));
   const numero = lista.length === 1 ? '1 pausa' : lista.length + ' pausas';
   const resumo = l.cobertura !== 'COMPLETA' ? problemas[l.cobertura] + ' · Conferência pendente'
-    : lista.length ? numero + ' no momento' : 'Nenhuma pausa registrada.';
+    : lista.length ? numero + ' no momento' : 'Nenhuma pausa ativa';
   const quando = l.observadoEm ? ' · Leitura de ' + horario.format(new Date(l.observadoEm)) + ' (Brasília)' : '';
   return `<h2 style="font-size:20px;line-height:1.25;margin:24px 0 4px">${escapar(l.nome)}</h2>
 <p style="margin:0 0 12px;color:#66675f;font-size:14px">${resumo}${quando}</p>
@@ -94,7 +94,7 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
   const cobertura = (autorizadas.length - pendentes) + ' de ' + autorizadas.length;
   const escopo = admin ? 'Rede · ' + (autorizadas.length === 1 ? '1 loja' : autorizadas.length + ' lojas')
     : escapar(fontes.get(autorizadas[0])?.nome ?? 'Sua loja');
-  const titulo = pendentes ? 'Conferência pendente' : n ? 'Pausas no cardápio' : 'Parabéns, nenhuma pausa registrada.';
+  const titulo = pendentes ? 'Conferência pendente' : n ? 'Pausas no cardápio' : 'Parabéns! Nenhum item pausado na última leitura.';
   const nota = pendentes ? 'Os números incluem apenas o que foi observado. O total ainda não está confirmado.'
     : n ? 'Confira os motivos e as previsões de retorno antes de decidir no ERP.' : 'Todas as lojas deste resumo têm leitura completa.';
   const visivel = (valor: number) => !valor && pendentes ? null : valor;

@@ -91,7 +91,8 @@ function renderizar(d: ReturnType<typeof autorizar>, dados: FonteDiaria, referen
     for (const p of l.pausas) {
       if (!p.inicio) continue;
       const inicio = Date.parse(p.inicio);
-      exigir(inicio <= limite && (!p.retorno || Date.parse(p.retorno) > inicio));
+      exigir(inicio <= limite && brasilia.format(inicio) <= dados.dia);
+      exigir(!p.retorno || Date.parse(p.retorno) > inicio);
     }
     exigir(new Set(l.pausas.map(p => p.ocorrenciaId)).size === l.pausas.length);
     exigir(['COMPLETA', 'PARCIAL'].includes(l.cobertura) || !l.pausas.length);

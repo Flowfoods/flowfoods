@@ -126,6 +126,16 @@ describe('Resumo diário de disponibilidade · simulação', () => {
     expect(vencida).toMatch(/>0<\/strong>\s*<div[^>]*>Retornos previstos/);
   });
 
+  it('ao gerar no dia seguinte aceita pausas antigas e recusa as iniciadas após o dia civil de Brasília', () => {
+    const gerar = (inicio: string) => fila().preparar(destino, {
+      ...resumo, lojas: [{ ...loja, pausas: [{ ...pausa, inicio, retorno: null }] }],
+    }, '2026-12-30T08:00:00-03:00');
+    expect(gerar('2026-12-28T20:00:00Z').html).toContain('Produto &lt;A&gt;');
+    expect(gerar('2026-12-30T02:59:59Z').html).toContain('Produto &lt;A&gt;');
+    expect(() => gerar('2026-12-30T03:00:00Z')).toThrow();
+    expect(() => gerar('2026-12-30T06:00:00-03:00')).toThrow();
+  });
+
   it('só parabeniza com todas as lojas confirmadas e sem pausas', () => {
     expect(fila().preparar(destino, resumo, agora).html).toContain('Parabéns');
     for (const fonte of ['PARCIAL', 'AUSENTE', 'ERRO', 'TIMEOUT']) {
