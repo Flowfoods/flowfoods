@@ -142,6 +142,33 @@
 .eng-pendencias { padding:6px 12px 12px; font-size:14px; }
 .eng-nota { color:var(--eng-muted); margin-top:12px; font-size:13px; }
 @media (pointer:coarse) { .eng-tabela button { min-height:44px; } }
+/* No computador, deixar o gráfico, a ficha e o farol no mesmo campo de visão. */
+@container (min-width:960px) {
+  .eng-matriz > header:has(> :nth-child(2):last-child > form[role=search]) {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(570px,1fr);
+    align-items:center;
+    gap:16px;
+    margin-bottom:12px;
+  }
+  .eng-matriz > header > :nth-child(2):last-child:has(> form[role=search]) { margin-block:0; }
+  .eng-recorte { align-items:center; }
+  .eng-recorte > span:not(:first-child) { background:none; padding:0; }
+  .eng-recorte > span:nth-child(n+3)::before { content:"·"; margin-right:6px; }
+  .eng-categorias { margin-bottom:10px; }
+  .eng-painel { padding:10px 14px; }
+  .eng-cortes { margin-bottom:7px; }
+  .eng-legenda { margin-top:8px; padding-block:6px; }
+  .eng-etiqueta[data-lado=direita] { right:-40px; padding-inline:7px; font-size:13px; }
+  .eng-corpo aside { flex-basis:clamp(360px,32cqw,440px); padding-bottom:0; }
+  .eng-detalhe { gap:6px; padding:12px; }
+  .eng-resumo .eng-foto { min-height:100px; }
+  .eng-resumo dl { margin-top:6px; }
+  .eng-selos { margin-top:3px; }
+  .eng-conta { padding-top:6px; }
+  .eng-detalhe .eng-conta dl { margin-block:3px 5px; }
+  .eng-anterior,.eng-recomendacao { min-height:34px; padding:5px 12px; }
+}
 @container (max-width:1120px) {
 
   .eng-categorias > button { gap:8px; padding:8px 12px; }
