@@ -44,7 +44,7 @@ function exemplo() {
       { ...opcao(32), status: 'UNAVAILABLE', contextModifiers: [{ catalogContext: 'INDOOR', status: 'AVAILABLE' }] },
     ],
   };
-  return { versao: 2, origem, categorias: [{ categoria, detalhes: [completo, item(3), item(4)] }] };
+  return { versao: 2, origem, categorias: [{ categoria: { ...categoria }, detalhes: [completo, item(3), item(4)] }] };
 }
 
 const antigo = {
@@ -113,6 +113,71 @@ describe('Catalog V2 · projeção de leitura em memória', () => {
   ])('recusa grupo quebrado ou opção órfã %#', mudanca => {
     const dados = exemplo();
     Object.assign(dados.categorias[0].detalhes[0].optionGroups[0], mudanca);
+    expect(() => lerProjecaoCardapio(origem, dados)).toThrow(ErroContratoCatalog);
+  });
+});
+
+describe('Catalog V2 · coerência das identidades entre representações', () => {
+  it.each([
+    { id: id(4) }, { itemId: id(4) }, { itemId: 'inválido' }, { productId: id(14) }, { groupId: 'grupo-a' },
+  ])('recusa uma identidade conflitante no envelope do detalhe %#', campos => {
+    const dados = exemplo();
+    Object.assign(dados.categorias[0].detalhes[0], campos);
+    expect(() => lerProjecaoCardapio(origem, dados)).toThrow(ErroContratoCatalog);
+  });
+
+  it('recusa outro itemId no próprio item', () => {
+    const dados = exemplo();
+    Object.assign(dados.categorias[0].detalhes[0].item, { itemId: id(4) });
+    expect(() => lerProjecaoCardapio(origem, dados)).toThrow(ErroContratoCatalog);
+  });
+
+  it('não confunde o grupo do catálogo com o grupo de opções', () => {
+    const dados = exemplo();
+    Object.assign(dados.categorias[0].categoria, { groupId: 'grupo-a' });
+    expect(() => lerProjecaoCardapio(origem, dados)).toThrow(ErroContratoCatalog);
+  });
+
+  it.each([
+    { productId: id(555) }, { itemId: id(3) }, { item: { id: id(4) } }, { item: { productId: id(13) } },
+  ])('confere os identificadores da lista da categoria contra o detalhe %#', campos => {
+    const dados = exemplo();
+    Object.assign(dados.categorias[0].categoria, {
+      items: [{ id: id(4) }, { id: id(2), ...campos }, { id: id(3) }],
+    });
+    expect(() => lerProjecaoCardapio(origem, dados)).toThrow(ErroContratoCatalog);
+  });
+
+  it('permite lista omitida ou vazia e UUIDs equivalentes fora de ordem sem reescrever a captura', () => {
+    const dados = exemplo();
+    const c = dados.categorias[0];
+    const d = c.detalhes[1];
+    const itemId = d.item.id = id(3).replace(/3$/, 'a');
+    const productId = d.item.productId = d.products[0].id = id(13).replace(/3$/, 'b');
+    Object.assign(d, { itemId: itemId.toUpperCase(), productId, groupId: origem.groupId });
+    for (const items of [[], [{ id: id(4) }, { id: itemId, productId: productId.toUpperCase() }, { id: id(2) }]]) {
+      Object.assign(c.categoria, { items, groupId: origem.groupId });
+      const resultado = lerProjecaoCardapio(origem, dados);
+      if (resultado.versao !== 2) throw Error('Esperado V2');
+      expect(resultado.captura).toEqual(dados);
+      expect(resultado.ofertas[2]).toMatchObject({ itemId, produtoId: productId });
+    }
+  });
+
+  it.each([true, false])('não permite que a mesma opção troque de produto entre itens (contexto explícito %s)', comContexto => {
+    const dados = exemplo();
+    const [a, b] = dados.categorias[0].detalhes;
+    if (comContexto) Object.assign(a.options[0], { contextModifiers: [{ catalogContext: 'DEFAULT', optionContextId: id(777) }] });
+    Object.assign(b.products[0], { optionGroups: [{ id: id(20), min: 0, max: 2 }] });
+    Object.assign(b, {
+      optionGroups: [a.optionGroups[0]], options: structuredClone(a.options.slice(0, 2)),
+      products: [b.products[0], produto(40), produto(41)],
+    });
+    const valido = lerProjecaoCardapio(origem, dados);
+    if (valido.versao !== 2) throw Error('Esperado V2');
+    expect(valido.ofertas[2].opcoes[0]).toMatchObject({ opcaoId: id(30), produtoId: id(40) });
+    b.options[0].productId = id(77);
+    b.products[1] = produto(77);
     expect(() => lerProjecaoCardapio(origem, dados)).toThrow(ErroContratoCatalog);
   });
 });

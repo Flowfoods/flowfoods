@@ -41,10 +41,14 @@ const grupo = referencia.extend({
   name: texto, status: statusCatalog, optionGroupType: segmento,
   optionIds: z.array(uuid).max(1000),
 });
-const detalhe = z.looseObject({
+// O mesmo item pode ser identificado na listagem, no envelope e no detalhe.
+const identidadeItem = z.looseObject({
+  id: uuid.optional(), itemId: uuid.optional(), productId: uuid.nullish(),
+});
+const detalhe = identidadeItem.extend({
   items: z.never().optional(), data: z.never().optional(), results: z.never().optional(),
   item: venda.extend({
-    categoryId: segmento, type: segmento,
+    itemId: uuid.optional(), categoryId: segmento, type: segmento,
     contextModifiers: z.array(modificador.extend({ itemContextId: uuid })).min(1).max(32),
   }),
   products: z.array(produto).min(1).max(2000),
@@ -56,7 +60,7 @@ const captura = z.strictObject({
     categoria: z.looseObject({
       id: segmento, name: texto, status: statusCatalog,
       itemsCount: z.int().nonnegative().nullish(), itemCount: z.int().nonnegative().nullish(),
-      items: z.array(z.looseObject({ id: uuid })).max(2000).nullish(),
+      items: z.array(identidadeItem.extend({ id: uuid, item: identidadeItem.optional() })).max(2000).nullish(),
     }),
     detalhes: z.array(detalhe).max(2000),
   })).max(398),
@@ -148,11 +152,18 @@ function conferirEscopo(valor: unknown, alvo: z.infer<typeof origem>, categoriaI
   for (const filho of Object.values(r)) conferirEscopo(filho, alvo, categoriaId);
 }
 
+function conferirIdentidade(item: Detalhe['item'], ref: z.infer<typeof identidadeItem>) {
+  exigir(ref.id === undefined || chave(ref.id) === chave(item.id));
+  exigir(ref.itemId === undefined || chave(ref.itemId) === chave(item.id));
+  exigir(ref.productId == null || chave(ref.productId) === chave(item.productId));
+}
+
 function projetar(dados: z.infer<typeof captura>) {
   const itens = new Set<string>();
   const vendas = new Set<string>();
   const categorias = new Set<string>();
   const produtos = new Map<string, Produto>();
+  const produtoDaOpcao = new Map<string, string>();
   const donos = new Map<string, string>();
   // Orçamento do leitor em memória, antes de multiplicar referências por contexto.
   let restantes = 50_000;
@@ -160,14 +171,22 @@ function projetar(dados: z.infer<typeof captura>) {
     exigir(!categorias.has(categoria.id));
     categorias.add(categoria.id);
     conferirEscopo(categoria, dados.origem, categoria.id);
+    exigir(categoria.groupId === undefined || categoria.groupId === dados.origem.groupId);
     exigir([categoria.itemCount, categoria.itemsCount].every(n => n == null || n === detalhes.length));
-    if (categoria.items?.length) {
-      const ids = new Set(categoria.items.map(i => chave(i.id)));
-      exigir(ids.size === categoria.items.length && ids.size === detalhes.length && detalhes.every(d => ids.has(chave(d.item.id))));
-    }
+    // includeItems=false pode trazer uma lista vazia. Se houver itens, conferir por UUID, sem depender da ordem.
+    const listadoPorId = categoria.items?.length ? indexar(categoria.items) : null;
+    if (listadoPorId) exigir(categoria.items?.length === detalhes.length);
     return detalhes.flatMap(d => {
       const { item } = d;
       conferirEscopo(d, dados.origem, categoria.id);
+      exigir(d.groupId === undefined || d.groupId === dados.origem.groupId);
+      conferirIdentidade(item, d);
+      exigir(item.itemId === undefined || chave(item.itemId) === chave(item.id));
+      if (listadoPorId) {
+        const listado = listadoPorId(item.id);
+        conferirIdentidade(item, listado);
+        if (listado.item) conferirIdentidade(item, listado.item);
+      }
       exigir(item.categoryId === categoria.id && !itens.has(chave(item.id)));
       itens.add(chave(item.id));
       for (const p of d.products) {
@@ -177,6 +196,11 @@ function projetar(dados: z.infer<typeof captura>) {
         produtos.set(id, normalizado);
       }
       for (const opcao of d.options) {
+        // Grupos e contextos podem repetir a opção, mas o produto pertence à opção.
+        const id = chave(opcao.id);
+        const produtoId = chave(opcao.productId);
+        exigir(!produtoDaOpcao.has(id) || produtoDaOpcao.get(id) === produtoId);
+        produtoDaOpcao.set(id, produtoId);
         for (const ajuste of opcao.contextModifiers ?? []) {
           if (!ajuste.optionContextId) continue;
           const ref = chave(ajuste.optionContextId);
