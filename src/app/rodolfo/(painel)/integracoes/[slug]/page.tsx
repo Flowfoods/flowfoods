@@ -112,6 +112,10 @@ export default async function IntegracoesDoParceiroNoNivel1(
             <Link href={`${centralHref}/review${consultaDaLoja}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
               Consultar avaliações do iFood TEST
             </Link>
+            {parceiro.status === 'ATIVO' && ctx.alcance.nivel === 'FLOWFOODS' &&
+              <Link href={`${centralHref}/merchant${consultaDaLoja}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
+                Merchant · Disponibilidade e horários TEST
+              </Link>}
             <Link href={`${centralHref}/shipping${consultaDaLoja}`} className={`${LINK_DE_TEXTO} inline-flex min-h-11 items-center`}>
               Cotação de entrega do iFood TEST
             </Link>

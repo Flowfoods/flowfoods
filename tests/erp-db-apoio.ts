@@ -19,7 +19,7 @@ export const TABELAS_DE_TENANT = MODELOS_DE_TENANT.map((m) => m[0].toUpperCase()
 const ORDEM_DE_LIMPEZA = [
   'VinculoInventarioCatalog', 'InventarioCatalogProducao', 'AutorizacaoLeituraCatalog',
   'ConsultoriaFonteAdicional',
-  'GestaoCatalogTest', 'OperacaoReviewTest', 'CotacaoShippingTest', 'PedidoOutsideTest',
+  'GestaoCatalogTest', 'OperacaoReviewTest', 'ConsultaMerchantTest', 'CotacaoShippingTest', 'PedidoOutsideTest',
   'ComandoCozinhaTest', 'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest', 'ReleituraStatusMerchantTest', 'ReleituraCatalogTest', 'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
   'CasoReview', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
   'ConsultaPeriodoReviewTest', 'ReviewPoliticaVersao', 'ReviewPolitica',
@@ -35,7 +35,7 @@ const ORDEM_DE_LIMPEZA = [
 /** Tabelas com gatilho que recusa o DELETE (a limpeza desliga só na transação dela). */
 const SEM_GATILHO_NA_LIMPEZA = [
   'VinculoInventarioCatalog', 'InventarioCatalogProducao', 'AutorizacaoLeituraCatalog', 'IntegracaoConexaoModulo',
-  'CasoReview', 'OperacaoReviewTest', 'CotacaoShippingTest', 'PedidoOutsideTest',
+  'CasoReview', 'OperacaoReviewTest', 'ConsultaMerchantTest', 'CotacaoShippingTest', 'PedidoOutsideTest',
   'GestaoCatalogTest',
   'ReleituraCatalogTest',
   'ReleituraStatusMerchantTest',

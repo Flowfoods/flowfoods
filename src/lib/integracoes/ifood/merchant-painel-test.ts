@@ -33,6 +33,21 @@ function conferirIdentidade(id: string, item: z.infer<typeof semErro>) {
   }
 }
 
+/** Reutilizada antes de avançar a página ou abrir o detalhe. Não expõe o cadastro. */
+export function paginaMerchantTestValida(dados: unknown, alvo?: string) {
+  const lojas = z.array(loja).max(100).parse(dados);
+  for (const item of lojas) conferirIdentidade(item.id, item);
+  return new Set(lojas.map(l => l.id)).size === lojas.length && (!alvo || lojas.some(l => l.id === alvo));
+}
+
+/** Confirmar também o ambiente da loja antes de consultar disponibilidade ou configuração. */
+export function conferirDetalhePainelMerchantTest(id: string, dados: unknown) {
+  const cadastro = detalhe.parse(dados);
+  if (cadastro.id !== id || !cadastro.operations.some(o => o.name.toUpperCase() === 'DELIVERY')) throw new Error();
+  for (const item of [cadastro, cadastro.address, ...cadastro.operations]) conferirIdentidade(id, item);
+  return cadastro.operations.length;
+}
+
 function resumirCanais(id: string, dados: unknown) {
   const vistos = new Set<string>();
   return z.array(statusCanal).min(1).parse(dados).map(c => {
@@ -49,6 +64,13 @@ function resumirCanais(id: string, dados: unknown) {
       canal: recebido === 'IFOOD-APP' ? 'ifood-app' : recebido === 'MARKETPLACE' ? recebido : 'OUTRO',
       disponivel: c.available, estado: c.state, coerente, validacoes: resumirValidacoesStatusMerchant(c.validations) };
   });
+}
+
+export function conferirCanaisPainelMerchantTest(id: string, dados: unknown) {
+  const canais = resumirCanais(id, dados);
+  const entrega = canais.find(c => c.operacao === 'DELIVERY' && c.canal !== 'OUTRO');
+  if (!entrega || canais.some(c => !c.coerente)) throw new Error();
+  return canais;
 }
 
 const leitura = reciboMerchantTest.extend({
@@ -80,24 +102,16 @@ export function conferirPainelMerchantTest(entrada: unknown) {
   }
   let etapa: EtapaPainel = 'LISTA';
   try {
-    const lojas = z.array(loja).min(1).parse(r.lista.corpo);
-    if (new Set(lojas.map(l => l.id)).size !== lojas.length) throw new Error();
-    const encontrada = lojas.find(l => l.id === id);
-    if (!encontrada) throw new Error();
-    for (const item of lojas) conferirIdentidade(item.id, item);
+    if (!paginaMerchantTestValida(r.lista.corpo, id)) throw new Error();
     etapa = 'DETALHE';
-    const cadastro = detalhe.parse(r.detalhe.corpo);
-    if (cadastro.id !== id || !cadastro.operations.some(o => o.name.toUpperCase() === 'DELIVERY')) throw new Error();
-    for (const item of [cadastro, cadastro.address, ...cadastro.operations]) conferirIdentidade(id, item);
+    const quantidadeOperacoes = conferirDetalhePainelMerchantTest(id, r.detalhe.corpo);
     etapa = 'STATUS';
-    const canais = resumirCanais(id, r.status.corpo);
-    const entrega = canais.find(c => c.operacao === 'DELIVERY' && c.canal !== 'OUTRO');
-    if (!entrega || canais.some(c => !c.coerente)) throw new Error();
+    const canais = conferirCanaisPainelMerchantTest(id, r.status.corpo);
     etapa = 'PAUSAS';
     const { pausas } = resumirPausasMerchantTest(id, r.pausas.corpo);
     etapa = 'HORARIOS';
     const grade = resumirGradeMerchantTest(id, r.horarios.corpo);
-    return { estado: 'CONFERIDA', quantidadeOperacoes: cadastro.operations.length,
+    return { estado: 'CONFERIDA', quantidadeOperacoes,
       canais, pausas, grade, inicio: r.lista.em, fim: r.horarios.em } as const;
   } catch {
     // Nunca propagar mensagens, endereços, descrições ou respostas brutas ao frontend.
