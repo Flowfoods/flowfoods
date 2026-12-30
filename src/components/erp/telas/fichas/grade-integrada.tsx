@@ -3,7 +3,7 @@
 import { useContext, useMemo, useRef, useState } from 'react';
 import {
   CirclePause, Clock3, CookingPot, Ellipsis, FileText, FileX2, GlassWater, Sandwich, ImageOff,
-  Layers, LayoutGrid, List, LockKeyhole, Play, Puzzle, Search, SlidersHorizontal, Utensils,
+  Layers, LayoutGrid, List, LockKeyhole, Play, Puzzle, Search, Utensils,
 } from 'lucide-react';
 import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import { BotaoFiltro } from '../../ui/filtro-popup';
@@ -21,6 +21,7 @@ const anel = (tom: CorDaFaixa | null) => corDoAnel(tom) ?? 'var(--gi-neutro)';
 const farol = (l: LinhaGrade) => l.financeiro ? [l.financeiro.cmv, faixas[l.financeiro.faixa].rotulo].filter(Boolean).join(' · ') : '';
 type Filtros = typeof semFiltros;
 type Oferta = { linha: LinhaGrade; base: string | null };
+const avisoCobertura = 'Esta captura inclui apenas itens. Os complementos não foram consultados.';
 
 
 function Foto({ linha: l, base }: Oferta) {
@@ -67,7 +68,9 @@ function FiltrosGrade({ dados, atual, aplicar }: {
       {dados.vitrines.map((v, i) => <option key={v.chave} value={v.chave}>{i + 1} · {v.nome}</option>)}
     </select></label>
     {trocar ? <p>A troca de vitrine limpa os filtros e a seleção atual.</p> : dados.linhas.length > 0 && <>
-      {campo('tipo', 'Tipo', { item: 'Itens', opcao: 'Complementos' })}
+      {dados.cobertura === 'itensEComplementos'
+        ? campo('tipo', 'Tipo', { item: 'Itens', opcao: 'Complementos' })
+        : <p>{avisoCobertura}</p>}
       {campo('estado', 'Estado observado', { ativo: 'Ativos', pausado: 'Pausados', pendente: 'A confirmar' })}
       {campo('vinculo', 'Ficha técnica', { com: 'Com ficha', sem: 'Sem ficha' })}
       {dados.linhas[0].financeiro && campo('faixa', 'CMV da ficha no iFood',
@@ -108,7 +111,10 @@ function iconeCategoria(nome: string) {
 export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }: {
   dados: Grade; base: string | null; parceiro: string; categoriaInicial?: string;
 }) {
-  const [f, mudar] = useState({ ...semFiltros, categoria: categoriaInicial });
+  const [escolha, mudar] = useState({ ...semFiltros, categoria: categoriaInicial });
+  const comComplementos = dados.cobertura === 'itensEComplementos';
+  const busca = comComplementos ? 'Buscar produto ou complemento' : 'Buscar produto';
+  const f = useMemo(() => comComplementos || !escolha.tipo ? escolha : { ...escolha, tipo: '' }, [comComplementos, escolha]);
   const [modo, ver] = useState<'Grade' | 'Tabela'>('Grade');
   const [marcas, marcar] = useState<string[]>([]);
   const [aberto, abrir] = useState<{ id: string; largo: boolean } | null>(null);
@@ -154,20 +160,21 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
       <div><div className="gi-titulo"><h1>Cardápio integrado</h1>
         <span>{base ? 'Somente leitura' : 'Dados ilustrativos'}</span></div>
         <p>{selecionada?.nome ?? parceiro} · iFood</p></div>
-      {!!dados.vitrines.length && <BotaoFiltro id="gi-filtros"
-        rotulo={<><SlidersHorizontal size={22}/> Filtros{filtros ? ' · ' + filtros : ''}</>}>
+      {!!dados.vitrines.length && <BotaoFiltro id="gi-filtros">
         <FiltrosGrade dados={dados} atual={f} aplicar={aplicar}/>
       </BotaoFiltro>}
     </header>
+    {dados.cobertura === 'itens' && <p className="gi-cobertura">{avisoCobertura}</p>}
     {!dados.linhas.length ? <div className="gi-vazio">
       <Utensils/>
       <strong>{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.' : !selecionada
-        ? 'Escolha uma vitrine em Filtros.' : 'Ainda não há uma captura válida para esta vitrine.'}</strong>
+        ? 'Escolha uma vitrine em Filtro.' : dados.cobertura
+          ? 'Nenhum item nesta captura.' : 'Ainda não há uma captura válida para esta vitrine.'}</strong>
       {base && <a className={classeDeBotao('secundario')} href={base + '/fichas'}>Ver fichas técnicas</a>}
     </div> : <>
       <div className="gi-controles">
-        <label className="gi-busca"><Search/><input type="search" placeholder="Buscar produto ou complemento"
-          aria-label="Buscar produto ou complemento" value={f.busca} onChange={e => aplicar({ ...f, busca: e.target.value })}/></label>
+        <label className="gi-busca"><Search/><input type="search" placeholder={busca}
+          aria-label={busca} value={f.busca} onChange={e => aplicar({ ...f, busca: e.target.value })}/></label>
         <div className="gi-modos">{(['Grade', 'Tabela'] as const).map(m =>
           <button key={m} type="button" aria-pressed={modo === m} onClick={() => ver(m)}>
             {m === 'Grade' ? <LayoutGrid/> : <List/>}{m}</button>)}</div>
@@ -189,7 +196,8 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
         </nav>
         <div className="gi-lista">
           <div className="gi-acoes">
-            <div role="status">{linhas.length} de {dados.linhas.length} · {marcas.length} selecionados</div>
+            <div role="status">{linhas.length} de {dados.linhas.length} · {marcas.length} selecionados
+              {filtros > 0 && (filtros === 1 ? ' · 1 filtro ativo' : ' · ' + filtros + ' filtros ativos')}</div>
             {recorte && <button type="button" onClick={() => aplicar(semFiltros)}>Limpar</button>}
             <button type="button" disabled><LockKeyhole/> Pausar selecionados</button>
             <button type="button" disabled><Play/> Reativar selecionados</button>
@@ -206,7 +214,7 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
                 </button>
               </article>)}</div>
               : <div className="gi-tabela" tabIndex={0} role="region" aria-label="Ofertas do recorte"><table>
-                <thead><tr><th>Seleção</th><th>Item ou complemento</th><th>Categoria</th>
+                <thead><tr><th>Seleção</th><th>{comComplementos ? 'Item ou complemento' : 'Item'}</th><th>Categoria</th>
                   {financeiro && <><th>Preço</th><th>CMV da ficha</th></>}<th>Estado</th><th>Ficha</th></tr></thead>
                 <tbody>{linhas.map(l => <tr key={l.chave}>
                   <td>{selecionar(l)}</td><th scope="row"><button type="button" onClick={mostrar(l)}>

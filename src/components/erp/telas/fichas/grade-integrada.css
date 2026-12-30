@@ -23,9 +23,8 @@
 .gi-titulo { flex-wrap: wrap }
 .gi-titulo span, .gi-categorias b { padding: 5px 13px; border-radius: 99px; background: var(--gi-prata); font-weight: 580; font-size: clamp(13px,1.2cqw,17px) }
 .gi-topo p { margin-top: 4px; font-size: clamp(15px,1.4cqw,20px); font-weight: 520; overflow-wrap: anywhere }
-.gi-topo>button { background: var(--gi-prata); color: inherit; box-shadow: none; border: 1px solid var(--gi-borda); margin-top: 4px;
-  font-size: clamp(15px,1.38cqw,20px); font-weight: 680; min-height: 46px; border-radius: 14px; padding-inline: clamp(14px,2cqw,36px) }
-.gi-topo>button:hover,.gi button:not(:disabled):not([aria-pressed=true]):hover { background-color: var(--gi-prata) }
+.gi .gi-cobertura { margin-bottom: 16px; font-size: 14px; color: rgb(var(--ff-suave)) }
+.gi :is(.gi-controles,.gi-corpo) button:not(:disabled):not([aria-pressed=true]):hover { background-color: var(--gi-prata) }
 .gi-controles { gap: 1.55cqw; flex-wrap: wrap; font-size: clamp(15px,1.37cqw,20px); margin-bottom: clamp(16px,2.3cqw,34px) }
 .gi-busca { padding-inline: 16px; border: 1px solid var(--gi-borda); background: var(--gi-fundo); border-radius: 15px; flex: 1 1 29%; min-width: 0 }
 .ff-app .gi .gi-busca input[type=search] { padding: 0; width: 100%; min-width: 0; border: none; color: inherit; background: transparent; height: clamp(45px,3.7cqw,54px) }
@@ -128,8 +127,7 @@
   .gi-titulo { flex-direction: column; align-items: flex-start }
   .gi-topo { position: relative; display: block; margin-bottom: 12px }
   .gi-topo p { margin-top: 16px; font-size: 14px }
-  .gi-topo>button { position: absolute; right: 0; top: 28px; font-size: 14px; margin: 0; padding: 6px 10px; min-height: 44px; gap: 6px }
-  .gi-topo>button svg { width: 17px }
+  .gi-topo>button { position: absolute; right: 0; top: 28px; min-height: 44px }
   .gi-titulo span { padding: 6px 9px; font-size: 12px }
   .gi-busca { flex-basis: 100%; padding-inline: 9px }
   .gi-busca input { font-size: 16px }

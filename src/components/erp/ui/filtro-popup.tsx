@@ -18,9 +18,8 @@ import { FecharFiltro } from './limpar-filtro';
 import { Dialogo } from './Dialogo';
 import { classeDeBotao } from './estilos';
 
-export function BotaoFiltro({ id, titulo = 'Filtros', fecharAoMudar = '', rotulo, children }: {
+export function BotaoFiltro({ id, titulo = 'Filtros', fecharAoMudar = '', children }: {
   id: string;
-  rotulo?: ReactNode;
   titulo?: string;
   /** Se a navegação mudar a seleção enquanto o diálogo está aberto, descarta os campos antigos sem recriar o botão. */
   fecharAoMudar?: string;
@@ -43,7 +42,7 @@ export function BotaoFiltro({ id, titulo = 'Filtros', fecharAoMudar = '', rotulo
         aria-controls={id}
         className={classeDeBotao('primario', 'shrink-0 sm:!min-h-11')}
       >
-        {rotulo ?? 'Filtro'}
+        Filtro
       </button>
       {/* Ao avançar com Tab, reserve a altura do rodapé de ações e uma folga para o anel de foco. */}
       <Dialogo id={id} aberto={aberto} aoFechar={fechar} titulo={titulo} voltarPara={botao} className="w-[min(36rem,calc(100vw-2rem))] scroll-pb-20">
