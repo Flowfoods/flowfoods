@@ -161,8 +161,8 @@ describe('Catalog V2 · cobertura e titularidade da ocorrência', () => {
 
   it('um identificador de contexto de opção não identifica opções distintas', () => {
     const dados = exemplo();
-    const [a,b] = dados.categorias[0].detalhes[0].options;
-    for (const o of [a,b]) Object.assign(o, { contextModifiers: [{ catalogContext: 'DEFAULT', optionContextId: id(501) }] });
+    const [a, b] = dados.categorias[0].detalhes[0].options;
+    for (const o of [a, b]) Object.assign(o, { contextModifiers: [{ catalogContext: 'DEFAULT', optionContextId: id(501) }] });
     expect(() => lerProjecaoCardapio(origem, dados)).toThrow(ErroContratoCatalog);
   });
 
@@ -175,4 +175,3 @@ describe('Catalog V2 · cobertura e titularidade da ocorrência', () => {
     expect(resultado.ofertas[0].opcoes.filter(o => o.opcaoId === id(30)).map(o => o.grupoId)).toEqual([id(20), id(21)]);
   });
 });
-
