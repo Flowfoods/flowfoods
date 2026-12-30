@@ -6,6 +6,7 @@ import { FAIXAS_DO_CMV } from '@/lib/erp/cmv-faixas-campos';
 import { formatarDinheiro } from '@/lib/erp/unidades';
 import { Dialogo } from '../../ui/Dialogo';
 import { BotaoFiltro } from '../../ui/filtro-popup';
+import { RodapeDoFiltro } from '../../ui/filtros';
 import { FecharFiltro } from '../../ui/limpar-filtro';
 import { classeDeBotao } from '../../ui/estilos';
 import { Aviso, Painel } from '../../ui/superficies';
@@ -49,6 +50,7 @@ function Filtros({ linhas, inicial, selecao, aplicar }: {
         contribuicao: Math.round(Number(f.get('margem')) * 100),
       } });
     }}>
+      <button type="button" className={classeDeBotao('secundario', 'justify-self-end')} onClick={() => confirmar({ filtro: {}, cortes: inicial })}>Limpar</button>
       <div className="grid gap-3 sm:grid-cols-2">
         <label>Mix mínimo (%)<input className={campo} name="mix" type="number" required min={0} max={100} step="0.01" defaultValue={selecao.cortes.mixBp / 100} /></label>
         <label>Contribuição (R$)<input className={campo} name="margem" type="number" required min={-1000000} max={1000000} step="0.01" defaultValue={selecao.cortes.contribuicao / 100} /></label>
@@ -66,10 +68,7 @@ function Filtros({ linhas, inicial, selecao, aplicar }: {
         </fieldset>;
       })}
       {erro && <p role="alert">{erro}</p>}
-      <div className="sticky bottom-0 flex justify-end gap-2 bg-painel py-2">
-        <button type="button" className={classeDeBotao()} onClick={() => confirmar({ filtro: {}, cortes: inicial })}>Limpar</button>
-        <button className={classeDeBotao('primario')}>Aplicar</button>
-      </div>
+      <RodapeDoFiltro />
     </form>
   );
 }
