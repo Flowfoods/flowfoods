@@ -692,6 +692,7 @@ model ParceiroFlow {
   erpComandosCozinhaTest       ComandoCozinhaTest[]
   erpOperacoesReviewTest       OperacaoReviewTest[]
   erpCotacoesShippingTest      CotacaoShippingTest[]
+  erpPedidosOutsideTest        PedidoOutsideTest[]
   erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
   erpLiberacoesDeModulo       LiberacaoDeModulo[]
@@ -2797,6 +2798,48 @@ model OperacaoReviewTest {
 
   @@index([parceiroId, situacao, solicitadoEm], map: "OperacaoReviewTest_fila_idx")
   @@index([parceiroId, sugestaoId, solicitadoEm], map: "OperacaoReviewTest_caso_idx")
+}
+
+// Um cenário por loja de teste. Cotação e criação exigem duas autorizações separadas.
+model PedidoOutsideTest {
+  id             String       @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lojaId         String
+  conexaoId      String
+  moduloId       String
+  marcaId        String?
+  appId          String
+  merchantId     String
+  usuarioId      String
+  ponto          String
+  cenario        String
+  referencia     String
+  janelaId       String?
+  pedidoId       String?  @db.Uuid
+  envioEm        DateTime? @db.Timestamptz(3)
+  autorizaEm     DateTime? @db.Timestamptz(3)
+  situacao       String    @default("COTANDO")
+  solicitadoEm   DateTime  @default(now()) @db.Timestamptz(3)
+  limiteEm       DateTime  @default(now()) @db.Timestamptz(3)
+  posse          String?   @db.Uuid
+  concluidoEm    DateTime? @db.Timestamptz(3)
+  http           Int?
+  motivo         String?
+  cotacaoId      String?   @db.Uuid
+  criadaEm       DateTime? @db.Timestamptz(3)
+  expiraEm       DateTime? @db.Timestamptz(3)
+  distanciaMetros Int?
+  minSegundos    Int?
+  maxSegundos    Int?
+  liquidoCentavos Int?
+
+  @@unique([parceiroId, appId, merchantId, cenario], map: "PedidoOutsideTest_unica")
+  @@unique([parceiroId, appId, merchantId, janelaId], map: "PedidoOutsideTest_janela")
+  @@unique([parceiroId, appId, merchantId, pedidoId], map: "PedidoOutsideTest_pedido")
+  @@unique([parceiroId, appId, merchantId, cotacaoId], map: "PedidoOutsideTest_cotacao")
+  @@index([parceiroId, lojaId, solicitadoEm], map: "PedidoOutsideTest_loja_idx")
+  @@index([parceiroId, situacao, solicitadoEm], map: "PedidoOutsideTest_fila_idx")
 }
 
 // Uma leitura solicitada manualmente na Central, sem endereço de cliente nem autorização de despacho.
