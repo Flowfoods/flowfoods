@@ -24,11 +24,24 @@ type Consulta = {
 export async function lerItensPausados(
   ctx: ContextoDoParceiro, filtro: { loja?: unknown; fonte?: unknown },
 ): Promise<Consulta> {
-  const { parceiro, cliente, alcance } = ctx;
   const vazio: Consulta = { opcoes: [], selecionada: null, observadoEm: null, resumo: null };
-  if (parceiro.id !== cliente.parceiroId || parceiro.status !== 'ATIVO' || parceiro.homologacaoDeIntegracao
-      || alcance.nivel === 'FLOWFOODS' || !pode(alcance, 'integracao.ver') || !pode(alcance, 'fichas.ver')) return vazio;
+  if (ctx.alcance.nivel === 'FLOWFOODS') return vazio;
   const { loja, fonte } = filtro;
+  const { modulos, opcoes } = await listarVitrinesCatalog(ctx, loja);
+  const indice = fonte === undefined && opcoes.length === 1 ? 0 : opcoes.findIndex(o => o.fonte === fonte);
+  if (indice < 0) return { ...vazio, opcoes };
+
+  const modulo = modulos[indice];
+  const leitura = await lerPausasDaCaptura(ctx, modulo.id, modulo.conexao.lojaId);
+  return { ...vazio, opcoes, selecionada: opcoes[indice].fonte, ...leitura };
+}
+
+export async function listarVitrinesCatalog(ctx: ContextoDoParceiro, loja?: unknown) {
+  const { parceiro, cliente, alcance } = ctx;
+  const vazio = { modulos: [], opcoes: [] };
+  if (parceiro.id !== cliente.parceiroId || parceiro.status !== 'ATIVO' || parceiro.homologacaoDeIntegracao
+      || !pode(alcance, 'integracao.ver') || !pode(alcance, 'fichas.ver')) return vazio;
+
   if (loja !== undefined && (typeof loja !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(loja)
       || !pode(alcance, 'integracao.ver', { lojaId: loja }))) return vazio;
   if (!await moduloLiberado(cliente, 'integracao')) return vazio;
@@ -53,10 +66,5 @@ export async function lerItensPausados(
     fonte: createHash('sha256').update(JSON.stringify([parceiro.id, conexao.lojaId, id])).digest('hex'),
     loja: conexao.loja.nome, vitrine: conexao.nomeExterno,
   }));
-  const indice = fonte === undefined && opcoes.length === 1 ? 0 : opcoes.findIndex(o => o.fonte === fonte);
-  if (indice < 0) return { ...vazio, opcoes };
-
-  const modulo = modulos[indice];
-  const leitura = await lerPausasDaCaptura(ctx, modulo.id, modulo.conexao.lojaId);
-  return { ...vazio, opcoes, selecionada: opcoes[indice].fonte, ...leitura };
+  return { modulos, opcoes };
 }
