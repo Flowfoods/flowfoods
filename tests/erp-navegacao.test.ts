@@ -52,7 +52,7 @@ const proprio = (permissoes: string[]) => alcance({ perfilBase: null, perfilProp
 
 // 3.1: Produção virou área. 3.4: Etiquetas também. Decisão 539 (25/11/2026): "Cadastros e Cardápio" virou Ficha Técnica, os
 // Insumos foram para Estoque e Integração virou área própria. A P-03 abre sua Central para quem tem a permissão de leitura.
-const AREAS = ['Ficha Técnica', 'Compras e Fornecedores', 'Estoque e Movimentações', 'Produção', 'Etiquetas', 'Faturamento e DRE', 'Integração', 'Rede e Equipe'];
+const AREAS = ['Cardápio', 'Compras e Fornecedores', 'Estoque e Movimentações', 'Produção', 'Etiquetas', 'Faturamento e DRE', 'Integração', 'Rede e Equipe'];
 // O catálogo "Em breve" fica depois das áreas em uso. Só o público autorizado
 // o enxerga (hoje, o nível 1); para as pessoas do parceiro não há módulo futuro na navegação.
 const FUTUROS: string[] = [
@@ -73,7 +73,7 @@ describe('UX.9 · papéis × áreas, abas e ações', () => {
   it('Dono vê oito áreas, as abas permitidas e as dez ações', () => {
     expect(emUso(DONO).map((m) => m.nome)).toEqual(AREAS);
     expect(abasPorArea(DONO)).toEqual({
-      'Ficha Técnica': ['Fichas técnicas', 'Precificação'],
+      'Cardápio': ['Fichas técnicas', 'Precificação'],
       'Compras e Fornecedores': ['Compras', 'Notas recebidas', 'Orçamento', 'Fornecedores', 'Histórico do insumo', 'Compras do período', 'Comparar fornecedores', 'Comparar períodos'],
       'Estoque e Movimentações': ['Visão geral', 'Contagens', 'Requisições', 'Divergências', 'Insumos', 'Consumo e conciliação'],
       Produção: ['Lista do dia', 'Tarefas', 'Lotes', 'Histórico', 'Indicadores'],
@@ -83,7 +83,7 @@ describe('UX.9 · papéis × áreas, abas e ações', () => {
       'Rede e Equipe': ['Lojas e marcas', 'Equipe', 'Histórico', 'Seu acesso'],
     });
     expect(acoesPorArea(DONO)).toEqual({
-      'Ficha Técnica': ['Nova ficha', 'Importar planilha'],
+      'Cardápio': ['Nova ficha', 'Importar planilha'],
       'Compras e Fornecedores': ['Lançar nota', 'Importar XML', 'Novo fornecedor'],
       'Estoque e Movimentações': ['Novo insumo'],
       Produção: ['Nova produção'],
@@ -99,7 +99,7 @@ describe('UX.9 · papéis × áreas, abas e ações', () => {
 
   it('Gerente (rede): Precificação visível (ver preços), sem Equipe; ações de cadastro e de compra', () => {
     expect(abasPorArea(GERENTE)).toEqual({
-      'Ficha Técnica': ['Fichas técnicas', 'Precificação'],
+      'Cardápio': ['Fichas técnicas', 'Precificação'],
       'Compras e Fornecedores': ['Compras', 'Notas recebidas', 'Orçamento', 'Fornecedores', 'Histórico do insumo', 'Compras do período', 'Comparar fornecedores', 'Comparar períodos'],
       'Estoque e Movimentações': ['Visão geral', 'Contagens', 'Requisições', 'Divergências', 'Insumos', 'Consumo e conciliação'],
       Produção: ['Lista do dia', 'Tarefas', 'Lotes', 'Histórico', 'Indicadores'],
@@ -119,9 +119,9 @@ describe('UX.9 · papéis × áreas, abas e ações', () => {
   });
 
   it('Operador: sem a área Compras, sem Precificação, sem Divergências, e a única ação dele é planejar a produção', () => {
-    expect(emUso(OPERADOR).map((m) => m.nome)).toEqual(['Ficha Técnica', 'Estoque e Movimentações', 'Produção', 'Etiquetas', 'Rede e Equipe']);
+    expect(emUso(OPERADOR).map((m) => m.nome)).toEqual(['Cardápio', 'Estoque e Movimentações', 'Produção', 'Etiquetas', 'Rede e Equipe']);
     expect(abasPorArea(OPERADOR)).toEqual({
-      'Ficha Técnica': ['Fichas técnicas'],
+      'Cardápio': ['Fichas técnicas'],
       'Estoque e Movimentações': ['Visão geral', 'Contagens', 'Requisições', 'Insumos', 'Consumo e conciliação'],
       // 3.3: a cozinha pega as tarefas e lê o histórico; os indicadores por pessoa são da gerência.
       Produção: ['Lista do dia', 'Tarefas', 'Lotes', 'Histórico'],
@@ -313,7 +313,7 @@ describe('UX.9 · hub: um card por área, nunca uma ação', () => {
     const uso = cartoes(secao(html(OPERADOR), 'Em uso'));
     expect(uso).toHaveLength(5);
     const t = uso.map(texto);
-    expect(t[0]).toContain('Ficha Técnica');
+    expect(t[0]).toContain('Cardápio');
     expect(t[0]).toContain('Receita, custo por porção e preço de venda');
     expect(abasDoCartao(uso[0]).map((a) => a.rotulo)).toEqual(['Fichas técnicas']);
     expect(abasDoCartao(uso[1]).map((a) => a.rotulo)).toEqual(['Visão geral', 'Contagens', 'Requisições', 'Insumos', 'Consumo e conciliação']);
@@ -356,11 +356,11 @@ describe('UX.9 · hub: um card por área, nunca uma ação', () => {
 
   it('Operador não vê a área Compras no hub; perfil sem aba de uma área não a vê', () => {
     expect(texto(secao(html(OPERADOR), 'Em uso'))).not.toContain('Compras e Fornecedores');
-    expect(texto(secao(html(proprio(['lojas.ver'])), 'Em uso'))).not.toContain('Ficha Técnica');
+    expect(texto(secao(html(proprio(['lojas.ver'])), 'Em uso'))).not.toContain('Cardápio');
     // Perfil mínimo: nenhuma seção de futuros, e área que a pessoa não pode ver não aparece disfarçada de "Em breve".
     expect(secao(html(proprio(['lojas.ver'])), 'Em breve')).toBe('');
     expect(secao(html(OPERADOR), 'Em breve')).toBe('');
-    expect(texto(html(proprio(['lojas.ver'])))).not.toMatch(/Em breve|Compras e Fornecedores|Ficha Técnica|Faturamento e DRE|Integração/);
+    expect(texto(html(proprio(['lojas.ver'])))).not.toMatch(/Em breve|Compras e Fornecedores|Cardápio|Faturamento e DRE|Integração/);
   });
 
   it('nível 1 vê oito cards sob a base do parceiro com Cadastro em Rede e Equipe', () => {
@@ -837,4 +837,44 @@ it('a Consultoria conserva sua chave e seu ícone e só aparece no ERP com liber
   }));
   const nivel1 = comParceiroAtual(navegacaoDoNivel1(), '/rodolfo/erp/v/consultoria-delivery', [{ slug: 'v', nome: 'V' }]);
   expect(telasDaNavegacao(nivel1)).toContainEqual(expect.objectContaining({ href: '/rodolfo/erp/v/consultoria-delivery' }));
+});
+
+const abasCardapio = [
+  ['integrado', 'Cardápio integrado'],
+  ['disponibilidade', 'Disponibilidade'],
+  ['engenharia', 'Engenharia de cardápio'],
+] as const;
+
+describe('Cardápio · mesma área e guardas nos dois níveis', () => {
+  const todos = TODOS_OS_MODULOS_COM_LIBERACAO;
+  const nav = navegacaoDoParceiro(DONO, todos);
+  const barney = comParceiroAtual(navegacaoDoNivel1(), '/rodolfo/erp/v/fichas', [{ slug: 'v', nome: 'V' }]);
+  const rotulos = (a: Alcance) => modulosDoParceiro(a, '/erp', todos)
+    .find(m => m.chave === 'cadastros')?.grupos.flatMap(g => g.itens.map(i => i.rotulo)) ?? [];
+
+  it('preserva a entrada, a chave salva e os nomes anteriores na busca', () => {
+    expect(nav.modulos[0]).toMatchObject({ nome: 'Cardápio', chave: 'cadastros', href: '/erp/fichas' });
+    expect(rotulos(DONO)).toEqual(['Fichas técnicas', 'Precificação', ...abasCardapio.map(([, nome]) => nome)]);
+    expect(itemAtivo(nav, '/erp/fichas')?.item.termos).toEqual(expect.arrayContaining(['Cadastros', 'Ficha Técnica']));
+  });
+
+  it('exige fichas, integração liberada e acesso financeiro para a matriz', () => {
+    expect(rotulos(proprio(['integracao.ver']))).toEqual([]);
+    expect(rotulos(proprio(['fichas.ver']))).toEqual(['Fichas técnicas']);
+    expect(rotulos(proprio(['integracao.ver', 'fichas.ver']))).toEqual(['Fichas técnicas', 'Cardápio integrado', 'Disponibilidade']);
+    expect(abasPorArea(DONO)['Cardápio']).toEqual(['Fichas técnicas', 'Precificação']);
+  });
+
+  it.each(abasCardapio)('ativa e protege /fichas/%s nos dois níveis', (rota, nome) => {
+    for (const [n, base] of [[nav, '/erp'], [barney, '/rodolfo/erp/v']] as const) {
+      expect(itemAtivo(n, base + '/fichas/' + rota)?.item).toMatchObject({ area: 'Cardápio', rotulo: nome });
+    }
+    for (const pasta of ['erp', 'rodolfo/(painel)/erp/[slug]']) {
+      const pagina = readFileSync(join('src/app', pasta, 'fichas', rota, 'page.tsx'), 'utf8');
+      expect(pagina).toContain("'fichas.ver'");
+      expect(pagina).toContain("'integracao.ver'");
+      if (rota === 'engenharia') expect(pagina).toContain("'precos.ver'");
+      if (pasta === 'erp') expect(pagina).toContain("moduloLiberado(ctx.cliente, 'integracao')");
+    }
+  });
 });

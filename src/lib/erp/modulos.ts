@@ -194,7 +194,7 @@ interface Tela extends ItemNav {
   /** null = livre; lista = qualquer uma delas (1.8: requisições = quem pede OU quem atende). */
   permissao: Permissao | readonly Permissao[] | null;
   /** I.1a: além de `permissao`, a pessoa também precisa desta (sem "ver insumos" ninguém vê a área só por poder classificar). */
-  tambem?: Permissao;
+  tambem?: Permissao | readonly Permissao[];
   /** INT-1.8 (decisão 491): a aba só aparece com este módulo liberado para o parceiro (decisão 482). */
   modulo?: ModuloComLiberacao;
   /**
@@ -279,16 +279,13 @@ function areasConstruidas(base: string, nivel1: boolean): DefinicaoDeArea[] {
   }
   return [
     {
-      // Decisão 539 (reorganização aprovada em 25/11/2026): "Cadastros e Cardápio" passa a se chamar Ficha Técnica e os
-      // Insumos vão para Estoque. A chave continua `cadastros`: é a que a barra de Módulos guarda (decisão 536), e a
-      // escolha salva de quem já tinha a área na barra não se perde. A ficha usa os mesmos insumos e custos, do mesmo
-      // cadastro: nada foi copiado, recadastrado ou recalculado.
+      // A barra salva a chave cadastros (536). O nome mudou, os insumos continuam em Estoque (539).
       chave: 'cadastros',
-      nome: 'Ficha Técnica',
+      nome: 'Cardápio',
       subtitulo: 'Receita, custo por porção e preço de venda',
       resumo: 'Fichas e preços',
       // O nome antigo continua achando a área na busca (⌘K e janela de Módulos).
-      termos: ['Cadastros', 'Cardápio'],
+      termos: ['Cadastros', 'Ficha Técnica'],
       icone: 'fichas',
       cor: COR.fichas,
       grupos: [
@@ -310,6 +307,33 @@ function areasConstruidas(base: string, nivel1: boolean): DefinicaoDeArea[] {
               icone: 'canais',
               subtitulo: 'Loja, delivery e iFood: o que entra no custo de cada um',
               permissao: 'precos.ver',
+            },
+            {
+              href: `${base}/fichas/integrado`,
+              rotulo: 'Cardápio integrado',
+              icone: 'categorias',
+              subtitulo: 'Produtos e complementos por vitrine',
+              permissao: 'integracao.ver',
+              tambem: 'fichas.ver',
+              modulo: 'integracao',
+            },
+            {
+              href: `${base}/fichas/disponibilidade`,
+              rotulo: 'Disponibilidade',
+              icone: 'periodos',
+              subtitulo: 'Itens pausados e previsão de retorno',
+              permissao: 'integracao.ver',
+              tambem: 'fichas.ver',
+              modulo: 'integracao',
+            },
+            {
+              href: `${base}/fichas/engenharia`,
+              rotulo: 'Engenharia de cardápio',
+              icone: 'metricas',
+              subtitulo: 'Popularidade e contribuição por produto',
+              permissao: 'integracao.ver',
+              tambem: ['fichas.ver', 'precos.ver'],
+              modulo: 'integracao',
             },
           ],
         },
@@ -866,7 +890,8 @@ export function telaSeuAcesso(base = '/erp'): ItemNav {
 }
 
 function liberada(alcance: Alcance, t: Tela) {
-  if (t.tambem && !pode(alcance, t.tambem)) return false;
+  const adicionais = typeof t.tambem === 'string' ? [t.tambem] : t.tambem;
+  if (adicionais?.some(p => !pode(alcance, p))) return false;
   return t.permissao === null || (typeof t.permissao === 'string' ? pode(alcance, t.permissao) : t.permissao.some((p) => pode(alcance, p)));
 }
 

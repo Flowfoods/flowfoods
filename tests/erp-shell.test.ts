@@ -87,7 +87,7 @@ describe('ERP 1.1 · menu e hub do parceiro só com o que o alcance libera', () 
     const a = alcance({ perfilBase: 'DONO' });
     // A P-03 inclui a Central informativa de Integrações no menu do Dono.
     expect(modulosDoParceiro(a, '/erp', NENHUM_MODULO_LIBERADO).filter((m) => m.href).map((m) => m.nome)).toEqual([
-      'Ficha Técnica',
+      'Cardápio',
       'Compras e Fornecedores',
       'Estoque e Movimentações',
       'Produção',
@@ -328,6 +328,9 @@ describe('ERP 1.1 · menu e hub do parceiro só com o que o alcance libera', () 
     expect(h).toEqual([
       '/rodolfo/erp/valentins/fichas',
       '/rodolfo/erp/valentins/fichas/canais',
+      '/rodolfo/erp/valentins/fichas/integrado',
+      '/rodolfo/erp/valentins/fichas/disponibilidade',
+      '/rodolfo/erp/valentins/fichas/engenharia',
       '/rodolfo/erp/valentins/compras',
       '/rodolfo/erp/valentins/compras/recebidas',
       '/rodolfo/erp/valentins/compras/orcamento',
@@ -416,7 +419,7 @@ describe('ERP 1.1 · nível 1: o Barney antigo vira módulo do mesmo shell', () 
     expect(dentro.inicio).toMatchObject({ href: base, titulo: 'Áreas da Rede', termos: ['Analytics'] });
     const comTela = dentro.modulos.filter((m) => m.href);
     expect(comTela.map((m) => m.nome)).toEqual([
-      'Ficha Técnica',
+      'Cardápio',
       'Compras e Fornecedores',
       'Estoque e Movimentações',
       'Produção',
