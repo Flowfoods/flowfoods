@@ -69,6 +69,43 @@ describe('Resumo diário de disponibilidade · simulação', () => {
     expect(() => fila().preparar(destino, { ...resumo, lojas: [{ ...loja, pausas: [pausa, pausa] }] }, agora)).toThrow();
   });
 
+  it.each([
+    { ocorrenciaId: 'oferta-9' },
+    { retorno: '2027-12-30T01:00:00-03:00' },
+    { retorno: '2026-12-30T01:00:50-03:00' },
+  ])('exige revisão se a origem mudar sem alterar o texto da prévia %#', campos => {
+    const caixa = fila();
+    const fonte = { ...resumo, lojas: [{ ...loja, pausas: [{ ...pausa }] }] };
+    const inicial = caixa.preparar(destino, fonte, agora);
+    Object.assign(fonte.lojas[0].pausas[0], campos);
+    expect(fila().preparar(destino, fonte, agora).html).toBe(inicial.html);
+    expect(() => caixa.preparar(destino, fonte, agora)).toThrow();
+    expect(caixa.historico(destino, inicial.chave)).toHaveLength(1);
+    expect(caixa.preparar(destino, { ...resumo, lojas: [{ ...loja, pausas: [pausa] }] }, agora)).toEqual(inicial);
+  });
+
+  it('não troca ocorrências de mesmo nome entre lojas do consolidado', () => {
+    const caixa = fila();
+    const lojas = completo.lojas.map((l, i) => ({ ...l, pausas: [{ ...pausa, ocorrenciaId: 'oferta-' + i }] }));
+    const inicial = caixa.preparar(admin, { ...resumo, lojas }, agora);
+    const trocadas = lojas.map((l, i) => ({ ...l, pausas: lojas[1 - i].pausas }));
+    expect(() => caixa.preparar(admin, { ...resumo, lojas: trocadas }, agora)).toThrow();
+    expect(caixa.historico(admin, inicial.chave)).toHaveLength(1);
+  });
+
+  it('aceita a mesma fonte em outra ordem inclusive com empates, sem expor identificadores ou alterar a entrada', () => {
+    const caixa = fila();
+    const outra = { ...pausa, ocorrenciaId: 'oferta-2', nome: 'Outra' };
+    const lojas = [{ ...loja, pausas: [outra, pausa] }, completo.lojas[1]];
+    const original = structuredClone(lojas);
+    const inicial = caixa.preparar(admin, { ...resumo, lojas }, agora);
+    const reordenadas = [lojas[1], { ...loja, pausas: [pausa, outra] }];
+    expect(caixa.preparar(admin, { ...resumo, lojas: reordenadas }, agora)).toEqual(inicial);
+    expect(lojas).toEqual(original);
+    expect(JSON.stringify(inicial)).not.toContain('oferta-');
+    expect(caixa.historico(admin, inicial.chave)).toHaveLength(1);
+  });
+
   it('separa aceite de entrega, exige recibo e ignora repetição da mesma tentativa', () => {
     const caixa = fila();
     const { chave } = caixa.preparar(destino, resumo, agora);

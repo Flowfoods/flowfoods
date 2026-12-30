@@ -105,9 +105,12 @@ type Evento = z.infer<typeof evento>;
 type Registro = Evento | { estado: 'NA_FILA'; tentativa: 0; em: string };
 type Entrada = {
   destino: ReturnType<typeof autorizar>;
+  fonte: z.infer<typeof resumo>;
   previa: { chave: string; html: string; assunto: string };
   historico: Registro[];
 };
+
+const porId = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 /**
  * Uma instância por ensaio. A chave separa loja e consolidado e não muda com
@@ -128,16 +131,20 @@ export class CaixaDiariaSimulada {
   preparar(destinatario: DestinoDiario, fonte: unknown, em: string) {
     const d = autorizar(destinatario);
     const dados = resumo.parse(fonte);
+    // Ordenar a cópia validada. O ID também desempata pausas com a mesma frequência.
+    dados.lojas.sort((a, b) => porId(a.lojaId, b.lojaId));
+    for (const l of dados.lojas) l.pausas.sort((a, b) => porId(a.ocorrenciaId, b.ocorrenciaId));
     const conteudo = renderizar(d, dados);
     const chave = JSON.stringify([d.parceiroId, d.pessoaId, dados.dia, d.papel === 'ADMIN' ? null : d.lojas[0]]);
     if (!this.entradas.has(chave)) {
       this.entradas.set(chave, {
-        destino: d, previa: { chave, ...conteudo },
+        destino: d, fonte: dados, previa: { chave, ...conteudo },
         historico: [{ estado: 'NA_FILA', tentativa: 0, em: instante.parse(em) }],
       });
     }
-    const { previa } = this.obter(destinatario, chave);
-    // Não devolver parabéns antigos se uma reconsulta perdeu cobertura.
+    const { previa, fonte: anterior } = this.obter(destinatario, chave);
+    // O HTML omite identificadores e parte do horário. Não reutilizar uma prévia de outra origem.
+    exigir(isDeepStrictEqual(anterior, dados));
     exigir(previa.html === conteudo.html && previa.assunto === conteudo.assunto);
     return { ...previa };
   }
