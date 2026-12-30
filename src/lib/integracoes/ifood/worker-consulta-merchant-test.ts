@@ -7,6 +7,8 @@ import { appPorId } from '../core/apps';
 import { armazemDoBanco } from '../core/armazem-token';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { encerrarConsultasMerchantVencidas, resultadoMerchantTest } from '../core/consulta-merchant-test';
+import { concluirCiclo, reservarCiclo, salvarBackupCiclo, vigenteCiclo } from '../core/ciclo-merchant-test';
+import { executarCicloMerchantTest } from './executar-ciclo-merchant-test';
 import { consultarPainelMerchantTest, type ResultadoPainelMerchantTest } from './consultar-painel-merchant-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { transporteFetch, type Transporte } from './transporte';
@@ -91,7 +93,33 @@ export async function processarUmaConsultaMerchantTest(parceiroId: string, d: De
   await concluir(cliente, tarefa, d, resultado);
 }
 
-/** Apenas a fila local é verificada em segundo plano. Cada lote de GET requer uma solicitação do administrador. */
+/** Uma só posse, tanto no ensaio como na recuperação. A expiração nunca redispara uma escrita. */
+export async function processarUmCicloMerchantTest(parceiroId: string, d: Dependencias, banco?: PrismaClient) {
+  if (!ativo(d)) return;
+  const cliente = doParceiro(parceiroId, banco);
+  const r = await reservarCiclo(cliente);
+  if (!r) return;
+  let revogada = false;
+  const transporte: Transporte = async pedido => {
+    if (!ativo(d) || !await vigenteCiclo(cliente, r)) revogada = true;
+    const restante = r.limiteEm.getTime() - Date.now();
+    if (revogada || restante < 1000 || !ativo(d)) {
+      revogada = true;
+      throw new Error('Ciclo Merchant interrompido.');
+    }
+    return d.transporte({ ...pedido, tempoMaximoMs: Math.min(restante, pedido.tempoMaximoMs, 10_000) });
+  };
+  const resultado = await executarCicloMerchantTest({
+    origem: { ambiente: 'TEST', parceiroId: r.parceiroId, lojaId: r.lojaId, appId: r.appId,
+      conexaoId: r.conexaoId, merchantId: r.merchantId, marcaId: r.marcaId, marcaAtiva: true },
+    acao: r.acao, dia: r.dia, conflito: r.conflito, backup: r.backup,
+    salvar: b => salvarBackupCiclo(cliente, r, b),
+  }, { ...d, transporte, repetirTokenAposLimite: false });
+  await concluirCiclo(cliente, r, revogada || !ativo(d)
+    ? { situacao: 'RECUPERAR', motivo: 'origem-indisponivel', passos: [] } : resultado);
+}
+
+/** Apenas filas locais são verificadas em segundo plano. Cada operação exige ação explícita do administrador. */
 export async function executarRotinaMerchantTest(signal: AbortSignal, aoFalhar: () => void) {
   let ultimo = '';
   while (!signal.aborted) {
@@ -102,9 +130,11 @@ export async function executarRotinaMerchantTest(signal: AbortSignal, aoFalhar: 
           select: { id: true }, orderBy: { id: 'asc' },
         });
         ultimo = parceiro?.id ?? '';
-        if (parceiro) await processarUmaConsultaMerchantTest(parceiro.id, {
-          env: process.env, signal, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch,
-        });
+        if (parceiro) {
+          const d = { env: process.env, signal, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch };
+          await processarUmCicloMerchantTest(parceiro.id, d);
+          await processarUmaConsultaMerchantTest(parceiro.id, d);
+        }
       }
     } catch { aoFalhar(); }
     await esperar(5_000, undefined, { signal }).catch((erro: unknown) => { if (!signal.aborted) throw erro; });
