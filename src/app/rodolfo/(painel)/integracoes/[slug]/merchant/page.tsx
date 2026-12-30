@@ -10,6 +10,8 @@ import { moduloLiberado } from '@/lib/erp/liberacao';
 import { COR } from '@/lib/erp/modulos';
 import { filtroDeLojas } from '@/lib/erp/permissoes';
 import { lerConsultaMerchantTest } from '@/lib/integracoes/core/consulta-merchant-test';
+import { lerCicloMerchantTest } from '@/lib/integracoes/core/ciclo-merchant-test';
+import { EnsaiosMerchant } from './ensaios';
 import { FormConsultaMerchantTest } from './form-consulta';
 import { ReciboMerchant } from './recibo';
 
@@ -32,6 +34,7 @@ export default async function MerchantNoNivel1(props: {
   if (lojaId !== undefined && !loja) notFound();
   if (loja) exigirPermissao(ctx, 'integracao.ver', { lojaId: loja.id });
   const leitura = loja ? await lerConsultaMerchantTest(ctx, loja.id) : null;
+  const ciclo = loja && leitura ? await lerCicloMerchantTest(ctx, loja.id) : null;
   const recibo = leitura?.recibo;
   // O worker encerra a reserva vencida antes de aceitar um novo pedido.
   const aguardando = recibo?.situacao === 'PENDENTE';
@@ -69,5 +72,8 @@ export default async function MerchantNoNivel1(props: {
       </div>
     </Painel>
     {loja && recibo && <ReciboMerchant recibo={recibo} base={base} lojaId={loja.id} />}
+    {loja && leitura && ciclo && <EnsaiosMerchant ciclo={ciclo} base={base} slug={parceiro.slug}
+      lojaId={loja.id} nomeLoja={loja.nome} merchantFinal={leitura.merchantFinal}
+      habilitado={ctx.podeEscrever && !ctx.bloqueio && !cliente.somenteLeitura} />}
   </div>;
 }
