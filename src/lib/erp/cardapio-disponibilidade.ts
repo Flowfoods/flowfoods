@@ -50,6 +50,8 @@ export function validarAcesso(a: Escopo, op: Operador) {
     && pode(op.alcance, 'fichas.ver') && pode(op.alcance, 'integracao.ver', { lojaId: a.loja }));
 }
 
+const IDENTIFICACAO_INSUFICIENTE = 'identificação insuficiente';
+
 // A agenda de laboratório usa a vitrine sintética do operador. A chave da
 // ocorrência é opaca e não resolve um empate entre dois nomes visíveis.
 function identificar(linhas: LinhaGrade[], vitrine: string) {
@@ -65,7 +67,7 @@ function identificar(linhas: LinhaGrade[], vitrine: string) {
   });
   return dados.map(({ l, destino, normalizado, incompleto }) => {
     const s = ler(l);
-    if (incompleto || nomes.get(normalizado) !== 1) s.impedimentos.push('identificação insuficiente');
+    if (incompleto || nomes.get(normalizado) !== 1) s.impedimentos.push(IDENTIFICACAO_INSUFICIENTE);
     return { ...s, destino, chave: l.chave, nome: l.nome, opcao: !!l.grupo };
   });
 }
@@ -135,10 +137,10 @@ function relogio(a: Agenda, op: Operador, provas: Prova[]) {
       const referencia = 'Retorno programado · aviso ' + (a.avisos.length + 1);
       const titulo = referencia + ' · ' + i.destino;
       const detalhe = 'Retorno previsto para ' + new Date(i.retorno).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (Brasília).';
-      const href = '/erp/fichas/disponibilidade?vitrine=' + encodeURIComponent(a.vitrine);
+      const url = '/erp/fichas/disponibilidade';
       a.avisos.push({ id, ciclo: i.ciclo, chave: i.chave, destinatario: op.usuario, criadoEm: agora, caixa: true,
-        notificacao: { titulo, detalhe, href },
-        push: { title: referencia, body: detalhe + ' Confira a oferta no ERP.', url: href },
+        notificacao: { titulo, detalhe, href: url + '?vitrine=' + encodeURIComponent(a.vitrine) },
+        push: { title: referencia, body: detalhe + ' Confira a oferta no ERP.', url },
         publico: { area: 'ERP', parceiroId: a.parceiro, lojaId: a.loja, permissao: 'integracao.ver', modulo: 'integracao' } });
     }
   }
@@ -168,7 +170,10 @@ export function simular(anterior: Agenda, op: Operador, agora: number, acao: Aca
           i.revisar = true;
           continue;
         }
-        if (l.pendente) { i.revisar = true; continue; }
+        if (l.pendente || s.impedimentos.includes(IDENTIFICACAO_INSUFICIENTE)) {
+          i.revisar = true;
+          continue;
+        }
         if (s.pausado !== i.pausado) transicao(a, i, op.usuario, s.pausado, 'Mudança observada', null, 'OBSERVACAO');
         else if (i.retorno !== null && i.impedimentos.length) i.revisar = true;
       }

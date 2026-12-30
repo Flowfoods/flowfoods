@@ -64,6 +64,27 @@ describe('Disponibilidade em simulação sem transporte', () => {
     expect(parcial.eventos).toEqual([]);
   });
 
+  it('preserva as duas pausas se só uma opção mudar de prato e os nomes coincidirem', () => {
+    const a = passo(agendarBacon(), aviso, relogio);
+    const b = passo(a, aviso + 1, { tipo: 'OBSERVAR', origem: ctx, capturadaEm: aviso + 1,
+      linhas: [bacon[0], { ...bacon[1], principal: ' CLÁSSICO ' }] });
+    for (const i of b.itens) {
+      expect(i).toMatchObject({ pausado: true, revisar: true, retorno: prazo });
+      expect(i.impedimentos).toContain('identificação insuficiente');
+    }
+    expect(() => passo(b, aviso + 2, { tipo: 'CONFIRMAR', id: a.avisos[0].id })).toThrow();
+    expect(retorno(b).eventos).toEqual(a.eventos);
+  });
+
+  it('mantém o endereço da vitrine apenas na caixa interna', () => {
+    const op = { ...ctx, vitrine: 'Praia Norte' };
+    const a = passo(nova(op), inicio, pausar(), op);
+    const [v] = passo(a, aviso, relogio, op).avisos;
+    expect(v.notificacao.href).toBe('/erp/fichas/disponibilidade?vitrine=Praia%20Norte');
+    expect(v.push.url).toBe('/erp/fichas/disponibilidade');
+    expect(JSON.stringify(v.push)).not.toMatch(/Praia|Norte|Batata|dono/);
+  });
+
   it('uma observação que troca o prato preserva o histórico e impede a decisão anterior', () => {
     const a = passo(agendarBacon(), aviso, relogio);
     const b = passo(a, aviso + 1, { tipo: 'OBSERVAR', origem: ctx, capturadaEm: aviso + 1,
