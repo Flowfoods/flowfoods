@@ -21,7 +21,7 @@ const grade: Grade = {
   observadoEm: '2026-12-30T08:00:00.000Z', cobertura: 'itens', linhas: [item],
 };
 const abrir = (dados: Grade, base: string | null = '/erp') =>
-  renderToStaticMarkup(createElement(GradeIntegrada, { base, dados, parceiro: 'Exemplo' }));
+  renderToStaticMarkup(createElement(GradeIntegrada, { base, dados, parceiro: base ? 'Exemplo' : 'Alfa Burger' }));
 
 describe('Cobertura do cardápio integrado', () => {
   for (const base of ['/erp', '/rodolfo/erp/exemplo']) {
@@ -49,5 +49,31 @@ describe('Cobertura do cardápio integrado', () => {
     const vazia = abrir({ ...grade, linhas: [] });
     expect(vazia).toContain('Nenhum item nesta captura.');
     expect(vazia).toContain('Os complementos não foram consultados.');
+  });
+
+  it('preserva o cabeçalho de Fichas e a consulta sem operações remotas', () => {
+    const html = abrir(grade);
+    expect(html).toContain('font-display');
+    expect(html).toContain('>Filtro</button>');
+    expect(html).toContain('Somente leitura');
+    expect(html).not.toContain('Pausar selecionados');
+    expect(html).not.toContain('Reativar selecionados');
+    expect(html).not.toContain('Dados ilustrativos');
+    const demo = abrir({ ...grade, cobertura: 'itensEComplementos', linhas: [{
+      ...item, pausas: ['item'], previsao: 'Sem previsão',
+    }] }, null);
+    expect(demo).toContain('Dados ilustrativos');
+    for (const tela of [demo, html]) {
+      expect(tela).not.toContain('type="checkbox"');
+      expect(tela).not.toContain('selecionados');
+      expect(tela).not.toContain('lucide-ellipsis');
+      expect(tela).toContain('>Detalhes de Sanduíche');
+      expect(tela).toContain('aria-label="Sem foto"');
+      expect(tela).not.toContain('aria-label="Detalhes de');
+    }
+    expect(demo).toContain('Empresa: Alfa Burger');
+    expect(html).not.toContain('Alfa Burger');
+    expect(demo).toContain('gi-indefinida');
+    expect(demo).toContain('Sem previsão');
   });
 });
