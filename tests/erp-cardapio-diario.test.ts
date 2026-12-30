@@ -35,7 +35,7 @@ describe('Resumo diário de disponibilidade · simulação', () => {
     const html = fila().preparar(destino, fonte, agora).html;
     for (const texto of ['Complemento', 'Pausado há 1 h 25 min', '30/12/2026, 01:00 (Brasília)',
       'Revisar e desbloquear no FlowFoods', 'Por enquanto, o desbloqueio ainda é feito no iFood',
-      'Itens pausados', 'Sem previsão', 'Retornos previstos']) expect(html).toContain(texto);
+      'Itens pausados', 'Sem previsão', 'Retorno previsto']) expect(html).toContain(texto);
     expect(html.match(/href="[^"]+"/g)).toEqual(['href="https://erp.invalid/erp/integracoes/itens-pausados?loja=loja-a"']);
     expect(html).not.toMatch(/<form|<script|<img|token=|pessoa-a|oferta-1/);
     expect(fila().preparar(admin, completo, agora).html).toContain('Duração não confirmada');
@@ -45,7 +45,7 @@ describe('Resumo diário de disponibilidade · simulação', () => {
     const html = fila().preparar(admin, resumo, agora).html;
     expect(html).toContain('Rede · 2 lojas');
     expect(html).toContain('1 de 2');
-    expect(html).toContain('Lojas pendentes');
+    expect(html).toContain('Lojas conferidas');
     expect(html).toContain('Abrir rede no Barney');
     expect(html).not.toMatch(/Parabéns|>0<|Revisar e desbloquear|loja-a|loja-b/);
     expect(html.match(/href="[^"]+"/g)).toEqual(['href="https://erp.invalid/rodolfo/erp"']);
@@ -134,6 +134,16 @@ describe('Resumo diário de disponibilidade · simulação', () => {
     expect(gerar('2026-12-30T02:59:59Z').html).toContain('Produto &lt;A&gt;');
     expect(() => gerar('2026-12-30T03:00:00Z')).toThrow();
     expect(() => gerar('2026-12-30T06:00:00-03:00')).toThrow();
+  });
+
+  it('identifica o consolidado, escapa a rede e distingue o botão de acompanhamento sem pausas', () => {
+    const rede = fila().preparar(admin, { ...completo, nomeRede: 'Rede <Alfa>' }, agora).html;
+    expect(rede).toContain('Rede &lt;Alfa&gt; · Visão consolidada');
+    expect(rede).not.toContain('<Alfa>');
+    const sem = fila().preparar(destino, resumo, agora).html;
+    expect(sem).toContain('Acompanhar no FlowFoods');
+    expect(sem).not.toContain('Revisar e desbloquear');
+    expect(sem).not.toContain('Itens pausados agora');
   });
 
   it('só parabeniza com todas as lojas confirmadas e sem pausas', () => {

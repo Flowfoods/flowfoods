@@ -25,7 +25,7 @@ const loja = z.strictObject({
   cobertura: z.enum(['COMPLETA', 'PARCIAL', 'AUSENTE', 'TIMEOUT', 'ERRO']),
   historico: historico.optional(), observadoEm: instante.nullable().optional(), pausas: z.array(pausa),
 });
-const resumo = z.strictObject({ parceiroId: id, dia: z.iso.date(), lojas: z.array(loja) });
+const resumo = z.strictObject({ parceiroId: id, nomeRede: texto.optional(), dia: z.iso.date(), lojas: z.array(loja) });
 export type FonteDiaria = z.infer<typeof resumo>;
 const destino = z.object({
   parceiroId: id, pessoaId: id, papel: z.enum(['ADMIN', 'DONO', 'GERENTE']),
