@@ -1,15 +1,16 @@
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Aviso, Painel, Selo } from '@/components/erp/ui/superficies';
 import type { lerConsultaMerchantTest } from '@/lib/integracoes/core/consulta-merchant-test';
+import { dias } from './opcoes-ensaio';
 
 type Recibo = NonNullable<NonNullable<Awaited<ReturnType<typeof lerConsultaMerchantTest>>>['recibo']>;
 type PainelConferido = NonNullable<NonNullable<Recibo['resultado']>['painel']>;
 const horario = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Sao_Paulo' });
-const etapas = { LISTA: 'Lista de lojas', DETALHE: 'Dados da loja', STATUS: 'Disponibilidade', PAUSAS: 'Pausas', HORARIOS: 'Horários' };
+export const etapas = { LISTA: 'Lista de lojas', DETALHE: 'Dados da loja', STATUS: 'Disponibilidade', PAUSAS: 'Pausas', HORARIOS: 'Horários' };
 const operacoes = new Map([
   ['DELIVERY', 'Entrega'], ['TAKEOUT', 'Retirada'], ['INDOOR', 'No estabelecimento'], ['DINE_IN', 'Consumo no local'],
 ]);
-const validacoes = new Map([
+export const validacoes = new Map([
   ['is-connected', 'Conexão com o iFood'], ['is.connected.config', 'Conexão com o iFood'],
   ['is.not.connected.config', 'Sem conexão com o iFood'], ['opening-hours', 'Horário de funcionamento'],
   ['during.opening-hours.config', 'Dentro do horário de funcionamento'], ['catalog-enabled', 'Cardápio habilitado'],
@@ -33,17 +34,13 @@ const motivos = new Map([
   ['sequencia-invalida', 'Não foi possível confirmar a sequência das leituras.'],
   ['recibo-invalido', 'O recibo da consulta está incompleto.'],
 ]);
-const dias = new Map([
-  ['MONDAY', 'Segunda'], ['TUESDAY', 'Terça'], ['WEDNESDAY', 'Quarta'], ['THURSDAY', 'Quinta'],
-  ['FRIDAY', 'Sexta'], ['SATURDAY', 'Sábado'], ['SUNDAY', 'Domingo'],
-]);
 
-function Instante({ em }: { em: Date | string }) {
+export function Instante({ em }: { em: Date | string }) {
   const data = new Date(em);
   return <time className="tabular-nums" dateTime={data.toISOString()}>{horario.format(data)}</time>;
 }
 
-function intervalo(inicio: string, minutos: number) {
+export function intervalo(inicio: string, minutos: number) {
   const [h, m, s] = inicio.split(':').map(Number);
   const fim = h * 60 + m + minutos;
   const extras = Math.floor(fim / 1440);
