@@ -19,11 +19,6 @@
   --eng-label: color-mix(in srgb, var(--tone) 56%, var(--eng-ink));
   --eng-bg: color-mix(in srgb, var(--wash) 17%, var(--eng-paper));
 }
-.eng-matriz [data-cor="azul"] { --ring: rgb(var(--ff-cmv-azul)); }
-.eng-matriz [data-cor="verde"] { --ring: rgb(var(--ff-cmv-verde)); }
-.eng-matriz [data-cor="amarelo"] { --ring: rgb(var(--ff-cmv-amarelo)); }
-.eng-matriz [data-cor="laranja"] { --ring: rgb(var(--ff-cmv-laranja)); }
-.eng-matriz [data-cor="vermelho"] { --ring: rgb(var(--ff-cmv-vermelho)); }
 .eng-matriz button { touch-action: manipulation; }
 .eng-topo,.eng-titulo,.eng-comandos,.eng-comandos > label,.eng-selos,.eng-legenda,.eng-legenda span,.eng-status,.eng-base,.eng-base button,.eng-tabela button,.eng-anterior,.eng-recomendacao {
   display:flex; align-items:center; gap: 10px;

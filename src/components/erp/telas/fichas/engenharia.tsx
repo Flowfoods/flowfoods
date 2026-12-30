@@ -12,7 +12,9 @@ import { RodapeDoFiltro } from '../../ui/filtros';
 import { FecharFiltro } from '../../ui/limpar-filtro';
 import { classeDeBotao } from '../../ui/estilos';
 import { Aviso } from '../../ui/superficies';
-import { APRESENTACAO_DA_FAIXA } from './farol';
+import { APRESENTACAO_DA_FAIXA, corDoAnel, type CorDaFaixa } from './farol';
+
+const anel = (cor: CorDaFaixa | null) => ({ '--ring': corDoAnel(cor) } as React.CSSProperties);
 
 type Dados = {
   atual: readonly LinhaEngenharia[];
@@ -146,9 +148,9 @@ function Matriz({ escala, pontos, anteriores, cortes, abrir, escolhido }: {
         })}
       </svg>
       {pontos.map(p => <button key={p.itemId} type="button" className="eng-bolha" data-quadrante={grupos.indexOf(p.grupo)}
-        data-cor={APRESENTACAO_DA_FAIXA[p.faixa].cor} aria-pressed={escolhido === p}
+        aria-pressed={escolhido === p}
         aria-label={p.nome + ' · ' + p.grupo + ' · ' + percentual(p.mixBp) + ' · ' + formatarDinheiro(p.contribuicao) + ' · ' + base(p)}
-        onClick={e => abrir(p, e.currentTarget)} style={{ left: x(p.mixBp) + '%', top: y(p.contribuicao) + '%' }}>
+        onClick={e => abrir(p, e.currentTarget)} style={{ ...anel(APRESENTACAO_DA_FAIXA[p.faixa].cor), left: x(p.mixBp) + '%', top: y(p.contribuicao) + '%' }}>
         <span className="eng-circulo" />
         <span className="eng-etiqueta" data-lado={x(p.mixBp) > 75 ? 'direita' : x(p.mixBp) < 25 ? 'esquerda' : undefined}>{p.nome}</span>
       </button>)}
@@ -162,7 +164,7 @@ function Detalhe({ ponto, anterior, comparar, fotos, fechar, ficha }: {
 }) {
   const faixa = APRESENTACAO_DA_FAIXA[ponto.faixa], indice = grupos.indexOf(ponto.grupo);
   const revisar = ponto.faixa === 'critico' || ponto.faixa === 'atencao';
-  return <div className="eng-detalhe" data-quadrante={indice} data-cor={faixa.cor}>
+  return <div className="eng-detalhe" data-quadrante={indice} style={anel(faixa.cor)}>
     <div className="eng-resumo">
       <Foto ponto={ponto} fotos={fotos} />
       <div className="min-w-0">
@@ -299,7 +301,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
         </div>
         <div className="eng-legenda"><strong>Farol CMV</strong>
           {[...FAIXAS_DO_CMV, ...pontos.some(p => !APRESENTACAO_DA_FAIXA[p.faixa].cor) ? ['semDados' as const] : []].map(f =>
-            <span key={f} data-cor={APRESENTACAO_DA_FAIXA[f].cor}><i />{APRESENTACAO_DA_FAIXA[f].rotulo}</span>)}
+            <span key={f} style={anel(APRESENTACAO_DA_FAIXA[f].cor)}><i />{APRESENTACAO_DA_FAIXA[f].rotulo}</span>)}
         </div>
       </div>}
     <div className="eng-base">
@@ -316,7 +318,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
         <thead><tr>{['Item', 'Categoria', 'Popularidade', 'Margem por unidade (R$)', 'CMV', 'Farol CMV'].map(t => <th key={t} scope="col">{t}</th>)}</tr></thead>
         <tbody>{visiveis.map(p => {
           const faixa = APRESENTACAO_DA_FAIXA[p.faixa], i = grupos.indexOf(p.grupo);
-          return <tr key={p.itemId} data-quadrante={i} data-cor={faixa.cor} data-escolhido={aberto === p}>
+          return <tr key={p.itemId} data-quadrante={i} style={anel(faixa.cor)} data-escolhido={aberto === p}>
             <th scope="row"><button type="button" onClick={e => abrir(p, e.currentTarget)}><Foto ponto={p} fotos={dados.fotosJpeg} />{p.nome}</button></th>
             <td><span className="eng-grupo">{singular[i]}</span></td>
             <td data-rotulo="Mix">{percentual(p.mixBp)}</td>

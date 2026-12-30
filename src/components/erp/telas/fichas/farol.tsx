@@ -91,3 +91,8 @@ export function FarolDeCmv({ conta: x, modo = 'detalhe' }: { conta: ContaDoFarol
     {farol.faixa !== 'naoOfertado' && <span className="block text-suave print:text-black">Meta: {meta}.</span>}
   </span>;
 }
+
+/** Mesmo farol dos selos. A ausência de uma faixa usa o tom neutro da tela. */
+export function corDoAnel(cor: CorDaFaixa | null) {
+  return cor ? 'rgb(var(--ff-cmv-' + cor + '))' : undefined;
+}
