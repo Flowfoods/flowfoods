@@ -3,7 +3,7 @@
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, Info, ChartPie, ChevronRight, ImageOff, Puzzle, Eye, Star, X, Zap } from 'lucide-react';
 import './engenharia.css';
-import { calcularMatriz, periodoAnterior, dimensoes, grupos, type CortesMatriz, type Dimensao, type LinhaEngenharia, type PontoEngenharia, type Recorte } from '@/lib/erp/cardapio-engenharia';
+import { calcularMatriz, cortesClassicos, periodoAnterior, dimensoes, grupos, type CortesMatriz, type Dimensao, type LinhaEngenharia, type PontoEngenharia, type Recorte } from '@/lib/erp/cardapio-engenharia';
 import { FAIXAS_DO_CMV } from '@/lib/erp/cmv-faixas-campos';
 import { formatarDinheiro } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
@@ -23,27 +23,33 @@ const anel = (cor: CorDaFaixa | null) => ({ '--ring': corDoAnel(cor) } as React.
 type Dados = {
   atual: readonly LinhaEngenharia[];
   anterior: readonly LinhaEngenharia[];
-  cortes: CortesMatriz;
+  cortes?: CortesMatriz;
   destaqueInicial?: string;
   /** Miniaturas JPEG sintéticas incorporadas, sem URLs ou requisições externas. */
   fotosJpeg?: Readonly<Record<string, string>>;
 };
-type Selecao = { filtro: Recorte; cortes: CortesMatriz };
+type Selecao = { filtro: Recorte; cortes?: CortesMatriz };
 const rotulos: Record<Dimensao, string> = {
   rede: 'Rede', loja: 'Loja', vitrine: 'Vitrine', setor: 'Setor', subsetor: 'Subsetor',
   canal: 'Canal', dia: 'Dia', turno: 'Turno', itemId: 'Destacar produto',
 };
 const canais = { IFOOD: 'iFood', DELIVERY_PROPRIO: 'Delivery próprio', LOJA: 'Salão' };
 const percentual = (bp: number | null) => bp === null ? 'Pendente' :
-  (bp / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
+  (bp / 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
 const campo = CAMPO + ' sm:!min-h-11';
 const normalizar = (s: string) => s.trim().normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
 
-function Filtros({ linhas, inicial, selecao, aplicar }: {
-  linhas: readonly LinhaEngenharia[]; inicial: CortesMatriz; selecao: Selecao; aplicar: (s: Selecao) => void;
+const paraCampo = (n: number) => (n / 100).toLocaleString('en-US', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false,
+});
+
+function Filtros({ linhas, referencia, selecao, aplicar }: {
+  linhas: readonly LinhaEngenharia[]; referencia: CortesMatriz | null; selecao: Selecao; aplicar: (s: Selecao) => void;
 }) {
   const fechar = useContext(FecharFiltro);
   const [erro, setErro] = useState('');
+  const [personalizar, alterar] = useState(!!selecao.cortes);
+  const valores = selecao.cortes ?? referencia;
   function confirmar(s: Selecao) {
     aplicar(s);
     fechar?.();
@@ -55,15 +61,21 @@ function Filtros({ linhas, inicial, selecao, aplicar }: {
       const filtro: Recorte = { de: String(f.get('de')), ate: String(f.get('ate')) };
       if (filtro.de && filtro.ate && filtro.de > filtro.ate) return setErro('Confira as datas do período.');
       for (const c of dimensoes) filtro[c] = f.getAll(c).map(String);
-      confirmar({ filtro, cortes: {
+      confirmar({ filtro, cortes: personalizar ? {
         mixBp: Math.round(Number(f.get('mix')) * 100),
         contribuicao: Math.round(Number(f.get('margem')) * 100),
-      } });
+      } : undefined });
     }}>
-      <button type="button" className={classeDeBotao('secundario', 'justify-self-end')} onClick={() => confirmar({ filtro: {}, cortes: inicial })}>Limpar</button>
+      <button type="button" className={classeDeBotao('secundario', 'justify-self-end')} onClick={() => confirmar({ filtro: {} })}>Limpar</button>
+      <label className="inline-flex min-h-11 items-center gap-2">
+        <input type="checkbox" className={MARCAR} checked={personalizar} onChange={e => alterar(e.target.checked)}/>
+        Personalizar cortes
+      </label>
+      <p className="text-sm text-suave">No método clássico, a referência é 70% da participação média dos produtos elegíveis e a contribuição média ponderada pelas unidades vendidas.</p>
+      {personalizar && <p className="text-sm text-suave">Ao aplicar, valem os números digitados, com até duas casas decimais. Isso pode mudar o quadrante de produtos no limite.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label>Mix mínimo (%)<input className={campo} name="mix" type="number" required min={0} max={100} step="0.01" defaultValue={selecao.cortes.mixBp / 100} /></label>
-        <label>Contribuição (R$)<input className={campo} name="margem" type="number" required min={-1000000} max={1000000} step="0.01" defaultValue={selecao.cortes.contribuicao / 100} /></label>
+        <label>Mix mínimo (%)<input className={campo} name="mix" type="number" required min={0} max={100} step="0.01" disabled={!personalizar} defaultValue={valores ? paraCampo(valores.mixBp) : ''} /></label>
+        <label>Contribuição (R$)<input className={campo} name="margem" type="number" required min={-1000000} max={1000000} step="0.01" disabled={!personalizar} defaultValue={valores ? paraCampo(valores.contribuicao) : ''} /></label>
         <label>De<input className={campo} type="date" name="de" defaultValue={selecao.filtro.de} /></label>
         <label>Até<input className={campo} type="date" name="ate" defaultValue={selecao.filtro.ate} /></label>
       </div>
@@ -85,7 +97,7 @@ function Filtros({ linhas, inicial, selecao, aplicar }: {
 
 type Ponto = PontoEngenharia;
 type Abrir = (p: Ponto, alvo: HTMLButtonElement) => void;
-const singular = ['Quebra-cabeça', 'Estrela', 'Abacaxi', 'Cavalo de batalha'];
+const singular = ['Quebra-cabeças', 'Estrela', 'Abacaxi', 'Cavalo de batalha'];
 const base = (p: Ponto) => p.base === 'ESTIMADA' ? 'Estimada' : 'Realizada';
 const numero = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function Abacaxi() {
@@ -103,7 +115,7 @@ const orientacao = [
 ] as const;
 
 function Orientacao({ ativo, cortes, largo, origem, painel, voltar }: {
-  ativo: number; cortes: CortesMatriz; largo: boolean; origem: React.RefObject<HTMLButtonElement | null>;
+  ativo: number; cortes: CortesMatriz | null; largo: boolean; origem: React.RefObject<HTMLButtonElement | null>;
   painel: string; voltar: () => void;
 }) {
   const fechar = useRef<HTMLButtonElement>(null);
@@ -113,7 +125,7 @@ function Orientacao({ ativo, cortes, largo, origem, painel, voltar }: {
   }, [ativo, largo]);
   const texto = <div className="eng-texto">
     <p><strong>{guia.leitura}</strong> {guia.dica}</p>
-    <p>Os cortes deste recorte são {percentual(cortes.mixBp)} das unidades vendidas e {formatarDinheiro(cortes.contribuicao)} de contribuição por unidade.
+    <p>{cortes ? <>Os cortes deste recorte são {percentual(cortes.mixBp)} das unidades vendidas e {formatarDinheiro(cortes.contribuicao)} de contribuição por unidade.</> : 'Sem dados suficientes para calcular os cortes.'}
       O anel mostra o CMV separadamente. Nenhuma mudança é automática.</p>
   </div>;
   if (largo) return <section className="eng-guia" role="dialog" aria-label={titulo} id={painel}
@@ -159,8 +171,8 @@ function Matriz({ escala, pontos, anteriores, cortes, abrir, escolhido }: {
   const cx = x(cortes.mixBp), cy = y(cortes.contribuicao);
   const antes = new Map(anteriores.map(p => [p.itemId, p]));
   const seta = useId();
-  return <div className="eng-grafico" role="group" aria-label="Popularidade e margem por unidade">
-    <span className="eng-eixo-y">Margem por unidade (R$)</span>
+  return <div className="eng-grafico" role="group" aria-label="Popularidade e contribuição por unidade">
+    <span className="eng-eixo-y">Contribuição por unidade (R$)</span>
     <div className="eng-campo">
       {Array.from({ length: 11 }, (_, i) => <span key={i}>
         {i <= 8 && <span className="eng-tick-x" style={{ left: i * 12.5 + '%' }}>{percentual(i * limite / 8)}</span>}
@@ -197,10 +209,13 @@ function Matriz({ escala, pontos, anteriores, cortes, abrir, escolhido }: {
   </div>;
 }
 
-function Detalhe({ ponto, anterior, comparar, fotos, fechar, ficha }: {
+function Detalhe({ ponto, anterior, comparar, fotos, fechar, ficha, cortes, metodo }: {
+  cortes: CortesMatriz; metodo: string;
   ponto: Ponto; anterior?: Ponto; comparar: boolean; fotos?: Dados['fotosJpeg']; fechar?: () => void; ficha: () => void;
 }) {
   const faixa = APRESENTACAO_DA_FAIXA[ponto.faixa], indice = grupos.indexOf(ponto.grupo);
+  const noLimite = percentual(ponto.mixBp) === percentual(cortes.mixBp)
+    || formatarDinheiro(ponto.contribuicao) === formatarDinheiro(cortes.contribuicao);
   const revisar = ponto.faixa === 'critico' || ponto.faixa === 'atencao';
   return <div className="eng-detalhe" data-quadrante={indice} style={anel(faixa.cor)}>
     <div className="eng-resumo">
@@ -212,11 +227,19 @@ function Detalhe({ ponto, anterior, comparar, fotos, fechar, ficha }: {
         </div>
         <div className="eng-selos"><span className="eng-grupo" title="Categoria">{singular[indice]}</span>
           <SeloDaFaixa faixa={ponto.faixa}/></div>
-        <dl>{[['Vendas', ponto.unidades], ['CMV', percentual(ponto.cmvBp)], ['Margem', formatarDinheiro(ponto.contribuicao)]].map(([rotulo, valor]) =>
+        <dl>{[['Vendas', ponto.unidades], ['CMV', percentual(ponto.cmvBp)], ['Contribuição', formatarDinheiro(ponto.contribuicao)]].map(([rotulo, valor]) =>
           <div key={rotulo}><dt>{rotulo}</dt><dd>{valor}</dd></div>)}</dl>
       </div>
     </div>
-    <p className="eng-bases">Margem {base(ponto).toLowerCase()}{comparar && anterior && ' · Anterior ' + base(anterior).toLowerCase()}</p>
+    <div className="eng-conta">
+      <p>Contribuição {base(ponto).toLowerCase()} por unidade</p>
+      <dl>{[['Preço efetivo', ponto.receita], ['Custo físico', ponto.custo], ['Taxas ilustrativas', ponto.taxa]].map(([nome, valor]) =>
+        <div key={nome}><dt>{nome}</dt><dd>{formatarDinheiro(Number(valor) / ponto.unidades)}</dd></div>)}</dl>
+      <p><strong>{metodo}</strong></p>
+      <p>Popularidade de {percentual(ponto.mixBp)}, {ponto.popular ? 'no corte ou acima' : 'abaixo do corte'} de {percentual(cortes.mixBp)}.</p>
+      <p>Contribuição de {formatarDinheiro(ponto.contribuicao)}, {ponto.rentavel ? 'no corte ou acima' : 'abaixo do corte'} de {formatarDinheiro(cortes.contribuicao)}.</p>
+      {noLimite && <p>Valores iguais na tela podem diferir nas casas decimais ocultas. A classificação usa a precisão completa.</p>}
+    </div>
     {comparar && <div className="eng-anterior">{anterior ? <>CMV anterior <b>{percentual(anterior.cmvBp)}</b>
       <ArrowRight size={16} aria-hidden /><strong>{percentual(ponto.cmvBp)}</strong></> : 'Sem base para comparar'}</div>}
     <div className="eng-recomendacao" data-revisar={revisar}><ChartPie size={21} aria-hidden />
@@ -236,9 +259,9 @@ function FichaIlustrativa({ ponto, antes }: { ponto: Ponto; antes?: Ponto }) {
     <dl className="space-y-2">
       {[['Preço efetivo médio', ponto.receita], ['Custo histórico por unidade', ponto.custo], ['Taxas por unidade', ponto.taxa]]
         .map(([nome, valor]) => <div key={nome} className="flex flex-wrap justify-between gap-2"><dt>{nome}</dt><dd>{formatarDinheiro(Number(valor) / ponto.unidades)}</dd></div>)}
-      <div className="flex flex-wrap justify-between gap-2"><dt>Margem {ponto.base === 'ESTIMADA' ? 'estimada' : 'realizada'}</dt><dd>{formatarDinheiro(ponto.contribuicao)}</dd></div>
+      <div className="flex flex-wrap justify-between gap-2"><dt>Contribuição {ponto.base === 'ESTIMADA' ? 'estimada' : 'realizada'}</dt><dd>{formatarDinheiro(ponto.contribuicao)}</dd></div>
     </dl>
-    {antes && <p>Período anterior · {antes.unidades} unidades · mix {percentual(antes.mixBp)} · margem {base(antes).toLowerCase()} {formatarDinheiro(antes.contribuicao)} · CMV {percentual(antes.cmvBp)}</p>}
+    {antes && <p>Período anterior · {antes.unidades} unidades · mix {percentual(antes.mixBp)} · contribuição {base(antes).toLowerCase()} {formatarDinheiro(antes.contribuicao)} · CMV {percentual(antes.cmvBp)}</p>}
     <p className="text-sm text-suave">Composição da receita indisponível nesta demonstração.</p>
   </div>;
 }
@@ -287,9 +310,11 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
     alvo.current?.scrollIntoView({ block: 'nearest' });
   }
   if (!dados) return <Aviso titulo="Vendas por produto pendentes">É preciso conferir a venda e o custo histórico de cada item.</Aviso>;
-  const { filtro, cortes } = recorte ?? { filtro: {} as Recorte, cortes: dados.cortes };
-  const { pontos, pendentes, total } = calcularMatriz(dados.atual, filtro, cortes);
-  const anterior = periodoAnterior(dados.atual, dados.anterior, filtro, cortes);
+  const { filtro, cortes: alternativos } = recorte ?? { filtro: {} as Recorte, cortes: dados.cortes };
+  const { pontos, pendentes, total } = calcularMatriz(dados.atual, filtro, alternativos);
+  const cortes = alternativos ?? cortesClassicos(pontos);
+  const metodo = alternativos ? 'Cortes personalizados' : 'Método clássico';
+  const anterior = periodoAnterior(dados.atual, dados.anterior, filtro, alternativos);
   const visiveis = pontos.filter(p => (!filtro.itemId?.length || filtro.itemId.includes(p.itemId))
     && (!termo || normalizar(p.nome).includes(termo)));
   const aberto = guia === null && (largo || tocou) ? visiveis.find(p => p.itemId === id) : undefined;
@@ -318,7 +343,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   });
   const ajuda = guia !== null && <Orientacao ativo={guia} largo={largo} origem={origemGuia} painel={guiaId} cortes={cortes}
     voltar={() => { setGuia(null); origemGuia.current?.focus({ preventScroll: true }); }}/>;
-  const detalhes = aberto && <Detalhe ponto={aberto} anterior={antes} comparar={mostrar} fotos={dados.fotosJpeg}
+  const detalhes = aberto && cortes && <Detalhe ponto={aberto} cortes={cortes} metodo={metodo} anterior={antes} comparar={mostrar} fotos={dados.fotosJpeg}
     fechar={largo ? fechar : undefined} ficha={() => {
       if (document.activeElement instanceof HTMLButtonElement) paraFicha.current = document.activeElement;
       setGuia(null);
@@ -345,7 +370,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
           <button type="submit" className={classeDeBotao('secundario', 'min-h-11 !whitespace-normal sm:!min-h-11')}>Buscar</button>
         </form>
         <BotaoFiltro id={dialogoId}>
-          <Filtros linhas={dados.atual} inicial={dados.cortes} selecao={{ filtro, cortes }} aplicar={s => {
+          <Filtros linhas={dados.atual} referencia={cortes} selecao={{ filtro, cortes: alternativos }} aplicar={s => {
             setRecorte(s); setId(null); setTocou(false); setFicha(false); setGuia(null);
             if (!Object.keys(s.filtro).length) { setBusca(''); setTermo(''); }
           }} />
@@ -371,8 +396,9 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       </button>;
     })}</div>
     {(!largo || !visiveis.length) && ajuda}
-    {!visiveis.length ? <Aviso titulo="Sem produtos elegíveis neste recorte." /> :
+    {!visiveis.length || !cortes ? <Aviso titulo="Sem produtos elegíveis neste recorte." /> :
       <div className="eng-painel">
+        <p className="eng-cortes"><strong>{metodo}</strong> · Popularidade {percentual(cortes.mixBp)} · Contribuição {formatarDinheiro(cortes.contribuicao)} por unidade</p>
         <div className="eng-corpo">
           <Matriz pontos={visiveis} escala={escala} anteriores={mostrar ? anterior.pontos : []} cortes={cortes} abrir={abrir} escolhido={aberto} />
           {largo && ajuda && <aside>{ajuda}</aside>}
@@ -387,28 +413,28 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       <button type="button" aria-expanded={pendencias} aria-controls={pendentesId} onClick={() => setPendencias(!pendencias)}>
         <ChevronRight size={15} aria-hidden />Itens sem dados · {pendentes.length}
       </button>
-      <p role="status">{total === null ? 'Cobertura pendente' : total + ' unidades elegíveis'} · Lista · {visiveis.length} de {pontos.length} produtos · Cortes em {percentual(cortes.mixBp)} e {formatarDinheiro(cortes.contribuicao)}</p>
+      <p role="status">{total === null ? 'Cobertura pendente' : total + ' unidades elegíveis'} · Lista · {visiveis.length} de {pontos.length} produtos</p>
     </div>
     <div id={pendentesId} hidden={!pendencias} className="eng-pendencias">
       {pendentes.length ? pendentes.map(p => <p key={p.itemId}>{p.nome} · {p.motivo}</p>) : total === null ? 'Cobertura pendente neste recorte.' : 'Todos os produtos têm dados suficientes.'}
     </div>
     {!!visiveis.length && <div className="eng-tabela">
       <table aria-label="Indicadores dos produtos">
-        <thead><tr>{['Item', 'Categoria', 'Popularidade', 'Margem por unidade (R$)', 'CMV', 'Farol CMV'].map(t => <th key={t} scope="col">{t}</th>)}</tr></thead>
+        <thead><tr>{['Item', 'Categoria', 'Popularidade', 'Contribuição por unidade (R$)', 'CMV', 'Farol CMV'].map(t => <th key={t} scope="col">{t}</th>)}</tr></thead>
         <tbody>{visiveis.map(p => {
           const i = grupos.indexOf(p.grupo);
           return <tr key={p.itemId} data-quadrante={i} data-escolhido={aberto === p}>
             <th scope="row"><button type="button" onClick={e => abrir(p, e.currentTarget)}><Foto ponto={p} fotos={dados.fotosJpeg} />{p.nome}</button></th>
             <td><span className="eng-grupo">{singular[i]}</span></td>
             <td data-rotulo="Mix">{percentual(p.mixBp)}</td>
-            <td data-rotulo="Margem">{formatarDinheiro(p.contribuicao)} <small>{base(p)}</small></td>
+            <td data-rotulo="Contribuição">{formatarDinheiro(p.contribuicao)} <small>{base(p)}</small></td>
             <td data-rotulo="CMV">{percentual(p.cmvBp)}</td>
             <td><SeloDaFaixa faixa={p.faixa}/></td>
           </tr>;
         })}</tbody>
       </table>
     </div>}
-    <p className="eng-nota">Popularidade pelo mix de unidades. A margem considera preço efetivo, custo histórico e taxas de cada venda. {mostrar && 'O contorno tracejado indica o período anterior.'}</p>
+    <p className="eng-nota">Popularidade pelo mix de unidades. Contribuição por unidade corresponde ao preço efetivo menos custo físico e taxas variáveis. Os cortes usam os valores sem arredondamento. {mostrar && 'O contorno tracejado indica o período anterior.'}</p>
     <Dialogo aberto={!!aberto && (!largo || ficha)} aoFechar={() => {
       if (ficha) setFicha(false);
       else fechar();

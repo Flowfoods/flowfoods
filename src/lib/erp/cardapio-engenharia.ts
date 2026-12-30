@@ -75,8 +75,22 @@ function agrupar(linhas: readonly LinhaEngenharia[], filtro: Recorte) {
   return [...agrupados.values()];
 }
 
-export function calcularMatriz(linhas: readonly LinhaEngenharia[], filtro: Recorte, cortes: CortesMatriz) {
-  if (!inteiro(cortes.mixBp) || cortes.mixBp > 10000 || !Number.isSafeInteger(cortes.contribuicao) ||
+type Valores = Pick<Acumulado, 'receita' | 'custo' | 'taxa' | 'unidades'>;
+const saldo = (a: Valores) => BigInt(a.receita) - BigInt(a.custo) - BigInt(a.taxa);
+const somaDasContribuicoes = (itens: readonly Valores[]) => itens.reduce((soma, a) => soma + saldo(a), 0n);
+const REGRA_DE_POPULARIDADE_BP = 7000;
+
+/** Coordenadas para exibição. As decisões abaixo usam as frações exatas. */
+export function cortesClassicos(elegiveis: readonly Valores[]): CortesMatriz | null {
+  const unidades = elegiveis.reduce((n, p) => n + p.unidades, 0);
+  return unidades > 0 ? {
+    mixBp: REGRA_DE_POPULARIDADE_BP / elegiveis.length,
+    contribuicao: Number(somaDasContribuicoes(elegiveis)) / unidades,
+  } : null;
+}
+
+export function calcularMatriz(linhas: readonly LinhaEngenharia[], filtro: Recorte, cortes?: CortesMatriz) {
+  if ((cortes && (!inteiro(cortes.mixBp) || cortes.mixBp > 10000 || !Number.isSafeInteger(cortes.contribuicao))) ||
       (filtro.de && filtro.ate && filtro.de > filtro.ate)) throw new RangeError('Confira os cortes e o período.');
   if (filtro.de) dataDoDia(filtro.de);
   if (filtro.ate) dataDoDia(filtro.ate);
@@ -87,18 +101,22 @@ export function calcularMatriz(linhas: readonly LinhaEngenharia[], filtro: Recor
   }));
   const unidades = elegiveis.reduce((n, a) => n + a.unidades, 0);
   if (!inteiro(unidades)) throw new RangeError('Quantidade fora do intervalo.');
+  const todos = BigInt(unidades);
+  const contribuicaoTotal = somaDasContribuicoes(elegiveis);
   const pontos = elegiveis.map(a => {
     const u = BigInt(a.unidades);
-    const margem = BigInt(a.receita) - BigInt(a.custo) - BigInt(a.taxa);
-    const popular = u * 10000n >= BigInt(cortes.mixBp) * BigInt(unidades);
-    const rentavel = margem >= BigInt(cortes.contribuicao) * u;
+    const margem = saldo(a);
+    const popular = cortes
+      ? u * 10000n >= BigInt(cortes.mixBp) * todos
+      : u * 10000n * BigInt(elegiveis.length) >= BigInt(REGRA_DE_POPULARIDADE_BP) * todos;
+    const rentavel = cortes ? margem >= BigInt(cortes.contribuicao) * u : margem * todos >= contribuicaoTotal * u;
     const grupo = grupos[(rentavel ? 0 : 2) + (popular ? 1 : 0)];
     const cmv = a.receita > 0 ? { num: BigInt(a.custo) * 10000n, den: BigInt(a.receita) } : null;
     const { faixa } = classificarFarolDeCmv({
       ofertado: true, custoCompleto: true, custoPositivo: a.custo > 0, cmvBp: cmv, motivoSemDados: null,
     }, a.farol);
     return {
-      ...a, grupo, faixa, cmvBp: cmv ? Number(cmv.num) / Number(cmv.den) : null,
+      ...a, grupo, faixa, popular, rentavel, cmvBp: cmv ? Number(cmv.num) / Number(cmv.den) : null,
       mixBp: 10000 * a.unidades / unidades, contribuicao: Number(margem) / a.unidades,
     };
   });
@@ -110,7 +128,7 @@ export type PontoEngenharia = ReturnType<typeof calcularMatriz>['pontos'][number
 
 /** O primeiro dia de cada amostra é a âncora do seu intervalo de comparação. */
 export function periodoAnterior(
-  atual: readonly LinhaEngenharia[], anterior: readonly LinhaEngenharia[], filtro: Recorte, cortes: CortesMatriz,
+  atual: readonly LinhaEngenharia[], anterior: readonly LinhaEngenharia[], filtro: Recorte, cortes?: CortesMatriz,
 ): ReturnType<typeof calcularMatriz> & { aviso?: string } {
   if (!atual.length || !anterior.length) return calcularMatriz([], filtro, cortes);
   if ([...atual, ...anterior].some(l => l.rede !== atual[0].rede)) throw new Error('Redes diferentes.');

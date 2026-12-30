@@ -80,8 +80,8 @@ describe('Leitura visual da engenharia', () => {
     const linhas = tabela.split('<tr ').slice(1);
     expect(html).toContain('Lista · 5 de 5 produtos');
     for (const [i, [cor, texto, cmv]] of [
-      ['vermelho', 'Crítico', '36,2%'], ['verde', 'Favorável', '28,4%'], ['laranja', 'Atenção', '31,81%'],
-      ['amarelo', 'Confortável', '30,29%'], ['azul', 'Muito favorável', '26,5%'],
+      ['vermelho', 'Crítico', '36,2%'], ['verde', 'Favorável', '28,4%'], ['laranja', 'Atenção', '31,8%'],
+      ['amarelo', 'Confortável', '30,3%'], ['azul', 'Muito favorável', '26,5%'],
     ].entries()) {
       expect(linhas[i]).toContain('bg-cmv-' + cor);
       expect(linhas[i]).toContain(texto);
@@ -94,5 +94,12 @@ describe('Leitura visual da engenharia', () => {
     expect(html).toMatch(/>Filtro<\/button>/);
     expect(html).toContain('Dados ilustrativos');
     expect(html).not.toContain('Editar ficha');
+  });
+  it('mostra o método clássico por padrão e identifica os cortes alternativos', () => {
+    const atual = render({ atual: [linha], anterior: [] });
+    expect(atual).toContain('Método clássico');
+    expect(atual).toContain('70,0%');
+    expect(atual).toContain('Contribuição por unidade');
+    expect(render(dados)).toContain('Cortes personalizados');
   });
 });

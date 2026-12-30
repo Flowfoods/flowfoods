@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcularMatriz, periodoAnterior, type LinhaEngenharia } from '@/lib/erp/cardapio-engenharia';
+import { cortesClassicos, calcularMatriz, periodoAnterior, type LinhaEngenharia } from '@/lib/erp/cardapio-engenharia';
 
 // Exemplo sintético em centavos, sem vínculo com o relatório operacional.
 const cortes = { mixBp: 2500, contribuicao: 1000 };
@@ -100,5 +100,52 @@ describe('Engenharia de cardápio · demonstração isolada', () => {
     expect(periodoAnterior(linhas, passado, recorte, cortes).total).toBe(100);
     expect(() => periodoAnterior(linhas, [{ ...passado[0], rede: 'B' }], recorte, cortes)).toThrow();
     expect(() => matriz([{ ...linhas[0], dia: '2026-02-31' }])).toThrow();
+  });
+});
+
+describe('Referências clássicas por população elegível', () => {
+  it('pondera contribuição por unidade e recalcula só com filtros de população', () => {
+    const pontos = calcularMatriz(linhas, {}).pontos;
+    expect(cortesClassicos(pontos)).toEqual({ mixBp: 1750, contribuicao: 1060 });
+    expect(calcularMatriz(linhas, { itemId: ['c'] }).pontos).toEqual(pontos);
+    const norte = calcularMatriz(linhas, { loja: ['Norte'] }).pontos;
+    expect(cortesClassicos(norte)).toEqual({ mixBp: 3500, contribuicao: 80000 / 60 });
+    expect(cortesClassicos(calcularMatriz(linhas, { setor: ['Bebidas'] }).pontos)?.contribuicao).toBe(37000 / 30);
+    expect(cortesClassicos([])).toBeNull();
+    expect(cortesClassicos(calcularMatriz([...linhas, { ...linha('p', 999, 999, 'Norte', 'Bebidas'), taxa: null }], {}).pontos))
+      .toEqual(cortesClassicos(pontos));
+  });
+
+  it('não arredonda a popularidade nem a contribuição para decidir o quadrante', () => {
+    const amostra = [linha('a', 233, 1000, 'N', 'A'), linha('b', 766, 1000, 'N', 'A'), linha('c', 1, 1001, 'N', 'A')];
+    const { pontos } = calcularMatriz(amostra, {});
+    expect(pontos.map(p => p.grupo)).toEqual(['Abacaxis', 'Cavalos de batalha', 'Quebra-cabeças']);
+    expect(cortesClassicos(pontos)).toEqual({ mixBp: 7000 / 3, contribuicao: 1000.001 });
+    expect(calcularMatriz(amostra, {}, { mixBp: 2330, contribuicao: 1000 }).pontos[0].grupo).toBe('Estrelas');
+  });
+
+  it('reconcilia 1.000 unidades e 12 produtos da demonstração com taxa sintética', () => {
+    const dados = [
+      ['Cheddar Bacon', 128, 4088, 1480],
+      ['X-Salada', 121, 4366, 1240],
+      ['X-Bacon', 46, 4210, 1339],
+      ['Duplo Smash', 93, 3790, 1148],
+      ['Clássico', 106, 3690, 902],
+      ['Frango crocante', 140, 3290, 1060],
+      ['Veggie', 104, 2990, 1138],
+      ['Especial', 34, 4000, 1060],
+      ['Picanha', 68, 4980, 1590],
+      ['Mini Burger', 31, 2390, 853],
+      ['Suíno', 51, 2790, 878],
+      ['Barbecue', 78, 3490, 1090],
+    ] as const;
+    const amostra = dados.map(([nome, n, preco, custo]) => ({
+      ...linha(nome, n, 0, 'Norte', 'Lanches'), nome, preco, custo, taxa: Math.round(preco * 27 / 100),
+    }));
+    const { pontos, total } = calcularMatriz(amostra, {});
+    expect(total).toBe(1000);
+    expect(cortesClassicos(pontos)).toEqual({ mixBp: 7000 / 12, contribuicao: 1547.727 });
+    expect(pontos[0]).toMatchObject({ grupo: 'Cavalos de batalha', contribuicao: 1504 });
+    expect(pontos[1]).toMatchObject({ grupo: 'Estrelas', contribuicao: 1947, mixBp: 1210 });
   });
 });
