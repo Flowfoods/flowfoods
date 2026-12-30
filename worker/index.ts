@@ -32,6 +32,7 @@ import { executarRotinaFinancialMensal } from '../src/lib/integracoes/core/rotin
 import { executarRotinaCatalogTest } from '../src/lib/integracoes/ifood/worker-releitura-catalog-test';
 import { executarRotinaConsultaPeriodoReviewTest } from '../src/lib/integracoes/ifood/worker-consulta-periodo-review-test';
 import { executarRotinaCotacaoShippingTest } from '../src/lib/integracoes/ifood/worker-cotacao-shipping-test';
+import { executarRotinaMerchantTest } from '../src/lib/integracoes/ifood/worker-consulta-merchant-test';
 
 /** Quanto esperar quando não há nada a fazer (fora da janela, teto batido). */
 const ESPERA_OCIOSA_S = 300;
@@ -130,6 +131,7 @@ async function principal(): Promise<void> {
   const catalogTest = executarRotinaCatalogTest(encerrarAnalytics.signal, () => log('aviso', 'Conferência de catálogo TEST interrompida.'));
   const reviewTest = executarRotinaConsultaPeriodoReviewTest(encerrarAnalytics.signal, () => log('aviso', 'Conferência de avaliações TEST interrompida.'));
   const shippingTest = executarRotinaCotacaoShippingTest(encerrarAnalytics.signal, () => log('aviso', 'Consulta de cotação Shipping TEST interrompida.'));
+  const merchantTest = executarRotinaMerchantTest(encerrarAnalytics.signal, () => log('aviso', 'Consulta Merchant TEST interrompida.'));
   // Coleta Financial mensal (decisão de 10/12/2026): competência anterior das conexões já autorizadas, só leitura.
   // Só "coletada" e "sem-posse" são informativos; recusa, leitura
   // inconclusiva e falha vão como aviso, para não passarem despercebidas.
@@ -175,7 +177,7 @@ async function principal(): Promise<void> {
   }
 
   encerrarAnalytics.abort();
-  await Promise.all([analytics, catalogTest, reviewTest, shippingTest, financialMensal, push]);
+  await Promise.all([analytics, catalogTest, reviewTest, shippingTest, merchantTest, financialMensal, push]);
   await prisma.$disconnect();
   log('info', 'worker encerrado');
 }
