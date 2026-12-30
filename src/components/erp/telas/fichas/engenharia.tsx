@@ -157,6 +157,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   const { filtro, cortes } = selecao;
   const { pontos, pendentes, total } = calcularMatriz(dados.atual, filtro, cortes);
   const anterior = periodoAnterior(dados.atual, comparar ? dados.anterior : [], filtro, cortes);
+  const mostrarComparacao = comparar && !anterior.aviso;
   const resumo = dimensoes.flatMap(c => (filtro[c] ?? []).map(v => {
     if (c === 'itemId') return dados.atual.find(l => l.itemId === v)?.nome ?? v;
     return c === 'canal' ? canais[v as LinhaEngenharia['canal']] : v;
@@ -181,7 +182,8 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
           <BotaoFiltro id="filtros-engenharia"><Filtros linhas={dados.atual} inicial={dados.cortes} selecao={selecao} aplicar={setRecorte} /></BotaoFiltro>
         </div>
       </div>
-      <p className="text-sm font-semibold">{periodo(dados.atual)}{comparar && ' × ' + periodo(dados.anterior)}</p>
+      <p className="text-sm font-semibold">{periodo(dados.atual)}{mostrarComparacao && ' × ' + periodo(dados.anterior)}</p>
+      {anterior.aviso && <Aviso titulo="Comparação indisponível">{anterior.aviso}</Aviso>}
       {(resumo.length > 0 || filtro.de || filtro.ate) && <p className="break-words text-sm">{[filtro.de, filtro.ate, ...resumo].filter(Boolean).join(' · ')}</p>}
       <p role="status" className="text-sm text-suave">{total === null ? 'Cobertura pendente' : total + ' unidades elegíveis'} · {visiveis.length} de {pontos.length} produtos · Cortes em {percentual(cortes.mixBp)} e {formatarDinheiro(cortes.contribuicao)}</p>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">{grupos.map((g, i) =>
@@ -191,8 +193,8 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
         </div>)}</div>
       {!visiveis.length ? <Aviso titulo="Sem produtos elegíveis neste recorte." /> : <>
         <Painel>
-          <Matriz escala={pontos} pontos={visiveis} antes={comparar ? anterior.pontos : []} cortes={cortes} abrir={abrir} />
-          {comparar && <p className="mt-3 text-sm text-suave">{anterior.total === null ? 'Período anterior sem cobertura.' : 'O contorno tracejado mostra o período anterior.'}</p>}
+          <Matriz escala={pontos} pontos={visiveis} antes={anterior.pontos} cortes={cortes} abrir={abrir} />
+          {mostrarComparacao && <p className="mt-3 text-sm text-suave">{anterior.total === null ? 'Período anterior sem cobertura.' : 'O contorno tracejado mostra o período anterior.'}</p>}
         </Painel>
         <Painel titulo="Produtos" semRespiro>
           {visiveis.map((p, i) => <button type="button" key={p.itemId} onClick={e => abrir(p, e.currentTarget)}
@@ -210,7 +212,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
             ? <div role="img" aria-label={aberto.nome} className="h-32 rounded-cartao bg-cover bg-center" style={{ backgroundImage: 'url(data:image/jpeg;base64,' + foto + ')' }} />
             : <p className="text-sm text-suave">Sem foto</p>}
           <Indicadores ponto={aberto} />
-          {comparar && <div className="border-t border-linha pt-4"><h3>Período anterior</h3>
+          {mostrarComparacao && <div className="border-t border-linha pt-4"><h3>Período anterior</h3>
             {antes ? <Indicadores ponto={antes} /> : <p>Sem base para comparar.</p>}</div>}
         </div>}
       </Dialogo>

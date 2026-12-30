@@ -111,7 +111,7 @@ export type PontoEngenharia = ReturnType<typeof calcularMatriz>['pontos'][number
 /** O primeiro dia de cada amostra é a âncora do seu intervalo de comparação. */
 export function periodoAnterior(
   atual: readonly LinhaEngenharia[], anterior: readonly LinhaEngenharia[], filtro: Recorte, cortes: CortesMatriz,
-) {
+): ReturnType<typeof calcularMatriz> & { aviso?: string } {
   if (!atual.length || !anterior.length) return calcularMatriz([], filtro, cortes);
   if ([...atual, ...anterior].some(l => l.rede !== atual[0].rede)) throw new Error('Redes diferentes.');
   const inicioAtual = atual.reduce((a, x) => Math.min(a, dataDoDia(x.dia)), Infinity);
@@ -119,7 +119,10 @@ export function periodoAnterior(
   // Conferir a amostra inteira antes do recorte. O filtro pode ocultar uma sobreposição.
   for (const linha of anterior) {
     const dia = dataDoDia(linha.dia);
-    if (dia >= inicioAtual) throw new RangeError('O período anterior deve terminar antes do início do período atual.');
+    if (dia >= inicioAtual) return {
+      ...calcularMatriz([], filtro, cortes),
+      aviso: 'O período anterior deve terminar antes do início do período atual.',
+    };
     inicioAnterior = Math.min(inicioAnterior, dia);
   }
   const intervalo = inicioAtual - inicioAnterior;

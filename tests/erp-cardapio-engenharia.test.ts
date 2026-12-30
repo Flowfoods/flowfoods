@@ -78,8 +78,11 @@ describe('Engenharia de cardápio · demonstração isolada', () => {
     ['sobreposto mesmo sem venda no dia de início', ['2026-12-28', '2026-12-30']],
   ] as const)('recusa o período anterior %s antes de aplicar filtros', (_, dias) => {
     const anterior = dias.map((dia, i) => ({ ...linhas[i], dia }));
-    expect(() => periodoAnterior(linhas, anterior, { de: '2026-12-29', ate: '2026-12-29' }, cortes))
-      .toThrow('O período anterior deve terminar antes do início do período atual.');
+    const resultado = periodoAnterior(linhas, anterior, { de: '2026-12-29', ate: '2026-12-29' }, cortes);
+    expect(resultado).toEqual({
+      total: null, pontos: [], pendentes: [],
+      aviso: 'O período anterior deve terminar antes do início do período atual.',
+    });
   });
 
   it('compara períodos consecutivos fora de ordem na virada do ano e preserva a ausência de dados', () => {
@@ -87,7 +90,7 @@ describe('Engenharia de cardápio · demonstração isolada', () => {
     const anterior = [{ ...linhas[0], dia: '2026-12-31' }, { ...linhas[1], dia: '2026-12-30' }];
     const filtro = { dia: ['2027-01-01'], de: '2027-01-01', ate: '2027-01-02' };
     expect(periodoAnterior(atual, anterior, filtro, cortes).total).toBe(linhas[1].unidades);
-    expect(periodoAnterior(atual, [], filtro, cortes).total).toBeNull();
+    expect(periodoAnterior(atual, [], filtro, cortes)).toEqual({ total: null, pontos: [], pendentes: [] });
     expect(periodoAnterior([], anterior, filtro, cortes).total).toBeNull();
   });
 
