@@ -1,6 +1,7 @@
 /** Simulação local do contrato ERP. Sem agendador, transporte, endereço ou credenciais. */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { htmlDiario } from './cardapio-diario-html';
 import { pode, type Alcance } from './permissoes';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -8,14 +9,24 @@ const texto = z.string().trim().min(1).max(300);
 const instante = z.iso.datetime({ offset: true });
 const pausa = z.strictObject({
   ocorrenciaId: id, nome: texto, motivo: texto.nullable(), retorno: instante.nullable(),
+  tipo: z.enum(['ITEM', 'COMPLEMENTO']).optional(), inicio: instante.nullable().optional(),
   transicoes: z.int().positive().nullable(),
 });
+const entradaEmPausa = z.strictObject({
+  eventoId: id, ocorrenciaId: id, nome: texto, em: instante,
+});
+const historico = z.strictObject({
+  parceiroId: id, lojaId: id, de: z.iso.date(), ate: z.iso.date(),
+  cobertura: z.enum(['COMPLETA', 'PARCIAL']), entradas: z.array(entradaEmPausa),
+});
+
 const loja = z.strictObject({
   parceiroId: id, lojaId: id, nome: texto,
   cobertura: z.enum(['COMPLETA', 'PARCIAL', 'AUSENTE', 'TIMEOUT', 'ERRO']),
-  pausas: z.array(pausa),
+  historico: historico.optional(), observadoEm: instante.nullable().optional(), pausas: z.array(pausa),
 });
 const resumo = z.strictObject({ parceiroId: id, dia: z.iso.date(), lojas: z.array(loja) });
+export type FonteDiaria = z.infer<typeof resumo>;
 const destino = z.object({
   parceiroId: id, pessoaId: id, papel: z.enum(['ADMIN', 'DONO', 'GERENTE']),
   ativo: z.literal(true), habilitado: z.literal(true), lojas: z.array(id).min(1),
@@ -44,56 +55,48 @@ function autorizar(d: DestinoDiario) {
   return { ...r, lojas: [...r.lojas].sort() };
 }
 
-function escapar(t: string) {
-  return t.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+const brasilia = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+/** Sete dias civis incluindo a data do resumo. Não contar novamente uma reentrega. */
+function validarHistorico(l: FonteDiaria['lojas'][number], dia: string) {
+  const h = l.historico;
+  if (!h) return;
+  const inicio = new Date(dia + 'T00:00:00Z');
+  inicio.setUTCDate(inicio.getUTCDate() - 6);
+  exigir(h.parceiroId === l.parceiroId && h.lojaId === l.lojaId);
+  exigir(h.ate === dia && h.de === inicio.toISOString().slice(0, 10));
+  const unicos = new Map<string, (typeof h.entradas)[number]>();
+  for (const entrada of h.entradas) {
+    const data = brasilia.format(new Date(entrada.em));
+    exigir(data >= h.de && data <= h.ate);
+    if (l.observadoEm) exigir(Date.parse(entrada.em) <= Date.parse(l.observadoEm));
+    const anterior = unicos.get(entrada.eventoId);
+    exigir(!anterior || isDeepStrictEqual(anterior, entrada));
+    unicos.set(entrada.eventoId, entrada);
+  }
+  h.entradas = [...unicos.values()].sort((a, b) => porId(a.eventoId, b.eventoId));
 }
 
-const prazo = new Intl.DateTimeFormat('pt-BR', {
-  timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-});
-const problemas = { PARCIAL: 'leitura parcial', AUSENTE: 'sem leitura', ERRO: 'falha na consulta', TIMEOUT: 'consulta sem resposta' };
 
 function renderizar(d: ReturnType<typeof autorizar>, dados: z.infer<typeof resumo>) {
   const fontes = new Map(dados.lojas.map(l => [l.lojaId, l]));
   exigir(dados.parceiroId === d.parceiroId && fontes.size === dados.lojas.length);
   for (const l of dados.lojas) {
     exigir(l.parceiroId === d.parceiroId && d.lojas.includes(l.lojaId));
+    validarHistorico(l, dados.dia);
+    if (l.observadoEm) {
+      const em = Date.parse(l.observadoEm);
+      exigir(brasilia.format(em) === dados.dia);
+      exigir(l.pausas.every(p => !p.inicio || Date.parse(p.inicio) <= em));
+    }
     exigir(new Set(l.pausas.map(p => p.ocorrenciaId)).size === l.pausas.length);
     exigir(['COMPLETA', 'PARCIAL'].includes(l.cobertura) || !l.pausas.length);
   }
-  const completa = d.lojas.every(id => fontes.get(id)?.cobertura === 'COMPLETA');
-  const n = dados.lojas.reduce((soma, l) => soma + l.pausas.length, 0);
-  const total = n === 1 ? '1 pausa' : n + ' pausas';
-  const titulo = completa ? (n ? total : 'Parabéns, nenhuma pausa registrada.') :
-    'Conferência pendente' + (n ? ' · ' + total + ' na parte observada' : '');
-  const secoes = d.lojas.map(id => {
-    const l = fontes.get(id);
-    if (!l) return '<p>Uma loja está sem leitura. Conferência pendente.</p>';
-    const lista = [...l.pausas].sort((a, b) => (b.transicoes ?? -1) - (a.transicoes ?? -1));
-    const quantidade = lista.length === 1 ? '1 pausa' : lista.length + ' pausas';
-    const cobertura = l.cobertura === 'COMPLETA' ?
-      (lista.length ? quantidade + ' · por frequência' : 'Nenhuma pausa registrada.') :
-      'Conferência pendente · ' + problemas[l.cobertura] + (lista.length ? ' · ' + quantidade : '');
-    const itens = lista.map(p => {
-      const quando = p.retorno ? prazo.format(new Date(p.retorno)) + ' (Brasília)' : 'Sem previsão';
-      const vezes = p.transicoes === null ? 'Frequência pendente' : p.transicoes + '×';
-      return `<li style="padding:8px 0"><strong>${escapar(p.nome)}</strong> · ${vezes}<br>${escapar(p.motivo ?? 'Motivo não informado')} · ${quando}</li>`;
-    }).join('');
-    return `<h2 style="font-size:18px">${escapar(l.nome)}</h2><p>${cobertura}</p>${itens ? '<ol>' + itens + '</ol>' : ''}`;
-  }).join('');
-  // Destino reservado à simulação. A rota exige autenticação e não leva autorização no link.
-  const caminho = d.papel === 'ADMIN' ? '/rodolfo/erp' : '/erp/integracoes/itens-pausados?loja=' + d.lojas[0];
-  const data = dados.dia.split('-').reverse().join('/');
   return {
-    assunto: '[Simulação] Disponibilidade · ' + data,
-    html: `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;background:#f5f4f0;color:#292824;font:16px/1.5 Arial,sans-serif">
-<main style="max-width:580px;margin:auto;background:#fff;padding:20px;overflow-wrap:anywhere">
-<strong style="color:#a62d27">FlowFoods</strong> · Simulação · ${data}
-<h1 style="font-size:23px">${titulo}</h1>${secoes}
-<a style="display:inline-block;padding:12px 16px;background:#a62d27;color:#fff;border-radius:8px" href="https://erp.invalid${caminho}">Conferir no ERP</a>
-</main></body></html>`,
+    assunto: '[Simulação] Disponibilidade · ' + dados.dia.split('-').reverse().join('/'),
+    html: htmlDiario(dados, d.lojas, d.papel === 'ADMIN'),
   };
 }
 

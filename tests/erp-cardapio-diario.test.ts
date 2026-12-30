@@ -28,6 +28,80 @@ const completo = { ...resumo, lojas: [
 ] };
 
 describe('Resumo diário de disponibilidade · simulação', () => {
+  it('apresenta loja, datas de Brasília, duração observada e acesso de consulta sem comando', () => {
+    const fonte = { ...resumo, lojas: [{ ...loja, observadoEm: agora, pausas: [{
+      ...pausa, tipo: 'COMPLEMENTO', inicio: '2026-12-30T00:35:00Z', retorno: '2026-12-30T04:00:00Z',
+    }] }] };
+    const html = fila().preparar(destino, fonte, agora).html;
+    for (const texto of ['Complemento', 'Pausado há 1 h 25 min', '30/12/2026, 01:00 (Brasília)',
+      'Revisar e desbloquear no FlowFoods', 'Por enquanto, o desbloqueio ainda é feito no iFood',
+      'Itens pausados', 'Sem previsão', 'Retornos previstos']) expect(html).toContain(texto);
+    expect(html.match(/href="[^"]+"/g)).toEqual(['href="https://erp.invalid/erp/integracoes/itens-pausados?loja=loja-a"']);
+    expect(html).not.toMatch(/<form|<script|<img|token=|pessoa-a|oferta-1/);
+    expect(fila().preparar(admin, completo, agora).html).toContain('Duração não confirmada');
+  });
+
+  it('explicita a cobertura consolidada e não converte lacunas em zero', () => {
+    const html = fila().preparar(admin, resumo, agora).html;
+    expect(html).toContain('Rede · 2 lojas');
+    expect(html).toContain('1 de 2');
+    expect(html).toContain('Lojas pendentes');
+    expect(html).toContain('Abrir rede no Barney');
+    expect(html).not.toMatch(/Parabéns|>0<|Revisar e desbloquear|loja-a|loja-b/);
+    expect(html.match(/href="[^"]+"/g)).toEqual(['href="https://erp.invalid/rodolfo/erp"']);
+  });
+
+  const evento = { eventoId: 'e1', ocorrenciaId: 'i1', nome: 'Molho <forte>', em: '2026-12-23T03:00:00Z' };
+  const transicoes = { parceiroId: 'rede-a', lojaId: 'loja-a', de: '2026-12-23', ate: '2026-12-29',
+    cobertura: 'COMPLETA', entradas: [evento, { ...evento, eventoId: 'e2', em: '2026-12-30T01:00:00Z' },
+      { ...evento, ocorrenciaId: 'i2', eventoId: 'e3' }] };
+  const comHistorico = (historico: typeof transicoes) => ({ ...resumo, lojas: [{ ...loja, historico }] });
+
+  it('separa o ranking das pausas atuais, por identidade, com reentrega idempotente', () => {
+    const caixa = fila();
+    const r = caixa.preparar(destino, comHistorico(transicoes), agora);
+    const html = r.html;
+    expect(html).toContain('Parabéns');
+    expect(html).toContain('Pausas nos últimos 7 dias');
+    expect(html).toContain('2 vezes');
+    expect(html).toContain('1 vez');
+    expect(html.match(/Molho &lt;forte&gt;/g)).toHaveLength(2);
+    expect(html).not.toContain('3 vezes');
+    const entradas = [evento, ...transicoes.entradas].reverse();
+    expect(caixa.preparar(destino, comHistorico({ ...transicoes, entradas }), agora)).toEqual(r);
+    const parcial = fila().preparar(destino, comHistorico({ ...transicoes, cobertura: 'PARCIAL' }), agora);
+    expect(parcial.html).toContain('Frequência pendente');
+    expect(parcial.html).not.toContain('Molho');
+  });
+
+  it('rejeita histórico externo, janela errada ou reentrega divergente', () => {
+    for (const troca of [{ lojaId: 'loja-b' }, { parceiroId: 'rede-b' }, { de: '2026-12-22' }, { ate: '2026-12-30' },
+      { entradas: [evento, { ...evento, ocorrenciaId: 'outra' }] },
+      { entradas: [{ ...evento, em: '2026-12-23T02:59:59Z' }] }, { entradas: [{ ...evento, em: '2026-12-30T03:00:00Z' }] },
+    ]) expect(() => fila().preparar(destino, comHistorico({ ...transicoes, ...troca }), agora)).toThrow();
+  });
+
+
+  it('mostra o ano do retorno e exige nova revisão quando ele muda', () => {
+    const caixa = fila();
+    const fonte = { ...resumo, lojas: [{ ...loja, pausas: [{ ...pausa }] }] };
+    const original = caixa.preparar(destino, fonte, agora);
+    expect(original.html).toContain('30/12/2026, 01:00');
+    fonte.lojas[0].pausas[0].retorno = '2027-12-30T01:00:00-03:00';
+    expect(fila().preparar(destino, fonte, agora).html).toContain('30/12/2027, 01:00');
+    expect(() => caixa.preparar(destino, fonte, agora)).toThrow();
+  });
+
+  it('não usa leitura de outro dia, início posterior ou histórico posterior à captura', () => {
+    const capturada = { ...loja, observadoEm: agora };
+    for (const troca of [
+      { observadoEm: '2026-12-30T03:00:00Z' },
+      { pausas: [{ ...pausa, inicio: '2026-12-30T02:30:00Z' }] },
+      { historico: { ...transicoes, entradas: [{ ...evento, em: '2026-12-30T02:30:00Z' }] } },
+    ]) expect(() => fila().preparar(destino, { ...resumo, lojas: [{ ...capturada, ...troca }] }, agora)).toThrow();
+  });
+
+
   it('só parabeniza com todas as lojas confirmadas e sem pausas', () => {
     expect(fila().preparar(destino, resumo, agora).html).toContain('Parabéns');
     for (const fonte of ['PARCIAL', 'AUSENTE', 'ERRO', 'TIMEOUT']) {
@@ -71,7 +145,6 @@ describe('Resumo diário de disponibilidade · simulação', () => {
 
   it.each([
     { ocorrenciaId: 'oferta-9' },
-    { retorno: '2027-12-30T01:00:00-03:00' },
     { retorno: '2026-12-30T01:00:50-03:00' },
   ])('exige revisão se a origem mudar sem alterar o texto da prévia %#', campos => {
     const caixa = fila();
