@@ -1,12 +1,12 @@
 import { classeDeBotao } from '@/components/erp/ui/estilos';
 import { Aviso, Painel, Selo } from '@/components/erp/ui/superficies';
 import type { lerCicloMerchantTest } from '@/lib/integracoes/core/ciclo-merchant-test';
-import type { PassoCiclo } from '@/lib/integracoes/ifood/ciclo-merchant-tipos';
 import { FormEnsaio } from './form-ensaio';
 import { dias } from './opcoes-ensaio';
 import { etapas, Instante, intervalo, validacoes } from './recibo';
 
 type Ciclo = NonNullable<Awaited<ReturnType<typeof lerCicloMerchantTest>>>;
+type PassoCiclo = NonNullable<Ciclo['ultimo']>['passos'][number];
 const situacoes = new Map([
   ['PENDENTE', 'Em andamento'], ['CONFERIDO', 'Estado final conferido'],
   ['FALHOU', 'Ensaio incompleto'], ['RECUPERAR', 'Recuperação necessária'],
