@@ -114,8 +114,15 @@ export function periodoAnterior(
 ) {
   if (!atual.length || !anterior.length) return calcularMatriz([], filtro, cortes);
   if ([...atual, ...anterior].some(l => l.rede !== atual[0].rede)) throw new Error('Redes diferentes.');
-  const inicio = (lote: readonly LinhaEngenharia[]) => lote.reduce((a, x) => Math.min(a, dataDoDia(x.dia)), Infinity);
-  const intervalo = inicio(atual) - inicio(anterior);
+  const inicioAtual = atual.reduce((a, x) => Math.min(a, dataDoDia(x.dia)), Infinity);
+  let inicioAnterior = Infinity;
+  // Conferir a amostra inteira antes do recorte. O filtro pode ocultar uma sobreposição.
+  for (const linha of anterior) {
+    const dia = dataDoDia(linha.dia);
+    if (dia >= inicioAtual) throw new RangeError('O período anterior deve terminar antes do início do período atual.');
+    inicioAnterior = Math.min(inicioAnterior, dia);
+  }
+  const intervalo = inicioAtual - inicioAnterior;
   const deslocar = (dia: string) => new Date(dataDoDia(dia) - intervalo).toISOString().slice(0, 10);
   return calcularMatriz(anterior, {
     ...filtro, dia: filtro.dia?.map(deslocar),
