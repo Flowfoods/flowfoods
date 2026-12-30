@@ -13,6 +13,8 @@ export type Grade = {
   vitrines: { chave: string; nome: string }[];
   selecionada: string | null;
   observadoEm: string | null;
+  // Uma captura de itens não permite concluir que a vitrine não tem complementos.
+  cobertura: 'itens' | 'itensEComplementos' | null;
   linhas: LinhaGrade[];
 };
 

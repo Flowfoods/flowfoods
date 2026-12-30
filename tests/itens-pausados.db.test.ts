@@ -87,7 +87,7 @@ describe.skipIf(!url)('Itens pausados do parceiro no PostgreSQL descartável', (
   }
 
   describe('Grade do cardápio · captura V1 sintética', () => {
-    const negada = { vitrines: [], selecionada: null, linhas: [] };
+    const negada = { vitrines: [], selecionada: null, linhas: [], cobertura: null };
 
     it('inclui ativos e pausados sem expor origem, preço ou CMV ao perfil operacional', async () => {
       const { ctx, alvo, modulo, importar } = await cenario();
@@ -96,6 +96,7 @@ describe.skipIf(!url)('Itens pausados do parceiro no PostgreSQL descartável', (
       expect(vitrines).toHaveLength(1);
       const grade = await lerGradeCardapio(ctx, vitrines[0].chave);
       expect(grade.selecionada).toBe(vitrines[0].chave);
+      expect(grade.cobertura).toBe('itens');
       expect(grade.linhas.map(l => l.nome).sort()).toEqual(['Oferta ativa', 'Prato do dia', 'Suco', 'Água'].sort());
       expect(new Set(grade.linhas.map(l => l.chave)).size).toBe(4);
       for (const linha of grade.linhas) expect(linha.financeiro).toBeNull();
@@ -109,6 +110,7 @@ describe.skipIf(!url)('Itens pausados do parceiro no PostgreSQL descartável', (
         ...ctx, alcance: { ...ctx.alcance, permissoes: new Set(['integracao.ver', 'fichas.ver', 'precos.ver']) },
       };
       const permitida = await lerGradeCardapio(comPrecos, vitrines[0].chave);
+      expect(permitida.cobertura).toBe('itens');
       expect(permitida.linhas).toHaveLength(4);
       for (const linha of permitida.linhas) {
         expect(linha.financeiro).toMatchObject({ preco: null, cmv: null });
