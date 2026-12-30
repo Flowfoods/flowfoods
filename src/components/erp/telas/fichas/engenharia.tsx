@@ -155,7 +155,7 @@ function escalaDosEixos(pontos: Ponto[], cortes: CortesMatriz) {
 function Matriz({ escala, pontos, anteriores, cortes, abrir, escolhido }: {
   escala: Ponto[]; pontos: Ponto[]; anteriores: Ponto[]; cortes: CortesMatriz; abrir: Abrir; escolhido?: Ponto;
 }) {
-  const { limite, piso, topo, x, y } = escalaDosEixos([...escala, ...anteriores], cortes);
+  const { limite, piso, topo, x, y } = escalaDosEixos(escala, cortes);
   const cx = x(cortes.mixBp), cy = y(cortes.contribuicao);
   const antes = new Map(anteriores.map(p => [p.itemId, p]));
   const seta = useId();
@@ -296,6 +296,8 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   const previos = new Map(anterior.pontos.map(p => [p.itemId, p]));
   const motivo = anterior.aviso ?? (!anterior.total ? 'Faltam vendas elegíveis no período anterior.'
     : !visiveis.some(p => previos.has(p.itemId)) ? 'Não há produtos com dados válidos nos dois períodos.' : null);
+  // Uma busca sem par desliga o rastro, mas não muda os eixos do universo comparado.
+  const escala = comparar && !anterior.aviso ? [...pontos, ...anterior.pontos] : pontos;
   const mostrar = comparar && !motivo;
   const antes = mostrar && aberto ? previos.get(aberto.itemId) : undefined;
   const datas = [...new Set(dados.atual.map(l => l.dia))].sort();
@@ -372,7 +374,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
     {!visiveis.length ? <Aviso titulo="Sem produtos elegíveis neste recorte." /> :
       <div className="eng-painel">
         <div className="eng-corpo">
-          <Matriz pontos={visiveis} escala={pontos} anteriores={mostrar ? anterior.pontos : []} cortes={cortes} abrir={abrir} escolhido={aberto} />
+          <Matriz pontos={visiveis} escala={escala} anteriores={mostrar ? anterior.pontos : []} cortes={cortes} abrir={abrir} escolhido={aberto} />
           {largo && ajuda && <aside>{ajuda}</aside>}
           {largo && aberto && <aside ref={painel} tabIndex={-1} aria-label={'Detalhe de ' + aberto.nome}>{detalhes}</aside>}
         </div>
