@@ -10,14 +10,14 @@ import { BotaoFiltro } from '../../ui/filtro-popup';
 import { FecharFiltro } from '../../ui/limpar-filtro';
 import { Dialogo } from '../../ui/Dialogo';
 import { classeDeBotao } from '../../ui/estilos';
-import { APRESENTACAO_DA_FAIXA as faixas } from './farol';
+import { APRESENTACAO_DA_FAIXA as faixas, corDoAnel, type CorDaFaixa } from './farol';
 import { urlDaFoto } from './miniatura';
 import './grade-integrada.css';
 
 const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const preco = (l: LinhaGrade) => l.financeiro?.preco == null ? 'Preço pendente' : moeda.format(l.financeiro.preco);
 const cor = (l: LinhaGrade) => l.financeiro ? faixas[l.financeiro.faixa].cor : null;
-const anel = (tom: string | null) => tom ? 'rgb(var(--ff-cmv-' + tom + '))' : 'var(--gi-neutro)';
+const anel = (tom: CorDaFaixa | null) => corDoAnel(tom) ?? 'var(--gi-neutro)';
 const farol = (l: LinhaGrade) => l.financeiro ? [l.financeiro.cmv, faixas[l.financeiro.faixa].rotulo].filter(Boolean).join(' · ') : '';
 type Filtros = typeof semFiltros;
 type Oferta = { linha: LinhaGrade; base: string | null };
