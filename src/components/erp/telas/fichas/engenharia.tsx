@@ -1,11 +1,13 @@
 'use client';
 
 import { useContext, useEffect, useId, useRef, useState } from 'react';
-import { ArrowRight, ChartPie, ChevronRight, ImageOff, Puzzle, SlidersHorizontal, Star, X, Zap } from 'lucide-react';
+import { ArrowRight, Info, ChartPie, ChevronRight, ImageOff, Puzzle, SlidersHorizontal, Star, X, Zap } from 'lucide-react';
 import './engenharia.css';
 import { calcularMatriz, periodoAnterior, dimensoes, grupos, type CortesMatriz, type Dimensao, type LinhaEngenharia, type PontoEngenharia, type Recorte } from '@/lib/erp/cardapio-engenharia';
 import { FAIXAS_DO_CMV } from '@/lib/erp/cmv-faixas-campos';
 import { formatarDinheiro } from '@/lib/erp/unidades';
+import { PageHeader } from '../../ui/cabecalho';
+import { COR } from '@/lib/erp/modulos';
 import { Dialogo } from '../../ui/Dialogo';
 import { BotaoFiltro } from '../../ui/filtro-popup';
 import { RodapeDoFiltro } from '../../ui/filtros';
@@ -89,6 +91,60 @@ function Abacaxi() {
   </svg>;
 }
 const icones = [Puzzle, Star, Abacaxi, Zap];
+
+const orientacao = [
+  { acao: 'Testar destaque', leitura: 'Vende pouco e tem boa contribuição por unidade.', dica: 'Teste uma foto mais clara, uma descrição direta ou uma posição de maior destaque no cardápio. Depois confira se as vendas aumentaram.' },
+  { acao: 'Manter e destacar', leitura: 'Vende muito e tem boa contribuição por unidade.', dica: 'Mantenha o produto visível. Acompanhe o custo dos ingredientes e evite que falte nos horários de maior procura.' },
+  { acao: 'Rever ou tirar', leitura: 'Vende pouco e tem baixa contribuição por unidade.', dica: 'Avalie se vale reformular a receita ou a apresentação. Antes de retirar, confira se o item ajuda a vender combos ou atende a um público específico.' },
+  { acao: 'Revisar custo e preço', leitura: 'Vende muito e tem baixa contribuição por unidade.', dica: 'Confira o custo dos ingredientes, as porções, a embalagem e as taxas. Simule o efeito de um ajuste de preço antes de decidir.' },
+] as const;
+
+function Quadrantes({ pontos, total, cortes, largo }: {
+  pontos: Ponto[]; total: number | null; cortes: CortesMatriz; largo: boolean;
+}) {
+  const [ativo, escolher] = useState<number | null>(null);
+  const origem = useRef<HTMLButtonElement>(null);
+  const fechar = useRef<HTMLButtonElement>(null);
+  const painel = useId();
+  const titulo = ativo === null ? '' : grupos[ativo];
+  const guia = ativo === null ? null : orientacao[ativo];
+  useEffect(() => {
+    if (ativo !== null && largo) fechar.current?.focus({ preventScroll: true });
+  }, [ativo, largo]);
+  function voltar() {
+    escolher(null);
+    origem.current?.focus({ preventScroll: true });
+  }
+  const texto = guia && <div className="eng-texto">
+    <p><strong>{guia.leitura}</strong> {guia.dica}</p>
+    <p>Os cortes deste recorte são {percentual(cortes.mixBp)} das unidades vendidas e {formatarDinheiro(cortes.contribuicao)} de contribuição por unidade.
+      O anel mostra o CMV separadamente. Nenhuma mudança é automática.</p>
+  </div>;
+  return <>
+    <div className="eng-categorias">{grupos.map((grupo, i) => {
+      const Icone = icones[i];
+      const n = pontos.filter(p => p.grupo === grupo).length;
+      const quantidade = total === null ? 'Pendente' : n + (n === 1 ? ' item' : ' itens');
+      return <button type="button" key={grupo} data-quadrante={i} aria-haspopup="dialog"
+        aria-label={'Entender ' + grupo + ' · ' + quantidade + ' · ' + orientacao[i].acao}
+        aria-expanded={ativo === i} aria-controls={ativo === i ? painel : undefined}
+        onClick={e => { origem.current = e.currentTarget; escolher(i); }}>
+        <Icone aria-hidden/><span><strong>{grupo}</strong><small>{orientacao[i].acao}</small></span>
+        <b>{total === null ? '—' : n}</b><Info aria-hidden/>
+      </button>;
+    })}</div>
+    {largo && guia && <section className="eng-guia" role="dialog" aria-label={titulo} id={painel}
+      onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); voltar(); } }}>
+      <div><h2>{titulo}</h2>{texto}</div>
+      <button ref={fechar} type="button" aria-label="Fechar orientação" onClick={voltar}><X size={18}/></button>
+    </section>}
+    <Dialogo aberto={!largo && !!guia} aoFechar={voltar} titulo={titulo} voltarPara={origem}
+      id={!largo ? painel : undefined} sheet className="w-[min(30rem,calc(100vw-2rem))]">
+      <div className="p-5">{texto}</div>
+    </Dialogo>
+  </>;
+}
+
 
 function Foto({ ponto, fotos }: { ponto: Ponto; fotos?: Dados['fotosJpeg'] }) {
   const jpeg = fotos?.[ponto.itemId];
@@ -183,7 +239,7 @@ function Detalhe({ ponto, anterior, comparar, fotos, fechar, ficha }: {
       <ArrowRight size={16} aria-hidden /><strong>{percentual(ponto.cmvBp)}</strong></> : 'Sem base para comparar'}</div>}
     <div className="eng-recomendacao" data-revisar={revisar}><ChartPie size={21} aria-hidden />
       {revisar ? 'Revisar custo e preço' : faixa.cor ? 'Acompanhar evolução do CMV' : 'Conferir dados do CMV'}</div>
-    <button className="eng-abrir" type="button" onClick={ficha}>Abrir ficha técnica</button>
+    <button className={classeDeBotao('primario', 'w-full')} type="button" onClick={ficha}>Abrir ficha técnica</button>
   </div>;
 }
 
@@ -215,6 +271,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   const [pendencias, setPendencias] = useState(false);
   const dialogoId = useId();
   const pendentesId = useId();
+  const motivoId = useId();
   useEffect(() => {
     const el = raiz.current;
     if (!el) return;
@@ -240,11 +297,14 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   if (!dados) return <Aviso titulo="Vendas por produto pendentes">É preciso conferir a venda e o custo histórico de cada item.</Aviso>;
   const { filtro, cortes } = recorte ?? { filtro: {} as Recorte, cortes: dados.cortes };
   const { pontos, pendentes, total } = calcularMatriz(dados.atual, filtro, cortes);
-  const anterior = periodoAnterior(dados.atual, comparar ? dados.anterior : [], filtro, cortes);
-  const mostrar = comparar && !anterior.aviso;
+  const anterior = periodoAnterior(dados.atual, dados.anterior, filtro, cortes);
   const visiveis = pontos.filter(p => !filtro.itemId?.length || filtro.itemId.includes(p.itemId));
   const aberto = (largo || tocou) ? visiveis.find(p => p.itemId === id) : undefined;
-  const antes = anterior.pontos.find(p => p.itemId === aberto?.itemId);
+  const previos = new Map(anterior.pontos.map(p => [p.itemId, p]));
+  const motivo = anterior.aviso ?? (!anterior.total ? 'Faltam vendas elegíveis no período anterior.'
+    : !visiveis.some(p => previos.has(p.itemId)) ? 'Não há produtos com dados válidos nos dois períodos.' : null);
+  const mostrar = comparar && !motivo;
+  const antes = mostrar && aberto ? previos.get(aberto.itemId) : undefined;
   const datas = [...new Set(dados.atual.map(l => l.dia))].sort();
   const data = (dia?: string) => dia?.split('-').reverse().join('/') ?? 'Sem dados';
   const inicio = filtro.de || datas[0], fim = filtro.ate || datas.at(-1);
@@ -271,32 +331,26 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   return <div className="eng-matriz" ref={raiz} onKeyDown={e => {
     if (e.key === 'Escape' && largo && aberto && !ficha && !(e.target as Element).closest('dialog')) fechar();
   }}>
-    <div className="eng-topo">
-      <div className="min-w-0">
-        <div className="eng-titulo"><h1>Engenharia de cardápio</h1><span>Dados ilustrativos</span></div>
-        <p>{[...resumo, periodo].join(' · ')}</p>
-      </div>
-      <div className="eng-comandos">
-        <label><input type="checkbox" role="switch" checked={comparar} onChange={e => setComparar(e.target.checked)} />
+    <PageHeader titulo="Engenharia de cardápio" icone="fichas" cor={COR.fichas}
+      subtitulo={<span className="eng-recorte">
+        {['Dados ilustrativos', ...resumo, periodo].map((valor, i) => <span key={i}>{valor}</span>)}
+      </span>}
+      acao={<div className="eng-comandos">
+        <label><input type="checkbox" role="switch" disabled={!!motivo} aria-describedby={motivo ? motivoId : undefined}
+          checked={mostrar} onChange={e => setComparar(e.target.checked)} />
           <span aria-hidden />Comparar períodos</label>
-        <BotaoFiltro id={dialogoId} rotulo={<><SlidersHorizontal size={20} aria-hidden />Filtros{filtros > 0 && ' · ' + filtros}</>}>
+        <BotaoFiltro id={dialogoId} rotulo={<><SlidersHorizontal size={18} aria-hidden />Filtros{filtros > 0 && ' · ' + filtros}</>}>
           <Filtros linhas={dados.atual} inicial={dados.cortes} selecao={{ filtro, cortes }} aplicar={s => {
             setRecorte(s); setId(null); setTocou(false); setFicha(false);
           }} />
         </BotaoFiltro>
-      </div>
-    </div>
-    {anterior.aviso && <Aviso titulo="Comparação indisponível">{anterior.aviso}</Aviso>}
-    <div className="eng-categorias">{grupos.map((grupo, i) => {
-      const Icone = icones[i];
-      const n = pontos.filter(p => p.grupo === grupo).length;
-      return <div key={grupo} data-quadrante={i}><Icone aria-hidden /><div><strong>{grupo}</strong>
-        <small>{total === null ? 'Pendente' : n + (n === 1 ? ' item' : ' itens')}</small></div><b>{total === null ? '—' : n}</b></div>;
-    })}</div>
+      </div>} />
+    {motivo && <div id={motivoId} className="mb-3"><Aviso titulo="Comparação indisponível">{motivo}</Aviso></div>}
+    <Quadrantes pontos={pontos} total={total} cortes={cortes} largo={largo}/>
     {!visiveis.length ? <Aviso titulo="Sem produtos elegíveis neste recorte." /> :
       <div className="eng-painel">
         <div className="eng-corpo">
-          <Matriz pontos={visiveis} escala={pontos} anteriores={anterior.pontos} cortes={cortes} abrir={abrir} escolhido={aberto} />
+          <Matriz pontos={visiveis} escala={pontos} anteriores={mostrar ? anterior.pontos : []} cortes={cortes} abrir={abrir} escolhido={aberto} />
           {largo && aberto && <aside ref={painel} tabIndex={-1} aria-label={'Detalhe de ' + aberto.nome}>{detalhes}</aside>}
         </div>
         <div className="eng-legenda"><strong>Farol CMV</strong>
@@ -329,7 +383,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
         })}</tbody>
       </table>
     </div>}
-    <p className="eng-nota">Popularidade pelo mix de unidades. A margem considera preço efetivo, custo histórico e taxas de cada venda. {mostrar && (anterior.total === null ? 'Período anterior sem cobertura.' : 'O contorno tracejado indica o período anterior.')}</p>
+    <p className="eng-nota">Popularidade pelo mix de unidades. A margem considera preço efetivo, custo histórico e taxas de cada venda. {mostrar && 'O contorno tracejado indica o período anterior.'}</p>
     <Dialogo aberto={!!aberto && (!largo || ficha)} aoFechar={() => {
       if (ficha) setFicha(false);
       else fechar();

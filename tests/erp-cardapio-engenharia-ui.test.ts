@@ -55,4 +55,19 @@ describe('Leitura visual da engenharia', () => {
     expect(h).toContain('Comparação indisponível');
     expect(h).toContain('27,50');
   });
+  it('oferece orientação nos quatro cartões inclusive sem apontador', () => {
+    const h = render(dados);
+    for (const acao of ['Manter e destacar', 'Revisar custo e preço', 'Testar destaque', 'Rever ou tirar']) expect(h).toContain(acao);
+    expect(h.match(/aria-label="Entender [^"]+"/g)).toHaveLength(4);
+  });
+  it('desativa a comparação e explica a falta de uma base comparável', () => {
+    for (const anterior of [[], [linha], [{ ...dados.anterior[0], custo: null }], [{ ...dados.anterior[0], itemId: 'outro' }]]) {
+      const h = render({ ...dados, anterior });
+      expect(h).toMatch(/role="switch"[^>]*disabled/);
+      expect(h).toContain('Comparação indisponível');
+      expect(h).not.toContain('contorno tracejado');
+      expect(h).not.toContain('CMV anterior');
+    }
+    expect(render(dados)).not.toMatch(/role="switch"[^>]*disabled/);
+  });
 });
