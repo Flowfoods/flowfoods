@@ -1,0 +1,58 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { DemonstracaoEngenharia } from '@/components/erp/telas/fichas/engenharia';
+import type { LinhaEngenharia } from '@/lib/erp/cardapio-engenharia';
+
+const linha: LinhaEngenharia = {
+  id: '1', itemId: 'a', nome: 'Cheddar Bacon', rede: 'Teste', loja: 'Uma', vitrine: 'Principal',
+  setor: 'Hambúrgueres', subsetor: 'Casa', canal: 'IFOOD', dia: '2026-12-29', turno: 'Almoço',
+  versaoFicha: 'v2', unidades: 128, preco: 4500, custo: 1629, taxa: 121,
+  farol: { aBp: 2000, bBp: 2600, cBp: 3000, dBp: 3500 }, base: 'ESTIMADA',
+};
+const dados = {
+  atual: [linha, { ...linha, id: '2', nome: 'Especial', itemId: 'b', custo: null }],
+  anterior: [{ ...linha, dia: '2026-11-29', custo: 1305 }],
+  cortes: { mixBp: 2000, contribuicao: 1500 },
+};
+const render = (d: Parameters<typeof DemonstracaoEngenharia>[0]['dados']) =>
+  renderToStaticMarkup(createElement(DemonstracaoEngenharia, { dados: d }));
+
+describe('Leitura visual da engenharia', () => {
+  it('mantém o aviso sem montar dados de demonstração automaticamente', () => {
+    const h = render(null);
+    expect(h).toContain('Vendas por produto pendentes');
+    expect(h).not.toContain('Dados ilustrativos');
+  });
+  it('usa as mesmas métricas e grupos na tabela, no gráfico e na legenda', () => {
+    const h = render(dados);
+    for (const texto of ['Dados ilustrativos', '<table', 'Farol CMV', 'Itens sem dados', 'Quebra-cabeças',
+      'Cavalos de batalha', 'Abacaxis', 'Estrelas', '36,2%', '27,50', 'Especial', 'Custo histórico pendente']) expect(h).toContain(texto);
+    expect(h).not.toContain('NaN');
+    expect(h).not.toContain('Infinity');
+  });
+  it('não aceita URL como foto e não inventa valor sem custo ou taxa', () => {
+    const h = render({ ...dados, fotosJpeg: { a: 'https://invalid.example/x' } });
+    expect(h).not.toContain('invalid.example');
+    const sem = render({ ...dados, atual: [{ ...linha, taxa: null }] });
+    expect(sem).toContain('Sem produtos elegíveis');
+    expect(sem).not.toContain('27,50');
+  });
+  it('não confirma cobertura quando a amostra está vazia', () => {
+    const h = render({ ...dados, atual: [], anterior: [] });
+    expect(h).toContain('Cobertura pendente');
+    expect(h).not.toContain('Todos os produtos têm dados suficientes');
+  });
+  it('identifica a base atual na tabela e na bolha sem depender de abrir a ficha', () => {
+    const h = render(dados);
+    expect(h).toMatch(/aria-label="Cheddar Bacon · [^"]+estimada/i);
+    expect(h).toMatch(/<small[^>]*>Estimada<\/small>/);
+    const real = render({ ...dados, atual: [{ ...linha, base: 'REALIZADA' }] });
+    expect(real).toMatch(/<small[^>]*>Realizada<\/small>/);
+  });
+  it('mantém a amostra atual disponível quando os períodos se sobrepõem', () => {
+    const h = render({ ...dados, anterior: [linha] });
+    expect(h).toContain('Comparação indisponível');
+    expect(h).toContain('27,50');
+  });
+});
