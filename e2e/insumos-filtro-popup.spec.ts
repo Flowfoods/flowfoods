@@ -7,7 +7,7 @@
  *   devolve o foco ao botão;
  * - aplicar leva os filtros ao endereço (a ordem fica) e eles continuam valendo com o pop-up fechado, na busca e ao reabrir;
  *   Limpar, no pop-up, tira só os filtros dele (a busca fica);
- * - no celular (320, 390 e 430 px), nada rola de lado, os controles têm 44 px e o Aplicar filtros fica à vista com o pop-up aberto.
+ * - a 320, 390 e 430 px, nada rola de lado, os controles têm 44 px e o Aplicar filtros fica à vista com o pop-up aberto.
  */
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -157,8 +157,7 @@ test('aplicar leva os filtros ao endereço; eles valem com o pop-up fechado, na 
   await expect(popup(page)).toBeHidden();
 });
 
-test('no celular, nada rola de lado, os controles têm 44 px e o Aplicar filtros fica à vista com o pop-up aberto', async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'Só o projeto do celular (390 px, toque).');
+test('a 320, 390 e 430 px, nada rola de lado, os controles têm 44 px e o Aplicar filtros fica à vista com o pop-up aberto', async ({ page }) => {
   await fecharAjudaQuandoAbrir(page);
   for (const largura of [390, 320, 430]) {
     await page.setViewportSize({ width: largura, height: largura === 320 ? 640 : 844 });

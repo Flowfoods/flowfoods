@@ -131,8 +131,7 @@ test.describe('Dono · filtros da lista de fichas', () => {
     await expect(page.getByText(nome, { exact: true }).filter({ visible: true }).first()).toBeVisible();
   });
 
-  test('a 320, 390 e 430 px o formulário cabe na tela e mantém alvos de 44 px', async ({ page, isMobile }) => {
-    test.skip(!isMobile, 'Medidas no projeto de celular com toque.');
+  test('a 320, 390 e 430 px o formulário cabe na tela e mantém alvos de 44 px', async ({ page }) => {
     for (const width of [320, 390, 430]) {
       await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
       await abrir(page, lista + '?tipo=PRATO');
