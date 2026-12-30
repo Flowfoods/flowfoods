@@ -91,7 +91,7 @@
 .eng-circulo { height:clamp(27px,2.47cqw,38px); aspect-ratio:1; border-radius:50%; border:3px solid var(--eng-paper); outline:3px solid var(--ring,var(--eng-muted)); background:linear-gradient(150deg,color-mix(in srgb,var(--tone),white 32%),var(--tone)); }
 .eng-bolha[aria-pressed=true],.eng-bolha:hover,.eng-bolha:focus-visible { z-index:2; }
 .eng-bolha[aria-pressed=true] .eng-circulo { transform:scale(1.08); }
-.eng-etiqueta { display:none; position:absolute; bottom:calc(100% + 2px); width:max-content; max-width:145px; background:var(--eng-paper); padding:3px 13px; border:1px solid var(--eng-line); border-radius:20px; box-shadow:0 2px 6px #132b5430; font-size:14px; font-weight:700; line-height:1.25; }
+.eng-etiqueta { display:none; position:absolute; bottom:calc(100% + 2px); pointer-events:none; width:max-content; max-width:145px; background:var(--eng-paper); padding:3px 13px; border:1px solid var(--eng-line); border-radius:20px; box-shadow:0 2px 6px #132b5430; font-size:14px; font-weight:700; line-height:1.25; }
 .eng-bolha:is([aria-pressed=true],:hover,:focus-visible) .eng-etiqueta { display:block; }
 .eng-etiqueta[data-lado=direita] { right:-12px; }
 .eng-etiqueta[data-lado=esquerda] { left:-12px; }
@@ -183,12 +183,12 @@
   .eng-grafico { display:block; min-height:0; }
   .eng-eixo-y { writing-mode:initial; transform:none; display:block; text-align:left; padding:0 0 12px; }
   .eng-eixo-x { display:block; text-align:center; }
-  .eng-campo { height:300px; margin-left:39px; margin-right:13px; }
+  .eng-campo { height:360px; margin-left:39px; margin-right:13px; }
   .eng-circulo { width:19px; height:19px; border-width:2px; outline-width:2px; }
   .eng-tick-y { right:calc(100% + 6px); }
   .eng-tick-y::before { left:calc(100% + 2px); width:4px; }
   .eng-campo > span:nth-child(even) .eng-tick-x { display:none; }
-  .eng-tick-x,.eng-tick-y { font-size:10px; }
+  .eng-tick-x,.eng-tick-y { font-size:11px; }
   .eng-quadrante span { font-size:11px; padding:5px; }
   .eng-etiqueta { font-size:12px; max-width:98px; text-align:center; padding:3px 6px; }
   .eng-legenda { display:grid; grid-template-columns:1fr 1fr; font-size:12px; gap:6px; padding:8px; }

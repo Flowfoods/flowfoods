@@ -102,4 +102,19 @@ describe('Leitura visual da engenharia', () => {
     expect(atual).toContain('Contribuição por unidade');
     expect(render(dados)).toContain('Cortes personalizados');
   });
+
+  it('distingue a falta de integração, o zero confirmado e a cobertura incompleta', () => {
+    const sem = render(null);
+    expect(sem).toContain('Aguardando dados do iFood');
+    expect(sem).toContain('Engenharia de cardápio');
+    const zero = render({ ...dados, atual: [{ ...linha, unidades: 0 }] });
+    expect(zero).toContain('Nenhuma venda no período');
+    expect(zero).toContain('Sem vendas · 1');
+    expect(zero).not.toContain('Itens sem dados · 1');
+    expect(zero).not.toContain('eng-bolha');
+    const parcial = render({ ...dados, coberturaAnterior: 'PARCIAL' });
+    expect(parcial).toContain('Cobertura incompleta no período anterior');
+    expect(parcial).not.toContain('contorno tracejado');
+    expect(parcial).toContain('O anel indica a faixa de CMV');
+  });
 });

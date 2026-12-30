@@ -23,6 +23,7 @@ const anel = (cor: CorDaFaixa | null) => ({ '--ring': corDoAnel(cor) } as React.
 type Dados = {
   atual: readonly LinhaEngenharia[];
   anterior: readonly LinhaEngenharia[];
+  coberturaAnterior?: 'COMPLETA' | 'PARCIAL';
   cortes?: CortesMatriz;
   destaqueInicial?: string;
   /** Miniaturas JPEG sintéticas incorporadas, sem URLs ou requisições externas. */
@@ -171,6 +172,7 @@ function Matriz({ escala, pontos, anteriores, cortes, abrir, escolhido }: {
   const cx = x(cortes.mixBp), cy = y(cortes.contribuicao);
   const antes = new Map(anteriores.map(p => [p.itemId, p]));
   const seta = useId();
+  const ultimoToque = useRef('');
   return <div className="eng-grafico" role="group" aria-label="Popularidade e contribuição por unidade">
     <span className="eng-eixo-y">Contribuição por unidade (R$)</span>
     <div className="eng-campo">
@@ -197,10 +199,28 @@ function Matriz({ escala, pontos, anteriores, cortes, abrir, escolhido }: {
           </g>;
         })}
       </svg>
-      {pontos.map(p => <button key={p.itemId} type="button" className="eng-bolha" data-quadrante={grupos.indexOf(p.grupo)}
+      {pontos.map((p, indice) => <button key={p.itemId} type="button" className="eng-bolha" data-quadrante={grupos.indexOf(p.grupo)}
         aria-pressed={escolhido === p}
         aria-label={p.nome + ' · ' + p.grupo + ' · ' + percentual(p.mixBp) + ' · ' + formatarDinheiro(p.contribuicao) + ' · ' + base(p) + ' · CMV ' + APRESENTACAO_DA_FAIXA[p.faixa].rotulo}
-        onClick={e => abrir(p, e.currentTarget)} style={{ ...anel(APRESENTACAO_DA_FAIXA[p.faixa].cor), left: x(p.mixBp) + '%', top: y(p.contribuicao) + '%' }}>
+        onClick={e => {
+          // Alvos de toque próximos podem se sobrepor. Mantenha as coordenadas
+          // exatas e prefira o centro mais próximo, inclusive no zoom do celular.
+          if (!e.detail) return abrir(p, e.currentTarget);
+          let distancia = Infinity;
+          const proximos: HTMLButtonElement[] = [];
+          for (const botao of e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('.eng-bolha')) {
+            const r = botao.getBoundingClientRect();
+            const d = Math.hypot(e.clientX - r.x - r.width / 2, e.clientY - r.y - r.height / 2);
+            if (d < distancia) { proximos.length = 0; distancia = d; }
+            if (d === distancia) proximos.push(botao);
+          }
+          // Com centros idênticos, toques sucessivos percorrem os produtos.
+          const ultimo = proximos.findIndex(b => pontos[Number(b.dataset.indice)].itemId === ultimoToque.current);
+          const alvo = proximos[(ultimo + 1) % proximos.length] ?? e.currentTarget;
+          const ponto = pontos[Number(alvo.dataset.indice)];
+          ultimoToque.current = ponto.itemId;
+          abrir(ponto, alvo);
+        }} data-indice={indice} style={{ ...anel(APRESENTACAO_DA_FAIXA[p.faixa].cor), left: x(p.mixBp) + '%', top: y(p.contribuicao) + '%' }}>
         <span className="eng-circulo" />
         <span className="eng-etiqueta" data-lado={x(p.mixBp) > 75 ? 'direita' : x(p.mixBp) < 25 ? 'esquerda' : undefined}>{p.nome}</span>
       </button>)}
@@ -282,6 +302,15 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   const alvo = useRef<HTMLButtonElement>(null);
   const painel = useRef<HTMLElement>(null);
   const paraFicha = useRef<HTMLButtonElement>(null);
+  const exibiaFicha = useRef(false);
+  useEffect(() => {
+    const voltar = exibiaFicha.current && !ficha;
+    exibiaFicha.current = ficha;
+    if (largo || !tocou || (!ficha && !voltar)) return;
+    // No celular, a mesma folha troca de conteúdo sem abrir outro diálogo.
+    const folha = raiz.current?.querySelector('dialog[open]');
+    folha?.querySelector<HTMLElement>(voltar ? 'button[aria-label="Abrir ficha"]' : '[data-ff-titulo]')?.focus();
+  }, [ficha, largo, tocou]);
   const [pendencias, setPendencias] = useState(false);
   const dialogoId = useId();
   const pendentesId = useId();
@@ -309,7 +338,10 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
     alvo.current?.focus({ preventScroll: true });
     alvo.current?.scrollIntoView({ block: 'nearest' });
   }
-  if (!dados) return <Aviso titulo="Vendas por produto pendentes">É preciso conferir a venda e o custo histórico de cada item.</Aviso>;
+  if (!dados) return <>
+    <PageHeader titulo="Engenharia de cardápio" icone="fichas" cor={COR.fichas} subtitulo="Vendas por produto pendentes"/>
+    <Aviso titulo="Aguardando dados do iFood">Popularidade e contribuição realizada ficam indisponíveis até a conferência das vendas e dos custos por produto.</Aviso>
+  </>;
   const { filtro, cortes: alternativos } = recorte ?? { filtro: {} as Recorte, cortes: dados.cortes };
   const { pontos, pendentes, total } = calcularMatriz(dados.atual, filtro, alternativos);
   const cortes = alternativos ?? cortesClassicos(pontos);
@@ -319,10 +351,13 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
     && (!termo || normalizar(p.nome).includes(termo)));
   const aberto = guia === null && (largo || tocou) ? visiveis.find(p => p.itemId === id) : undefined;
   const previos = new Map(anterior.pontos.map(p => [p.itemId, p]));
-  const motivo = anterior.aviso ?? (!anterior.total ? 'Faltam vendas elegíveis no período anterior.'
+  const semVendas = pendentes.filter(p => p.motivo === 'Sem vendas no período').length;
+  const faltantes = pendentes.length - semVendas;
+  const parcial = dados.coberturaAnterior === 'PARCIAL';
+  const motivo = parcial ? 'Cobertura incompleta no período anterior.' : anterior.aviso ?? (!anterior.total ? 'Faltam vendas elegíveis no período anterior.'
     : !visiveis.some(p => previos.has(p.itemId)) ? 'Não há produtos com dados válidos nos dois períodos.' : null);
   // Uma busca sem par desliga o rastro, mas não muda os eixos do universo comparado.
-  const escala = comparar && !anterior.aviso ? [...pontos, ...anterior.pontos] : pontos;
+  const escala = comparar && !parcial && !anterior.aviso ? [...pontos, ...anterior.pontos] : pontos;
   const mostrar = comparar && !motivo;
   const antes = mostrar && aberto ? previos.get(aberto.itemId) : undefined;
   const datas = [...new Set(dados.atual.map(l => l.dia))].sort();
@@ -396,7 +431,8 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       </button>;
     })}</div>
     {(!largo || !visiveis.length) && ajuda}
-    {!visiveis.length || !cortes ? <Aviso titulo="Sem produtos elegíveis neste recorte." /> :
+    {!visiveis.length || !cortes ? <Aviso titulo={total === 0 ? 'Nenhuma venda no período' : pontos.length
+      ? 'Nenhum produto encontrado.' : 'Sem produtos elegíveis neste recorte.'} /> :
       <div className="eng-painel">
         <p className="eng-cortes"><strong>{metodo}</strong> · Popularidade {percentual(cortes.mixBp)} · Contribuição {formatarDinheiro(cortes.contribuicao)} por unidade</p>
         <div className="eng-corpo">
@@ -411,7 +447,8 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       </div>}
     <div className="eng-base">
       <button type="button" aria-expanded={pendencias} aria-controls={pendentesId} onClick={() => setPendencias(!pendencias)}>
-        <ChevronRight size={15} aria-hidden />Itens sem dados · {pendentes.length}
+        <ChevronRight size={15} aria-hidden />{faltantes || !semVendas ? 'Itens sem dados · ' + faltantes : ''}
+        {semVendas > 0 && (faltantes ? ' · ' : '') + 'Sem vendas · ' + semVendas}
       </button>
       <p role="status">{total === null ? 'Cobertura pendente' : total + ' unidades elegíveis'} · Lista · {visiveis.length} de {pontos.length} produtos</p>
     </div>
@@ -434,8 +471,8 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
         })}</tbody>
       </table>
     </div>}
-    <p className="eng-nota">Popularidade pelo mix de unidades. Contribuição por unidade corresponde ao preço efetivo menos custo físico e taxas variáveis. Os cortes usam os valores sem arredondamento. {mostrar && 'O contorno tracejado indica o período anterior.'}</p>
-    <Dialogo aberto={!!aberto && (!largo || ficha)} aoFechar={() => {
+    <p className="eng-nota">O anel indica a faixa de CMV e a cor interna indica o quadrante. Toque novamente para alternar produtos que ocupam o mesmo ponto. Popularidade pelo mix de unidades. Contribuição por unidade corresponde ao preço efetivo menos custo físico e taxas variáveis. Os cortes usam os valores sem arredondamento. {mostrar && 'O contorno tracejado indica o período anterior.'}</p>
+    <Dialogo focoNoTitulo aberto={!!aberto && (!largo || ficha)} aoFechar={() => {
       if (ficha) setFicha(false);
       else fechar();
     }} titulo={ficha ? 'Ficha técnica' : 'Detalhe do produto'} voltarPara={largo ? paraFicha : alvo} sheet={!largo}

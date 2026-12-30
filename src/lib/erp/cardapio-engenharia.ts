@@ -35,6 +35,11 @@ function dataDoDia(dia: string) {
   return t;
 }
 
+function noRecorte(l: LinhaEngenharia, filtro: Recorte) {
+  return (!filtro.de || l.dia >= filtro.de) && (!filtro.ate || l.dia <= filtro.ate)
+    && dimensoes.every(c => c === 'itemId' || !filtro[c]?.length || filtro[c]?.includes(l[c]));
+}
+
 function agrupar(linhas: readonly LinhaEngenharia[], filtro: Recorte) {
   const agrupados = new Map<string, Acumulado>();
   const vistos = new Set<string>();
@@ -45,8 +50,7 @@ function agrupar(linhas: readonly LinhaEngenharia[], filtro: Recorte) {
     vistos.add(l.id);
     dataDoDia(l.dia);
     // Destacar um item não muda o denominador nem as referências.
-    if ((filtro.de && l.dia < filtro.de) || (filtro.ate && l.dia > filtro.ate) ||
-        dimensoes.some(c => c !== 'itemId' && filtro[c]?.length && !filtro[c]?.includes(l[c]))) continue;
+    if (!noRecorte(l, filtro)) continue;
 
     const a: Acumulado = agrupados.get(l.itemId) ?? {
       itemId: l.itemId, nome: l.nome, base: l.base, unidades: 0, receita: 0,
@@ -145,8 +149,42 @@ export function periodoAnterior(
   }
   const intervalo = inicioAtual - inicioAnterior;
   const deslocar = (dia: string) => new Date(dataDoDia(dia) - intervalo).toISOString().slice(0, 10);
-  return calcularMatriz(anterior, {
+  const passado = {
     ...filtro, dia: filtro.dia?.map(deslocar),
     de: filtro.de && deslocar(filtro.de), ate: filtro.ate && deslocar(filtro.ate),
-  }, cortes);
+  };
+  const resultado = calcularMatriz(anterior, passado, cortes);
+  const a = atual.filter(l => noRecorte(l, filtro));
+  const b = anterior.filter(l => noRecorte(l, passado));
+  const recusar = (aviso: string) => ({ ...calcularMatriz([], filtro, cortes), aviso });
+  if (!a.length || !b.length) return recusar('Faltam dados para comparar os dois períodos.');
+  // A comparação é conservadora. Não preencher com zero nem prolongar
+  // o período anterior se faltar cobertura num dia do recorte.
+  const dias = new Set(b.map(l => l.dia));
+  const esperados = new Set(a.map(l => deslocar(l.dia)));
+  if (dias.size !== esperados.size || [...esperados].some(dia => !dias.has(dia))) {
+    return recusar('A cobertura de dias é diferente nos dois períodos.');
+  }
+  const escopos = (lista: LinhaEngenharia[], data: (dia: string) => string) => {
+    const porItem = new Map<string, Set<string>>();
+    const universo = new Set<string>();
+    for (const l of lista) {
+      // Linhas com zero confirmam cobertura de data, mas não podem
+      // igualar origens incompatíveis das vendas efetivamente comparadas.
+      if (l.unidades === null || l.unidades === 0) continue;
+      const chave = JSON.stringify([data(l.dia), l.loja, l.vitrine, l.setor, l.subsetor, l.canal, l.turno, l.base]);
+      universo.add(chave);
+      const conjunto = porItem.get(l.itemId) ?? new Set<string>();
+      conjunto.add(chave);
+      porItem.set(l.itemId, conjunto);
+    }
+    return { universo, porItem };
+  };
+  const agora = escopos(a, deslocar), antes = escopos(b, dia => dia);
+  const iguais = (x: Set<string>, y: Set<string>) => x.size === y.size && [...x].every(k => y.has(k));
+  if (!iguais(agora.universo, antes.universo) || [...agora.porItem].some(([id, origens]) => {
+    const par = antes.porItem.get(id);
+    return par && !iguais(origens, par);
+  })) return recusar('Confira as lojas, vitrines, setores, canais, turnos e bases de contribuição dos dois períodos.');
+  return resultado;
 }

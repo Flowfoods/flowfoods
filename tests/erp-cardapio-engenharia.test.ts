@@ -129,13 +129,13 @@ describe('Referências clássicas por população elegível', () => {
       ['Cheddar Bacon', 128, 4088, 1480],
       ['X-Salada', 121, 4366, 1240],
       ['X-Bacon', 46, 4210, 1339],
-      ['Duplo Smash', 93, 3790, 1148],
+      ['Duplo Smash', 93, 3797, 1150],
       ['Clássico', 106, 3690, 902],
       ['Frango crocante', 140, 3290, 1060],
       ['Veggie', 104, 2990, 1138],
       ['Especial', 34, 4000, 1060],
       ['Picanha', 68, 4980, 1590],
-      ['Mini Burger', 31, 2390, 853],
+      ['Mini Burger', 31, 2390, 862],
       ['Suíno', 51, 2790, 878],
       ['Barbecue', 78, 3490, 1090],
     ] as const;
@@ -147,5 +147,34 @@ describe('Referências clássicas por população elegível', () => {
     expect(cortesClassicos(pontos)).toEqual({ mixBp: 7000 / 12, contribuicao: 1547.727 });
     expect(pontos[0]).toMatchObject({ grupo: 'Cavalos de batalha', contribuicao: 1504 });
     expect(pontos[1]).toMatchObject({ grupo: 'Estrelas', contribuicao: 1947, mixBp: 1210 });
+  });
+
+  it('recusa rastro com cobertura de dias, loja, vitrine, canal, turno ou base incompatível', () => {
+    const atual = [linhas[0], { ...linhas[0], id: 'v2', dia: '2026-12-30' }];
+    const anterior = atual.map((l, i) => ({ ...l, dia: '2026-11-' + (29 + i) }));
+    for (const divergente of [
+      anterior.slice(0, 1), ...[{ loja: 'Sul' }, { vitrine: 'Outra' }, { turno: 'Noite' },
+        { canal: 'LOJA' as const }, { base: 'REALIZADA' as const },
+      ].map(m => anterior.map(l => ({ ...l, ...m }))),
+    ]) {
+      const r = periodoAnterior(atual, divergente, {});
+      expect(r.aviso).toBeTruthy();
+      expect(r.pontos).toEqual([]);
+    }
+    expect(periodoAnterior(atual, anterior, {}).total).toBe(80);
+    const troca = linhas.map((l, i) => ({ ...l, dia: '2026-11-29', loja: linhas[3-i].loja }));
+    expect(periodoAnterior(linhas, troca, {}).aviso).toBeTruthy();
+    expect(periodoAnterior(linhas, troca, { itemId: ['a'] }).pontos).toEqual([]);
+  });
+
+  it('não deixa linhas sem venda esconderem diferenças de base nem dias trocados entre produtos', () => {
+    const hoje = linhas[0], antes = { ...hoje, dia: '2026-11-29' };
+    const complementar = { ...hoje, id: 'zero', base: 'REALIZADA' as const, unidades: 0 };
+    const ontem = [{ ...antes, unidades: 0 }, { ...complementar, dia: antes.dia, unidades: 10 }];
+    expect(periodoAnterior([hoje, complementar], ontem, {}).aviso).toBeTruthy();
+    const outro = { ...hoje, id: 'b', itemId: 'b', dia: '2026-12-30' };
+    expect(periodoAnterior([hoje, outro], [{ ...outro, dia: antes.dia }, { ...antes, dia: '2026-11-30' }], {}).aviso)
+      .toBeTruthy();
+    expect(periodoAnterior([hoje, complementar], [antes], {}).total).toBe(hoje.unidades);
   });
 });
