@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { calcularMatriz, periodoAnterior, type LinhaEngenharia } from '@/lib/erp/cardapio-engenharia';
+
+// Exemplo sintético em centavos, sem vínculo com o relatório operacional.
+const cortes = { mixBp: 2500, contribuicao: 1000 };
+const farol = { aBp: 2000, bBp: 2600, cBp: 3000, dBp: 3500 };
+const linha = (id: string, unidades: number, margem: number, loja: string, setor: string): LinhaEngenharia => ({
+  id, itemId: id, nome: 'Produto ' + id, rede: 'A', loja, vitrine: 'Principal', setor,
+  subsetor: 'Casa', canal: 'IFOOD', dia: '2026-12-29', turno: 'Almoço', versaoFicha: 'v1', unidades,
+  preco: margem + 600, custo: 500, taxa: 100, farol, base: 'ESTIMADA',
+});
+const linhas = [
+  linha('a', 40, 1200, 'Norte', 'Lanches'), linha('b', 30, 700, 'Sul', 'Lanches'),
+  linha('c', 20, 1600, 'Norte', 'Bebidas'), linha('d', 10, 500, 'Sul', 'Bebidas'),
+];
+const matriz = (dados = linhas) => calcularMatriz(dados, {}, cortes);
+
+describe('Engenharia de cardápio · demonstração isolada', () => {
+  it('quatro quadrantes com contribuição unitária, sem descontar a taxa duas vezes', () => {
+    const m = matriz();
+    expect(m.total).toBe(100);
+    expect(m.pontos.map(p => [p.grupo, p.mixBp, p.contribuicao])).toEqual([
+      ['Estrelas', 4000, 1200], ['Cavalos de batalha', 3000, 700],
+      ['Quebra-cabeças', 2000, 1600], ['Abacaxis', 1000, 500],
+    ]);
+    expect(m.pontos[0].faixa).toBe('confortavel');
+    expect(m.pontos[3].faixa).toBe('critico');
+    expect(calcularMatriz(linhas, {}, { mixBp: 4000, contribuicao: 1200 }).pontos[0].grupo).toBe('Estrelas');
+  });
+
+  it('filtros combinados mudam o universo, destacar item preserva a régua', () => {
+    const m = calcularMatriz(linhas, { loja: ['Norte', 'Sul'], setor: ['Bebidas'], canal: ['IFOOD'] }, cortes);
+    expect(m.total).toBe(30);
+    expect(m.pontos[0].mixBp).toBeCloseTo(20000 / 3);
+    expect(calcularMatriz(linhas, { itemId: ['c'] }, cortes).pontos).toEqual(matriz().pontos);
+    expect(calcularMatriz(linhas, { loja: ['Sul'], setor: ['Bebidas'], turno: ['Almoço'] }, cortes).total).toBe(10);
+    expect(calcularMatriz(linhas, { canal: ['LOJA'] }, cortes).pontos).toEqual([]);
+    expect(calcularMatriz(linhas, { ate: '2026-12-28' }, cortes).total).toBeNull();
+  });
+
+  it('mantém pendência por dado ausente, venda zero comprovada e contribuição negativa', () => {
+    expect(matriz([]).total).toBeNull();
+    const [a, b, c, d] = linhas;
+    const m = matriz([{ ...a, custo: null }, { ...b, unidades: 0 }, { ...c, versaoFicha: null }, { ...d, preco: 0 }]);
+    expect(m.pendentes).toHaveLength(3);
+    expect(m.pontos[0]).toMatchObject({ contribuicao: -600, faixa: 'semDados', cmvBp: null });
+    expect(matriz([{ ...a, unidades: 0 }]).total).toBe(0);
+    expect(matriz([{ ...a, unidades: null }]).total).toBeNull();
+    expect(matriz([{ ...a, taxa: null }]).total).toBeNull();
+    expect(matriz([{ ...a, preco: null }]).total).toBeNull();
+  });
+
+  it('pondera versões diferentes sem confundir períodos ou duplicar uma venda', () => {
+    const a = linhas[0];
+    const outra = { ...a, id: 'outro-dia', dia: '2026-12-28', unidades: 10, versaoFicha: 'v2', custo: 1000 };
+    expect(matriz([a, outra]).pontos[0]).toMatchObject({ unidades: 50, contribuicao: 1100 });
+    expect(calcularMatriz([a, outra], { de: '2026-12-29' }, cortes).pontos[0].contribuicao).toBe(1200);
+    expect(calcularMatriz([a, outra], { ate: '2026-12-28' }, cortes).pontos[0].contribuicao).toBe(700);
+    expect(matriz([a, { ...outra, custo: null }]).pontos).toHaveLength(0);
+    expect(matriz([a, { ...outra, base: 'REALIZADA' }]).pontos).toHaveLength(0);
+    expect(() => matriz([a, a])).toThrow();
+    expect(() => matriz([a, { ...outra, rede: 'B' }])).toThrow();
+    expect(() => calcularMatriz(linhas, {}, { mixBp: 11000, contribuicao: 12 })).toThrow();
+  });
+
+  it('uma linha de quantidade zero não escolhe a base e o farol de uma venda', () => {
+    const a = { ...linhas[0], base: 'REALIZADA' as const };
+    const zero = { ...linhas[0], unidades: 0, id: 'vazio', farol: null };
+    expect(matriz([zero, a])).toEqual(matriz([a, zero]));
+    const b = { ...a, id: 'nova', farol: { dBp: 3500, cBp: 3000, bBp: 2600, aBp: 2000 } };
+    expect(matriz([a, b]).pontos[0].faixa).toBe('confortavel');
+  });
+
+  it('recusa comparar redes diferentes ou datas inválidas e conserva os dias equivalentes', () => {
+    const passado = linhas.map(a => ({ ...a, dia: '2026-12-22' }));
+    const recorte = { dia: ['2026-12-29'], de: '2026-12-29', ate: '2026-12-29' };
+    expect(periodoAnterior(linhas, passado, recorte, cortes).total).toBe(100);
+    expect(() => periodoAnterior(linhas, [{ ...passado[0], rede: 'B' }], recorte, cortes)).toThrow();
+    expect(() => matriz([{ ...linhas[0], dia: '2026-02-31' }])).toThrow();
+  });
+});

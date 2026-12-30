@@ -1,0 +1,124 @@
+import { classificarFarolDeCmv, type CortesDoFarol } from './cmv-faixas-campos';
+import type { CanalVenda } from './canal-campos';
+
+export const grupos = ['Quebra-cabeças', 'Estrelas', 'Abacaxis', 'Cavalos de batalha'] as const;
+export const dimensoes = ['rede', 'loja', 'vitrine', 'setor', 'subsetor', 'canal', 'dia', 'turno', 'itemId'] as const;
+export type Dimensao = (typeof dimensoes)[number];
+export type Recorte = Partial<Record<Dimensao, readonly string[]>> & { de?: string; ate?: string };
+export type CortesMatriz = { mixBp: number; contribuicao: number };
+
+/** Linha já reconciliada. Preço efetivo, custo histórico e taxa por unidade em centavos.
+ * As unidades e o custo da versão nunca são inferidos de totais da loja. */
+export type LinhaEngenharia = Record<Dimensao, string> & {
+  id: string;
+  nome: string;
+  canal: CanalVenda;
+  versaoFicha: string | null;
+  unidades: number | null;
+  preco: number | null;
+  custo: number | null;
+  taxa: number | null;
+  farol: CortesDoFarol | null;
+  base: 'ESTIMADA' | 'REALIZADA';
+};
+
+const inteiro = (n: number | null): n is number => n !== null && Number.isSafeInteger(n) && n >= 0;
+type Acumulado = {
+  itemId: string; nome: string; base: LinhaEngenharia['base']; unidades: number;
+  receita: number; custo: number; taxa: number; farol: CortesDoFarol | null;
+  motivo: string | null;
+};
+
+function dataDoDia(dia: string) {
+  const t = Date.parse(dia + 'T00:00:00Z');
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== dia) throw new RangeError('Data inválida.');
+  return t;
+}
+
+function agrupar(linhas: readonly LinhaEngenharia[], filtro: Recorte) {
+  const agrupados = new Map<string, Acumulado>();
+  const vistos = new Set<string>();
+  for (const l of linhas) {
+    if (!l.id.trim() || !l.itemId.trim() || !l.rede.trim() || l.rede !== linhas[0].rede || vistos.has(l.id)) {
+      throw new Error('Confira a rede e a identidade de cada linha.');
+    }
+    vistos.add(l.id);
+    dataDoDia(l.dia);
+    // Destacar um item não muda o denominador nem as referências.
+    if ((filtro.de && l.dia < filtro.de) || (filtro.ate && l.dia > filtro.ate) ||
+        dimensoes.some(c => c !== 'itemId' && filtro[c]?.length && !filtro[c]?.includes(l[c]))) continue;
+
+    const a: Acumulado = agrupados.get(l.itemId) ?? {
+      itemId: l.itemId, nome: l.nome, base: l.base, unidades: 0, receita: 0,
+      custo: 0, taxa: 0, farol: l.farol, motivo: null,
+    };
+    agrupados.set(l.itemId, a);
+    if (l.unidades === 0) continue;
+    if (a.unidades === 0) {
+      a.base = l.base;
+      a.farol = l.farol;
+      a.nome = l.nome;
+    }
+    if (!inteiro(l.unidades)) a.motivo = 'Quantidade pendente';
+    else if (!l.versaoFicha?.trim() || !inteiro(l.custo)) a.motivo = 'Custo histórico pendente';
+    else if (!inteiro(l.preco) || !inteiro(l.taxa)) a.motivo = 'Preço ou taxa pendente';
+    else if (l.base !== a.base) a.motivo = 'Bases estimada e realizada misturadas';
+    else {
+      a.unidades += l.unidades;
+      a.receita += l.preco * l.unidades;
+      a.taxa += l.taxa * l.unidades;
+      a.custo += l.custo * l.unidades;
+      if (![a.unidades, a.receita, a.taxa, a.custo].every(inteiro)) throw new RangeError('Valor fora do intervalo.');
+      if ((['aBp', 'bBp', 'cBp', 'dBp'] as const).some(k => a.farol?.[k] !== l.farol?.[k])) a.farol = null;
+    }
+  }
+  return [...agrupados.values()];
+}
+
+export function calcularMatriz(linhas: readonly LinhaEngenharia[], filtro: Recorte, cortes: CortesMatriz) {
+  if (!inteiro(cortes.mixBp) || cortes.mixBp > 10000 || !Number.isSafeInteger(cortes.contribuicao) ||
+      (filtro.de && filtro.ate && filtro.de > filtro.ate)) throw new RangeError('Confira os cortes e o período.');
+  if (filtro.de) dataDoDia(filtro.de);
+  if (filtro.ate) dataDoDia(filtro.ate);
+  const itens = agrupar(linhas, filtro);
+  const elegiveis = itens.filter(a => !a.motivo && a.unidades > 0);
+  const pendentes = itens.filter(a => a.motivo || !a.unidades).map(a => ({
+    itemId: a.itemId, nome: a.nome, motivo: a.motivo ?? 'Sem vendas no período',
+  }));
+  const unidades = elegiveis.reduce((n, a) => n + a.unidades, 0);
+  if (!inteiro(unidades)) throw new RangeError('Quantidade fora do intervalo.');
+  const pontos = elegiveis.map(a => {
+    const u = BigInt(a.unidades);
+    const margem = BigInt(a.receita) - BigInt(a.custo) - BigInt(a.taxa);
+    const popular = u * 10000n >= BigInt(cortes.mixBp) * BigInt(unidades);
+    const rentavel = margem >= BigInt(cortes.contribuicao) * u;
+    const grupo = grupos[(rentavel ? 0 : 2) + (popular ? 1 : 0)];
+    const cmv = a.receita > 0 ? { num: BigInt(a.custo) * 10000n, den: BigInt(a.receita) } : null;
+    const { faixa } = classificarFarolDeCmv({
+      ofertado: true, custoCompleto: true, custoPositivo: a.custo > 0, cmvBp: cmv, motivoSemDados: null,
+    }, a.farol);
+    return {
+      ...a, grupo, faixa, cmvBp: cmv ? Number(cmv.num) / Number(cmv.den) : null,
+      mixBp: 10000 * a.unidades / unidades, contribuicao: Number(margem) / a.unidades,
+    };
+  });
+  const total = !itens.length || (!unidades && itens.some(a => a.motivo)) ? null : unidades;
+  return { pontos, pendentes, total };
+}
+
+export type PontoEngenharia = ReturnType<typeof calcularMatriz>['pontos'][number];
+
+/** O primeiro dia de cada amostra é a âncora do seu intervalo de comparação. */
+export function periodoAnterior(
+  atual: readonly LinhaEngenharia[], anterior: readonly LinhaEngenharia[], filtro: Recorte, cortes: CortesMatriz,
+) {
+  if (!atual.length || !anterior.length) return calcularMatriz([], filtro, cortes);
+  if ([...atual, ...anterior].some(l => l.rede !== atual[0].rede)) throw new Error('Redes diferentes.');
+  const inicio = (lote: readonly LinhaEngenharia[]) => lote.reduce((a, x) => Math.min(a, dataDoDia(x.dia)), Infinity);
+  const intervalo = inicio(atual) - inicio(anterior);
+  const deslocar = (dia: string) => new Date(dataDoDia(dia) - intervalo).toISOString().slice(0, 10);
+  return calcularMatriz(anterior, {
+    ...filtro, dia: filtro.dia?.map(deslocar),
+    de: filtro.de && deslocar(filtro.de), ate: filtro.ate && deslocar(filtro.ate),
+  }, cortes);
+}
