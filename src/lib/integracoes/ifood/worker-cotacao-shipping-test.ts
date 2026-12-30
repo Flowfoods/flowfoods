@@ -9,6 +9,7 @@ import { integracaoIfoodAtiva } from '../core/cofre';
 import { encerrarCotacoesVencidas, PONTO_SHIPPING_TEST } from '../core/cotacao-shipping-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { consultarCotacaoShippingTest } from './shipping-cotacao-test';
+import { processarUmPedidoOutsideTest } from './worker-pedido-outside-test';
 import { transporteFetch, type Transporte } from './transporte';
 
 type Dependencias = DependenciasMerchantTest & { signal?: AbortSignal };
@@ -113,9 +114,11 @@ export async function executarRotinaCotacaoShippingTest(signal: AbortSignal, aoF
           select: { id: true }, orderBy: { id: 'asc' },
         });
         ultimo = parceiro?.id ?? '';
-        if (parceiro) await processarUmaCotacaoShippingTest(parceiro.id, {
-          env: process.env, signal, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch,
-        });
+        if (parceiro) {
+          const dependencias = { env: process.env, signal, buscarApp: appPorId, armazem: armazemDoBanco, transporte: transporteFetch };
+          await processarUmaCotacaoShippingTest(parceiro.id, dependencias);
+          await processarUmPedidoOutsideTest(parceiro.id, dependencias);
+        }
       }
     } catch { aoFalhar(); }
     await esperar(5_000, undefined, { signal }).catch((erro: unknown) => { if (!signal.aborted) throw erro; });
