@@ -41,14 +41,20 @@ function projetar(ctx: ContextoDoParceiro, salvo: CapturaCatalog, moduloId: stri
   exigir(leitura.versao === 2);
   const revisao = hash([ctx.sessao.userId, salvo.origemSha256, autorizacaoId, origem, leitura.ofertas, fonte.foto?.sha256]);
   const salvos = new Map(dados.categorias.flatMap(c => c.itens.map(i => [i.id, { categoria: c.id, item: i }] as const)));
+  // A V1 só comprova o contexto padrão. Os demais continuam na revisão
+  // completa, sem chave de decisão, inclusive quando têm opções próprias.
+  const pendencias = leitura.ofertas.filter(i => i.contexto !== 'DEFAULT').map(i => ({
+    categoriaId: i.categoriaId, itemId: i.itemId.toLowerCase(), nome: i.nome, contexto: i.contexto,
+    itemContextoId: i.itemContextId.toLowerCase(), complementos: i.opcoes.length,
+    motivo: 'Contexto sem confirmação na captura.',
+  }));
   const linhas = leitura.ofertas.flatMap(i => {
     const itemId = i.itemId.toLowerCase(), itemContextoId = i.itemContextId.toLowerCase();
     const produtoItemId = i.produtoId.toLowerCase();
     const s = salvos.get(itemId);
-    // Até haver armazenamento V2, só a ocorrência cujo contexto foi
-    // confirmado na captura persistida pode receber uma decisão.
-    exigir(i.contexto === 'DEFAULT' && s && !s.item.pendencia && s.categoria === i.categoriaId && s.item.produtoId === produtoItemId &&
-      s.item.itemContextoId === itemContextoId);
+    exigir(s && !s.item.pendencia && s.categoria === i.categoriaId && s.item.produtoId === produtoItemId);
+    if (i.contexto !== 'DEFAULT') return [];
+    exigir(s.item.itemContextoId === itemContextoId);
     return [null, ...i.opcoes].map(o => {
       const venda = o ?? i;
       for (const valor of [venda.preco, venda.original]) {
@@ -67,7 +73,7 @@ function projetar(ctx: ContextoDoParceiro, salvo: CapturaCatalog, moduloId: stri
       };
     });
   });
-  return { revisao, linhas };
+  return { revisao, linhas, pendencias };
 }
 
 const campos = {
@@ -86,7 +92,7 @@ function conflito(e: unknown) {
 export async function revisarOcorrencias(ctx: ContextoDoParceiro, moduloId: string, fonte: Fonte) {
   try {
     return await consultarComInventario(ctx, moduloId, async (tx, salvo) => {
-      const { revisao, linhas } = projetar(ctx, salvo, moduloId, fonte);
+      const { revisao, linhas, pendencias } = projetar(ctx, salvo, moduloId, fonte);
       const decisoes = await tx.ocorrenciaCatalogFicha.findMany({
         where: { moduloId }, distinct: ['chave'], orderBy: [{ chave: 'asc' }, { versao: 'desc' }],
         select: { chave: true, versao: true, fichaId: true, fichaRevisao: true, acao: true,
@@ -104,7 +110,7 @@ export async function revisarOcorrencias(ctx: ContextoDoParceiro, moduloId: stri
         porcaoMg: medidas.get(f.id)?.porcaoMg ?? null, composicao: medidas.get(f.id)?.composicao ?? null,
       }));
       const porId = new Map(candidatas.map(f => [f.id, f]));
-      return { revisao, candidatas, linhas: linhas.map(l => {
+      return { revisao, candidatas, pendencias, linhas: linhas.map(l => {
         const d = anteriores.get(l.chave);
         const f = d?.fichaId ? porId.get(d.fichaId) : null;
         const vigente = d && d.autorizacaoId === l.autorizacaoId && d.produtoItemId === l.produtoItemId &&

@@ -146,6 +146,34 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
     expect(await l.cliente.fichaTecnica.count()).toBe(0);
   });
 
+  it('separa o salão sem prova, mantém item e opções padrão e rejeita gravação fora da captura', async () => {
+    const loja = await criarLojaCatalog(db, parceiros), a = await vitrine(loja);
+    const itemContextId = randomUUID(), optionContextId = randomUUID();
+    a.detalhe.item.contextModifiers.push({ catalogContext: 'INDOOR', itemContextId });
+    a.detalhe.options[0].contextModifiers.push({ catalogContext: 'INDOOR', optionContextId });
+    const mista = await a.consultar();
+    expect(mista?.linhas).toEqual(a.tela.linhas);
+    expect(mista?.pendencias).toEqual([{
+      itemId: a.detalhe.item.id, categoriaId: a.detalhe.item.categoryId,
+      contexto: 'INDOOR', itemContextoId: itemContextId, nome: 'Sanduíche',
+      complementos: 4, motivo: 'Contexto sem confirmação na captura.',
+    }]);
+    expect(a.tela.pendencias).toEqual([]);
+    expect(mista?.revisao).not.toBe(a.tela.revisao);
+    expect((await a.confirmar(1, criar)).ok).toBe(false);
+    const decisao = { ...a.escolher(1, criar), revisao: mista!.revisao };
+    const gravar = (v: object) => registrarOcorrencia(a.ctx, a.moduloId, a.fonte, v);
+    expect((await gravar({ ...decisao, contexto: 'INDOOR' })).ok).toBe(false);
+    expect((await gravar({ ...decisao, chave: '0'.repeat(64) })).ok).toBe(false);
+    expect((await gravar(decisao)).ok).toBe(true);
+    expect(await loja.cliente.ocorrenciaCatalogFicha.findMany({
+      select: { contexto: true, opcaoContextoId: true },
+    })).toEqual([{ contexto: 'DEFAULT', opcaoContextoId: a.detalhe.options[0].contextModifiers[0].optionContextId }]);
+    a.detalhe.item.contextModifiers[0].itemContextId = randomUUID();
+    expect(await a.consultar()).toBeNull();
+    expect((await gravar(decisao)).ok).toBe(false);
+  });
+
   it('guarda a foto comercial autorizada por versão, sem trocar receita ou preço', async () => {
     const loja = await criarLojaCatalog(db, parceiros), a = await vitrine(loja);
     const foto = (bytes: Uint8Array) => ({ url: 'https://fotos.example.invalid/imagens/lanche.png',
