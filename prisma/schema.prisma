@@ -692,6 +692,8 @@ model ParceiroFlow {
   erpComandosCozinhaTest       ComandoCozinhaTest[]
   erpOperacoesReviewTest       OperacaoReviewTest[]
   erpCotacoesShippingTest      CotacaoShippingTest[]
+  erpConsultasMerchantTest     ConsultaMerchantTest[]
+  erpCiclosMerchantTest        CicloMerchantTest[]
   erpPedidosOutsideTest        PedidoOutsideTest[]
   erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
@@ -2840,6 +2842,60 @@ model PedidoOutsideTest {
   @@unique([parceiroId, appId, merchantId, cotacaoId], map: "PedidoOutsideTest_cotacao")
   @@index([parceiroId, lojaId, solicitadoEm], map: "PedidoOutsideTest_loja_idx")
   @@index([parceiroId, situacao, solicitadoEm], map: "PedidoOutsideTest_fila_idx")
+}
+
+// O ciclo fica reservado ao mesmo operador e merchant até a restauração comprovada.
+model CicloMerchantTest {
+  id           String       @id @default(cuid())
+  parceiroId   String
+  parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lojaId       String
+  conexaoId    String
+  moduloId     String
+  marcaId      String?
+  appId        String
+  merchantId   String
+  usuarioId    String
+  acao         String
+  dia          String?
+  conflito     Boolean
+  situacao     String       @default("PENDENTE")
+  solicitadoEm DateTime     @default(now()) @db.Timestamptz(3)
+  limiteEm     DateTime     @default(now()) @db.Timestamptz(3)
+  posse        String?      @db.Uuid
+  concluidoEm  DateTime?    @db.Timestamptz(3)
+  motivo       String?
+  passos       Json         @default("[]")
+  backup       Json?
+  revisao      Int          @default(0)
+  historico    Json         @default("[]")
+
+  @@index([parceiroId, lojaId, solicitadoEm], map: "CicloMerchantTest_loja_idx")
+  @@index([parceiroId, situacao, solicitadoEm], map: "CicloMerchantTest_fila_idx")
+}
+
+// Histórico de consultas manuais de Merchant TEST. A migration limita a uma pendência por app e loja iFood.
+model ConsultaMerchantTest {
+  id           String       @id @default(cuid())
+  parceiroId   String
+  parceiro     ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lojaId       String
+  conexaoId    String
+  moduloId     String
+  marcaId      String?
+  appId        String
+  merchantId   String
+  usuarioId    String
+  situacao     String       @default("PENDENTE")
+  solicitadoEm DateTime     @default(now()) @db.Timestamptz(3)
+  limiteEm     DateTime     @default(now()) @db.Timestamptz(3)
+  posse        String?      @db.Uuid
+  concluidoEm  DateTime?    @db.Timestamptz(3)
+  motivo       String?
+  resultado    Json?
+
+  @@index([parceiroId, lojaId, solicitadoEm], map: "ConsultaMerchantTest_loja_idx")
+  @@index([parceiroId, situacao, solicitadoEm], map: "ConsultaMerchantTest_fila_idx")
 }
 
 // Uma leitura solicitada manualmente na Central, sem endereço de cliente nem autorização de despacho.
