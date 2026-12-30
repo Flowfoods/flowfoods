@@ -19,6 +19,12 @@ O motor recebe um relógio, um operador autorizado e a grade de uma única vitri
 
 A interface de ensaio mantém estado na memória. O adaptador `abrirLaboratorio` só funciona no ambiente de teste, em uma pasta temporária privada por vitrine e destinatário. Ele persiste o agendamento e os recibos em versões locais exclusivas para verificar retomada e concorrência. Um conflito exige releitura. O teste de retomada reabre a pasta entre as etapas.
 
+## Identificação no laboratório
+
+A decisão na caixa de avisos, o histórico e a lista de pausas identificam oferta, prato principal, grupo, contexto, categoria e vitrine da simulação. Se duas ocorrências ainda tiverem a mesma identificação, ambas ficam indisponíveis para seleção. A troca do destino durante uma pausa exige revisão. A agenda conserva o rótulo do evento original após reabertura. Uma agenda de teste antiga sem esses rótulos deve ser recriada com dados fictícios.
+
+O aviso simulado fora do ERP contém apenas a referência numerada na agenda e o horário. Os nomes ficam na caixa interna. A troca de operador, vitrine ou captura reinicia a prévia em memória.
+
 ## Limites
 
 Não há worker, envio, gravação comercial ou comprovante real de entrega. A ativação conjunta dos dois comandos depende da validação externa do recurso e de leitura de confirmação. O retorno programado também depende de armazenamento operacional, agendador, autorização vigente do destinatário e entrega comprovada. O cadastro de estoque, as regras de horário e outras ofertas não são destinos desses comandos.

@@ -26,6 +26,11 @@ describe('Agenda do laboratório', () => {
       const salvo = await abrir().ler(op);
       expect(salvo.versao).toBe(2);
       expect(salvo.agenda.avisos).toHaveLength(1);
+      const destino = 'Lanche · Padrão · Lanches · Vitrine v';
+      expect(salvo.agenda.itens[0].destino).toBe(destino);
+      expect(salvo.agenda.eventos[0].destino).toBe(destino);
+      expect(salvo.agenda.avisos[0].notificacao.titulo).toContain(destino);
+      expect(salvo.agenda.avisos[0].push.title).not.toContain('Lanche');
       expect(salvo.agenda.avisos[0].notificacao.href).toBe('/erp/fichas/disponibilidade?vitrine=v');
       await expect(abrir().ler({ ...op, loja: 'outra' })).rejects.toThrow();
       await expect(abrir().ler({ ...op, usuario: 'intruso' })).rejects.toThrow();

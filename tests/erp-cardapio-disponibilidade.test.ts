@@ -28,6 +28,52 @@ const receber = (a: Agenda, resultado: 'ENTREGUE' | 'ACEITO' | 'EXPIRADO' | 'FAL
   passo(a, aviso, { tipo: 'RECIBO', id: a.avisos[0].id, resultado });
 
 describe('Disponibilidade em simulação sem transporte', () => {
+  const bacon = ['Clássico', 'Duplo'].map((principal, i) => ({
+    ...amostra[3], nome: 'Bacon', principal, chave: String(i),
+  }));
+  const agendarBacon = () => passo(iniciarAgenda(ctx, bacon, inicio), inicio, pausar(['0', '1']));
+
+  it('distingue duas opções iguais ao avisar, confirmar, manter e consultar o histórico', () => {
+    const a = passo(agendarBacon(), aviso, relogio);
+    const [classico, duplo] = a.avisos;
+    expect(classico.notificacao.titulo).toContain('Bacon · Clássico · Extras · Padrão · Pratos · Vitrine v1');
+    expect(duplo.notificacao.titulo).toContain('Bacon · Duplo · Extras');
+    expect(classico.push.title).not.toBe(duplo.push.title);
+    for (const v of a.avisos) {
+      expect(v.notificacao.titulo).toContain(v.push.title);
+      expect(v.push.title + v.push.body).not.toMatch(/Bacon|Clássico|Duplo|Extras|dono/);
+    }
+    const b = passo(a, aviso, { tipo: 'CONFIRMAR', id: classico.id });
+    const c = passo(b, aviso, { tipo: 'MANTER', id: duplo.id });
+    const d = passo(c, prazo, { ...relogio, provas: [{
+      avisoId: classico.id, ciclo: classico.ciclo, chave: '0', em: prazo, continuaPausado: true, livre: true,
+    }] });
+    expect(d.itens.map(i => i.pausado)).toEqual([false, true]);
+    expect(d.eventos.map(e => e.destino)).toEqual([
+      a.itens[0].destino, a.itens[1].destino, a.itens[1].destino, a.itens[0].destino,
+    ]);
+    expect(new Set(ranking(d, prazo).map(i => i.destino)).size).toBe(2);
+  });
+
+  it('recusa o lote inteiro quando a identificação visível é ambígua ou incompleta', () => {
+    const iguais = iniciarAgenda(ctx, [bacon[0], { ...bacon[1], principal: ' CLÁSSICO  ' }], inicio);
+    expect(iguais.itens.every(i => i.impedimentos.includes('identificação insuficiente'))).toBe(true);
+    expect(() => passo(iguais, inicio, pausar())).toThrow();
+    const parcial = iniciarAgenda(ctx, [bacon[0], { ...bacon[1], principal: null }], inicio);
+    expect(() => passo(parcial, inicio, pausar(['0', '1']))).toThrow();
+    expect(parcial.eventos).toEqual([]);
+  });
+
+  it('uma observação que troca o prato preserva o histórico e impede a decisão anterior', () => {
+    const a = passo(agendarBacon(), aviso, relogio);
+    const b = passo(a, aviso + 1, { tipo: 'OBSERVAR', origem: ctx, capturadaEm: aviso + 1,
+      linhas: bacon.map(l => ({ ...l, pausas: ['opção'], principal: 'Outro prato' })) });
+    expect(b.itens.every(i => i.pausado && i.revisar)).toBe(true);
+    expect(() => passo(b, aviso + 2, { tipo: 'CONFIRMAR', id: a.avisos[0].id })).toThrow();
+    expect(retorno(b).itens.every(i => i.pausado)).toBe(true);
+    expect(b.eventos[0].destino).toContain('Clássico');
+  });
+
   it('filtrar não seleciona e só as ocorrências pedidas mudam na vitrine autorizada', () => {
     const outra = nova({ ...ctx, vitrine: 'v2' }), original = nova();
     const busca = recortarGrade(amostra, { ...semFiltros, busca: 'batata' });

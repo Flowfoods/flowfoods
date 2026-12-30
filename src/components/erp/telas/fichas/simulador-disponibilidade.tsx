@@ -15,6 +15,12 @@ const neutro = classeDeBotao('secundario', '!whitespace-normal');
 
 /** Montar apenas em ensaios offline com entradas sintéticas. Não há rota nem ação de servidor. */
 export function SimuladorDisponibilidade({ op, inicio, linhas }: { op: Operador; inicio: number; linhas: LinhaGrade[] }) {
+  const sessao = JSON.stringify([op.usuario, op.parceiro, op.loja, op.vitrine, op.alcance.nivel,
+    op.alcance.lojas, [...op.alcance.permissoes].sort(), inicio, linhas]);
+  return <Laboratorio key={sessao} op={op} inicio={inicio} linhas={linhas}/>;
+}
+
+function Laboratorio({ op, inicio, linhas }: { op: Operador; inicio: number; linhas: LinhaGrade[] }) {
   const [agenda, definir] = useState(() => iniciarAgenda(op, linhas, inicio));
   const [busca, buscar] = useState('');
   const [chaves, marcar] = useState<string[]>([]);
@@ -51,7 +57,7 @@ export function SimuladorDisponibilidade({ op, inicio, linhas }: { op: Operador;
       <h2 className="text-xl font-semibold">Simulação de disponibilidade</h2>
       <span className="text-suave">{hora(agora)} · Brasília</span>
     </div>
-    <p>Dados ilustrativos. As mudanças ficam nesta prévia. Nenhum aviso será enviado.</p>
+    <p>Vitrine {op.vitrine} · Dados ilustrativos. As mudanças ficam nesta prévia. Nenhum aviso será enviado.</p>
     <label className="block"><span className={ROTULO}>Buscar oferta</span>
       <input type="search" className={CAMPO} value={busca} onChange={e => { buscar(e.target.value); marcar([]); }}/>
     </label>
@@ -66,7 +72,7 @@ export function SimuladorDisponibilidade({ op, inicio, linhas }: { op: Operador;
           </span>
           <span className="col-start-2 sm:col-start-3 sm:text-right">{i.impedimentos.length ? 'Restrição · ' + i.impedimentos.join(' · ') :
             !i.pausado ? 'Ativo' : i.revisar ? <b className="text-erro">Pausado · revisar</b> :
-              i.retorno ? 'Pausado até ' + hora(i.retorno) : <b className="text-farol-laranja">Pausado · Sem previsão</b>}</span>
+              i.retorno ? 'Pausado até ' + hora(i.retorno) : <b className="text-atencao">Pausado · Sem previsão</b>}</span>
         </label>;
       })}
       {!visiveis.length && <p className="p-3">Nenhuma oferta encontrada.</p>}
@@ -93,7 +99,7 @@ export function SimuladorDisponibilidade({ op, inicio, linhas }: { op: Operador;
       <span role="status">{chaves.length} {chaves.length === 1 ? 'selecionado' : 'selecionados'}</span>
     </div>
     {erro && <p role="alert" className="text-erro">{erro}</p>}
-    {avisos.map(v => <div key={v.id} className="space-y-2 rounded-xl border border-linha bg-painel p-4">
+    {avisos.map(v => <div key={v.id} role="group" aria-label={v.notificacao.titulo} className="space-y-2 rounded-xl border border-linha bg-painel p-4">
       <strong>{v.notificacao.titulo}</strong><p>{v.notificacao.detalhe}</p>
       <p>{v.resposta ? 'Retorno confirmado pelo responsável.' : v.recibo === 'ENTREGUE' ? 'Entrega comprovada na simulação.' :
         v.recibo === 'ACEITO' ? 'Aceito pelo serviço, sem prova de entrega.' : 'Caixa de avisos · sem comprovação de entrega.'}</p>
@@ -117,16 +123,16 @@ export function SimuladorDisponibilidade({ op, inicio, linhas }: { op: Operador;
       <h3 className="font-semibold">Pausas por oferta</h3>
       {historico.map(i => <div key={i.chave}>
         <div className="flex flex-wrap justify-between gap-1">
-          <span>{i.nome}</span><span>{i.frequencia} {i.frequencia === 1 ? 'início' : 'inícios'} · {i.parcial && 'ao menos '}{i.minutos} min</span>
+          <span>{i.destino}</span><span>{i.frequencia} {i.frequencia === 1 ? 'início' : 'inícios'} · {i.parcial && 'ao menos '}{i.minutos} min</span>
         </div>
-        <meter aria-label={'Inícios observados de ' + i.nome} className="block w-full" min={0}
+        <meter aria-label={'Inícios observados de ' + i.destino} className="block w-full" min={0}
           max={Math.max(1, historico[0].frequencia)} value={i.frequencia}/>
       </div>)}
     </div>}
     {!!agenda.eventos.length && <details>
       <summary className="cursor-pointer py-3 font-semibold">Histórico da simulação</summary>
       {agenda.eventos.map(e => <p key={JSON.stringify([e.chave, e.ciclo])}>
-        {hora(e.em)} · {agenda.itens.find(i => i.chave === e.chave)?.nome} · {({ PAUSAR: 'Pausa', REATIVAR: 'Reativação', REPROGRAMAR: 'Reprogramação' })[e.tipo]} · {e.motivo}
+        {hora(e.em)} · {e.destino} · {({ PAUSAR: 'Pausa', REATIVAR: 'Reativação', REPROGRAMAR: 'Reprogramação' })[e.tipo]} · {e.motivo}
       </p>)}
     </details>}
   </section>;

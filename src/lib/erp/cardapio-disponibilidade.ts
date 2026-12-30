@@ -24,7 +24,7 @@ export type Acao =
   | { tipo: 'PRORROGAR'; id: string; agendar: OptIn };
 
 type Item = {
-  chave: string; nome: string; opcao: boolean; impedimentos: string[]; pausado: boolean;
+  chave: string; nome: string; destino: string; opcao: boolean; impedimentos: string[]; pausado: boolean;
   desde: number | null; parcial: boolean; frequencia: number; acumulado: number;
   ciclo: number; retorno: number | null; revisar: boolean; destinatario: string | null;
 };
@@ -34,7 +34,7 @@ type Aviso = {
   recibo?: Recebimento; recebidoEm?: number; resposta?: 'MANTER' | 'PRORROGAR' | 'CONFIRMAR'; respondidoEm?: number;
 };
 type Evento = { chave: string; em: number; usuario: string; ciclo: number; tipo: 'PAUSAR' | 'REATIVAR' | 'REPROGRAMAR';
-  motivo: string; origem: 'OBSERVACAO' | 'SIMULACAO' | 'RETORNO'; retorno: number | null };
+  motivo: string; destino: string; origem: 'OBSERVACAO' | 'SIMULACAO' | 'RETORNO'; retorno: number | null };
 export type Agenda = Escopo & { remoto: false; relogio: number;
   pedidos: { id: string; conteudo: string }[]; itens: Item[]; avisos: Aviso[]; eventos: Evento[] };
 
@@ -50,6 +50,26 @@ export function validarAcesso(a: Escopo, op: Operador) {
     && pode(op.alcance, 'fichas.ver') && pode(op.alcance, 'integracao.ver', { lojaId: a.loja }));
 }
 
+// A agenda de laboratório usa a vitrine sintética do operador. A chave da
+// ocorrência é opaca e não resolve um empate entre dois nomes visíveis.
+function identificar(linhas: LinhaGrade[], vitrine: string) {
+  const nomes = new Map<string, number>();
+  const dados = linhas.map(l => {
+    const partes = [l.nome, l.principal, l.grupo, l.contexto, l.categoria, 'Vitrine ' + vitrine];
+    const destino = partes.map(p => p?.trim()).filter(Boolean).join(' · ').replace(/\s+/g, ' ');
+    const normalizado = destino.normalize('NFKC').replace(/\p{Cf}/gu, '').toLocaleLowerCase('pt-BR');
+    nomes.set(normalizado, (nomes.get(normalizado) ?? 0) + 1);
+    const incompleto = !l.nome.trim() || !l.contexto.trim() || !l.categoria.trim()
+      || ((l.grupo !== null || l.principal !== null) && (!l.grupo?.trim() || !l.principal?.trim()));
+    return { l, destino, normalizado, incompleto };
+  });
+  return dados.map(({ l, destino, normalizado, incompleto }) => {
+    const s = ler(l);
+    if (incompleto || nomes.get(normalizado) !== 1) s.impedimentos.push('identificação insuficiente');
+    return { ...s, destino, chave: l.chave, nome: l.nome, opcao: !!l.grupo };
+  });
+}
+
 function ler(l: LinhaGrade) {
   const alvo = l.grupo ? 'opção' : 'item';
   return { pausado: l.pausas.includes(alvo),
@@ -60,10 +80,9 @@ export function iniciarAgenda(op: Operador, linhas: LinhaGrade[], agora: number)
   validarAcesso(op, op);
   exigir(instante(agora) && new Set(linhas.map(l => l.chave)).size === linhas.length);
   return { parceiro: op.parceiro, loja: op.loja, vitrine: op.vitrine, relogio: agora, remoto: false,
-    pedidos: [], avisos: [], eventos: [], itens: linhas.map(l => {
-      exigir(l.chave.trim() && l.nome.trim());
-      const s = ler(l);
-      return { ...s, chave: l.chave, nome: l.nome, opcao: !!l.grupo, desde: s.pausado ? agora : null,
+    pedidos: [], avisos: [], eventos: [], itens: identificar(linhas, op.vitrine).map(s => {
+      exigir(s.chave.trim() && s.nome.trim());
+      return { ...s, desde: s.pausado ? agora : null,
         parcial: s.pausado, frequencia: 0, acumulado: 0, ciclo: 0, retorno: null, revisar: false, destinatario: null };
     }) };
 }
@@ -91,7 +110,7 @@ function transicao(a: Agenda, i: Item, usuario: string, pausa: boolean, motivo: 
   i.destinatario = retorno === null ? null : usuario;
   i.revisar = false;
   a.eventos.push({ tipo: !mudou ? 'REPROGRAMAR' : pausa ? 'PAUSAR' : 'REATIVAR', em, ciclo: i.ciclo,
-    usuario, origem, motivo, chave: i.chave, retorno });
+    usuario, origem, motivo, chave: i.chave, destino: i.destino, retorno });
 }
 
 function relogio(a: Agenda, op: Operador, provas: Prova[]) {
@@ -113,11 +132,13 @@ function relogio(a: Agenda, op: Operador, provas: Prova[]) {
         transicao(a, i, op.usuario, false, 'Retorno programado', null, 'RETORNO');
       }
     } else if (agora >= i.retorno - avisoAntes && !aviso) {
-      const titulo = 'Retorno programado · ' + i.nome;
+      const referencia = 'Retorno programado · aviso ' + (a.avisos.length + 1);
+      const titulo = referencia + ' · ' + i.destino;
       const detalhe = 'Retorno previsto para ' + new Date(i.retorno).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (Brasília).';
       const href = '/erp/fichas/disponibilidade?vitrine=' + encodeURIComponent(a.vitrine);
       a.avisos.push({ id, ciclo: i.ciclo, chave: i.chave, destinatario: op.usuario, criadoEm: agora, caixa: true,
-        notificacao: { titulo, detalhe, href }, push: { title: titulo, body: detalhe, url: href },
+        notificacao: { titulo, detalhe, href },
+        push: { title: referencia, body: detalhe + ' Confira a oferta no ERP.', url: href },
         publico: { area: 'ERP', parceiroId: a.parceiro, lojaId: a.loja, permissao: 'integracao.ver', modulo: 'integracao' } });
     }
   }
@@ -126,6 +147,7 @@ function relogio(a: Agenda, op: Operador, provas: Prova[]) {
 /** Um lote inválido não altera o retrato do chamador. O relógio é explícito para o ensaio. */
 export function simular(anterior: Agenda, op: Operador, agora: number, acao: Acao): Agenda {
   validarAcesso(anterior, op);
+  exigir(anterior.itens.every(i => i.destino?.trim()));
   exigir(anterior.remoto === false && instante(agora) && agora >= anterior.relogio);
   const a = structuredClone(anterior);
   a.relogio = agora;
@@ -133,13 +155,19 @@ export function simular(anterior: Agenda, op: Operador, agora: number, acao: Aca
     case 'OBSERVAR': {
       validarAcesso(acao.origem, op);
       exigir(acao.capturadaEm === agora && agora > anterior.relogio);
-      const mapa = new Map(acao.linhas.map(l => [l.chave, l]));
+      const dados = identificar(acao.linhas, op.vitrine);
+      const mapa = new Map(dados.map((s, k) => [s.chave, { s, l: acao.linhas[k] }]));
       exigir(mapa.size === a.itens.length && mapa.size === acao.linhas.length);
       for (const i of a.itens) {
-        const l = mapa.get(i.chave);
-        exigir(l && i.opcao === !!l.grupo);
-        const s = ler(l);
+        const atual = mapa.get(i.chave);
+        exigir(atual && i.opcao === atual.s.opcao);
+        const { l, s } = atual;
         i.impedimentos = s.impedimentos;
+        if (s.destino !== i.destino) {
+          i.impedimentos.push('identificação alterada');
+          i.revisar = true;
+          continue;
+        }
         if (l.pendente) { i.revisar = true; continue; }
         if (s.pausado !== i.pausado) transicao(a, i, op.usuario, s.pausado, 'Mudança observada', null, 'OBSERVACAO');
         else if (i.retorno !== null && i.impedimentos.length) i.revisar = true;
@@ -205,7 +233,7 @@ export function simular(anterior: Agenda, op: Operador, agora: number, acao: Aca
 export function ranking(a: Agenda, agora: number) {
   exigir(instante(agora) && agora >= a.relogio);
   return a.itens.filter(i => i.frequencia || i.pausado || i.acumulado).map(i => ({
-    chave: i.chave, nome: i.nome, frequencia: i.frequencia, parcial: i.parcial,
+    chave: i.chave, nome: i.nome, destino: i.destino, frequencia: i.frequencia, parcial: i.parcial,
     minutos: Math.floor((i.acumulado + (i.desde === null ? 0 : agora - i.desde)) / 60_000),
   })).sort((x, y) => y.frequencia - x.frequencia || y.minutos - x.minutos || x.chave.localeCompare(y.chave));
 }
