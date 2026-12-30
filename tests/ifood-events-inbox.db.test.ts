@@ -92,8 +92,8 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     return app.id;
   }
 
-  async function massa() {
-    const cliente = await criarParceiro();
+  async function massa(existente?: ClienteDoParceiro) {
+    const cliente = existente ?? await criarParceiro();
     const loja = await criarLoja(cliente);
     const merchantId = randomUUID();
     const conexao = await ligarConexao(cliente, {
@@ -108,32 +108,30 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
   }
 
   const comEventos = { situacao: 'OK', novos: 1, reentregues: 0, httpPolling: 200, ack: 'aceito' } as const;
+  const semEventos = { situacao: 'OK', novos: 0, reentregues: 0, httpPolling: 204, ack: 'sem-lote-disponivel' } as const;
 
-  // Apenas o relógio dos recibos sintéticos é ajustado pelo dono do banco de teste local.
-  async function transcorrerIntervalo(id: string) {
+  // O dono do banco local ajusta apenas os recibos sintéticos da mesma origem, preservando sua ordem.
+  async function transcorrerIntervalo(id: string, segundos = 34) {
     await db.$transaction(async tx => {
       if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" NO FORCE ROW LEVEL SECURITY`;
       await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" DISABLE TRIGGER "JanelaEventsTest_confere"`;
-      await tx.$executeRaw`UPDATE "JanelaEventsTest" SET
-          "solicitadoEm"="solicitadoEm"-interval '34 seconds', "limiteEm"="limiteEm"-interval '34 seconds',
-          "proximaEm"="proximaEm"-interval '34 seconds', "concluidoEm"="concluidoEm"-interval '34 seconds',
-          "expiraEm"="expiraEm"-interval '34 seconds', "amostraAte"="amostraAte"-interval '34 seconds'
-        WHERE "parceiroId"=(SELECT "parceiroId" FROM "JanelaEventsTest" WHERE id=${id})`;
+      await tx.$executeRaw`UPDATE "JanelaEventsTest" j SET
+          "solicitadoEm"="solicitadoEm"-delta, "limiteEm"="limiteEm"-delta,
+          "proximaEm"="proximaEm"-delta, "concluidoEm"="concluidoEm"-delta,
+          "expiraEm"="expiraEm"-delta, "amostraAte"="amostraAte"-delta
+        FROM (SELECT "parceiroId","conexaoId","appId",make_interval(secs => ${segundos}::int) AS delta
+              FROM "JanelaEventsTest" WHERE id=${id}) origem
+        WHERE (j."parceiroId",j."conexaoId",j."appId")=(origem."parceiroId",origem."conexaoId",origem."appId")`;
       await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" ENABLE TRIGGER "JanelaEventsTest_confere"`;
       if (perfil.rls && !perfil.superusuario) await tx.$executeRaw`ALTER TABLE "JanelaEventsTest" FORCE ROW LEVEL SECURITY`;
     });
   }
 
-  async function prepararAcompanhamento(pertoDoLimite = false) {
-    const { cliente, concorrente, alvo } = await massa();
-    const { parceiroId } = cliente;
-    const { lojaId, conexaoId, appId, merchantId } = alvo;
-    const { id: usuarioId } = await db.user.create({ data: { email: randomUUID() + '@example.invalid', role: 'ADMIN' } });
-    operadores.push(usuarioId);
+  async function prepararOferta(cliente: ClienteDoParceiro, alvo: Awaited<ReturnType<typeof massa>>['alvo']) {
+    const { conexaoId, appId, merchantId } = alvo;
     await cliente.integracaoConexaoModulo.create({ data: {
-      parceiroId, conexaoId, appId, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: AUTOR,
+      parceiroId: cliente.parceiroId, conexaoId, appId, modulo: 'MERCHANT', estado: 'AUTORIZADO', criadoPorNome: AUTOR,
     } });
-    await mudarLiberacao(cliente, 'pedidos-na-cozinha', true, AUTOR);
     const itemId = randomUUID();
     await registrarObservacaoOfertaFicha(cliente, { ...alvo, marcaId: null, marcaAtiva: true }, {
       ambiente: 'TEST', appId, merchantId, itemId, catalogoId: 'menu', grupoId: 'grupo', contexto: 'DEFAULT',
@@ -142,7 +140,18 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
       observadoEm: new Date().toISOString(), consultaSha256: createHash('sha256')
         .update(JSON.stringify([appId,merchantId,'menu',itemId,'DEFAULT'])).digest('hex'),
     });
-    const { id: ofertaId } = await cliente.ofertaCatalogFicha.findFirstOrThrow();
+    const { id: ofertaId } = await cliente.ofertaCatalogFicha.findFirstOrThrow({ where: { lojaId: alvo.lojaId } });
+    return { ofertaId, itemId };
+  }
+
+  async function prepararAcompanhamento(pertoDoLimite = false) {
+    const { cliente, concorrente, alvo } = await massa();
+    const { parceiroId } = cliente;
+    const { lojaId, conexaoId, appId, merchantId } = alvo;
+    const { id: usuarioId } = await db.user.create({ data: { email: randomUUID() + '@example.invalid', role: 'ADMIN' } });
+    operadores.push(usuarioId);
+    await mudarLiberacao(cliente, 'pedidos-na-cozinha', true, AUTOR);
+    const { ofertaId, itemId } = await prepararOferta(cliente, alvo);
     const parceiro = await db.parceiroFlow.findFirstOrThrow({ where: { id: parceiroId } });
     const ctx = { cliente, parceiro, sessao: { userId: usuarioId, autorNome: AUTOR },
       alcance: ALCANCE_FLOWFOODS, podeEscrever: true, bloqueio: null };
@@ -231,9 +240,7 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     await transcorrerIntervalo(manual.id);
     const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
     expect((await ler())?.ultimaJanela).toMatchObject({ estado: 'ABERTA', tentativas: 1, rodadasConfirmadas: 0 });
-    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, {
-      situacao: 'OK', novos: 0, reentregues: 0, httpPolling: 204, ack: 'sem-lote-disponivel',
-    })).toBe(true);
+    expect(await registrarRodadaJanelaEventsTest(cliente, rodada, semEventos)).toBe(true);
     await transcorrerIntervalo(rodada.id);
     expect(await reservarRodadaJanelaEventsTest(cliente)).toMatchObject({ id: rodada.id, tentativas: 2 });
     await transcorrerIntervalo(rodada.id);
@@ -257,8 +264,8 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     expect(await ler()).toBeNull();
   });
 
-  it('renova janela íntegra que venceu na 9ª rodada, mas nunca uma posse perdida', async () => {
-    const { cliente, manual, pedidoId, enviar, ctx, alvo } = await prepararAcompanhamento();
+  it('pula a 10ª rodada automática sem 45 s, renova a janela íntegra e para ao perder a posse seguinte', async () => {
+    const { cliente, concorrente, manual, pedidoId, enviar, ctx, alvo } = await prepararAcompanhamento();
     await enviar('ACEITO');
     await transcorrerIntervalo(manual.id);
     let id = '';
@@ -266,11 +273,22 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
       const r = (await reservarRodadaJanelaEventsTest(cliente))!;
       id ||= r.id;
       expect(r).toMatchObject({ id, tentativas: n });
-      expect(await registrarRodadaJanelaEventsTest(cliente, r, {
-        situacao: 'OK', novos: 0, reentregues: 0, httpPolling: 204, ack: 'sem-lote-disponivel',
-      })).toBe(true);
-      await transcorrerIntervalo(id);
+      expect(await registrarRodadaJanelaEventsTest(cliente, r, semEventos)).toBe(true);
+      await transcorrerIntervalo(id, 31);
     }
+    // A nona coube com cerca de 52 s. A décima já venceu o intervalo entre consultas,
+    // mas só restam cerca de 21 s na janela. Nenhum worker deve tomar a posse.
+    const antes = await cliente.janelaEventsTest.findFirstOrThrow({ where: { id } });
+    const [{ agora }] = await cliente.sql<{ agora: Date }>`SELECT clock_timestamp() AS agora`;
+    expect(antes.proximaEm.getTime()).toBeLessThanOrEqual(agora.getTime());
+    expect(antes.limiteEm.getTime() - agora.getTime()).toBeGreaterThan(0);
+    expect(antes.limiteEm.getTime() - agora.getTime()).toBeLessThan(45_000);
+    expect(await Promise.all([reservarRodadaJanelaEventsTest(cliente), reservarRodadaJanelaEventsTest(concorrente)]))
+      .toEqual([null, null]);
+    expect(await cliente.janelaEventsTest.findFirst({ where: { id } })).toMatchObject({
+      estado: 'ABERTA', posse: null, expiraEm: null, limiteEm: antes.limiteEm, tentativas: 9, rodadasConfirmadas: 9,
+    });
+    await transcorrerIntervalo(id);
     expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
     expect(await cliente.janelaEventsTest.findFirst({ where: { id } })).toMatchObject({ estado: 'EXPIRADA', rodadasConfirmadas: 9 });
     expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBe('AGUARDANDO');
@@ -290,6 +308,31 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     expect(await cliente.janelaEventsTest.count()).toBe(3);
   });
 
+  it('pula a automática sem margem e atende na mesma passagem a janela manual de outra loja do parceiro', async () => {
+    const { cliente, concorrente, ctx, manual, enviar } = await prepararAcompanhamento();
+    await enviar('ACEITO');
+    await transcorrerIntervalo(manual.id);
+    const automatica = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(await registrarRodadaJanelaEventsTest(cliente, automatica, semEventos)).toBe(true);
+    await transcorrerIntervalo(automatica.id, 265);
+
+    const { alvo } = await massa(cliente);
+    const { ofertaId } = await prepararOferta(cliente, alvo);
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, null)).toMatchObject({ ok: true });
+    // A automática tem prioridade temporal, mas a reserva deve chegar à segunda origem sem novo ciclo do worker.
+    const outra = (await reservarRodadaJanelaEventsTest(concorrente))!;
+    expect(outra).toMatchObject({ ofertaId, lojaId: alvo.lojaId, acompanhamentoPedidoId: null, tentativas: 1 });
+    expect(await registrarRodadaJanelaEventsTest(concorrente, outra, semEventos)).toBe(true);
+    await transcorrerIntervalo(outra.id, 265);
+    // Com cerca de 35 s restantes, a manual ainda pode obter uma posse limitada ao fim de sua janela.
+    const curta = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(curta).toMatchObject({ id: outra.id, acompanhamentoPedidoId: null, tentativas: 2 });
+    expect(curta.expiraEm).toEqual(curta.limiteEm);
+    expect(await cliente.janelaEventsTest.findFirst({ where: { id: automatica.id } })).toMatchObject({
+      estado: 'ABERTA', posse: null, tentativas: 1, rodadasConfirmadas: 1,
+    });
+  });
+
   it('não cria acompanhamento de um pedido só importado, pendente ou recusado', async () => {
     const { cliente, manual, enviar } = await prepararAcompanhamento();
     await transcorrerIntervalo(manual.id);
@@ -299,12 +342,47 @@ describe.skipIf(!URL_TESTE)('iFood Events · inbox e ACK em PostgreSQL real', { 
     expect(await cliente.janelaEventsTest.count()).toBe(1);
   });
 
-  it('limita a posse pelo horário do pedido e interrompe o acompanhamento ao perder o módulo', async () => {
-    const { cliente, manual, criadoEm, enviar, ctx, ofertaId } = await prepararAcompanhamento(true);
+  it('não abre janela automática quando restam cerca de 35 s até completar uma hora do pedido', async () => {
+    const { cliente, manual, criadoEm, enviar } = await prepararAcompanhamento(true);
+    await enviar('INCERTO');
+    await transcorrerIntervalo(manual.id);
+    const [{ agora }] = await cliente.sql<{ agora: Date }>`SELECT clock_timestamp() AS agora`;
+    const restante = criadoEm.getTime() + 3_600_000 - agora.getTime();
+    expect(restante).toBeGreaterThan(0);
+    expect(restante).toBeLessThan(45_000);
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+    expect(await cliente.janelaEventsTest.count()).toBe(1);
+  });
+
+  it('libera a recepção manual ao completar uma hora, mesmo se a janela automática ainda teria prazo', async () => {
+    const { cliente, manual, pedidoId, enviar, ctx, ofertaId } = await prepararAcompanhamento();
+    await enviar('ACEITO');
+    await transcorrerIntervalo(manual.id);
+    const automatica = (await reservarRodadaJanelaEventsTest(cliente))!;
+    expect(await registrarRodadaJanelaEventsTest(cliente, automatica, semEventos)).toBe(true);
+    await transcorrerIntervalo(automatica.id);
+    // Avança o relógio apenas no pedido sintético. A janela continua com mais de quatro minutos.
+    await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT set_config('app.parceiro_id', ${cliente.parceiroId}, true)`;
+      await tx.$executeRaw`ALTER TABLE "PedidoVenda" DISABLE TRIGGER "PedidoVenda_origem"`;
+      await tx.$executeRaw`UPDATE "PedidoVenda" SET "criadoNoIfoodEm"=clock_timestamp()-interval '60 minutes 1 second'
+        WHERE "parceiroId"=${cliente.parceiroId} AND id=${pedidoId} AND ambiente='TEST'`;
+      await tx.$executeRaw`ALTER TABLE "PedidoVenda" ENABLE TRIGGER "PedidoVenda_origem"`;
+    });
+    expect(await cliente.transacao(tx => situacaoAcompanhamentoCozinha(tx, pedidoId))).toBe('ENCERRADO');
+    expect(await solicitarJanelaEventsTest(ctx, ofertaId, manual.id)).toMatchObject({ ok: true });
+    const anterior = await cliente.janelaEventsTest.findFirstOrThrow({ where: { id: automatica.id } });
+    expect(anterior).toMatchObject({ estado: 'EXPIRADA', tentativas: 1, rodadasConfirmadas: 1, posse: null });
+    expect(anterior.concluidoEm!.getTime()).toBeLessThan(anterior.limiteEm.getTime());
+    expect(await reservarRodadaJanelaEventsTest(cliente)).toBeNull();
+  });
+
+  it('interrompe o acompanhamento ao perder o módulo durante uma rodada automática', async () => {
+    const { cliente, manual, enviar, ctx, ofertaId } = await prepararAcompanhamento();
     await enviar('INCERTO');
     await transcorrerIntervalo(manual.id);
     const rodada = (await reservarRodadaJanelaEventsTest(cliente))!;
-    expect(rodada.expiraEm.getTime()).toBe(criadoEm.getTime() + 3_600_000);
+    expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(true);
     await mudarLiberacao(cliente, 'pedidos-na-cozinha', false, AUTOR);
     expect(await rodadaJanelaEventsTestVigente(cliente, rodada)).toBe(false);
     expect(await registrarRodadaJanelaEventsTest(cliente, rodada, comEventos)).toBe(true);

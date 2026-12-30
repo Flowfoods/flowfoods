@@ -46,8 +46,10 @@ function preparar(op: { tentativa?: number; lote?: boolean; http?: number; statu
   vi.mocked(listarRecebimentosEventsTest).mockResolvedValue(['identificador-interno']);
   vi.mocked(enviarAckPendenteIfood).mockImplementation(async (_cliente, _alvo, enviar) => {
     if (!op.lote) return { situacao: 'sem-lote-disponivel', quantidade: 0 };
-    const resposta = await enviar({ ...alvo, metodo: 'POST', caminho: ack, corpo: [{ id: evento.id }] });
-    return { situacao: resposta.status === 202 ? 'aceito' : 'pendente', quantidade: 1 };
+    const status = await enviar({ ...alvo, metodo: 'POST', caminho: ack, corpo: [{ id: evento.id }] })
+      .then(r => r.status, () => null);
+    if (status === null || status >= 500) return { situacao: 'inconclusivo', quantidade: 1 };
+    return { situacao: status === 202 ? 'aceito' : 'pendente', quantidade: 1 };
   });
   const rotas: string[] = [];
   const resposta = (status: number, dados?: unknown) => ({ status, corpo: dados === undefined ? '' : JSON.stringify(dados), cabecalhos: {} });
@@ -79,6 +81,36 @@ it('o acompanhamento usa o mesmo polling e ACK sem nova importação nem amostra
   expect(rodadaJanelaEventsTestVigente).toHaveBeenLastCalledWith(expect.anything(), tarefa, true);
   expect(registrarRodadaJanelaEventsTest).toHaveBeenCalledExactlyOnceWith(expect.anything(), tarefa,
     expect.objectContaining({ ack: 'aceito', situacao: 'OK' }));
+});
+
+it.each([35_000, 42_500])('reserva tempo para o recibo automático após %i ms até o ACK', async decorrido => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const { tarefa, deps, rotas, processar } = preparar({ lote: true });
+    tarefa.acompanhamentoPedidoId = 'pedido-comandado';
+    tarefa.expiraEm = new Date(Date.now() + 45_000);
+    const enviar = deps.transporte.getMockImplementation()!;
+    deps.transporte.mockImplementation(async pedido => {
+      const resposta = await enviar(pedido);
+      if (pedido.url.endsWith(polling)) vi.setSystemTime(Date.now() + decorrido);
+      return resposta;
+    });
+    await processar();
+    const chamadasAck = deps.transporte.mock.calls.filter(([p]) => p.url.endsWith(ack));
+    expect(rotas.filter(rota => rota === polling)).toHaveLength(1);
+    if (decorrido === 35_000) {
+      expect(chamadasAck).toHaveLength(1);
+      expect(chamadasAck[0][0].tempoMaximoMs).toBe(7_000);
+      expect(registrarRodadaJanelaEventsTest).toHaveBeenCalledExactlyOnceWith(expect.anything(), tarefa,
+        expect.objectContaining({ ack: 'aceito', situacao: 'OK' }));
+    } else {
+      expect(chamadasAck).toHaveLength(0);
+      expect(registrarRodadaJanelaEventsTest).toHaveBeenCalledExactlyOnceWith(expect.anything(), tarefa,
+        expect.objectContaining({ reentregues: 1, ack: 'inconclusivo', situacao: 'FALHA' }));
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('sem worker habilitado ou solicitação explícita, não chama o iFood', async () => {
