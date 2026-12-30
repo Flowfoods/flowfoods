@@ -5,7 +5,8 @@ import { moduloLiberado } from '@/lib/erp/liberacao';
 import { pode } from '@/lib/erp/permissoes';
 import { checkVioladoDe, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { mesmaOrigemOferta } from '../ifood/oferta-ficha';
-import { abrirAcompanhamentoCozinha, chaveDaJanela, cozinhaAcompanhaOrigem, prazoAcompanhamentoCozinha } from './acompanhamento-cozinha-test';
+import { abrirAcompanhamentoCozinha, chaveDaJanela, cozinhaAcompanhaOrigem, POSSE_RODADA_SEGUNDOS,
+  prazoAcompanhamentoCozinha } from './acompanhamento-cozinha-test';
 import { contextoElegivelParaReleituraTest, ofertaDaReleitura } from './releitura-oferta-catalog-test';
 
 export type { EstadoJanelaEventsTest } from '@prisma/client';
@@ -62,6 +63,13 @@ Promise<ResumoJanelaEventsTest | 'SEM_SOLICITACAO' | null> {
 
 // Uma posse vencida pode ter chegado ao iFood antes da interrupção. Não iniciar outra rodada nessa janela.
 async function encerrarVencidas(tx: ClienteDoParceiro) {
+  // A hora do pedido pode vencer antes dos cinco minutos da janela. Liberar
+  // a origem sem esperar outro polling nem projetar a conclusão para o futuro.
+  await tx.sql`UPDATE "JanelaEventsTest" j SET estado='EXPIRADA',
+    "concluidoEm"=LEAST(j."limiteEm",p."criadoNoIfoodEm"+interval '60 minutes')
+    FROM "PedidoVenda" p WHERE j."parceiroId"=${tx.parceiroId} AND j.estado='ABERTA' AND j.posse IS NULL
+      AND p."parceiroId"=j."parceiroId" AND p.id=j."acompanhamentoPedidoId" AND p.ambiente='TEST'
+      AND p."criadoNoIfoodEm"+interval '60 minutes'<=clock_timestamp() RETURNING j.id`;
   await tx.sql`UPDATE "JanelaEventsTest" SET estado=CASE WHEN posse IS NULL THEN 'EXPIRADA' ELSE 'FALHA' END::"EstadoJanelaEventsTest",
     "concluidoEm"=COALESCE("expiraEm","limiteEm"),posse=NULL,"expiraEm"=NULL,"posseAmostra"=NULL,"amostraAte"=NULL
     WHERE "parceiroId"=${tx.parceiroId} AND estado='ABERTA' AND ("limiteEm"<=clock_timestamp() OR "expiraEm"<=clock_timestamp())
@@ -108,13 +116,21 @@ async function origemVigente(tx: ClienteDoParceiro, tarefa: Pick<RodadaJanelaEve
   return !!atual?.atual && mesmaOrigemOferta(tarefa, atual);
 }
 
+class AberturaSemPrazo extends Error {}
+
 export async function reservarRodadaJanelaEventsTest(cliente: ClienteDoParceiro): Promise<RodadaJanelaEventsTest | null> {
   return cliente.transacao(async tx => {
     await encerrarVencidas(tx);
     // Conserva os 30 s entre janelas, inclusive ao voltar de um acompanhamento a uma solicitação manual.
+    // Filtrar antes do LIMIT evita que uma janela sem tempo bloqueie outra origem apta.
     const [aberta] = await tx.sql<RodadaJanelaEventsTest>`SELECT id,"parceiroId","ofertaId","conexaoId","appId","lojaId","marcaId","merchantId","acompanhamentoPedidoId"
       FROM "JanelaEventsTest" j WHERE j."parceiroId"=${tx.parceiroId} AND estado='ABERTA' AND posse IS NULL AND tentativas<10
-        AND "proximaEm"<=clock_timestamp() AND "limiteEm">clock_timestamp() AND NOT EXISTS (
+        AND "proximaEm"<=clock_timestamp() AND "limiteEm">clock_timestamp()
+        AND (j."acompanhamentoPedidoId" IS NULL OR EXISTS (
+          SELECT 1 FROM "PedidoVenda" p WHERE p."parceiroId"=j."parceiroId" AND p.id=j."acompanhamentoPedidoId"
+            AND LEAST(j."limiteEm",p."criadoNoIfoodEm"+interval '60 minutes')
+              >clock_timestamp()+make_interval(secs => ${POSSE_RODADA_SEGUNDOS})))
+        AND NOT EXISTS (
           SELECT 1 FROM "JanelaEventsTest" ant WHERE ant."parceiroId"=j."parceiroId"
             AND ant."conexaoId"=j."conexaoId" AND ant."appId"=j."appId" AND ant.tentativas>0
             AND ant."concluidoEm">clock_timestamp()-interval '30 seconds')
@@ -127,12 +143,22 @@ export async function reservarRodadaJanelaEventsTest(cliente: ClienteDoParceiro)
       await tx.janelaEventsTest.update({ where: { id: candidata.id }, data: { estado: 'FALHA', concluidoEm: new Date(), posseAmostra: null, amostraAte: null } });
       return null;
     }
+    // Revalidar depois das travas e da leitura de permissões. Sem posse, uma janela
+    // íntegra pode expirar normalmente e a cozinha pode continuar na janela seguinte.
     const [rodada] = await tx.sql<RodadaJanelaEventsTest>`UPDATE "JanelaEventsTest" SET posse=${randomUUID()}::uuid,
-      "expiraEm"=LEAST("limiteEm",${ate}::timestamptz,clock_timestamp()+interval '45 seconds'),tentativas=tentativas+1,"posseAmostra"=NULL,"amostraAte"=NULL
+      "expiraEm"=LEAST("limiteEm",${ate}::timestamptz,clock_timestamp()+make_interval(secs => ${POSSE_RODADA_SEGUNDOS})),
+      tentativas=tentativas+1,"posseAmostra"=NULL,"amostraAte"=NULL
       WHERE "parceiroId"=${tx.parceiroId} AND id=${candidata.id} AND "limiteEm">clock_timestamp()
-        AND (${ate}::timestamptz IS NULL OR ${ate}::timestamptz>clock_timestamp())
+        AND ("acompanhamentoPedidoId" IS NULL OR LEAST("limiteEm",${ate}::timestamptz)
+          >clock_timestamp()+make_interval(secs => ${POSSE_RODADA_SEGUNDOS}))
       RETURNING id,"ofertaId","parceiroId","conexaoId","appId","lojaId","marcaId","merchantId","acompanhamentoPedidoId",tentativas,"limiteEm",posse,"expiraEm"`;
+    // Se o prazo cruzou o limite durante a própria abertura, desfazer a criação
+    // em vez de deixar uma janela vazia bloqueando a origem por cinco minutos.
+    if (!aberta && !rodada) throw new AberturaSemPrazo();
     return rodada ?? null;
+  }).catch(erro => {
+    if (erro instanceof AberturaSemPrazo) return null;
+    throw erro;
   });
 }
 

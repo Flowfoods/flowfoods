@@ -3,6 +3,10 @@ import type { ClienteDoParceiro } from '@/lib/erp/tenant';
 import { mesmaOrigemOferta } from '../ifood/oferta-ficha';
 import { ofertaDaReleitura } from './releitura-oferta-catalog-test';
 
+// O acompanhamento automático só começa uma rodada se couber a posse inteira.
+// O limite já inclui a rede (polling e ACK de até 20 s cada) e a gravação do recibo.
+export const POSSE_RODADA_SEGUNDOS = 45;
+
 type Situacao = 'AGUARDANDO' | 'ATIVO' | 'INTERROMPIDO' | 'ENCERRADO';
 type Origem = Pick<JanelaEventsTest, 'conexaoId' | 'appId'>;
 type Alvo = Pick<JanelaEventsTest, 'ofertaId' | 'conexaoId' | 'appId' | 'lojaId' | 'marcaId' | 'merchantId' | 'usuarioId'> & {
@@ -40,7 +44,8 @@ async function alvoDaCozinha(tx: ClienteDoParceiro, janelaId: string | null, lot
         WHEN ultima.estado='ABERTA' AND ultima."limiteEm">clock_timestamp()
           AND (ultima.posse IS NULL OR ultima."expiraEm">clock_timestamp()) THEN 'ATIVO'
         WHEN ultima.estado IN ('COM_EVENTOS','SEM_EVENTOS') OR (
-          ultima.estado IN ('ABERTA','EXPIRADA') AND ultima."limiteEm"<=clock_timestamp()
+          ((ultima.estado='ABERTA' AND ultima."limiteEm"<=clock_timestamp())
+            OR (ultima.estado='EXPIRADA' AND ultima."concluidoEm"<=clock_timestamp()))
           AND ultima."acompanhamentoPedidoId" IS NOT NULL AND ultima.posse IS NULL AND ultima.tentativas>0
           AND ultima.tentativas=ultima."rodadasConfirmadas" AND ultima."httpPolling" IN (200,204)
           AND ultima.ack IN ('aceito','sem-lote-disponivel')
@@ -97,6 +102,7 @@ async function alvoDaCozinha(tx: ClienteDoParceiro, janelaId: string | null, lot
       WHEN ${consultaPedidoId}::text IS NOT NULL THEN true
       WHEN ${origem !== null} THEN situacao IN ('ATIVO','AGUARDANDO')
       WHEN ${janelaId}::text IS NULL THEN situacao='AGUARDANDO' AND "concluidoEm"<=clock_timestamp()-interval '30 seconds'
+        AND "acompanharAte">clock_timestamp()+make_interval(secs => ${POSSE_RODADA_SEGUNDOS})
       ELSE id=${janelaId} AND situacao='ATIVO' END
     ORDER BY "solicitadoEm","enviadoEm" DESC,"comandoId" LIMIT 1`;
   return alvo ?? null;

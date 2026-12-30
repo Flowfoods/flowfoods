@@ -24,7 +24,10 @@ export async function processarUmaRodadaJanelaEventsTest(parceiroId: string, d: 
   const resultado: ResultadoRodadaJanelaEventsTest = {
     situacao: 'FALHA', novos: 0, reentregues: 0, ack: null, httpPolling: null,
   };
-  const prazoDeRede = Math.min(tarefa.expiraEm.getTime(), tarefa.limiteEm.getTime());
+  // Mesmo com autenticação lenta, deixar tempo para registrar o resultado do
+  // acompanhamento antes do fim da posse. A janela manual conserva seu prazo.
+  const margemReciboMs = tarefa.acompanhamentoPedidoId === null ? 0 : 3_000;
+  const prazoDeRede = Math.min(tarefa.expiraEm.getTime(), tarefa.limiteEm.getTime()) - margemReciboMs;
   const exigirPosse = async () => {
     // Depois do commit do lote terminal ainda é preciso concluir o ACK desta mesma rodada.
     const loteGravado = resultado.novos + resultado.reentregues > 0;
