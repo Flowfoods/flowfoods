@@ -1,0 +1,54 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { SimuladorDisponibilidade } from '@/components/erp/telas/fichas/simulador-disponibilidade';
+import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
+import { Disponibilidade } from '@/components/erp/telas/fichas/disponibilidade';
+import type { Grade } from '@/lib/erp/grade-cardapio-campos';
+
+const dados: Grade = { vitrines: [{ chave: 'a', nome: 'Centro' }], selecionada: 'a',
+  cobertura: 'itens', observadoEm: '2026-12-30T12:00:00.000Z', linhas: [
+    { chave: 'i', nome: 'Batata', categoriaId: 'f', categoria: 'Fritas', grupo: null, contexto: 'Padrão',
+      principal: null, ficha: null, pausas: ['categoria'], pendente: false, descricao: null, financeiro: null },
+  ] };
+const abrir = (grade = dados, base = '/erp') =>
+  renderToStaticMarkup(createElement(Disponibilidade, { dados: grade, base, parceiro: 'Alfa Burger' }));
+
+describe('Disponibilidade de cadastro em modo de consulta', () => {
+  it('distingue restrição, cobertura e ausência de previsão, sem botões de comando', () => {
+    const h = abrir();
+    for (const trecho of ['>Disponibilidade<', 'Batata', 'categoria', 'Complementos não consultados', 'Filtro',
+      'Consultar itens pausados', 'Somente leitura', 'estoque', 'horários']) expect(h).toContain(trecho);
+    expect(h).not.toMatch(/type="checkbox"|>Pausar<|>Reativar<|Sem previsão|0 min|R\$/);
+    expect(abrir(dados, '/rodolfo/erp/x')).not.toContain('/erp/integracoes/itens-pausados');
+  });
+  it('só o ensaio separado oferece seleção manual e comandos de simulação', () => {
+    const op = { parceiro: 'a', loja: 'l1', vitrine: 'a', usuario: 'dono', alcance: ALCANCE_FLOWFOODS };
+    const h = renderToStaticMarkup(createElement(SimuladorDisponibilidade, {
+      op, linhas: dados.linhas, inicio: Date.parse(dados.observadoEm!),
+    }));
+    expect(h).toContain('Simular pausa');
+    expect(h).toContain('Simular reativação');
+    expect(h).not.toContain('checked=""');
+    expect(abrir()).not.toContain('Simular pausa');
+  });
+  it('mantém a vitrine ao consultar pausas e separa leitura vazia de restrições', () => {
+    const h = abrir();
+    expect(h).toContain('/erp/integracoes/itens-pausados?fonte=a');
+    expect(h).toContain('Restrição observada');
+    const vazio = abrir({ ...dados, linhas: [] });
+    expect(vazio).toContain('Nenhum item nesta leitura.');
+    expect(vazio).not.toContain('Aguardando leitura');
+    const pausado = abrir({ ...dados, linhas: [{ ...dados.linhas[0], pausas: ['item'] }] });
+    expect(pausado).toContain('Retorno a confirmar');
+    expect(pausado).not.toContain('Restrição observada');
+    const indefinido = abrir({ ...dados, linhas: [{ ...dados.linhas[0], pausas: ['item'], previsao: 'Sem previsão' }] });
+    expect(indefinido).toContain('text-atencao');
+    expect(indefinido).toContain('Sem previsão');
+  });
+  it('não transforma a falta de captura em zero', () => {
+    const h = abrir({ ...dados, cobertura: null, linhas: [], observadoEm: null });
+    expect(h).toContain('Aguardando leitura');
+    expect(h).not.toContain('0 pausados');
+  });
+});
