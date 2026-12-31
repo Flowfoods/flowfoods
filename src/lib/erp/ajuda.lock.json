@@ -171,6 +171,18 @@
     "versao": 4,
     "hash": "5154f1922d4d9555"
   },
+  "cardapio-integrado": {
+    "versao": 1,
+    "hash": "3c03f39cb210ffa9"
+  },
+  "cardapio-disponibilidade": {
+    "versao": 1,
+    "hash": "d2c38fe2d2725558"
+  },
+  "cardapio-engenharia": {
+    "versao": 1,
+    "hash": "638cec9bf11e710e"
+  },
   "precificacao": {
     "versao": 3,
     "hash": "967a58f6e95eb0f6"

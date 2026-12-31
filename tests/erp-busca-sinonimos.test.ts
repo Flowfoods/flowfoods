@@ -152,7 +152,7 @@ describe('busca ⌘K · nomes curtos do plano', () => {
       expect(rotulos(cadastros), 'cadastros').toEqual(expect.arrayContaining(['Fichas técnicas', 'Precificação', 'Insumos']));
       // Os Insumos moram no Estoque; a busca diz a área nova.
       expect(cadastros.find((r) => r.rotulo === 'Insumos')!.detalhe.startsWith('Estoque e Movimentações · ')).toBe(true);
-      expect(cadastros.find((r) => r.rotulo === 'Fichas técnicas')!.detalhe.startsWith('Ficha Técnica · ')).toBe(true);
+      expect(cadastros.find((r) => r.rotulo === 'Fichas técnicas')!.detalhe.startsWith('Cardápio · ')).toBe(true);
       const cardapio = filtrarLocais(locais, 'cardápio');
       expect(rotulos(cardapio)).toEqual(expect.arrayContaining(['Fichas técnicas', 'Precificação']));
       expect(rotulos(cardapio)).not.toContain('Insumos');

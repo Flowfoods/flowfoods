@@ -5,6 +5,7 @@ import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { mudarLiberacao } from '@/lib/erp/liberacao';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { PAPEL_DE_TENANT } from '@/lib/erp/tenant';
+import { lerGradeCardapio } from '@/lib/integracoes/core/grade-cardapio';
 import { gravarInventario, lerInventarioSalvo, temInventarioSalvo } from '@/lib/integracoes/core/inventario-salvo';
 import { lerItensPausados } from '@/lib/integracoes/core/itens-pausados';
 import { consumirLeituraCatalog, identificarLeituraCatalog } from '@/lib/integracoes/ifood/autorizacao-catalog-producao';
@@ -69,13 +70,13 @@ describe.skipIf(!url)('Itens pausados do parceiro no PostgreSQL descartável', (
       alcance: { nivel: 'LOJA', lojas: [lojaId], permissoes: new Set(['integracao.ver', 'fichas.ver']) },
       parceiro, cliente, podeEscrever: true, bloqueio: null,
     };
-    async function importar(inventario = dados) {
-      const origem = await buscarOrigemCatalogProducao(alvo, db);
+    async function importar(inventario = dados, destino = { alvo, modulo }) {
+      const origem = await buscarOrigemCatalogProducao(destino.alvo, db);
       if (!origem) throw new Error('Origem sintética inválida.');
       const autorizacaoId = randomUUID();
       const pedido = { autorizacaoId, operacao: 'IMPORTAR_INVENTARIO', origem };
       await cliente.autorizacaoLeituraCatalog.create({ data: {
-        id: autorizacaoId, parceiroId, moduloId: modulo.id, autorId: ctx.sessao.userId,
+        id: autorizacaoId, parceiroId, moduloId: destino.modulo.id, autorId: ctx.sessao.userId,
         origemSha256: identificarLeituraCatalog(pedido), expiraEm: new Date(Date.now() + 60_000),
       } });
       expect(await consumirLeituraCatalog(pedido, db)).not.toBeNull();
@@ -84,6 +85,105 @@ describe.skipIf(!url)('Itens pausados do parceiro no PostgreSQL descartável', (
     }
     return { ctx, loja, modulo, alvo, importar };
   }
+
+  describe('Grade do cardápio · captura V1 sintética', () => {
+    const negada = { vitrines: [], selecionada: null, linhas: [], cobertura: null };
+
+    it('inclui ativos e pausados sem expor origem, preço ou CMV ao perfil operacional', async () => {
+      const { ctx, alvo, modulo, importar } = await cenario();
+      const captura = await importar();
+      const { vitrines } = await lerGradeCardapio(ctx);
+      expect(vitrines).toHaveLength(1);
+      const grade = await lerGradeCardapio(ctx, vitrines[0].chave);
+      expect(grade.selecionada).toBe(vitrines[0].chave);
+      expect(grade.cobertura).toBe('itens');
+      expect(grade.linhas.map(l => l.nome).sort()).toEqual(['Oferta ativa', 'Prato do dia', 'Suco', 'Água'].sort());
+      expect(grade.linhas.find(l => l.nome === 'Suco')).toMatchObject({
+        contexto: 'Contexto não confirmado', pausas: ['categoria'], pendente: true,
+      });
+      expect(grade.linhas.find(l => l.nome === 'Água')).toMatchObject({
+        contexto: 'Contexto ambíguo', pausas: ['categoria', 'item'], pendente: true,
+      });
+      expect(new Set(grade.linhas.map(l => l.chave)).size).toBe(4);
+      for (const linha of grade.linhas) expect(linha.financeiro).toBeNull();
+      const texto = JSON.stringify(grade);
+      expect(texto).not.toMatch(/"(preco|original|cmv|custo|margem|farol|captura|origem|autorizacaoId|merchantId|moduloId)"\s*:/i);
+      for (const id of [...Object.values(alvo), modulo.id, captura.autorizacaoId, dados.catalogoId, dados.grupoId,
+        ...dados.categorias.flatMap(c => [c.id, ...c.itens.flatMap(i => [i.id, i.produtoId, i.itemContextoId])])]) {
+        if (id) expect(texto).not.toContain(id);
+      }
+      const comPrecos: ContextoDoParceiro = {
+        ...ctx, alcance: { ...ctx.alcance, permissoes: new Set(['integracao.ver', 'fichas.ver', 'precos.ver']) },
+      };
+      const permitida = await lerGradeCardapio(comPrecos, vitrines[0].chave);
+      expect(permitida.cobertura).toBe('itens');
+      expect(permitida.linhas).toHaveLength(4);
+      for (const linha of permitida.linhas) {
+        expect(linha.financeiro).toMatchObject({ preco: null, cmv: null });
+      }
+      expect(await ctx.cliente.inventarioCatalogProducao.findMany()).toEqual([captura]);
+      expect(await ctx.cliente.autorizacaoLeituraCatalog.count()).toBe(1);
+      expect(await ctx.cliente.integracaoExecucao.count()).toBe(0);
+    });
+
+    it('separa duas vitrines homônimas da mesma loja, mesmo com o mesmo ID de item, e exclui outra loja', async () => {
+      const { ctx, loja, importar } = await cenario();
+      await importar();
+      const principal = (await lerGradeCardapio(ctx)).vitrines[0].chave;
+      const outra = await loja.cliente.loja.create({ data: { parceiroId: loja.parceiroId, nome: 'Outra', slug: randomUUID() } });
+      await criarVinculoCatalog({ ...loja, lojaId: outra.id }, app);
+      const rede: ContextoDoParceiro = { ...ctx, alcance: { ...ctx.alcance, nivel: 'REDE', lojas: 'todas' } };
+      expect(await lerGradeCardapio(rede, undefined, null)).toMatchObject(negada);
+      expect((await lerGradeCardapio(rede, undefined, outra.id)).vitrines).toHaveLength(1);
+      expect(await lerGradeCardapio(rede, principal, outra.id)).toMatchObject({ selecionada: null, linhas: [] });
+      const segunda = await criarVinculoCatalog(loja, app, { nomeMarca: 'Segunda marca' });
+      await importar({ ...dados, categorias: [{ ...dados.categorias[0], itens: [{ ...ativo, nome: 'Só da segunda' }] }] }, segunda);
+      const grade = await lerGradeCardapio(ctx);
+      expect(grade.vitrines).toHaveLength(2);
+      expect(grade).toMatchObject({ selecionada: null, linhas: [] });
+      const chave = grade.vitrines.find(v => v.chave !== principal)!.chave;
+      const primeira = await lerGradeCardapio(ctx, principal);
+      const outraGrade = await lerGradeCardapio(ctx, chave);
+      expect(primeira.linhas).toHaveLength(4);
+      expect(primeira.linhas.map(l => l.nome)).not.toContain('Só da segunda');
+      expect(outraGrade).toMatchObject({ selecionada: chave, linhas: [{ nome: 'Só da segunda' }] });
+      expect(primeira.linhas.map(l => l.chave)).not.toContain(outraGrade.linhas[0].chave);
+      const foraDaLoja = { ...ctx, alcance: { ...ctx.alcance, lojas: [outra.id] } };
+      expect(await lerGradeCardapio(foraDaLoja, principal)).toMatchObject({ selecionada: null, linhas: [] });
+    });
+
+    it('recusa vitrine de outro parceiro, ID interno, filtro inválido ou cliente trocado sem escolher outra fonte', async () => {
+      const a = await cenario(), b = await cenario();
+      await a.importar();
+      await b.importar();
+      const { vitrines } = await lerGradeCardapio(a.ctx);
+      const externa = (await lerGradeCardapio(b.ctx)).vitrines[0].chave;
+      expect(externa).not.toBe(vitrines[0].chave);
+      for (const filtro of [externa, a.modulo.id, '', 'fonte-inválida']) {
+        expect(await lerGradeCardapio(a.ctx, filtro)).toMatchObject({ vitrines, selecionada: null, linhas: [] });
+      }
+      expect(await lerGradeCardapio({ ...a.ctx, cliente: b.ctx.cliente }, externa)).toMatchObject(negada);
+    });
+
+    it('revalida permissões, ambiente, liberação e revisão da origem antes de mostrar itens', async () => {
+      const { ctx, alvo, importar } = await cenario();
+      await importar();
+      const chave = (await lerGradeCardapio(ctx)).vitrines[0].chave;
+      for (const unica of ['integracao.ver', 'fichas.ver'] as const) {
+        const alcance = { ...ctx.alcance, permissoes: new Set([unica]) };
+        expect(await lerGradeCardapio({ ...ctx, alcance }, chave)).toMatchObject(negada);
+      }
+      const parceiro = { ...ctx.parceiro, homologacaoDeIntegracao: true };
+      expect(await lerGradeCardapio({ ...ctx, parceiro }, chave)).toMatchObject(negada);
+      await ctx.cliente.integracaoConexao.update({ where: { id: alvo.conexaoId }, data: { nomeExterno: 'Revisada' } });
+      expect((await lerGradeCardapio(ctx, chave)).linhas).toEqual([]);
+      await importar();
+      const atual = (await lerGradeCardapio(ctx)).vitrines[0].chave;
+      expect((await lerGradeCardapio(ctx, atual)).linhas).toHaveLength(4);
+      expect(await mudarLiberacao(ctx.cliente, 'integracao', false, 'QA sintético')).toMatchObject({ ok: true });
+      expect(await lerGradeCardapio(ctx, atual)).toMatchObject(negada);
+    });
+  });
 
   it('projeta pausas do item, da categoria e de ambos uma vez, sem expor a captura nem enfileirar ações', async () => {
     const { ctx, alvo, modulo, importar } = await cenario();
