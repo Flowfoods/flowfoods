@@ -3,6 +3,7 @@
 import { useActionState, useState } from 'react';
 import { Campo, CAMPO } from '@/components/erp/ui/campos';
 import { classeDeBotao } from '@/components/erp/ui/estilos';
+import { useInteracaoPronta } from '@/components/erp/ui/use-interacao-pronta';
 import type { AlvoCasoReview, PainelCasoReview } from '@/lib/integracoes/core/caso-review-test';
 import { LIMITES_DA_RESPOSTA_REVIEW as ifood, tamanhoDaRespostaReview } from '@/lib/integracoes/ifood/review-texto';
 import { abrirCaso, aprovarRascunho, salvarRascunho } from './actions';
@@ -20,12 +21,14 @@ export function FormAbrirCaso({ slug, alvo }: Props) {
 export function FormRevisarCaso({ slug, alvo, rascunho, limite, envioDeTeste }: Props & {
   rascunho: NonNullable<PainelCasoReview['caso']>['rascunho']; limite: number; envioDeTeste: boolean;
 }) {
+  const pronta = useInteracaoPronta();
   const [texto, setTexto] = useState(rascunho.texto);
   const [avisoEditar, editar, editando] = useActionState(salvarRascunho.bind(null, slug, alvo, rascunho.revisao), '');
   const [avisoAprovar, aprovar, aprovando] = useActionState(aprovarRascunho.bind(null, slug, alvo, rascunho.revisao), '');
   const alterado = texto !== rascunho.texto;
   const tamanho = tamanhoDaRespostaReview(texto);
-  return <div className="mt-3 space-y-4">
+  return <fieldset disabled={!pronta} aria-label="Edição e revisão do rascunho" className="mt-3 min-w-0 space-y-4">
+    {!pronta && <p role="status" className="text-sm text-suave">Preparando o editor…</p>}
     <form action={editar} className="space-y-2">
       <Campo id="rascunho-caso" rotulo="Rascunho de resposta">
         <textarea id="rascunho-caso" name="texto" required rows={4} value={texto} maxLength={10000} disabled={editando || aprovando}
@@ -44,5 +47,5 @@ export function FormRevisarCaso({ slug, alvo, rascunho, limite, envioDeTeste }: 
       {alterado && <p className="text-sm text-suave">Salve a alteração antes de aprovar a versão.</p>}
       {avisoAprovar && <p role="status" className="text-sm">{avisoAprovar}</p>}
     </form>}
-  </div>;
+  </fieldset>;
 }
