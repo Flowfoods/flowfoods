@@ -2848,13 +2848,14 @@ model PedidoOutsideTest {
   @@index([parceiroId, situacao, solicitadoEm], map: "PedidoOutsideTest_fila_idx")
 }
 
-// O ciclo fica reservado ao mesmo operador e merchant até a restauração comprovada.
+// Reserva permanente por parceiro e merchant da loja TEST previamente autorizada.
 model CicloCatalogoTest {
   id             String       @id @default(cuid())
   parceiroId     String
   parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   ofertaId       String
-  merchantId     String       @unique
+  oferta         OfertaCatalogFicha @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "CicloCatalogoTest_oferta_fkey")
+  merchantId     String
   usuarioId      String
   plano          String
   estado         String       @default("PENDENTE")
@@ -2864,6 +2865,7 @@ model CicloCatalogoTest {
   passos         Json         @default("[]")
   motivo         String?
 
+  @@unique([parceiroId, merchantId], map: "CicloCatalogoTest_parceiro_merchant_key")
   @@index([parceiroId, estado, solicitadoEm], map: "CicloCatalogoTest_fila_idx")
 }
 
@@ -3646,6 +3648,7 @@ model OfertaCatalogFicha {
   @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
   releituras ReleituraCatalogTest[]
   gestoesCatalogTest     GestaoCatalogTest[]
+  ciclosCatalogoTest     CicloCatalogoTest[]
   leiturasStatusMerchant ReleituraStatusMerchantTest[]
   janelasEventsTest      JanelaEventsTest[]
 }

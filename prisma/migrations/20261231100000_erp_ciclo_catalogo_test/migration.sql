@@ -1,9 +1,11 @@
 BEGIN;
--- Uma reserva por merchant, sem expiração do direito usado nem retomada de escrita.
+-- Uma reserva por parceiro e merchant, sem expiração do direito usado nem retomada de escrita.
 CREATE TABLE "CicloCatalogoTest" (
   id text PRIMARY KEY,
   "parceiroId" text NOT NULL REFERENCES "ParceiroFlow"(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   "ofertaId" text NOT NULL, "usuarioId" text NOT NULL, "merchantId" text NOT NULL CHECK ("merchantId" = lower("merchantId")),
+  CONSTRAINT "CicloCatalogoTest_oferta_fkey" FOREIGN KEY ("parceiroId","ofertaId")
+    REFERENCES "OfertaCatalogFicha"("parceiroId",id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   plano text NOT NULL CHECK (plano ~ '^[0-9a-f]{64}$'),
   estado text NOT NULL DEFAULT 'PENDENTE',
   "solicitadoEm" timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -12,7 +14,7 @@ CREATE TABLE "CicloCatalogoTest" (
   motivo text CHECK (motivo ~ '^[a-z0-9-]{1,64}$'),
   CHECK (estado IN ('PENDENTE','EXECUTANDO','BLOQUEADO','INCERTO','RESTAURADO','CONFIRMADO'))
 );
-CREATE UNIQUE INDEX "CicloCatalogoTest_merchantId_key" ON "CicloCatalogoTest"("merchantId");
+CREATE UNIQUE INDEX "CicloCatalogoTest_parceiro_merchant_key" ON "CicloCatalogoTest"("parceiroId","merchantId");
 CREATE INDEX "CicloCatalogoTest_fila_idx" ON "CicloCatalogoTest"("parceiroId",estado,"solicitadoEm");
 
 -- Simetria da pilha de mudanças. Cada leitura deve seguir a intenção correspondente.
