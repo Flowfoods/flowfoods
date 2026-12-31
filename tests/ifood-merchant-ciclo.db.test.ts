@@ -8,7 +8,7 @@ import { concluirCiclo, lerCicloMerchantTest, reservarCiclo, salvarBackupCiclo, 
 import type { PassoCiclo } from '@/lib/integracoes/ifood/ciclo-merchant-tipos';
 import type { PedidoHttp } from '@/lib/integracoes/ifood/transporte';
 import { processarUmCicloMerchantTest } from '@/lib/integracoes/ifood/worker-consulta-merchant-test';
-import { simularCiclo } from './ifood-apoio-ciclo';
+import { respostaCiclo, simularCiclo } from './ifood-apoio-ciclo';
 import { ligarConexao } from '@/lib/integracoes/core/conexoes';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
@@ -100,6 +100,70 @@ describe.skipIf(!url)('Merchant TEST · pausa, grade e recuperação exclusiva',
     const total = s.pedidos.length;
     await processarUmCicloMerchantTest(parceiroId, deps, db);
     expect(s.pedidos).toHaveLength(total);
+  }, 20_000);
+
+  it.each([1, 2])('preserva a trava diante de dois GET antigos após o PUT %i da grade', async numero => {
+    const q = await preparar();
+    const { merchantId, appId, parceiroId } = q.dados;
+    const s = simularCiclo(merchantId, appId);
+    const copia = { tipo: 'GRADE', dia: grade.dia, original: s.grade };
+    const escritas = () => s.pedidos.filter(p => p.metodo === 'PUT');
+    const turnosAtuais = numero === 1 ? 8 : 7;
+    const turnosAntigos = numero === 1 ? 7 : 8;
+    let anterior = s.grade;
+    let fase: 'interromper' | 'antiga' | 'atual' = 'interromper';
+    const deps = { ...s.deps, transporte: async (pedido: PedidoHttp) => {
+      if (pedido.url.endsWith('/opening-hours')) {
+        if (pedido.metodo === 'PUT' && escritas().length + 1 === numero) {
+          anterior = structuredClone(s.estado.grade);
+        }
+        if (pedido.metodo === 'GET' && escritas().length === numero) {
+          if (fase === 'interromper') throw new Error('Releitura interrompida no simulador.');
+          if (fase === 'antiga') return respostaCiclo(200, anterior);
+        }
+      }
+      return s.transporte(pedido);
+    } };
+    const executar = async () => {
+      await processarUmCicloMerchantTest(parceiroId, deps, db);
+      return (await q.ler()).ultimo!.passos.filter(p => p.rota === 'HORARIOS');
+    };
+    expect((await q.pedir(grade)).ok).toBe(true);
+    const inicio = await executar();
+    expect(inicio.slice(-2)).toMatchObject([
+      { metodo: 'PUT', http: 201, quantidade: turnosAtuais }, { metodo: 'GET', http: null },
+    ]);
+    const registro = await q.fila.findFirstOrThrow();
+    expect(registro).toMatchObject({ situacao: 'RECUPERAR', backup: copia, posse: null });
+    expect(s.estado.grade.shifts).toHaveLength(turnosAtuais);
+
+    // A semana devolvida pelo cache é a anterior à última escrita aceita.
+    fase = 'antiga';
+    expect((await q.pedir(recuperar)).ok).toBe(true);
+    const antigas = await executar();
+    expect(antigas.map(p => [p.metodo, p.http, p.quantidade])).toEqual([
+      ['GET', 200, turnosAntigos], ['GET', 200, turnosAntigos],
+    ]);
+    expect(escritas()).toHaveLength(numero);
+    expect(s.estado.grade.shifts).toHaveLength(turnosAtuais);
+    expect(await q.fila.findFirstOrThrow()).toMatchObject({
+      id: registro.id, situacao: 'RECUPERAR', backup: copia, posse: null,
+    });
+    expect((await q.pedir(grade)).ok).toBe(false);
+    expect(await q.reservar()).toBeNull();
+
+    fase = 'atual';
+    expect((await q.pedir(recuperar)).ok).toBe(true);
+    const finais = await executar();
+    expect(finais.map(p => [p.metodo, p.quantidade])).toEqual(numero === 1
+      ? [['GET', 8], ['GET', 8], ['PUT', 7], ['GET', 7], ['GET', 7]]
+      : [['GET', 7], ['GET', 7]]);
+    expect(escritas()).toHaveLength(2);
+    expect(s.estado.grade).toEqual(s.grade);
+    const fim = await q.fila.findFirstOrThrow();
+    expect(fim).toMatchObject({ id: registro.id, situacao: 'CONFERIDO', backup: null, posse: null });
+    expect(fim.historico).toHaveLength(2);
+    expect(await q.fila.count()).toBe(1);
   }, 20_000);
 
   it('serializa o pedido e a posse, vincula o próximo pedido ao último recibo', async () => {

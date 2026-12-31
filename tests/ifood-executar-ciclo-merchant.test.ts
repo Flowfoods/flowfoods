@@ -25,8 +25,14 @@ function preparar(acao = 'GRADE', conflito = false) {
     }
     return interceptor.enviar(p);
   };
-  const executar = () => executarCicloMerchantTest(controle, s.deps);
-  const recuperar = () => executarCicloMerchantTest({ ...controle, backup: salvo }, s.deps);
+  const historicoGrade: { passos: tipos.PassoCiclo[] }[] = [];
+  async function rodar(backup: unknown, historico: unknown) {
+    const r = await executarCicloMerchantTest({ ...controle, backup, historicoGrade: historico }, s.deps);
+    historicoGrade.push({ passos: structuredClone(r.passos) });
+    return r;
+  }
+  const executar = () => rodar(controle.backup, undefined);
+  const recuperar = (historico: unknown = historicoGrade) => rodar(salvo, historico);
   return { ...s, controle, executar, recuperar, interceptor, escritas, salvo: () => salvo, desprotegida: () => desprotegida };
 }
 
@@ -201,10 +207,30 @@ describe('Ciclos Merchant TEST sem transporte externo', () => {
       expect(atrasadas()).toBe(5);
       expect(Date.now() - t).toBe(30_000);
       expect(s.escritas).toHaveLength(fim ? 3 : 1);
+      // A resposta antiga pode durar mais que o primeiro ciclo e que duas releituras concordantes.
+      for (let i = 0; i < 2; i++) {
+        const r = await comRelogio(s.recuperar);
+        expect(r.situacao).toBe('RECUPERAR');
+        expect(r.passos.filter(p => p.rota === 'HORARIOS').map(p => p.quantidade)).toEqual(fim ? [8, 8] : [7, 7]);
+        expect(s.escritas).toHaveLength(fim ? 3 : 1);
+        expect(s.estado.grade.shifts).toHaveLength(fim ? 7 : 8);
+      }
       s.interceptor.enviar = s.transporte;
       expect((await comRelogio(s.recuperar)).situacao).toBe('CONFERIDO');
       expect(s.estado.grade).toEqual(s.grade);
       expect(s.escritas).toHaveLength(fim ? 3 : 2);
+    });
+
+    it('mantém a trava sem histórico íntegro, mesmo com duas leituras da proposta', async () => {
+      const { s, executar } = simularAtraso([12]);
+      const primeira = await executar();
+      expect(primeira.situacao).toBe('RECUPERAR');
+      s.interceptor.enviar = s.transporte;
+      for (const historico of [null, [], [{ passos: [] }], [{ passos: primeira.passos }, { passos: [] }],
+        [{ passos: primeira.passos.filter(p => p.metodo !== 'PUT') }], [{ passos: [{ metodo: 'PUT' }] }]]) {
+        expect((await comRelogio(() => s.recuperar(historico))).situacao).toBe('RECUPERAR');
+        expect(s.escritas).toHaveLength(1);
+      }
     });
 
     it('limita três propagações lentas e não transforma conflito aceito em prova', async () => {

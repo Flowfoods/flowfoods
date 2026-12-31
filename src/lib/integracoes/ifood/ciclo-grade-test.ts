@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { diaCiclo, type ContextoCiclo, type DesfechoCiclo } from './ciclo-merchant-tipos';
+import { diaCiclo, passosCiclo, type ContextoCiclo, type DesfechoCiclo } from './ciclo-merchant-tipos';
 import { prepararGradeMerchantTest, resumirGradeMerchantTest } from './merchant-grade-test';
 import { resumirPausasMerchantTest } from './merchant-pausas-test';
 import { uuidMerchant } from './merchant-recibo-test';
@@ -44,6 +44,34 @@ function montar(original: Grade, dia: Dia, conflito = false): Grade {
 // Só admitir essa exceção na recuperação da nossa proposta exata, nunca no backup.
 function assinatura(g: Grade) {
   return JSON.stringify(g.shifts.map(t => [t.dayOfWeek, t.start, t.duration]).sort());
+}
+
+// O banco arquiva os passos da tentativa anterior ao abrir a recuperação.
+// Dois GET iguais ainda podem vir do cache. Confira a semana inteira do PUT
+// registrado, inclusive quando esta já é a segunda tentativa de recuperação.
+function semanaEsperada(historico: unknown, original: Grade, proposta: Grade, negativa: Grade | null) {
+  const tentativas = z.array(z.object({ passos: passosCiclo.min(1) })).safeParse(historico);
+  if (!tentativas.success) return null;
+  let esperada: 'ORIGINAL' | 'PROPOSTA' | 'NEGATIVA' | null = null;
+  for (const { passos } of tentativas.data) {
+    for (const p of passos) {
+      if (p.metodo === 'GET') continue;
+      if (p.rota !== 'HORARIOS' || p.metodo !== 'PUT' || !p.turnos?.length || p.quantidade !== p.turnos.length) return null;
+      const semana = assinatura({ storeId: original.storeId, shifts: p.turnos.map(t => ({
+        dayOfWeek: t.diaDaSemana, start: t.inicioLocal, duration: t.duracaoEmMinutos,
+      })) });
+      if (p.conflito) {
+        if (!negativa || esperada !== 'PROPOSTA' || semana !== assinatura(negativa)) return null;
+        if (p.http !== 400) esperada = 'NEGATIVA';
+      } else if (!esperada && semana === assinatura(proposta)) {
+        if (p.http !== null && p.http >= 400 && p.http < 500) return null;
+        esperada = 'PROPOSTA';
+      } else if (esperada && esperada !== 'ORIGINAL' && semana === assinatura(original) && p.http === 201) {
+        esperada = 'ORIGINAL';
+      } else return null;
+    }
+  }
+  return esperada;
 }
 
 function reconhecer(id: string, valor: unknown, original: Grade, proposta: Grade, negativa: Grade | null) {
@@ -151,7 +179,7 @@ export async function executarCicloGrade(c: ContextoCiclo): Promise<DesfechoCicl
     if (recuperacao) {
       const segunda = await confirmar();
       if (segunda === 'DIVERGENTE') return divergente;
-      if (segunda !== atual) return pendente;
+      if (segunda !== atual || atual !== semanaEsperada(c.historicoGrade, original, proposta, negativa)) return pendente;
     }
     if (atual === 'ORIGINAL') return recuperacao ? pronto : pendente;
     if (atual === 'NEGATIVA' && !recuperacao && !negativaIncerta) return divergente;

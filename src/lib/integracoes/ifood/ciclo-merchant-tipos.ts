@@ -45,6 +45,7 @@ export type ContextoCiclo = {
   dia: string | null;
   conflito: boolean;
   backup: unknown;
+  historicoGrade?: unknown;
   salvar: (backup: unknown) => Promise<void>;
   chamar: (metodo: PassoCiclo['metodo'], caminho: string, corpo?: unknown, conflito?: boolean) =>
     Promise<{ http: number | null; ok: boolean; dados: unknown; sobreposicao: boolean }>;
