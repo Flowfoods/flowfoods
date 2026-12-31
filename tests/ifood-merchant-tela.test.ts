@@ -244,6 +244,9 @@ describe('Ensaios Merchant TEST no ERP', () => {
     api.lerCiclo.mockResolvedValue(null);
     const comum = await tela('unidade');
     expect(comum).toContain('Consultar Merchant TEST');
+    expect(comum).toContain('Preparando a confirmação da consulta');
+    expect(comum).toMatch(/<input(?=[^>]*name="confirmado")[^>]* disabled=""/);
+    expect(comum).toMatch(/<button[^>]* disabled=""[^>]*>Consultar Merchant TEST<\/button>/);
     expect(comum).not.toContain('Ensaios de alteração');
     await ensaiar(pausa);
     api.lerCiclo.mockResolvedValue(ciclo);

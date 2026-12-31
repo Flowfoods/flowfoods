@@ -89,6 +89,8 @@ describe('Voz do Cliente · origem, caso e revisão interna', () => {
     expect(tela).toContain('Regra aplicada na abertura');
     expect(tela).toContain('Regra vigente');
     expect(tela).toContain('Aprovar revisão interna');
+    expect(tela).toContain('Preparando o editor');
+    expect(tela).toMatch(/<fieldset[^>]* disabled=""[^>]*>[\s\S]*<textarea[\s\S]*Aprovar revisão interna[\s\S]*<\/fieldset>/);
     expect(tela).not.toMatch(/Abrir caso e criar rascunho|>Publicar|>Enviar/);
     api.contexto.mockResolvedValue({ ...ctx, podeEscrever: false });
     api.ler.mockResolvedValue({ ...painel, caso: { ...caso, rascunho: { ...caso.rascunho, estado: 'APROVADA', revisadoPor: 'Revisor de teste' } } });

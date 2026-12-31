@@ -86,6 +86,34 @@ test('cada avaliação mantém caso, rascunho e revisão próprios ao mudar a or
     await expect(page.getByText('Demonstração · avaliação fictícia', { exact: true })).toBeVisible();
     await abrirCaso(page).click();
     const inicialDemoA = await campo(page).inputValue();
+    // O HTML do caso já está disponível enquanto os scripts do Next ainda estão chegando.
+    let liberar!: () => void;
+    const espera = new Promise<void>(pronto => { liberar = pronto; });
+    const scripts = /\/_next\/static\/.*\.js(?:\?|$)/;
+    const atrasar = async (rota: import('@playwright/test').Route) => {
+      await espera;
+      await rota.fallback();
+    };
+    await page.route(scripts, atrasar);
+    try {
+      await page.reload({ waitUntil: 'commit' });
+      await expect(page.getByText('Preparando o editor…', { exact: true })).toBeVisible();
+      await expect(campo(page)).toBeDisabled();
+      await expect(salvar(page)).toBeDisabled();
+      await expect(aprovar(page)).toBeDisabled();
+    } finally {
+      liberar();
+      await page.unroute(scripts, atrasar);
+    }
+    await expect(campo(page)).toBeEnabled();
+    await expect(campo(page)).toHaveValue(inicialDemoA);
+    await expect(aprovar(page)).toBeEnabled();
+    await campo(page).fill('Alteração provisória que não deve ser salva.');
+    await expect(aprovar(page)).toBeDisabled();
+    await expect(salvar(page)).toBeEnabled();
+    await campo(page).fill(inicialDemoA);
+    await expect(salvar(page)).toBeDisabled();
+    await expect(aprovar(page)).toBeEnabled();
     await abrir(page, central);
     await expect(politicaOficial.getByText('Aguardando cadastro', { exact: true })).toBeVisible();
     await origem.cadastrarPoliticaOficial(origem.loja.id);
