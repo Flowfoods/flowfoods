@@ -5,9 +5,10 @@ import { doParceiro } from '@/lib/erp/tenant';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { concluirCiclo, lerCicloMerchantTest, reservarCiclo, salvarBackupCiclo, solicitarCicloMerchantTest,
   vigenteCiclo } from '@/lib/integracoes/core/ciclo-merchant-test';
+import { lerConsultaMerchantTest, solicitarConsultaMerchantTest } from '@/lib/integracoes/core/consulta-merchant-test';
 import type { PassoCiclo } from '@/lib/integracoes/ifood/ciclo-merchant-tipos';
 import type { PedidoHttp } from '@/lib/integracoes/ifood/transporte';
-import { processarUmCicloMerchantTest } from '@/lib/integracoes/ifood/worker-consulta-merchant-test';
+import { processarUmaConsultaMerchantTest, processarUmCicloMerchantTest } from '@/lib/integracoes/ifood/worker-consulta-merchant-test';
 import { respostaCiclo, simularCiclo } from './ifood-apoio-ciclo';
 import { ligarConexao } from '@/lib/integracoes/core/conexoes';
 import { limparParceiros, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
@@ -225,6 +226,43 @@ describe.skipIf(!url)('Merchant TEST · pausa, grade e recuperação exclusiva',
     expect((await q.fila.findFirstOrThrow()).backup).toEqual(identificada);
     const tela = JSON.stringify(await q.ler());
     for (const segredo of [r.posse, r.merchantId, backup.proposta.description, identificada.idPausa]) expect(tela).not.toContain(segredo);
+  });
+
+  it.each([true, false])('M1 preserva o ciclo ao diagnosticar pausa sem fuso (cópia em recuperação %s)', async comCopia => {
+    const q = await preparar();
+    const { lojaId, merchantId, appId, parceiroId } = q.dados;
+    if (comCopia) {
+      expect((await q.pedir(pausa)).ok).toBe(true);
+      const r = await q.reservar();
+      await salvarBackupCiclo(q.cliente, r, backup);
+      await concluirCiclo(q.cliente, r, { situacao: 'RECUPERAR', motivo: 'pausa-divergente',
+        passos: [passo('PAUSAS'), passo('PAUSAS', 201, 'POST')] });
+    }
+    const ciclo = await q.fila.findFirst();
+    if (comCopia) expect(ciclo).toMatchObject({ situacao: 'RECUPERAR', backup, posse: null });
+    else expect(ciclo).toBeNull();
+
+    const s = simularCiclo(merchantId, appId);
+    const { description, start, end } = backup.proposta;
+    const registro = { id: 'pausa-oculta', description, start: start.slice(0, -1), end: end.slice(0, -1) };
+    s.estado.pausas.push(registro);
+    const ler = () => lerConsultaMerchantTest(q.ctx, lojaId);
+    expect((await solicitarConsultaMerchantTest(q.ctx, lojaId, (await ler())!.anterior)).ok).toBe(true);
+    await processarUmaConsultaMerchantTest(parceiroId, s.deps, db);
+
+    const recibo = (await ler())!.recibo!;
+    expect(recibo).toMatchObject({ situacao: 'INCONCLUSIVA', motivo: comCopia ? 'pausas-local-literal' : 'pausas-local' });
+    expect(recibo.resultado).toEqual({ painel: null, chamadas: ['LISTA', 'DETALHE', 'STATUS', 'PAUSAS']
+      .map(etapa => ({ etapa, em: expect.any(String), http: 200 })) });
+    const tela = JSON.stringify(recibo);
+    for (const valor of [merchantId, registro.id, description, registro.start, registro.end, 'token-sintetico']) {
+      expect(tela).not.toContain(valor);
+    }
+    const chamadas = s.pedidos.filter(p => !p.url.endsWith('/oauth/token'));
+    expect(chamadas.map(p => p.metodo)).toEqual(['GET', 'GET', 'GET', 'GET']);
+    expect(s.estado.pausas).toEqual([registro]);
+    expect(await q.fila.findFirst()).toEqual(ciclo);
+    if (comCopia) expect((await q.pedir(grade)).ok).toBe(false);
   });
 
   it('após incerteza mantém o mesmo backup por duas recuperações e recusa a posse anterior', async () => {
