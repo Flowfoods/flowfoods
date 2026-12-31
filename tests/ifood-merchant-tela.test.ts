@@ -293,6 +293,20 @@ describe('Ensaios Merchant TEST no ERP', () => {
       { acao: 'RECUPERAR', dia: null, conflito: false });
   });
 
+  it.each([false, true])('não afirma divergência sem confirmar a pausa do ensaio (recuperação = %s)', async recuperacao => {
+    api.lerCiclo.mockResolvedValue({ ...ciclo, ultimo: { ...inicio, recuperacao, situacao: 'RECUPERAR',
+      motivo: 'pausa-divergente', passos: [
+        { metodo: 'GET', rota: 'PAUSAS', em: '2026-12-10T15:01:00Z', http: 200, quantidade: 1 },
+      ] } });
+    const html = await tela('unidade');
+    expect(html).toContain('O ERP não conseguiu confirmar se a pausa corresponde ao ensaio.');
+    expect(html).toContain('Não remova pausas sem confirmar a origem.');
+    expect(html).toContain('Recuperação necessária');
+    expect(html).toContain('Recuperar alteração TEST');
+    expect(html).not.toMatch(/difere da registrada|pausa-divergente|Iniciar ensaio TEST|Estado final conferido/);
+    expect(api.ensaiar).not.toHaveBeenCalled();
+  });
+
   it('distingue recuperação conferida de comprovação do ensaio e de seu conflito', async () => {
     api.lerCiclo.mockResolvedValue({ ...ciclo, ultimo: { ...inicio, recuperacao: true, conflito: true,
       situacao: 'CONFERIDO', concluidoEm: new Date('2026-12-10T15:02:00Z') } });
