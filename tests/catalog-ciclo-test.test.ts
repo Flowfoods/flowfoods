@@ -29,6 +29,10 @@ function laboratorio(falha = '') {
     };
   });
   if (falha === 'indisponivel') pratos[0].item.contextModifiers[0].status = 'UNAVAILABLE';
+  if (falha === 'semId' || falha === 'novoId') {
+    for (const p of pratos) Reflect.deleteProperty(p.item.contextModifiers[0], 'itemContextId');
+  }
+  if (falha === 'idInvalido') pratos[0].item.contextModifiers[0].itemContextId = 'uuid-invalido-para-o-teste';
   if (falha === 'inversa') {
     for (const p of pratos.slice(0, 3)) p.item.contextModifiers[0].status = 'UNAVAILABLE';
     extra.status = extra.contextModifiers[0].status = 'UNAVAILABLE';
@@ -67,6 +71,7 @@ function laboratorio(falha = '') {
     else t.contextModifiers[0].status = status;
     if (falha === 'timeout') throw new Error('incerto');
     if (falha === 'controle') controle.price.value++;
+    if (falha === 'novoId') pratos[0].item.contextModifiers[0].itemContextId = id();
     if (falha === 'mascara') pratos[0].item.status = 'UNAVAILABLE';
     return { http: 204, dados: null };
   };
@@ -92,12 +97,17 @@ describe('Ciclo de disponibilidade do catálogo TEST', () => {
       ...l.sequencia.map(k => k + ':UNAVAILABLE')]);
     expect(l.recibos).toHaveLength(18);
   });
-  it.each(['compartilhada','indisponivel','parcial','contexto','banco'])('interrompe antes da escrita em %s', async falha => {
+  it('confere o DEFAULT único mesmo sem itemContextId, como nos roteiros de cadastro', async () => {
+    const l = laboratorio('semId');
+    expect((await l.executar()).estado).toBe('CONFIRMADO');
+    expect(l.alteracoes).toHaveLength(8);
+  });
+  it.each(['compartilhada','indisponivel','parcial','contexto','banco','idInvalido'])('interrompe antes da escrita em %s', async falha => {
     const l = laboratorio(falha);
     expect((await l.executar()).estado).toBe('BLOQUEADO');
     expect(l.alteracoes).toEqual([]);
   });
-  it.each(['timeout','controle','mascara'])('não repete nem compensa alteração incerta em %s', async falha => {
+  it.each(['timeout','controle','mascara','novoId'])('não repete nem compensa alteração incerta em %s', async falha => {
     const l = laboratorio(falha);
     expect((await l.executar()).estado).toBe('INCERTO');
     expect(l.alteracoes).toHaveLength(1);

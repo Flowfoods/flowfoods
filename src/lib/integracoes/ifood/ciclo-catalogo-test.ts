@@ -74,7 +74,9 @@ async function fotografar(d: Destino, enviar: Enviar) {
   for (const i of a.itens) {
     const f = brutos.get(i.id);
     exigir(f && grupos.get(i.id) === i.categoria && f.item.contextModifiers?.length === 1);
-    id.parse(f.item.contextModifiers[0].itemContextId);
+    // O roteiro aceita DEFAULT sem ID de contexto. Lista e detalhe são
+    // comparados por inteiro e a presença do campo também deve ser preservada.
+    id.optional().parse(f.item.contextModifiers[0].itemContextId);
     observar(f.item, i.produto);
   }
   for (const [chave, { flat }] of inventario) {
