@@ -1,4 +1,6 @@
+import { DateTime } from 'luxon';
 import { z } from 'zod';
+import type { referenciaPausaPendente } from '../core/ciclo-merchant-test';
 import { instante, uuidMerchant } from './merchant-recibo-test';
 
 // Só para explicar um GET já recusado. Não converte horários nem identifica uma pausa para exclusão.
@@ -6,6 +8,43 @@ import { instante, uuidMerchant } from './merchant-recibo-test';
 const campos = new Set(['merchantId', 'storeId', 'id', 'description', 'start', 'end']);
 const local = z.iso.datetime({ local: true });
 const iso = z.iso.datetime({ offset: true });
+
+export type LeitorPausaPendente = () => ReturnType<typeof referenciaPausaPendente>;
+const relogio = z.iso.datetime({ local: true })
+  .regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.0{1,3})?$/)
+  .transform(t => t.split('.')[0]);
+const unica = z.tuple([z.strictObject({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), description: z.string(),
+  start: relogio, end: relogio, merchantId: uuidMerchant.optional(), storeId: uuidMerchant.optional(),
+})]);
+
+// A proposta é um instante conhecido. Projetamos somente esse instante em dois relógios de
+// referência. Nunca atribuir fuso ao GET, concluir vigência ou autorizar remoção por coincidência.
+export function compararPausaSemFuso(merchantId: string, bruto: unknown,
+  referencia: Awaited<ReturnType<LeitorPausaPendente>>) {
+  if (!referencia) return 'pausas-local';
+  const dados = unica.safeParse(bruto);
+  if (!dados.success) return 'pausas-local-incompativel';
+  const [p] = dados.data;
+  if ([p.merchantId, p.storeId].some(id => id !== undefined && id !== merchantId)) return 'pausas-loja';
+  const { proposta, idPausa } = referencia;
+  if (idPausa && p.id !== idPausa) return 'pausas-local-id';
+  if (p.description !== proposta.description) return 'pausas-local-marcador';
+  if (p.start >= p.end) return 'pausas-ordem';
+  if (![proposta.start, proposta.end].every(t => z.iso.datetime({ precision: 0 }).safeParse(t).success)) {
+    return 'pausas-local-incompativel';
+  }
+  if (p.start === proposta.start.slice(0, -1) && p.end === proposta.end.slice(0, -1)) {
+    return 'pausas-local-literal';
+  }
+  const noAcre = (t: string) => DateTime.fromISO(t, { zone: 'America/Rio_Branco' })
+    .toISO({ includeOffset: false, suppressMilliseconds: true });
+  const inicio = noAcre(proposta.start);
+  const fim = noAcre(proposta.end);
+  if (!inicio || !fim) return 'pausas-local-incompativel';
+  return p.start === inicio && p.end === fim
+    ? 'pausas-local-acre' : 'pausas-local-divergente';
+}
 
 function tempo(t: unknown) {
   if (instante.safeParse(t).success) return 'ok';

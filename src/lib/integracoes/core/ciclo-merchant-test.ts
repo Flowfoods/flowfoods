@@ -136,6 +136,22 @@ const backupGrade = z.strictObject({
 });
 const copia = z.discriminatedUnion('tipo', [backupPausa, backupGrade]);
 
+// Somente o serviço da consulta M1 pode comparar o GET com a proposta do próprio operador.
+// O índice exclusivo do ciclo admite uma única recuperação por merchant.
+export async function referenciaPausaPendente(cliente: ClienteDoParceiro, r: Origem & {
+  parceiroId: string; usuarioId: string; solicitadoEm: Date;
+}) {
+  if (cliente.parceiroId !== r.parceiroId || !alvoCiclo(r.lojaId, r.merchantId)) return null;
+  const atual = await cliente.cicloMerchantTest.findFirst({
+    where: { parceiroId: r.parceiroId, lojaId: r.lojaId, merchantId: r.merchantId,
+      conexaoId: r.conexaoId, moduloId: r.moduloId, appId: r.appId, marcaId: r.marcaId,
+      usuarioId: r.usuarioId, acao: 'PAUSA', situacao: 'RECUPERAR', concluidoEm: { lte: r.solicitadoEm } },
+    select: { backup: true },
+  });
+  const b = backupPausa.safeParse(atual?.backup);
+  return b.success ? b.data : null;
+}
+
 export async function salvarBackupCiclo(cliente: ClienteDoParceiro, r: TarefaCiclo, backup: unknown): Promise<void> {
   const falha = new Error('Não foi possível confirmar a cópia de recuperação da loja TEST.');
   const b = copia.safeParse(backup);

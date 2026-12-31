@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as ciclo from '@/lib/integracoes/ifood/ciclo-merchant-tipos';
-import { diagnosticarPausaRecusada } from '@/lib/integracoes/ifood/diagnostico-pausas-test';
+import { compararPausaSemFuso, diagnosticarPausaRecusada } from '@/lib/integracoes/ifood/diagnostico-pausas-test';
 import type { AppDeIntegracao } from '@/lib/integracoes/core/apps';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { consultarPainelMerchantTest } from '@/lib/integracoes/ifood/consultar-painel-merchant-test';
@@ -55,6 +55,51 @@ function simular(op: { app?: AppDeIntegracao; etapa?: number; resposta?: unknown
   const deps = { env, transporte, armazem: armazemEmMemoria(), buscarApp: async () => op.app ?? app };
   return { deps, pedidos };
 }
+
+describe('Merchant TEST · comparação de uma pausa sem fuso', () => {
+  const description = 'FlowFoods TEST ' + outro;
+  const proposta = { description, start: '2026-12-31T02:13:25Z', end: '2026-12-31T02:18:25Z' };
+  const copia = { tipo: 'PAUSA' as const, proposta, idPausa: 'controle' };
+  const local = { id: 'controle', description, start: '2026-12-30T21:13:25', end: '2026-12-30T21:18:25.000' };
+  it.each([
+    [{}, 'pausas-local-acre'],
+    [{ start: '2026-12-31T02:13:25', end: '2026-12-31T02:18:25' }, 'pausas-local-literal'],
+    [{ end: '2026-12-30T21:18:26' }, 'pausas-local-divergente'],
+    [{ start: '2026-12-30T21:13:24' }, 'pausas-local-divergente'],
+    [{ start: '2026-12-30T21:13:25.001' }, 'pausas-local-incompativel'],
+    [{ start: '2026-12-30T21:13' }, 'pausas-local-incompativel'],
+    [{ end: '2026-12-30T21:18:25Z' }, 'pausas-local-incompativel'],
+    [{ end: local.start }, 'pausas-ordem'],
+    [{ id: 'diferente' }, 'pausas-local-id'],
+    [{ description: description + ' conflito' }, 'pausas-local-marcador'],
+    [{ storeId: outro }, 'pausas-loja'],
+    [{ merchantId: outro }, 'pausas-loja'],
+    [{ error: 'oculto' }, 'pausas-local-incompativel'],
+  ] as const)('rejeita inferências e compara somente as referências exatas %#', (dados, codigo) => {
+    expect(compararPausaSemFuso(id, [{ ...local, ...dados }], copia)).toBe(codigo);
+  });
+
+  it('mantém o resultado inconclusivo mesmo se o marcador coincidir sem ID anterior', async () => {
+    const s = simular({ etapa: 3, resposta: [local] });
+    const lerPausaPendente = vi.fn(async () => ({ tipo: 'PAUSA' as const, proposta }));
+    const unico = vi.spyOn(ciclo, 'alvoCiclo').mockReturnValue(true);
+    try {
+      const r = await consultarPainelMerchantTest(alvo, { ...s.deps, lerPausaPendente });
+      expect(r).toMatchObject({ situacao: 'INCONCLUSIVA', motivo: 'pausas-local-acre', resultado: { painel: null } });
+      expect(lerPausaPendente).toHaveBeenCalledOnce();
+      expect(s.pedidos.slice(1).map(p => p.metodo)).toEqual(['GET', 'GET', 'GET', 'GET']);
+      expect(JSON.stringify(r)).not.toMatch(/FlowFoods TEST|controle|21:13:25/);
+    } finally { unico.mockRestore(); }
+  });
+
+  it('não consulta a cópia fora do alvo e não compara várias pausas', async () => {
+    const lerPausaPendente = vi.fn(async () => copia);
+    const s = simular({ etapa: 3, resposta: [local] });
+    expect((await consultarPainelMerchantTest(alvo, { ...s.deps, lerPausaPendente })).motivo).toBe('pausas-invalidas');
+    expect(lerPausaPendente).not.toHaveBeenCalled();
+    expect(compararPausaSemFuso(id, [local, local], copia)).toBe('pausas-local-incompativel');
+  });
+});
 
 describe('Merchant TEST · consulta pontual do painel', () => {
   it('diagnostica apenas a loja permitida sem expor a resposta nem continuar uma leitura inválida', async () => {

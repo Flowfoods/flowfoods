@@ -7,7 +7,7 @@ import { appPorId } from '../core/apps';
 import { armazemDoBanco } from '../core/armazem-token';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { encerrarConsultasMerchantVencidas, resultadoMerchantTest } from '../core/consulta-merchant-test';
-import { concluirCiclo, reservarCiclo, salvarBackupCiclo, vigenteCiclo } from '../core/ciclo-merchant-test';
+import { concluirCiclo, referenciaPausaPendente, reservarCiclo, salvarBackupCiclo, vigenteCiclo } from '../core/ciclo-merchant-test';
 import { executarCicloMerchantTest } from './executar-ciclo-merchant-test';
 import { consultarPainelMerchantTest, type ResultadoPainelMerchantTest } from './consultar-painel-merchant-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
@@ -61,7 +61,8 @@ async function consultar(cliente: ClienteDoParceiro, r: Tarefa, d: Dependencias)
   const leitura = await consultarPainelMerchantTest({
     ambiente: 'TEST', parceiroId: r.parceiroId, lojaId: r.lojaId, appId: r.appId, conexaoId: r.conexaoId,
     merchantId: r.merchantId, marcaId: r.marcaId, marcaAtiva: true,
-  }, { ...d, transporte, repetirTokenAposLimite: false });
+  }, { ...d, transporte, repetirTokenAposLimite: false,
+    lerPausaPendente: () => referenciaPausaPendente(cliente, r) });
   return revogada ? bloquear('origem-indisponivel') : leitura;
 }
 
