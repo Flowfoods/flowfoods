@@ -19,7 +19,7 @@ export const TABELAS_DE_TENANT = MODELOS_DE_TENANT.map((m) => m[0].toUpperCase()
 const ORDEM_DE_LIMPEZA = [
   'OcorrenciaCatalogFicha', 'VinculoInventarioCatalog', 'InventarioCatalogProducao', 'AutorizacaoLeituraCatalog',
   'ConsultoriaFonteAdicional',
-  'GestaoCatalogTest', 'OperacaoReviewTest', 'CicloMerchantTest', 'ConsultaMerchantTest', 'CotacaoShippingTest', 'PedidoOutsideTest',
+  'CicloCatalogoTest', 'GestaoCatalogTest', 'OperacaoReviewTest', 'CicloMerchantTest', 'ConsultaMerchantTest', 'CotacaoShippingTest', 'PedidoOutsideTest',
   'ComandoCozinhaTest', 'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest', 'ReleituraStatusMerchantTest', 'ReleituraCatalogTest', 'OfertaCatalogFicha', 'PedidoVendaItem', 'PedidoVenda', 'IntegracaoEventoIfoodAck', 'IntegracaoEventoIfood',
   'CasoReview', 'ReviewSugestaoAprovacao', 'ReviewSugestaoRevisao', 'ReviewSugestao',
   'ConsultaPeriodoReviewTest', 'ReviewPoliticaVersao', 'ReviewPolitica',
@@ -36,7 +36,7 @@ const ORDEM_DE_LIMPEZA = [
 const SEM_GATILHO_NA_LIMPEZA = [
   'OcorrenciaCatalogFicha', 'VinculoInventarioCatalog', 'InventarioCatalogProducao', 'AutorizacaoLeituraCatalog', 'IntegracaoConexaoModulo',
   'CasoReview', 'OperacaoReviewTest', 'CicloMerchantTest', 'ConsultaMerchantTest', 'CotacaoShippingTest', 'PedidoOutsideTest',
-  'GestaoCatalogTest',
+  'CicloCatalogoTest', 'GestaoCatalogTest',
   'ReleituraCatalogTest',
   'ReleituraStatusMerchantTest',
   'ComandoCozinhaTest', 'ImportacaoRecebimentoJanelaTest', 'JanelaEventsTest',

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { revalidatePath } from 'next/cache';
 import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
+import { consultarCicloCatalogo } from '@/lib/integracoes/core/ciclo-catalogo-test';
 import { lerGestaoCatalogTeste, solicitarGestaoCatalogTeste } from '@/lib/integracoes/core/gestao-catalog-test';
 import { dadosOficiais } from '@/lib/integracoes/ifood/catalog-oficial-plano';
 import { GestaoCatalogo } from '@/app/rodolfo/(painel)/erp/[slug]/fichas/ofertas-ifood/gestao';
@@ -13,6 +14,10 @@ import { solicitarEtapaOficial, type ModoOficial } from '@/app/rodolfo/(painel)/
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/lib/erp/contexto', () => ({ exigirParceiro: vi.fn(), exigirPermissao: vi.fn() }));
+vi.mock('@/lib/integracoes/core/ciclo-catalogo-test', async importar => ({
+  ...await importar<typeof import('@/lib/integracoes/core/ciclo-catalogo-test')>(),
+  consultarCicloCatalogo: vi.fn(),
+}));
 vi.mock('@/lib/integracoes/core/gestao-catalog-test', () => ({
   lerGestaoCatalogTeste: vi.fn(), solicitarGestaoCatalogTeste: vi.fn(),
 }));
@@ -42,6 +47,7 @@ async function tela(roteiro?: Oficial, anteriores = 8) {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(exigirParceiro).mockResolvedValue(ctx);
+  vi.mocked(consultarCicloCatalogo).mockResolvedValue(null);
   vi.mocked(solicitarGestaoCatalogTeste).mockResolvedValue({ ok: true, mensagem: 'Registrada.' });
 });
 
@@ -166,6 +172,35 @@ describe('Roteiro oficial no catálogo TEST', () => {
     expect(html).toContain('3 de 3 cenários');
     expect(html).toContain('confirmados pelo ERP');
     expect(html).not.toMatch(/<form|aria-current="step"/);
+  });
+
+  it('oferece um único ensaio autorizado após a confirmação da etapa 17', async () => {
+    vi.mocked(consultarCicloCatalogo).mockResolvedValue({ plano: 'a'.repeat(64), anterior: null });
+    const pendente = oficial(17);
+    pendente.historico.push(recibo(17, 'PENDENTE'));
+    expect(await tela({ ...pendente, proxima: null })).not.toContain('Executar uma vez na TEST');
+    expect(consultarCicloCatalogo).not.toHaveBeenCalled();
+    const html = await tela(oficial(null));
+    expect(consultarCicloCatalogo).toHaveBeenCalledExactlyOnceWith(ctx, ofertaId);
+    expect(html.match(/<form\b/g)).toHaveLength(1);
+    expect(html.match(/<button[^>]*type="submit"/g)).toHaveLength(1);
+    expect(html).toContain('Executar uma vez na TEST');
+    expect(html).toContain('reativa e volta a pausar');
+    const campo = html.match(/<input[^>]*name="liberacao"[^>]*>/)?.[0];
+    expect(campo).toContain('value="TEST_LIBERADA"');
+    expect(campo).toContain('required');
+    expect(campo).not.toContain('checked');
+  });
+
+  it('exibe o recibo da conferência inicial bloqueada sem oferecer novo envio', async () => {
+    vi.mocked(consultarCicloCatalogo).mockResolvedValueOnce({
+      plano: null, anterior: { estado: 'BLOQUEADO', motivo: 'estado-inicial', passos: [],
+        solicitadoEm: new Date('2026-01-01T12:00:00Z'), concluidoEm: new Date('2026-01-01T12:00:01Z') },
+    });
+    const html = await tela(oficial(null));
+    expect(html).toContain('Nenhuma alteração enviada');
+    expect(html).toContain('Os quatro alvos precisam começar no mesmo estado');
+    expect(html).not.toMatch(/<form\b|name="liberacao"|Executar uma vez na TEST/);
   });
 });
 

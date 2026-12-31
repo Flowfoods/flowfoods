@@ -202,7 +202,7 @@ export async function inventarioTeste(
   lerFlat: (itemId: string) => Promise<unknown>,
   exclusividade?: { proprios: string[]; composto: EntradaItemTeste; simples?: EntradaItemTeste },
 ) {
-  const itens = new Map<string, unknown>();
+  const itens = new Map<string, { linha: unknown; flat: ReturnType<typeof conferirExternoTeste> }>();
   exigir(categorias.length <= limite);
   for (const categoria of categorias) {
     const { itens: lista, conferir } = await listar(categoria.id);

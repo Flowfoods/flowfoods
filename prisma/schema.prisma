@@ -695,6 +695,7 @@ model ParceiroFlow {
   erpCotacoesShippingTest      CotacaoShippingTest[]
   erpConsultasMerchantTest     ConsultaMerchantTest[]
   erpCiclosMerchantTest        CicloMerchantTest[]
+  erpCiclosCatalogoTest        CicloCatalogoTest[]
   erpPedidosOutsideTest        PedidoOutsideTest[]
   erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
@@ -2848,6 +2849,24 @@ model PedidoOutsideTest {
 }
 
 // O ciclo fica reservado ao mesmo operador e merchant até a restauração comprovada.
+model CicloCatalogoTest {
+  id             String       @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId       String
+  merchantId     String       @unique
+  usuarioId      String
+  plano          String
+  estado         String       @default("PENDENTE")
+  solicitadoEm   DateTime     @default(now()) @db.Timestamptz(3)
+  iniciadoEm     DateTime?    @db.Timestamptz(3)
+  concluidoEm    DateTime?    @db.Timestamptz(3)
+  passos         Json         @default("[]")
+  motivo         String?
+
+  @@index([parceiroId, estado, solicitadoEm], map: "CicloCatalogoTest_fila_idx")
+}
+
 model CicloMerchantTest {
   id           String       @id @default(cuid())
   parceiroId   String

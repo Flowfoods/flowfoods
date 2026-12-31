@@ -8,6 +8,7 @@ import { solicitarEtapaCatalogo } from './acoes-gestao';
 import { AtualizarAndamento } from './atualizar-andamento';
 import { FormularioGestao } from './formulario-gestao';
 import { PainelOficial } from './painel-oficial';
+import { EnsaioDoCatalogo } from './ensaio-catalogo';
 
 const formato = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'medium',
@@ -198,8 +199,13 @@ export async function GestaoCatalogo({ ctx, ofertaId }: { ctx: ContextoDoParceir
     </div>
   </Painel>;
   if (!dados.oficial?.clientId || !emOrdem || confirmadas !== etapasCatalog.length) return anterior;
+  const ultima = dados.oficial.historico.at(-1);
+  const ensaio = ultima?.etapa === 17 && ultima.estado === 'CONFIRMADO'
+    ? await EnsaioDoCatalogo({ ctx, ofertaId, loja, final: merchantFinal })
+    : null;
   return <>
     <PainelOficial oficial={dados.oficial} slug={slug} ofertaId={ofertaId} loja={loja} merchantFinal={merchantFinal} />
+    {ensaio}
     <details>
       <summary className="cursor-pointer py-3 text-sm font-semibold">Testes anteriores · 8 de 8</summary>
       {anterior}

@@ -1,5 +1,6 @@
 import { processarUmComandoCozinhaTest } from './worker-comando-cozinha-test';
 import { processarGestaoCatalogTeste } from './worker-gestao-catalog-test';
+import { processarCicloCatalogo } from './worker-ciclo-catalogo-test';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as esperar } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
@@ -113,6 +114,7 @@ export async function executarRotinaCatalogTest(signal: AbortSignal, aoFalhar: (
           if (!signal.aborted) await processarUmaRodadaJanelaEventsTest(parceiro.id, deps);
           if (!signal.aborted) await processarUmaImportacaoJanelaTest(parceiro.id, deps);
           if (!signal.aborted && deps.env.IFOOD_CATALOG_TEST_ALVO) await processarGestaoCatalogTeste(parceiro.id, deps);
+          if (!signal.aborted && deps.env.IFOOD_CATALOG_TEST_ALVO) await processarCicloCatalogo(parceiro.id, deps);
         }
       }
     } catch { aoFalhar(); }
