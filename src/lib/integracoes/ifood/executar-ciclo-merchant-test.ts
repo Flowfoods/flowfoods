@@ -16,6 +16,7 @@ type Controle = {
   dia: string | null;
   conflito: boolean;
   backup: unknown;
+  historicoGrade?: unknown;
   salvar: ContextoCiclo['salvar'];
 };
 
@@ -131,7 +132,8 @@ Promise<DesfechoCiclo & { passos: PassoCiclo[] }> {
       return { http: passo.http, ok: r.ok, dados: r.ok ? r.dados : null, sobreposicao: registro.sobreposicao };
     };
     const contexto: ContextoCiclo = { origem: origem.data, dia: c.dia,
-      conflito: c.conflito && !(recuperacao && c.acao === 'PAUSA'), backup: c.backup, chamar, salvar };
+      conflito: c.conflito && !(recuperacao && c.acao === 'PAUSA'), backup: c.backup,
+      historicoGrade: c.historicoGrade, chamar, salvar };
     const resultado = await (c.acao === 'GRADE' ? executarCicloGrade : executarCicloPausa)(contexto);
     return { ...resultado, passos };
   } catch {

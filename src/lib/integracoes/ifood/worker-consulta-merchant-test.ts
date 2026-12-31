@@ -112,7 +112,7 @@ export async function processarUmCicloMerchantTest(parceiroId: string, d: Depend
   const resultado = await executarCicloMerchantTest({
     origem: { ambiente: 'TEST', parceiroId: r.parceiroId, lojaId: r.lojaId, appId: r.appId,
       conexaoId: r.conexaoId, merchantId: r.merchantId, marcaId: r.marcaId, marcaAtiva: true },
-    acao: r.acao, dia: r.dia, conflito: r.conflito, backup: r.backup,
+    acao: r.acao, dia: r.dia, conflito: r.conflito, backup: r.backup, historicoGrade: r.historicoGrade,
     salvar: b => salvarBackupCiclo(cliente, r, b),
   }, { ...d, transporte, repetirTokenAposLimite: false });
   await concluirCiclo(cliente, r, revogada || !ativo(d)

@@ -9,7 +9,7 @@ import { resumirGradeMerchantTest } from '../ifood/merchant-grade-test';
 
 type Origem = Pick<CicloMerchantTest, 'lojaId' | 'conexaoId' | 'moduloId' | 'appId' | 'merchantId' | 'marcaId'>;
 export type TarefaCiclo = Origem & Pick<CicloMerchantTest, 'id' | 'parceiroId' | 'limiteEm' | 'acao' | 'dia' | 'conflito'>
-  & { posse: string; backup: unknown };
+  & { posse: string; backup: unknown; historicoGrade: unknown };
 const motivoValido = /^[a-z0-9-]{1,64}$/;
 
 function permitido(ctx: ContextoDoParceiro, lojaId: string) {
@@ -94,7 +94,8 @@ export async function reservarCiclo(cliente: ClienteDoParceiro): Promise<TarefaC
         SELECT id FROM "CicloMerchantTest" WHERE "parceiroId"=${tx.parceiroId} AND situacao='PENDENTE'
           AND posse IS NULL AND "limiteEm">clock_timestamp()
         ORDER BY "solicitadoEm",id LIMIT 1 FOR UPDATE SKIP LOCKED
-      ) RETURNING id,"parceiroId","lojaId","conexaoId","moduloId","appId","merchantId","marcaId","limiteEm",acao,dia,conflito,backup,posse`;
+      ) RETURNING id,"parceiroId","lojaId","conexaoId","moduloId","appId","merchantId","marcaId","limiteEm",acao,dia,conflito,backup,posse,
+        CASE WHEN acao='GRADE' AND backup IS NOT NULL THEN historico END AS "historicoGrade"`;
     return r ?? null;
   });
 }

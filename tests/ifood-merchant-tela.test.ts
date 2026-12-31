@@ -176,6 +176,15 @@ describe('Merchant TEST no ERP', () => {
     expect(html).not.toMatch(/privado|Indisponível · ERROR|lista de pausas vazia|Sem turno informado/);
   });
 
+  it('explica o intervalo sem fuso sem atribuir uma disponibilidade ao recibo incompleto', async () => {
+    api.ler.mockResolvedValue({ ...leitura, recibo: { ...fim, situacao: 'INCONCLUSIVA', motivo: 'pausas-local-extras',
+      resultado: { chamadas: chamadas.slice(0, 4), painel: null } } });
+    const html = await tela('unidade');
+    expect(html).toContain('horários sem fuso e campos adicionais');
+    expect(html).toContain('Sem resultado confirmado');
+    expect(html).not.toMatch(/pausas-local-extras|Indisponível · ERROR|lista de pausas vazia/);
+  });
+
   it('informa expiração sem repetir a consulta', async () => {
     api.ler.mockResolvedValue({ ...leitura, recibo: { ...pendente, prazoEsgotado: true } });
     const html = await tela('unidade');

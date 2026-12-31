@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as ciclo from '@/lib/integracoes/ifood/ciclo-merchant-tipos';
+import { diagnosticarPausaRecusada } from '@/lib/integracoes/ifood/diagnostico-pausas-test';
 import type { AppDeIntegracao } from '@/lib/integracoes/core/apps';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
 import { consultarPainelMerchantTest } from '@/lib/integracoes/ifood/consultar-painel-merchant-test';
@@ -55,6 +57,40 @@ function simular(op: { app?: AppDeIntegracao; etapa?: number; resposta?: unknown
 }
 
 describe('Merchant TEST · consulta pontual do painel', () => {
+  it('diagnostica apenas a loja permitida sem expor a resposta nem continuar uma leitura inválida', async () => {
+    const registro = { ...pausa, start: '2026-01-01T09:00:00', end: '2026-01-01T10:00:00', adicionalOculto: 'privado' };
+    const s = simular({ etapa: 3, resposta: [registro] });
+    const unico = vi.spyOn(ciclo, 'alvoCiclo').mockReturnValue(true);
+    try {
+      const r = await consultarPainelMerchantTest(alvo, s.deps);
+      expect(unico).toHaveBeenCalledWith(alvo.lojaId, id);
+      expect(r).toMatchObject({ situacao: 'INCONCLUSIVA', motivo: 'pausas-local-extras', resultado: { painel: null } });
+      expect(r.resultado?.chamadas.at(-1)).toMatchObject({ etapa: 'PAUSAS', http: 200 });
+      expect(s.pedidos.slice(1).map(p => p.metodo)).toEqual(['GET', 'GET', 'GET', 'GET']);
+      expect(JSON.stringify(r)).not.toMatch(/oculto|privado|adicional|2026-01-01T09:00:00/i);
+    } finally { unico.mockRestore(); }
+    const fora = simular({ etapa: 3, resposta: [registro] });
+    expect(await consultarPainelMerchantTest(alvo, fora.deps)).toMatchObject({ motivo: 'pausas-invalidas' });
+  });
+
+  it.each([
+    [{ ...pausa, merchantId: outro }, 'pausas-loja'],
+    [{ ...pausa, storeId: 'oculto', extra: true }, 'pausas-loja'],
+    [{ ...pausa, start: '2026-01-01T10:30:00' }, 'pausas-tempos-distintos'],
+    [{ ...pausa, start: '2026-01-01T10:30:00', end: '2026-01-01T11:30:00' }, 'pausas-local'],
+    [{ ...pausa, start: '2026-01-01T10:30:00.111111Z', end: '2026-01-01T11:30:00.111111Z' }, 'pausas-precisao'],
+    [{ start: null, end: 2 }, 'pausas-tempos-ausentes'],
+    [{ start: 'a', end: 'b' }, 'pausas-formato'],
+    [{ ...pausa, id: 123 }, 'pausas-id'],
+    [{ ...pausa, description: null }, 'pausas-descricao'],
+    [{ ...pausa, start: pausa.end }, 'pausas-ordem'],
+    [{ ...pausa, campoLivre: 'privado' }, 'pausas-extras'],
+    [null, 'pausas-invalidas'],
+  ] as const)('só produz um motivo de diagnóstico predefinido para o caso %#', (registro, codigo) => {
+    expect(diagnosticarPausaRecusada(id, [registro])).toBe(codigo);
+    expect(diagnosticarPausaRecusada(id, [registro, pausa])).toBe('pausas-invalidas');
+  });
+
   it('confere a loja na segunda página, sem expor os corpos ou inferir abertura da loja', async () => {
     const primeiraPagina = Array.from({ length: 100 }, (_, i) => ({ ...loja,
       id: '91000000-0000-4000-8000-' + i.toString().padStart(12, '0') }));

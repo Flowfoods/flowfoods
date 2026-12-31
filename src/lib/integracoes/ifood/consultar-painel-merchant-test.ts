@@ -6,6 +6,8 @@ import { CAMINHO_DAS_LOJAS } from './leitura-test';
 import { conferirCanaisPainelMerchantTest, conferirDetalhePainelMerchantTest, conferirPainelMerchantTest,
   paginaMerchantTestValida } from './merchant-painel-test';
 import { resumirPausasMerchantTest } from './merchant-pausas-test';
+import { alvoCiclo } from './ciclo-merchant-tipos';
+import { diagnosticarPausaRecusada } from './diagnostico-pausas-test';
 import { origemMerchantTest, type OrigemDaLeitura } from './merchant-recibo-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
 import type { Transporte } from './transporte';
@@ -41,6 +43,7 @@ Promise<ResultadoPainelMerchantTest> {
   const recibos: Partial<Record<Etapa, unknown>> = {};
   let etapa: Etapa = 'LISTA';
   let iniciou = false;
+  let causaPausas: string | undefined;
 
   function falha(motivo?: string): ResultadoPainelMerchantTest {
     const ultima = chamadas.at(-1);
@@ -48,7 +51,7 @@ Promise<ResultadoPainelMerchantTest> {
     const http = ultima.http;
     const causa = http === 401 || http === 403 ? 'acesso-negado' : http === null ? 'sem-resposta'
       : http !== 200 ? 'consulta-recusada' : ultima.etapa === etapa ? invalidos[etapa] : 'origem-invalida';
-    return { situacao: 'INCONCLUSIVA', motivo: motivo ?? causa, resultado: { chamadas, painel: null } };
+    return { situacao: 'INCONCLUSIVA', motivo: motivo ?? causaPausas ?? causa, resultado: { chamadas, painel: null } };
   }
 
   const transporte: Transporte = async p => {
@@ -77,7 +80,13 @@ Promise<ResultadoPainelMerchantTest> {
       if (etapa === 'LISTA' && !paginaMerchantTestValida(corpo)) throw new Error('Página inválida.');
       if (etapa === 'DETALHE') conferirDetalhePainelMerchantTest(id, corpo);
       if (etapa === 'STATUS') conferirCanaisPainelMerchantTest(id, corpo);
-      if (etapa === 'PAUSAS') resumirPausasMerchantTest(id, corpo);
+      if (etapa === 'PAUSAS') {
+        try { resumirPausasMerchantTest(id, corpo); }
+        catch (erro) {
+          if (alvoCiclo(alvo.lojaId, id)) causaPausas = diagnosticarPausaRecusada(id, corpo);
+          throw erro;
+        }
+      }
       // confirmarMerchantTest só prossegue com a última página se contiver a loja pedida.
       const requisicaoId = r.cabecalhos['x-request-id'] ?? r.cabecalhos['x-trace-id'] ?? randomUUID();
       recibos[etapa] = { ...alvo, em, requisicaoId, metodo: 'GET', caminho: caminhos[etapa], http: 200, corpo };
