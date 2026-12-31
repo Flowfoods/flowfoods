@@ -41,9 +41,13 @@ function Foto({ linha: l, base }: Oferta) {
   </span>;
 }
 
+const pausaPropria = (l: LinhaGrade) => l.pausas.includes(l.grupo ? 'opção' : 'item');
+const rotuloPausas = 'Pausados ou com restrição';
+
 function Estado({ linha: l }: { linha: LinhaGrade }) {
   if (!l.pausas.length) return l.pendente ? <span className="gi-selo">A confirmar</span>
     : <span className="gi-selo gi-ativo"><i/> Ativo</span>;
+  if (!pausaPropria(l)) return <span className="gi-selo gi-pausa"><CirclePause/> Restrição observada</span>;
   return <span className="gi-estados">
     <span className="gi-selo gi-pausa"><CirclePause/> Pausado{l.duracao && ' há ' + l.duracao}</span>
     <span className={l.previsao === 'Sem previsão' ? 'gi-selo gi-indefinida' : 'gi-selo'}><Clock3/> {l.previsao ?? 'Retorno pendente'}</span>
@@ -74,7 +78,7 @@ function FiltrosGrade({ dados, atual, aplicar }: {
       {dados.cobertura === 'itensEComplementos'
         ? campo('tipo', 'Tipo', { item: 'Itens', opcao: 'Complementos' })
         : <p>{avisoCobertura}</p>}
-      {campo('estado', 'Estado observado', { ativo: 'Ativos', pausado: 'Pausados', pendente: 'A confirmar' })}
+      {campo('estado', 'Estado observado', { ativo: 'Ativos', pausado: rotuloPausas, pendente: 'A confirmar' })}
       {campo('vinculo', 'Ficha técnica', { com: 'Com ficha', sem: 'Sem ficha' })}
       {dados.linhas[0].financeiro && campo('faixa', 'CMV da ficha no iFood',
         Object.fromEntries(Object.entries(faixas).map(([k, v]) => [k, v.rotulo])))}
@@ -94,7 +98,7 @@ function Detalhe({ linha: l, base }: Oferta) {
     {l.grupo && <p>{l.grupo} · Complemento de {l.principal}</p>}
     {l.descricao && <p>{l.descricao}</p>}
     <Estado linha={l}/>
-    {!!l.pausas.length && <p>Pausa observada em {l.pausas.join(' e ')}. {!l.duracao && 'Duração não confirmada.'}</p>}
+    {!!l.pausas.length && <p>Pausa observada em {l.pausas.join(' e ')}. {pausaPropria(l) && !l.duracao && 'Duração não confirmada.'}</p>}
     {l.pendente && <p>Há pendências na identificação do produto ou do contexto.</p>}
     {l.financeiro && <><strong>{preco(l)}</strong><p>CMV da ficha no iFood · {farol(l)}</p></>}
     <p>Promoção não verificada. O estado cadastral não confirma horários ou estoque.</p>
@@ -182,7 +186,7 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
         <div className="gi-totais" role="group" aria-label="Totais de todas as categorias" aria-live="polite">
           <small>Todas as categorias</small>
           <span>Todos <b>{total}</b></span>
-          <span className="gi-pausa">Pausados <b>{universo.filter(l => l.pausas.length).length}</b></span>
+          <span className="gi-pausa">{rotuloPausas} <b>{universo.filter(l => l.pausas.length).length}</b></span>
           <span className="gi-sem-ficha">Sem ficha <b>{universo.filter(l => !l.ficha).length}</b></span>
         </div>
       </div>

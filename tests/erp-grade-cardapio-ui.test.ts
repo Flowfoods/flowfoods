@@ -51,6 +51,24 @@ describe('Cobertura do cardápio integrado', () => {
     expect(vazia).toContain('Os complementos não foram consultados.');
   });
 
+  it('distingue a restrição herdada da pausa própria em itens e complementos', () => {
+    const extra = { ...item, chave: 'e', nome: 'Queijo', grupo: 'Extras', principal: item.nome };
+    const html = abrir({ ...grade, cobertura: 'itensEComplementos', linhas: [
+      { ...item, pausas: ['categoria'] },
+      { ...extra, pausas: ['item', 'grupo'], duracao: '5 min', previsao: 'Sem previsão' },
+      { ...extra, chave: 'p', pausas: ['categoria', 'opção'], duracao: '2 min', previsao: '15h' },
+      { ...item, chave: 'a', pausas: ['categoria', 'item'] },
+    ] });
+    expect(html).toContain('value="pausado">Pausados ou com restrição');
+    expect(html).toContain('Pausados ou com restrição <b>4</b>');
+    expect(html.match(/Restrição observada/g)).toHaveLength(2);
+    expect(html.match(/Retorno pendente/g)).toHaveLength(1);
+    expect(html).toContain('Pausado há 2 min');
+    expect(html).toContain('15h');
+    expect(html).not.toContain('5 min');
+    expect(html).not.toContain('Sem previsão');
+  });
+
   it('preserva o cabeçalho de Fichas e a consulta sem operações remotas', () => {
     const html = abrir(grade);
     expect(html).toContain('font-display');
