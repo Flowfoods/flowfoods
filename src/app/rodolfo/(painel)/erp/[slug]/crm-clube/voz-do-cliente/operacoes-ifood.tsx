@@ -26,7 +26,7 @@ const mensagens: Record<string, string> = {
   'merchant-nao-confirmado': 'O iFood não mostrou esta loja entre as lojas do aplicativo.',
   'servico-parado': 'O serviço de integração parou durante o pedido.',
   'recusa-com-resposta': 'O iFood recusou o envio, mas a leitura mostra uma resposta da loja. Confira no Portal do Parceiro.',
-  'recusa-sem-leitura': 'O iFood recusou o envio, mas a leitura seguinte não chegou. Confira por leitura se nada mudou.',
+  'recusa-sem-leitura': 'O iFood recusou o envio. A leitura seguinte não permitiu confirmar o resultado. Confira por leitura se a loja já respondeu.',
   'resposta-confirmada': 'O iFood aceitou a resposta e a leitura seguinte mostrou o texto enviado.',
   'aceita-sem-leitura': 'O iFood aceitou o envio, mas a leitura ainda não confirmou a resposta. Confira por leitura.',
   'sem-confirmacao': 'A confirmação do envio não chegou. Confira por leitura. O ERP não repete o envio.',
