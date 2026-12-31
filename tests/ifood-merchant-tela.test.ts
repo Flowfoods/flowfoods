@@ -185,6 +185,22 @@ describe('Merchant TEST no ERP', () => {
     expect(html).not.toMatch(/pausas-local-extras|Indisponível · ERROR|lista de pausas vazia/);
   });
 
+  it.each([
+    ['pausas-local-literal', 'números enviados em UTC'],
+    ['pausas-local-acre', 'relógio do Acre'],
+    ['pausas-local-divergente', 'divergem da proposta'],
+    ['pausas-local-id', 'difere do salvo'],
+    ['pausas-local-marcador', 'mesmo marcador'],
+    ['pausas-local-incompativel', 'comparação exata'],
+  ])('informa %s sem declarar uma recuperação', async (motivo, texto) => {
+    api.ler.mockResolvedValue({ ...leitura, recibo: { ...fim, situacao: 'INCONCLUSIVA', motivo,
+      resultado: { chamadas: chamadas.slice(0, 4), painel: null } } });
+    const html = await tela('unidade');
+    expect(html).toContain(texto);
+    expect(html).toContain('Sem resultado confirmado');
+    expect(html).not.toMatch(/pausas-local-|Estado final conferido|lista de pausas vazia/);
+  });
+
   it('informa expiração sem repetir a consulta', async () => {
     api.ler.mockResolvedValue({ ...leitura, recibo: { ...pendente, prazoEsgotado: true } });
     const html = await tela('unidade');

@@ -7,7 +7,7 @@ import { conferirCanaisPainelMerchantTest, conferirDetalhePainelMerchantTest, co
   paginaMerchantTestValida } from './merchant-painel-test';
 import { resumirPausasMerchantTest } from './merchant-pausas-test';
 import { alvoCiclo } from './ciclo-merchant-tipos';
-import { diagnosticarPausaRecusada } from './diagnostico-pausas-test';
+import { compararPausaSemFuso, diagnosticarPausaRecusada, type LeitorPausaPendente } from './diagnostico-pausas-test';
 import { origemMerchantTest, type OrigemDaLeitura } from './merchant-recibo-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
 import type { Transporte } from './transporte';
@@ -30,7 +30,8 @@ function ativo(d: DependenciasMerchantTest) {
 
 /** Uma consulta manual. O worker confere o vínculo antes de cada acesso e antes da publicação.
  * Os cinco corpos ficam apenas em memória durante a validação. Só a projeção segue para o ERP. */
-export async function consultarPainelMerchantTest(origem: OrigemDaLeitura, d: DependenciasMerchantTest):
+export async function consultarPainelMerchantTest(origem: OrigemDaLeitura,
+  d: DependenciasMerchantTest & { lerPausaPendente?: LeitorPausaPendente }):
 Promise<ResultadoPainelMerchantTest> {
   const leitura = origemMerchantTest.safeParse(origem);
   if (!leitura.success || !ativo(d)) return { situacao: 'BLOQUEADA', motivo: 'origem-invalida', resultado: null };
@@ -83,7 +84,12 @@ Promise<ResultadoPainelMerchantTest> {
       if (etapa === 'PAUSAS') {
         try { resumirPausasMerchantTest(id, corpo); }
         catch (erro) {
-          if (alvoCiclo(alvo.lojaId, id)) causaPausas = diagnosticarPausaRecusada(id, corpo);
+          if (alvoCiclo(alvo.lojaId, id)) {
+            causaPausas = diagnosticarPausaRecusada(id, corpo);
+            if (causaPausas === 'pausas-local' && d.lerPausaPendente) {
+              causaPausas = compararPausaSemFuso(id, corpo, await d.lerPausaPendente());
+            }
+          }
           throw erro;
         }
       }
