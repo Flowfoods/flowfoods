@@ -46,7 +46,7 @@ describe.skipIf(!url)('fila do catálogo oficial no PostgreSQL', () => {
     } finally { await db.$disconnect(); }
   });
 
-  async function preparar(anteriores = 8) {
+  async function preparar(anteriores = 8, usuarioId = randomUUID() as string) {
     const p = await db.parceiroFlow.create({ data: { nome, slug: randomUUID(), status: 'ATIVO', homologacaoDeIntegracao: true } });
     parceiros.push(p.id);
     const cliente = doParceiro(p.id, db), parceiroId = p.id;
@@ -65,7 +65,7 @@ describe.skipIf(!url)('fila do catálogo oficial no PostgreSQL', () => {
       identidade: 'a'.repeat(64), conteudoSha256: 'b'.repeat(64), consultaSha256: 'c'.repeat(64),
       observadoEm: new Date(), vendavel: true } });
     const fila = cliente.gestaoCatalogTest;
-    const lote = randomUUID(), usuarioId = randomUUID(), anterior = randomUUID(), categoriaId = randomUUID();
+    const lote = randomUUID(), anterior = randomUUID(), categoriaId = randomUUID();
     const ids = Array.from({ length: 7 }, () => randomUUID());
     const vinculos = [ids[0] + ':DEFAULT', ids[0] + ':item:' + randomUUID(), ids[3] + ':status',
       ids[5] + ':preco', ids[5] + ':opcao:' + randomUUID()];
@@ -100,6 +100,85 @@ describe.skipIf(!url)('fila do catálogo oficial no PostgreSQL', () => {
     }
     return { cliente, fila, oferta, anterior, solicitar, iniciar, provaDe, ids, vinculoId: vinculo.id };
   }
+
+  it('protege a reserva por loja, exige administrador e confere a volta dos quatro recursos', async () => {
+    const usuarioId = (await db.user.create({ data: { email: randomUUID() + '@example.invalid', role: 'ADMIN' } })).id;
+    try {
+      const { cliente, oferta, solicitar, iniciar, provaDe } = await preparar(8, usuarioId);
+      const { parceiroId, merchantId } = oferta;
+      const gravar = () => cliente.cicloCatalogoTest.create({ data: { usuarioId, parceiroId, merchantId,
+        ofertaId: oferta.id, plano: 'a'.repeat(64) } });
+      await expect(gravar()).rejects.toThrow();
+      const operacoes = [['POST'], ['POST','PUT'], ['POST','POST','PUT'], ['POST','PATCH'], ['POST','PATCH'],
+        ['PATCH'], ['PATCH'], ['PATCH'], ['PATCH']];
+      for (const [i, metodos] of operacoes.entries()) {
+        const etapa = 9 + i;
+        const concluir = await iniciar(await solicitar(etapa));
+        const prova = provaDe(etapa, 'GET', ...metodos, 'GET');
+        await concluir(etapa === 17 ? { ...prova, vinculos: [] } : prova);
+      }
+      await expect(gravar()).rejects.toThrow();
+      await cliente.liberacaoDeModulo.create({ data: { parceiroId, modulo: 'integracao', liberado: true, mudadoPorNome: nome } });
+      await db.user.delete({ where: { id: usuarioId } });
+      await expect(gravar()).rejects.toThrow();
+      await db.user.create({ data: { id: usuarioId, email: randomUUID() + '@example.invalid', role: 'ADMIN' } });
+      const duplo = await Promise.allSettled([gravar(), gravar()]);
+      expect(duplo.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      const fila = cliente.cicloCatalogoTest;
+      const { id } = await fila.findFirstOrThrow({ where: { merchantId } });
+      const outro = await preparar(0);
+      expect(await outro.cliente.cicloCatalogoTest.count({ where: { id } })).toBe(0);
+      const mudar = (estado: string, motivo: string | null = null) =>
+        fila.update({ where: { id }, data: { estado, motivo } });
+      await mudar('EXECUTANDO');
+      const passos: Prisma.InputJsonObject[] = [];
+      const passo = (valor: Prisma.InputJsonObject) =>
+        fila.update({ where: { id }, data: { passos: [...passos, valor] } });
+      async function anexar(valor: Prisma.InputJsonObject) {
+        await passo(valor);
+        passos.push(valor);
+      }
+      await expect(mudar('CONFIRMADO')).rejects.toThrow();
+      const hash = 'b'.repeat(64);
+      await anexar({ tipo: 'INICIAL', hash, inversa: false, estados: JSON.stringify(Array.from({ length: 4 }, () =>
+        [randomUUID(), ['AVAILABLE', 'AVAILABLE']])) });
+      await expect(fila.update({ where: {id}, data: { passos: [] } })).rejects.toThrow();
+      for (const [i, indice] of [0,1,2,3,3,2,1,0].entries()) {
+        await anexar({ tipo: 'INTENCAO', indice, status: i < 4 ? 'UNAVAILABLE' : 'AVAILABLE' });
+        await expect(mudar('BLOQUEADO', 'falha')).rejects.toThrow();
+        await anexar({ tipo: 'LEITURA', indice, http: 204, mudou: true, aceito: true });
+      }
+      await expect(mudar('RESTAURADO', 'incompleto')).rejects.toThrow();
+      await anexar({ tipo: 'FINAL', hash });
+      const validar = async (historico: Prisma.InputJsonObject[], completo = true) => {
+        const [r] = await cliente.sql<{ ok:boolean }>`SELECT erp_catalogo_test_prova(${JSON.stringify(historico)}::jsonb,${completo}) AS ok`;
+        return r.ok;
+      };
+      expect(await validar(passos)).toBe(true);
+      const negativa = { tipo: 'LEITURA', indice: 0, http: 422, mudou: false, aceito: false };
+      const recusa = (leitura = negativa) => [passos[0], passos[1], leitura, passos[17]];
+      expect(await validar(recusa(), false)).toBe(true);
+      expect(await validar(recusa())).toBe(false);
+      expect(await validar(recusa({ ...negativa, http: 500 }), false)).toBe(false);
+      expect(await validar(recusa({ ...negativa, mudou: true }), false)).toBe(false);
+      expect(await validar([...passos.slice(0,-1), { tipo: 'FINAL', hash: 'c'.repeat(64) }])).toBe(false);
+      expect(await validar([...Array(17).fill({}), passos[17]])).toBe(false);
+      const inversa = passos.map((p,i) => {
+        if (i===0) return { ...p, inversa:true, estados:JSON.stringify(Array.from({length:4}, () =>
+          [randomUUID(), ['AVAILABLE','UNAVAILABLE']])) };
+        if (i===17) return p;
+        return { ...p, indice:3-Number(p.indice), ...(p.tipo==='INTENCAO' &&
+          { status:p.status==='UNAVAILABLE'?'AVAILABLE':'UNAVAILABLE' }) };
+      });
+      expect(await validar(inversa)).toBe(true);
+      expect(await validar([inversa[0], ...passos.slice(1)])).toBe(false);
+      await mudar('CONFIRMADO');
+      await expect(mudar('EXECUTANDO')).rejects.toThrow();
+      await expect(gravar()).rejects.toThrow();
+    } finally {
+      await db.user.delete({ where: { id: usuarioId } });
+    }
+  }, 30_000);
 
   const leitura = { tentativa: 2, operacao: 'OFICIAL_CONFERIR' };
   const retomada = { tentativa: 2 };

@@ -695,6 +695,7 @@ model ParceiroFlow {
   erpCotacoesShippingTest      CotacaoShippingTest[]
   erpConsultasMerchantTest     ConsultaMerchantTest[]
   erpCiclosMerchantTest        CicloMerchantTest[]
+  erpCiclosCatalogoTest        CicloCatalogoTest[]
   erpPedidosOutsideTest        PedidoOutsideTest[]
   erpImportacoesRecebimentoTest ImportacaoRecebimentoJanelaTest[]
   erpPedidoVendaItens          PedidoVendaItem[]
@@ -2847,7 +2848,27 @@ model PedidoOutsideTest {
   @@index([parceiroId, situacao, solicitadoEm], map: "PedidoOutsideTest_fila_idx")
 }
 
-// O ciclo fica reservado ao mesmo operador e merchant até a restauração comprovada.
+// Reserva permanente por parceiro e merchant da loja TEST previamente autorizada.
+model CicloCatalogoTest {
+  id             String       @id @default(cuid())
+  parceiroId     String
+  parceiro       ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ofertaId       String
+  oferta         OfertaCatalogFicha @relation(fields: [parceiroId, ofertaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "CicloCatalogoTest_oferta_fkey")
+  merchantId     String
+  usuarioId      String
+  plano          String
+  estado         String       @default("PENDENTE")
+  solicitadoEm   DateTime     @default(now()) @db.Timestamptz(3)
+  iniciadoEm     DateTime?    @db.Timestamptz(3)
+  concluidoEm    DateTime?    @db.Timestamptz(3)
+  passos         Json         @default("[]")
+  motivo         String?
+
+  @@unique([parceiroId, merchantId], map: "CicloCatalogoTest_parceiro_merchant_key")
+  @@index([parceiroId, estado, solicitadoEm], map: "CicloCatalogoTest_fila_idx")
+}
+
 model CicloMerchantTest {
   id           String       @id @default(cuid())
   parceiroId   String
@@ -3627,6 +3648,7 @@ model OfertaCatalogFicha {
   @@index([parceiroId, lojaId, observadoEm, id], map: "OfertaCatalogFicha_loja_idx")
   releituras ReleituraCatalogTest[]
   gestoesCatalogTest     GestaoCatalogTest[]
+  ciclosCatalogoTest     CicloCatalogoTest[]
   leiturasStatusMerchant ReleituraStatusMerchantTest[]
   janelasEventsTest      JanelaEventsTest[]
 }
