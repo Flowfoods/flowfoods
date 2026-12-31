@@ -34,7 +34,7 @@ const pendente = {
 const chamadas = ['LISTA', 'DETALHE', 'STATUS', 'PAUSAS', 'HORARIOS'].map((etapa, i) =>
   ({ etapa, http: 200, em: `2026-12-10T14:00:0${i}Z` }));
 const painel = {
-  estado: 'CONFERIDA', quantidadeOperacoes: 2, canais: [
+  estado: 'CONFERIDA', inicio: chamadas[0].em, fim: chamadas[4].em, quantidadeOperacoes: 2, canais: [
     { operacao: 'DELIVERY', canal: 'ifood-app', disponivel: false, estado: 'ERROR', validacoes: [
       { codigo: 'is.not.connected.config', estado: 'ERROR' }, { codigo: 'during.opening-hours.config', estado: 'OK' },
     ] },
@@ -151,11 +151,20 @@ describe('Merchant TEST no ERP', () => {
     expect(html).toContain('Dentro do horário de funcionamento');
     expect(html).toContain('Disponível · OK');
     expect(html).toContain('12:30:00');
+    expect(html).not.toContain('Prazo encerrado');
     expect(html).toContain('Grade reproduzível');
     expect(html.indexOf('10:00 às 11:00')).toBeGreaterThan(0);
     expect(html.indexOf('23:59:30 às 01:29:30 (+1 dia)')).toBeGreaterThan(html.indexOf('10:00 às 11:00'));
     expect(html).not.toContain('Homologado');
     expect(api.solicitar).not.toHaveBeenCalled();
+  });
+
+  it('sinaliza o intervalo vencido ainda listado sem afirmar que a pausa foi removida', async () => {
+    const dados = { ...painel, pausas: [{ inicio: '2026-12-09T13:10:00Z', fim: '2026-12-09T13:15:00Z' }] };
+    api.ler.mockResolvedValue({ ...leitura, recibo: { ...fim, resultado: { chamadas, painel: dados } } });
+    const html = await tela('unidade');
+    expect(html).toContain('Prazo encerrado antes da consulta. O iFood ainda lista a pausa.');
+    expect(html).not.toMatch(/Pausa removida|Homologado/);
   });
 
   it('informa quando não há turnos ou pausas no retorno confirmado', async () => {
@@ -285,6 +294,7 @@ describe('Ensaios Merchant TEST no ERP', () => {
     const html = await tela('unidade');
     expect(html).toContain('Atualizar recibo');
     expect(html).not.toContain('Iniciar ensaio TEST');
+    expect(html).not.toContain('Compare os três status');
     await ensaiar(pausa);
     await ensaiar(recuperar);
     expect(api.ensaiar).not.toHaveBeenCalled();
@@ -331,23 +341,28 @@ describe('Ensaios Merchant TEST no ERP', () => {
     expect(html).toContain('12:02:00');
     expect(html).toContain('sem comprovação completa');
     expect(html).not.toContain('com teste de conflito');
-    expect(html).not.toContain('mudança de disponibilidade');
+    expect(html).not.toMatch(/mudança de disponibilidade|Compare os três status/i);
   });
 
   it.each([
-    { disponibilidade: [true, false, true], observada: true },
-    { disponibilidade: [false, false, false], observada: false },
-    { disponibilidade: [true, false, true], falhaHTTP: true, observada: false },
-    { disponibilidade: [true, false], observada: false },
-    { disponibilidade: [true, undefined, true], observada: false },
-  ])('separa remoção da pausa e transição do canal %#', async ({ disponibilidade, falhaHTTP, observada }) => {
+    { disponibilidade: [true, false, true], sequencia: true },
+    { disponibilidade: [false, false, false], sequencia: false },
+    { disponibilidade: [true, false, true], falhaHTTP: true, sequencia: false },
+    { disponibilidade: [true, false], sequencia: false },
+    { disponibilidade: [true, undefined, true], sequencia: false },
+  ])('separa estado final e efeito da pausa mesmo com três status %#', async ({ disponibilidade, falhaHTTP, sequencia }) => {
     const passos = disponibilidade.map((disponivel, i) => ({ metodo: 'GET', rota: 'STATUS', disponivel,
-      http: falhaHTTP && i === 1 ? 503 : 200, em: '2026-12-10T15:01:00Z' }));
+      http: falhaHTTP && i === 1 ? 503 : 200, em: `2026-12-10T15:01:0${i}Z`,
+      validacoes: i === 1 ? painel.canais[0].validacoes : [] }));
     api.lerCiclo.mockResolvedValue({ ...ciclo, ultimo: { ...inicio, situacao: 'CONFERIDO', passos } });
     const html = await tela('unidade');
     expect(html).toContain('Estado final conferido');
-    expect(html.includes('Mudança de disponibilidade observada')).toBe(observada);
-    expect(html.includes('A mudança de disponibilidade não foi demonstrada')).toBe(!observada);
+    expect(html).toContain('O efeito da pausa exige conferência separada do estado final');
+    expect(html).toContain('Compare os três status de entrega com o vídeo');
+    expect(html).toContain('Sem conexão com o iFood');
+    expect(html.includes('O recibo não mostra a sequência esperada')).toBe(!sequencia);
+    expect(html).not.toMatch(/Mudança de disponibilidade observada|pausa comprovada|homologado/i);
+    expect(api.ensaiar).not.toHaveBeenCalled();
   });
 
   it('registra o conflito esperado sem tratar apenas o HTTP como comprovação', async () => {
@@ -374,6 +389,7 @@ describe('Ensaios Merchant TEST no ERP', () => {
     expect(html).toContain('Estado final conferido');
     expect(html).toContain('12:01:00');
     expect(html).toContain('PUT · Horários');
+    expect(html).not.toContain('Compare os três status');
     expect(html).toContain('HTTP 400');
     expect(html).toContain('Teste de conflito · esperado 400');
     expect(html).toContain('Turnos enviados · 2');

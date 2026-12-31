@@ -73,6 +73,64 @@ describe('Ciclos Merchant TEST sem transporte externo', () => {
     expect(tipos.passosCiclo.parse(r.passos)).toEqual(r.passos);
     expect(JSON.stringify(r)).not.toMatch(/ocult|token-sintetico|FlowFoods TEST|Authorization|description|accessToken/);
   });
+  it.each(['{', '{"error":{"code":"oculto"}}'])('201 inválido não permite outro comando (%#)', async corpo => {
+    const s = preparar('PAUSA', true);
+    s.interceptor.enviar = async p => {
+      const r = await s.transporte(p);
+      return r.status === 201 ? { ...r, corpo } : r;
+    };
+    const r = await s.executar();
+    expect(r).toMatchObject({ situacao: 'RECUPERAR', motivo: 'pausa-divergente' });
+    expect(r.passos.at(-1)).toMatchObject({ metodo: 'POST', http: 201 });
+    expect(s.escritas.map(p => p.metodo)).toEqual(['POST']);
+    expect(JSON.stringify(r)).not.toContain('oculto');
+  });
+
+  it.each(['igual', 'id', 'marcador', 'loja', 'fracao', 'misto', 'extra', 'fim', 'acre', 'id-post', 'sem-id'])(
+    'UTC sem sufixo apenas com eco exato do POST e novo GET da mesma pausa (%s)', async caso => {
+      const s = preparar('PAUSA');
+      s.interceptor.enviar = async p => {
+        const r = await s.transporte(p);
+        if (!p.url.endsWith('/interruptions') || !s.estado.pausas.length) return r;
+        const post = p.metodo === 'POST';
+        if (post && caso === 'sem-id') throw new FalhaDeRede('rede');
+        const original = JSON.parse(r.corpo);
+        const pausa = post ? original : original[0];
+        const semZ = { ...pausa, start: pausa.start.slice(0, -1), end: pausa.end.slice(0, -1) + '.000' };
+        if (post && caso === 'id-post') semZ.id = '../outra';
+        if (!post) {
+          if (caso === 'id') semZ.id = 'outra';
+          if (caso === 'marcador') semZ.description += ' conflito';
+          if (caso === 'loja') semZ.storeId = 'ae0f840c-62e7-4ec6-aeaa-fd4bdddd350c';
+          if (caso === 'fracao') semZ.start += '.001';
+          if (caso === 'misto') semZ.end += 'Z';
+          if (caso === 'extra') semZ.adicional = 'oculto';
+          if (caso === 'fim') semZ.end = semZ.start;
+          if (caso === 'acre') semZ.start = new Date(Date.parse(pausa.start) - 18_000_000).toISOString().slice(0, -1);
+        }
+        return respostaCiclo(r.status, post ? semZ : [semZ]);
+      };
+      const r = await s.executar();
+      expect(r.situacao).toBe(caso === 'igual' ? 'CONFERIDO' : 'RECUPERAR');
+      expect(s.escritas.map(p => p.metodo)).toEqual(caso === 'igual' ? ['POST', 'DELETE'] : ['POST']);
+      if (caso === 'id-post' || caso === 'sem-id') expect(s.controle.salvar).toHaveBeenCalledTimes(1);
+      else expect(s.salvo()).toMatchObject({ idPausa: 'pausa-oculta' });
+      expect(JSON.stringify(r)).not.toMatch(/ocult|FlowFoods TEST|description/);
+    });
+
+  it('o ID de uma cópia anterior não comprova o 201 para remover por GET sem fuso', async () => {
+    const s = preparar('PAUSA');
+    const inicio = Math.floor(Date.now() / 1000) * 1000;
+    const proposta = { description: 'FlowFoods TEST 83346c93-94a6-47c3-a1bf-c602e9e14968',
+      start: new Date(inicio).toISOString().replace('.000Z', 'Z'),
+      end: new Date(inicio + 300_000).toISOString().replace('.000Z', 'Z') };
+    s.controle.backup = { tipo: 'PAUSA', proposta, idPausa: 'pausa-oculta' };
+    s.estado.pausas.push({ ...proposta, id: 'pausa-oculta', start: proposta.start.slice(0, -1), end: proposta.end.slice(0, -1) });
+    expect(await s.executar()).toMatchObject({ situacao: 'RECUPERAR', motivo: 'pausa-divergente' });
+    expect(s.escritas).toEqual([]);
+    expect(s.controle.salvar).not.toHaveBeenCalled();
+  });
+
   it.each([true,false])('alteração e restauração com e sem conflito (%s), preservando os seis dias', async conflito => {
     const s = preparar('GRADE', conflito);
     const r = await s.executar();

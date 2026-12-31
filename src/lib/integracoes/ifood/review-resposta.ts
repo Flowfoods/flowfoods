@@ -62,14 +62,14 @@ export function lerRespostaDaLojaReview(alvo: { merchantId: string; reviewId: st
 }
 
 const motivosDaRecusa: Record<number, string> = {
-  400: 'texto-recusado', 401: 'acesso-recusado', 403: 'acesso-recusado', 404: 'avaliacao-ausente',
-  409: 'conflito', 422: 'texto-recusado', 429: 'limite-de-chamadas',
+  400: 'recusa-conferida', 401: 'acesso-recusado', 403: 'acesso-recusado', 404: 'avaliacao-ausente',
+  409: 'conflito', 422: 'recusa-conferida', 429: 'limite-de-chamadas',
 };
 
 /**
  * O estado descreve o efeito no iFood. RECUSADA significa que nada foi publicado. INCERTA mantém a avaliação bloqueada para envio.
  * Numa resposta comum, o 409 pode indicar que outra resposta já entrou. No teste de conflito, a leitura seguinte prova que nada mudou.
- * O motivo acompanha o bloqueio: só uma recusa sem efeito pode pedir outro texto.
+ * HTTP 400 e 422 não identificam a causa. A releitura precisa confirmar os mesmos fatos e a ausência de resposta.
  */
 export function desfechoDaRespostaReview(operacao: TipoOperacaoReview, http: number | null, leitura: LeituraDaResposta):
   { situacao: 'CONFIRMADA' | 'RECUSADA' | 'INCERTA'; motivo: string } {
@@ -77,8 +77,8 @@ export function desfechoDaRespostaReview(operacao: TipoOperacaoReview, http: num
   const recusa = http === null ? undefined : motivosDaRecusa[http];
   const temResposta = leitura === 'encontrada' || leitura === 'outra-resposta';
   if (recusa) {
-    const semEfeito = operacao === 'CONFLITO' && (http === 409 || http === 422 || http === 400)
-      ? leitura === 'sem-resposta' : http !== 409 && !temResposta;
+    const exigeLeitura = http === 400 || http === 422 || http === 409;
+    const semEfeito = exigeLeitura ? leitura === 'sem-resposta' && (http !== 409 || operacao === 'CONFLITO') : !temResposta;
     if (semEfeito) return { situacao: 'RECUSADA', motivo: recusa };
     return { situacao: 'INCERTA', motivo: temResposta ? 'recusa-com-resposta' : http === 409 ? recusa : 'recusa-sem-leitura' };
   }

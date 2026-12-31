@@ -92,6 +92,8 @@ function DadosDaLoja({ painel }: { painel: PainelConferido }) {
         {pausas.length ? <ul className="divide-y divide-linha">
           {pausas.map((p, i) => <li key={i} className="flex flex-wrap gap-x-2 py-2">
             <Instante em={p.inicio} /> até <Instante em={p.fim} />
+            {Date.parse(p.fim) <= Date.parse(painel.inicio) &&
+              <span className="text-atencao">Prazo encerrado antes da consulta. O iFood ainda lista a pausa.</span>}
           </li>)}
         </ul> : <p>O iFood retornou a lista de pausas vazia.</p>}
         <p className="mt-3 text-suave">A disponibilidade também depende da conexão e dos horários de cada canal.</p>

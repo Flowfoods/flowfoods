@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ContextoCiclo, DesfechoCiclo } from './ciclo-merchant-tipos';
+import { pausaUtcDaProposta } from './diagnostico-pausas-test';
 import { resumirPausasMerchantTest } from './merchant-pausas-test';
 import { instante, origemMerchantTest } from './merchant-recibo-test';
 
@@ -40,10 +41,13 @@ function validarLista(c: ContextoCiclo, dados: unknown) {
   } catch { throw new Divergencia(); }
 }
 
-async function listar(c: ContextoCiclo) {
+async function listar(c: ContextoCiclo, criacaoConfirmada?: Backup & { idPausa: string }) {
   const r = await c.chamar('GET', '/interruptions');
   if (!r.ok || r.http !== 200) throw new Error();
-  return validarLista(c, r.dados);
+  // Só no próprio ensaio após salvar o ID do 201. Na retomada, o ID no
+  // backup também pode ter vindo de um GET, sem confirmação do POST.
+  const utc = criacaoConfirmada && pausaUtcDaProposta(c.origem, r.dados, criacaoConfirmada);
+  return validarLista(c, utc ?? r.dados);
 }
 
 function identificar(b: Backup, lista: Pausa[]) {
@@ -57,14 +61,18 @@ function identificar(b: Backup, lista: Pausa[]) {
 
 function idCriado(c: ContextoCiclo, b: Backup, dados: unknown) {
   const minimo = z.strictObject({ id }).safeParse(dados);
-  return minimo.success ? minimo.data.id : identificar(b, validarLista(c, [dados]));
+  if (minimo.success) return minimo.data.id;
+  const eco = pausaUtcDaProposta(c.origem, [dados], b);
+  return identificar(b, validarLista(c, eco ?? [dados]));
 }
 
 /** Só chega aqui com um GET novo. Nem a confirmação do POST nem um backup antigo autorizam DELETE sozinhos. */
 async function remover(c: ContextoCiclo, b: Backup, lista: Pausa[], falha: string | null) {
   const idPausa = identificar(b, lista);
+  const agora = Date.now();
+  if (agora < Date.parse(b.proposta.start) || agora >= Date.parse(b.proposta.end)) return pendente();
   if (!b.idPausa) await c.salvar({ ...b, idPausa });
-  if (Date.now() >= Date.parse(b.proposta.end)) return pendente();
+  if (Date.now() < agora || Date.now() >= Date.parse(b.proposta.end)) return pendente();
   const r = await c.chamar('DELETE', '/interruptions/' + idPausa).catch(() => null);
   if ((await listar(c)).length) return pendente();
   const statusFinal = await status(c).then(() => true, () => false);
@@ -73,11 +81,14 @@ async function remover(c: ContextoCiclo, b: Backup, lista: Pausa[], falha: strin
 }
 
 async function recuperar(c: ContextoCiclo, b: Backup) {
-  if (Date.now() < Date.parse(b.proposta.start)) throw new Divergencia();
+  const inicioLeitura = Date.now();
+  if (inicioLeitura < Date.parse(b.proposta.start)) throw new Divergencia();
   const lista = await listar(c);
+  const fim = Date.parse(b.proposta.end);
+  if (Date.now() < inicioLeitura) return pendente();
   if (lista.length) return remover(c, b, lista, null);
-  // Um POST sem resposta ainda pode aparecer. Não liberar outro ciclo durante esse intervalo.
-  if (Date.now() < Date.parse(b.proposta.end)) return pendente();
+  // A leitura vazia precisa ter começado depois do prazo, mesmo em caso de latência.
+  if (inicioLeitura < fim) return pendente();
   return status(c).then(concluir, () => falhar());
 }
 
@@ -88,6 +99,7 @@ function semEfeito(r: Resposta | null) {
 async function ensaiar(c: ContextoCiclo, b: Backup) {
   const p = b.proposta;
   const criacao = await c.chamar('POST', '/interruptions', p).catch(() => null);
+  if (criacao?.http === 201 && !criacao.ok) throw new Divergencia();
   if (!criacao?.ok || criacao.http !== 201) {
     const lista = await listar(c);
     if (!lista.length) return semEfeito(criacao) ? falhar() : pendente();
@@ -96,13 +108,13 @@ async function ensaiar(c: ContextoCiclo, b: Backup) {
   }
   const salva = { ...b, idPausa: idCriado(c, b, criacao.dados) };
   await c.salvar(salva);
-  const durante = await listar(c);
+  const durante = await listar(c, salva);
   if (!durante.length) return pendente();
   identificar(salva, durante);
   // Mesmo sem status durante a pausa, priorizar a remoção com nova conferência de identidade.
   let falha = await status(c).then(() => null, () => 'pausa-inconclusiva');
   if (c.conflito && !falha) {
-    const antes = await listar(c);
+    const antes = await listar(c, salva);
     identificar(salva, antes);
     const fim = Date.parse(p.end) - 60_000;
     if (fim <= Date.now()) return remover(c, salva, antes, 'conflito-pausa-inconclusivo');
@@ -115,7 +127,7 @@ async function ensaiar(c: ContextoCiclo, b: Backup) {
     }
     if (r?.http !== 409 || !r.sobreposicao || r.ok) falha = 'conflito-pausa-inconclusivo';
   }
-  return remover(c, salva, await listar(c), falha);
+  return remover(c, salva, await listar(c, salva), falha);
 }
 
 /** M2. O ciclo de recuperação nunca cria uma pausa nem reproduz a tentativa de conflito. */

@@ -156,19 +156,21 @@ describe('Resposta oficial na loja TEST · tela', () => {
 
   it.each([
     [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'conflito', http: 409 }, 'Recusa prevista', 'ok', 'os mesmos dados conferidos e nenhuma resposta da loja'],
-    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'recusa-sem-leitura', http: 409 }, 'Recusada', 'alerta', 'a leitura seguinte não chegou'],
+    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'recusa-sem-leitura', http: 409 }, 'Recusada', 'alerta', 'não permitiu confirmar o resultado'],
     [{ operacao: 'CONFLITO', situacao: 'INCERTA', motivo: 'avaliacao-mudou', http: 409 }, 'Sem confirmação', 'alerta', 'A avaliação mudou'],
-    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 422 }, 'Recusada', 'alerta', 'antes de aprovar um texto novo'],
-    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 400 }, 'Recusada', 'alerta', 'Salve um texto novo e aprove a versão'],
+    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'recusa-conferida', http: 422 }, 'Recusada', 'alerta', 'não identifica a causa'],
+    [{ operacao: 'CONFLITO', situacao: 'RECUSADA', motivo: 'recusa-conferida', http: 400 }, 'Recusada', 'alerta', 'não identifica a causa'],
     [{ operacao: 'CONFLITO', situacao: 'CONFIRMADA', motivo: 'resposta-confirmada', http: 201 }, 'Confirmada', 'ok', 'mostrou o texto enviado'],
-    [{ operacao: 'RESPONDER', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 422 }, 'Recusada', 'alerta', 'Veja a mensagem no iFood Developer'],
-    [{ operacao: 'RESPONDER', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 400 }, 'Recusada', 'alerta', 'tamanho ou o formato'],
+    [{ operacao: 'RESPONDER', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 422 }, 'Recusada', 'alerta', 'não identifica a causa'],
+    [{ operacao: 'RESPONDER', situacao: 'RECUSADA', motivo: 'texto-recusado', http: 400 }, 'Recusada', 'alerta', 'não identifica a causa'],
+    [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'recusa-sem-leitura', http: 400 }, 'Sem confirmação', 'alerta', 'não permitiu confirmar o resultado'],
+    [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'recusa-sem-leitura', http: 422 }, 'Sem confirmação', 'alerta', 'não permitiu confirmar o resultado'],
     [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'conflito', http: 409 }, 'Sem confirmação', 'alerta', 'conflito de estado'],
     [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'sem-confirmacao', http: null }, 'Sem confirmação', 'alerta', 'O ERP não repete o envio'],
     [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'envio-interrompido', http: 200 }, 'Sem confirmação', 'alerta', 'O ERP não repete o envio'],
     [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'prazo-encerrado', http: null }, 'Sem confirmação', 'alerta', 'parou depois da reserva do envio'],
     [{ operacao: 'RESPONDER', situacao: 'INCERTA', motivo: 'recusa-com-resposta', http: 422 }, 'Sem confirmação', 'alerta', 'mostra uma resposta da loja'],
-    [{ operacao: 'CONFLITO', situacao: 'INCERTA', motivo: 'recusa-sem-leitura', http: 422 }, 'Sem confirmação', 'alerta', 'Confira por leitura'],
+    [{ operacao: 'CONFLITO', situacao: 'INCERTA', motivo: 'recusa-sem-leitura', http: 422 }, 'Sem confirmação', 'alerta', 'não permitiu confirmar o resultado'],
     [{ operacao: 'RESPONDER', situacao: 'BLOQUEADA', motivo: 'consulta-merchant', http: 503 }, 'Não executada', 'alerta', 'Nada foi enviado. O iFood não confirmou a lista de lojas'],
     [{ operacao: 'CONFERIR', situacao: 'BLOQUEADA', motivo: 'consulta-merchant', http: 503 }, 'Não executada', 'alerta', 'O iFood não confirmou a lista de lojas'],
     [{ operacao: 'CONFERIR', situacao: 'BLOQUEADA', motivo: 'prazo-encerrado', http: null }, 'Não executada', 'alerta', 'O prazo do pedido terminou'],
@@ -186,6 +188,10 @@ describe('Resposta oficial na loja TEST · tela', () => {
     const resumo = resumoDaOperacao(linha);
     expect(resumo).toMatchObject({ selo, tom });
     expect(resumo.mensagem).toContain(trecho);
+    if (linha.motivo === 'recusa-sem-leitura') {
+      expect(resumo.mensagem).toContain('Confira por leitura se a loja já respondeu.');
+      expect(resumo.mensagem).not.toContain('não chegou');
+    }
     // Um resultado incerto ou uma leitura nunca é descrito como se nada tivesse saído. Só uma recusa sem efeito pede texto novo.
     if (linha.situacao === 'INCERTA' || !['RESPONDER', 'CONFLITO'].includes(linha.operacao)) expect(resumo.mensagem).not.toContain('Nada foi enviado');
     if (linha.situacao !== 'RECUSADA') expect(resumo.mensagem).not.toMatch(/texto novo/);

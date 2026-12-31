@@ -26,7 +26,7 @@ const mensagens: Record<string, string> = {
   'merchant-nao-confirmado': 'O iFood não mostrou esta loja entre as lojas do aplicativo.',
   'servico-parado': 'O serviço de integração parou durante o pedido.',
   'recusa-com-resposta': 'O iFood recusou o envio, mas a leitura mostra uma resposta da loja. Confira no Portal do Parceiro.',
-  'recusa-sem-leitura': 'O iFood recusou o envio, mas a leitura seguinte não chegou. Confira por leitura se nada mudou.',
+  'recusa-sem-leitura': 'O iFood recusou o envio. A leitura seguinte não permitiu confirmar o resultado. Confira por leitura se a loja já respondeu.',
   'resposta-confirmada': 'O iFood aceitou a resposta e a leitura seguinte mostrou o texto enviado.',
   'aceita-sem-leitura': 'O iFood aceitou o envio, mas a leitura ainda não confirmou a resposta. Confira por leitura.',
   'sem-confirmacao': 'A confirmação do envio não chegou. Confira por leitura. O ERP não repete o envio.',
@@ -52,9 +52,8 @@ export function resumoDaOperacao({ operacao, situacao, motivo, http }: Pick<Oper
   if (operacao === 'CONFLITO' && situacao === 'RECUSADA' && http === 409 && motivo === 'conflito') {
     return { selo: 'Recusa prevista', tom: 'ok', mensagem: 'O iFood recusou o envio por conflito de estado. A nova leitura mostrou os mesmos dados conferidos e nenhuma resposta da loja.' } as const;
   }
-  const mensagem = motivo === 'texto-recusado' ? http === 422
-      ? 'O iFood não aceitou a resposta. O motivo pode ser o conteúdo ou uma moderação em andamento. Veja a mensagem no iFood Developer antes de aprovar um texto novo.'
-      : 'O iFood recusou o tamanho ou o formato do texto. Salve um texto novo e aprove a versão.'
+  const mensagem = motivo === 'recusa-conferida' || motivo === 'texto-recusado'
+    ? 'O iFood recusou o envio. O código HTTP sozinho não identifica a causa. Confira o motivo no iFood Developer antes de revisar a resposta.'
     : motivo === 'resposta-encontrada' ? `A leitura mostra o texto enviado.${operacao === 'CONFERIR' ? '' : ' A confirmação do envio não chegou.'}`
     : motivo === 'prazo-encerrado' ? situacao === 'INCERTA' ? 'O serviço parou depois da reserva do envio. Confira por leitura.' : 'O prazo do pedido terminou sem resultado.'
     : mensagens[motivo ?? ''] ?? (situacao !== 'INCERTA' ? semValidade : mensagens[envia ? 'sem-confirmacao' : 'leitura-indisponivel']);

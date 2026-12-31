@@ -25,20 +25,20 @@ Todas começam em uma avaliação oficial com caso aberto, exigem a caixa de con
 | Operação | Chamadas ao iFood | Quando aparece |
 | --- | --- | --- |
 | Enviar resposta | Detalhe, um POST e até três leituras | `NOT_REPLIED`, de uma a quatro estrelas, sem resposta da loja e com a versão aprovada |
-| Testar resposta em avaliação publicada | Detalhe, um POST e uma leitura, ou até três se o iFood aceitar | `PUBLISHED` sem resposta da loja. Serve para provar a recusa por estado |
+| Testar resposta em avaliação publicada | Detalhe, um POST e uma leitura, ou até três se o iFood aceitar | `PUBLISHED` sem resposta da loja, com versão aprovada e sem conflito já comprovado nessa avaliação |
 | Conferir resposta por leitura | Detalhe | Depois de um envio sem confirmação |
 | Consultar avaliação inexistente | Detalhe, identificador de zeros e detalhe | Sempre que o caso está aberto |
 | Pedir 100 avaliações por página | Lista com 100 e lista com 50 | Sempre que o caso está aberto |
 
-O texto precisa ter de 10 a 300 caracteres e sai como foi aprovado, sem ajuste. Fora do tamanho, o bloqueio é local e nenhuma chamada é feita. Esse bloqueio complementa a prova oficial do 422, mas não a substitui.
+O texto precisa ter de 10 a 300 caracteres e sai como foi aprovado, sem ajuste. Fora do tamanho, o bloqueio é local e nenhuma chamada é feita. Essa validação não comprova uma recusa da API por tamanho ou conteúdo.
 
 ## Regras de envio
 
 1. A leitura do detalhe vem logo antes do POST. Data, nota, situação, visibilidade, versão e presença de resposta precisam ser iguais às da aprovação. Qualquer diferença cancela o envio.
 2. A reserva do envio é gravada antes do POST. Depois dela, uma queda do serviço não autoriza repetir.
 3. Um envio aceito ou sem confirmação bloqueia novos envios para a mesma avaliação, também no banco. O iFood trata um segundo POST em até dez minutos como edição da resposta.
-4. HTTP 400 e 422 sem resposta visível exigem outro texto e nova aprovação, inclusive no teste de conflito. Mudar apenas os espaços das pontas não libera. O 422 também pode indicar uma moderação em andamento. A mensagem literal fica no registro do iFood Developer.
-5. HTTP 409 em uma resposta comum fica sem confirmação, porque outra resposta pode ter entrado. No teste em avaliação publicada, a leitura seguinte precisa mostrar que nada mudou. Se uma recusa vier com resposta da loja visível, o envio continua bloqueado e a conferência é no Portal do Parceiro.
+4. Após HTTP 400 ou 422, a releitura precisa confirmar os mesmos fatos sem resposta da loja. Uma falha ou divergência mantém o envio bloqueado. O código sozinho não comprova a causa. Verifique a orientação do iFood antes de revisar o texto. Uma recusa conferida exige outra redação e nova aprovação, inclusive no teste de conflito. Mudar apenas os espaços das pontas não libera. A tela e o serviço também bloqueiam outra redação se um recibo antigo de envio normal não comprovar a releitura. O histórico fica intacto.
+5. HTTP 409 em uma resposta comum fica sem confirmação, porque outra resposta pode ter entrado. No teste em avaliação publicada, o 409 com os mesmos fatos e sem resposta na releitura comprova o conflito. A tela e o serviço impedem repetir esse teste para a mesma avaliação, mesmo após uma nova listagem ou aprovação. Se uma recusa vier com resposta da loja visível, o envio continua bloqueado e a conferência é no Portal do Parceiro.
 6. HTTP 401 e 403 encerram a operação sem nova credencial. HTTP 429 também encerra e o prazo informado vale para as próximas operações e consultas da loja, inclusive as que já estavam na fila. Durante a reserva do envio, a loja aguarda o fim da conferência antes de pedir nova consulta.
 7. A confirmação vem da leitura do detalhe com a resposta da loja e o texto enviado. Texto igual depois de uma queda mostra que a resposta existe, sem atribuir o envio.
 
