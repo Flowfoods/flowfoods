@@ -4,7 +4,7 @@ import { doParceiro } from '@/lib/erp/tenant';
 import { REFERENCIA_CATALOG } from '../core/campos';
 import { exigirConfiguracao, integracaoIfoodAtiva } from '../core/cofre';
 import { registrarRecusaCatalog, resolverAlvoCatalogProducao } from '../core/emissao-catalog-producao';
-import { gravarDetalheCatalog } from '../core/detalhe-catalog';
+import { gravarDetalheCatalog, inventarioAnterior } from '../core/detalhe-catalog';
 import { gravarInventario } from '../core/inventario-salvo';
 import { comPosseCatalogProducao, type PosseAnalytics } from '../core/posse-analytics';
 import { armazemEmMemoria } from './auth';
@@ -76,6 +76,7 @@ async function executarComPosse(args: Argumentos, d: Dependencias, posse: PosseA
   };
   const entrada = { ...destino, autorizacaoId };
   if (d.detalhado) {
+    dependencias.anterior = origem => inventarioAnterior(doParceiro(parceiroId, banco, { somenteLeitura: true }), origem);
     // Este ciclo não muda o grant interno, inclusive na recusa do provedor.
     return importarCatalogDetalhado(entrada, dependencias, async (origem, id, dados, recibos) =>
       await vigente() && await gravarDetalheCatalog(origem, id, dados, recibos, banco));

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { capturarCatalogDetalhado } from '@/lib/integracoes/ifood/captura-catalog-detalhada';
+import { capturarCatalogDetalhado, validarCoberturaDetalhada } from '@/lib/integracoes/ifood/captura-catalog-detalhada';
+import type { Inventario } from '@/lib/integracoes/ifood/inventario-producao';
 import { lerProjecaoCardapio } from '@/lib/integracoes/ifood/catalog-projecao-cardapio';
 
 const id = (n: number) => '00000000-0000-4000-8000-' + n.toString(16).padStart(12, '0');
@@ -218,5 +219,103 @@ describe('Coleta detalhada isolada · um ciclo com transporte injetado', () => {
     });
     await expect(capturarCatalogDetalhado(origem, ler)).rejects.toThrow('Falha sintética');
     expect(ler.mock.calls.flat()).toEqual([catalogos, categorias, itens, flat(10)]);
+  });
+});
+
+function comPendencia() {
+  const t = simular();
+  const doces = { id: 'doces', name: 'Doces', status: disponivel, itemsCount: 1 };
+  const caminho = base + '/categories/doces/items';
+  const item = { id: id(70), productId: id(71), categoryId: doces.id, type: 'DEFAULT', status: disponivel,
+    contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: id(72) }] };
+  const products = [{ id: id(71), name: 'Versão A' }, { id: id(71), name: 'Versão B' }];
+  const lista = { categoryId: doces.id, items: [item], products };
+  t.respostas.set(categorias, [doces, categoria]);
+  t.respostas.set(caminho, lista);
+  const detalhe = { item: structuredClone(item), products: [{ id: id(71) }], options: [], optionGroups: [] };
+  t.respostas.set(flat(70), detalhe);
+  const pendente = {
+    id: id(70), itemContextoId: id(72), produtoId: null, nome: null, nomeProduto: null, codigoExterno: null,
+    pendencia: 'PRODUTO_DIVERGENTE' as const, status: 'AVAILABLE' as const,
+  };
+  const anterior: Inventario = { catalogoId: catalogo.catalogId, grupoId: catalogo.groupId,
+    categorias: [{ id: doces.id, nome: doces.name, status: 'AVAILABLE', itens: [pendente] }] };
+  const executar = () => capturarCatalogDetalhado(origem, t.ler, undefined, anterior);
+  return { t, doces, lista, caminho, detalhe, pendente, anterior, executar };
+}
+
+describe('Divergência documental da V1 sem ocorrência comercial', () => {
+  it('preserva 130 vendas e uma única pendência sem nome em 20 categorias e 153 caminhos', async () => {
+    const { t, doces, lista, anterior, executar } = comPendencia();
+    const grupos = Array.from({ length: 19 }, (_, i) => ({
+      id: 'c-' + i, name: 'Categoria ' + i, status: 'AVAILABLE' as const, itemsCount: i < 16 ? 7 : 6,
+    }));
+    t.respostas.set(categorias, [...grupos, doces]);
+    let n = 1000;
+    for (const c of grupos) {
+      const itens: Inventario['categorias'][number]['itens'] = [];
+      const items = Array.from({ length: c.itemsCount }, () => {
+        const item = { ...t.simples.item, id: id(++n), categoryId: c.id, productId: id(2000 + n),
+          price: { value: 10 }, contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: id(10000 + n) }] };
+        const produto = { id: item.productId, name: 'Nome ' + n };
+        t.respostas.set(flat(n), { ...t.simples, item, products: [produto] });
+        itens.push({ id: item.id, produtoId: produto.id, nomeProduto: produto.name, nome: null,
+          itemContextoId: item.contextModifiers[0].itemContextId, status: c.status, codigoExterno: null });
+        return item;
+      });
+      anterior.categorias.push({ id: c.id, nome: c.name, status: c.status, itens });
+      t.respostas.set(base + '/categories/' + c.id + '/items', { categoryId: c.id, items });
+    }
+    const r = await executar();
+    expect(t.ler).toHaveBeenCalledTimes(153);
+    expect(new Set(t.ler.mock.calls.flat())).toHaveLength(153);
+    expect(r.inventario.categorias.flatMap(c => c.itens)).toHaveLength(131);
+    expect(r.inventario.categorias.at(-1)).toEqual(anterior.categorias[0]);
+    expect(r.ofertas).toHaveLength(130);
+    expect(r.ofertas.every(o => o.itemId !== id(70) && o.preco === 10)).toBe(true);
+    expect(r.envelope.categorias.at(-1)?.divergencia?.products).toEqual(lista.products);
+    expect(r.envelope.categorias.at(-1)?.detalhes[0].products[0]).not.toHaveProperty('name');
+    const copia = lerProjecaoCardapio(r.envelope.origem, JSON.parse(JSON.stringify(r.envelope)));
+    if (copia.versao !== 2) throw Error('Esperada V2');
+    expect(copia.ofertas).toEqual(r.ofertas);
+    expect(validarCoberturaDetalhada(r.inventario, copia.captura, copia.ofertas, anterior)).toBe(true);
+    expect(validarCoberturaDetalhada(r.inventario, copia.captura, copia.ofertas)).toBe(false);
+    expect(validarCoberturaDetalhada(r.inventario, copia.captura, copia.ofertas.slice(1), anterior)).toBe(false);
+  });
+  it.each(['sem referência', 'outro grupo', 'contexto', 'com nome', 'outra venda', 'opção', 'produto válido', 'categoria'])
+  ('interrompe divergência não comprovada ou compartilhada · %s', async motivo => {
+    const { t, lista, anterior, caminho, executar, pendente } = comPendencia();
+    if (motivo === 'outro grupo') anterior.grupoId = 'outro';
+    if (motivo === 'contexto') pendente.itemContextoId = id(100);
+    if (motivo === 'com nome') Object.assign(pendente, { nome: 'Outra venda' });
+    if (motivo === 'outra venda') lista.items.push({ ...lista.items[0], id: id(99) });
+    if (motivo === 'opção') Object.assign(lista, { options: [{ id: id(125), productId: id(71) }] });
+    if (motivo === 'produto válido') anterior.categorias[0].itens.push({ ...pendente, id: id(45),
+      itemContextoId: id(46), produtoId: id(71), pendencia: undefined });
+    if (motivo === 'categoria') anterior.categorias[0].id = 'outra';
+    await expect(motivo === 'sem referência' ? t.executar() : executar()).rejects.toThrow();
+    expect(t.ler.mock.calls.at(-1)).toEqual([motivo === 'contexto' ? flat(70) : caminho]);
+  });
+  it.each([true, false])('recusa o ID quando é complemento em outro item, antes ou depois · %s', async antes => {
+    const { t, doces, executar } = comPendencia();
+    if (antes) t.respostas.set(categorias, [categoria, doces]);
+    t.lista.products[2].id = t.detalhe.products[0].id = id(71);
+    t.lista.options[0].productId = t.detalhe.options[0].productId = id(71);
+    await expect(executar()).rejects.toThrow();
+  });
+  it('recusa flat de produto válido sem nome e preço original igual ao efetivo mesmo quando a lista concorda', async () => {
+    for (const nomeAusente of [true, false]) {
+      const t = simular();
+      if (nomeAusente) {
+        Reflect.deleteProperty(t.detalhe.products[1], 'name');
+        Reflect.deleteProperty(t.lista.products[0], 'name');
+      } else {
+        const price = { value: 19, originalValue: 19 };
+        Object.assign(t.lista.items[0], { price });
+        Object.assign(t.detalhe.item, { price });
+      }
+      await expect(t.executar()).rejects.toThrow();
+      expect(t.ler.mock.calls.at(-1)).toEqual([flat(10)]);
+    }
   });
 });

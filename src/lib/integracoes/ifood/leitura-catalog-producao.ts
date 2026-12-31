@@ -42,6 +42,7 @@ type Permissao = z.infer<typeof permissao>;
 /** O vínculo direto exige marca nula explícita nos dois lados. A conexão e o merchant
  * continuam obrigatórios. A autorização específica não é devolvida após uma falha. */
 export interface DependenciasCatalogProducao {
+  anterior?: (cadastro: z.infer<typeof origem>) => Promise<Inventario | null>;
   origem: (destino: z.infer<typeof alvo>) => Promise<unknown>;
   consumirUmaVez: (pedido: Omit<Permissao, 'expiraEm'>) => Promise<unknown>;
   env: Readonly<Record<string, string | undefined>>;
@@ -149,6 +150,8 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvarV
     const solicitado: z.infer<typeof consumoCatalog> = {
       autorizacaoId, operacao: salvar ? 'IMPORTAR_INVENTARIO' : 'LISTAR_CATALOGOS', origem: cadastro,
     };
+    const anterior = salvarV2 && d.anterior ? await d.anterior(cadastro) : null;
+    if (salvarV2 && !anterior) return falha('captura-anterior-indisponivel');
     // A resposta pode se perder após o commit. Só null confirma que o consumo foi recusado.
     fase = 'consumo';
     const retorno = await d.consumirUmaVez(structuredClone(solicitado));
@@ -242,7 +245,7 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvarV
       const detalhado = salvarV2 ? await capturarCatalogDetalhado({
         parceiroId: destino.parceiroId, lojaId: destino.lojaId, marcaId: destino.marcaId,
         merchantId: destino.merchantId, moduloId: cadastro.moduloId,
-      }, consultar, observar) : null;
+      }, consultar, observar, anterior) : null;
       const inventario = detalhado ? detalhado.inventario : await lerInventario(destino.merchantId, consultar, observar);
       const itens = inventario.categorias.flatMap(c => c.itens);
       if (!itens.length) return falha('sem-itens');

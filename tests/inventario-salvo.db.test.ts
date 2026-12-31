@@ -80,9 +80,22 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     return { ctx, alvo, moduloId: modulo.id, gravar, consumir, origem, autorizacaoId };
   }
 
-  it.each(['sucesso','negada','paginada','divergente'])('detalhado · %s, um consumo e nenhuma repetição', async modo => {
-    const { ctx, alvo, moduloId, autorizacaoId } = await cenario();
-    const status = 'AVAILABLE';
+  it('nega a atualização sem captura da mesma origem antes do consumo e do OAuth', async () => {
+    const { ctx, alvo, autorizacaoId } = await cenario();
+    const transporte = vi.fn();
+    const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', DATABASE_URL: url,
+      INTEGRACAO_CHAVE_CIFRAGEM: 'd'.repeat(64), IFOOD_CATALOG_CLIENT_SECRET: 'teste-local' };
+    const r = await executarComandoCatalogProducao(['--parceiro', alvo.parceiroId, '--autorizacao', autorizacaoId],
+      { env, transporte, importarInventario: true, detalhado: true });
+    expect(r).toMatchObject({ codigo: 2, recibo: { motivo: 'captura-anterior-indisponivel' } });
+    expect(transporte).not.toHaveBeenCalled();
+    expect(await ctx.cliente.autorizacaoLeituraCatalog.findFirstOrThrow({ where: { id: autorizacaoId } }))
+      .toMatchObject({ consumidaEm: null });
+  });
+
+  it.each(['sucesso','negada','paginada','divergente','isolada'])('detalhado · %s, um consumo e nenhuma repetição', async modo => {
+    const { ctx, alvo, moduloId, autorizacaoId: primeira, consumir, origem } = await cenario();
+    const status = 'AVAILABLE' as const;
     const categoria = { id: 'pratos', name: 'Pratos sintéticos', status, itemsCount: 1 };
     const item = { id: randomUUID(), productId: randomUUID(), type: 'DEFAULT', categoryId: 'pratos', status,
       price: { value: 21.9, originalValue: 26.9 },
@@ -90,6 +103,26 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     const produto = { id: item.productId, name: 'Prato exemplo', description: 'Descrição comercial', imagePath: 'pasta/prato.jpg' };
     const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', DATABASE_URL: url,
       INTEGRACAO_CHAVE_CIFRAGEM: 'd'.repeat(64), IFOOD_CATALOG_CLIENT_SECRET: 'teste-local' };
+    await consumir();
+    const isolada = modo === 'isolada';
+    const valido = modo === 'sucesso' || isolada;
+    const incerto = { id: randomUUID(), productId: randomUUID(), type: 'DEFAULT', categoryId: 'doces', status,
+      contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: randomUUID() }] };
+    const divergentes = ['Versão A', 'Versão B'].map(name => ({ id: incerto.productId, name }));
+    const antes: Inventario = { catalogoId: 'cardapio', grupoId: null, categorias: [
+      { id: categoria.id, nome: categoria.name, status, itens: [{ id: item.id, nome: null, status, produtoId: produto.id,
+        nomeProduto: produto.name, codigoExterno: null, itemContextoId: item.contextModifiers[0].itemContextId }] },
+    ] };
+    if (isolada) antes.categorias.push({ id: 'doces', nome: 'Doces', status, itens: [{ id: incerto.id, nome: null,
+      status, produtoId: null, nomeProduto: null, codigoExterno: null, itemContextoId: incerto.contextModifiers[0].itemContextId,
+      pendencia: 'PRODUTO_DIVERGENTE' }] });
+    expect(await gravarInventario(origem, primeira, antes, db)).toBe(true);
+    const autorizacaoId = randomUUID();
+    await ctx.cliente.autorizacaoLeituraCatalog.create({ data: {
+      id: autorizacaoId, parceiroId: alvo.parceiroId, moduloId, autorId: 'operador',
+      origemSha256: identificarLeituraCatalog({ autorizacaoId, operacao: 'IMPORTAR_INVENTARIO', origem }),
+      expiraEm: new Date(Date.now() + 60_000),
+    } });
     const caminhos = new Set<string>();
     const transporte = vi.fn(async (p: PedidoHttp) => {
       const r = (corpo: unknown, status = 200, cabecalhos: Record<string, string> = {}) =>
@@ -100,7 +133,11 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
       if (modo === 'negada') return r({}, 403);
       if (modo === 'paginada') return r([], 200, { 'x-next-page': '2' });
       if (p.url.endsWith('/catalogs')) return r([{ catalogId: 'cardapio', context: ['DEFAULT'], status, modifiedAt: 1 }]);
-      if (p.url.endsWith('/categories?includeItems=false')) return r([categoria]);
+      if (p.url.endsWith('/categories?includeItems=false')) return r(isolada
+        ? [categoria, { id: 'doces', name: 'Doces', status, itemsCount: 1 }] : [categoria]);
+      if (isolada && p.url.endsWith('/categories/doces/items')) return r({ categoryId: 'doces', items: [incerto], products: divergentes });
+      if (isolada && p.url.endsWith('/items/' + incerto.id + '/flat')) return r({ item: incerto,
+        products: [{ id: incerto.productId }], optionGroups: [], options: [] });
       if (p.url.endsWith('/categories/pratos/items')) return r({ categoryId: 'pratos', items: [item], products: [produto] });
       if (p.url.endsWith('/items/' + item.id + '/flat')) return r({
         item: modo === 'divergente' ? { ...item, id: randomUUID() } : item, products: [produto],
@@ -111,18 +148,22 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     const executar = () => executarComandoCatalogProducao(['--parceiro', alvo.parceiroId, '--autorizacao', autorizacaoId],
       { env, transporte, importarInventario: true, detalhado: true });
     const resultado = await executar();
-    expect(resultado.codigo, JSON.stringify(resultado.recibo)).toBe(modo === 'sucesso' ? 0 : 1);
+    expect(resultado.codigo, JSON.stringify(resultado.recibo)).toBe(valido ? 0 : 1);
     expect(JSON.stringify(resultado.recibo)).not.toMatch(/teste-local|Prato exemplo|campo-fora-do-contrato|prato.jpg/);
-    const total = ['sucesso','divergente'].includes(modo) ? 4 : 1;
+    const total = isolada ? 6 : ['sucesso','divergente'].includes(modo) ? 4 : 1;
     expect(caminhos.size).toBe(total);
     expect((await executar()).codigo).toBe(2);
     expect(transporte).toHaveBeenCalledTimes(total + 1);
-    expect(await ctx.cliente.inventarioCatalogProducao.count()).toBe(modo === 'sucesso' ? 1 : 0);
-    expect(await ctx.cliente.detalheCatalogProducao.count()).toBe(modo === 'sucesso' ? 1 : 0);
+    expect(await ctx.cliente.inventarioCatalogProducao.count()).toBe(valido ? 2 : 1);
+    expect(await ctx.cliente.detalheCatalogProducao.count()).toBe(valido ? 1 : 0);
     expect(await ctx.cliente.integracaoConexaoModulo.findFirst({ where: { id: moduloId } })).toMatchObject({ estado: 'AUTORIZADO' });
-    if (modo !== 'sucesso') return;
+    if (!valido) return;
     const salvo = await ctx.cliente.detalheCatalogProducao.findFirstOrThrow({});
-    expect(salvo.recibos).toHaveLength(4);
+    expect(salvo.recibos).toHaveLength(total);
+    if (isolada) {
+      expect(salvo.envelope).toMatchObject({ categorias: [{}, { divergencia: { products: divergentes } }] });
+      expect((await lerInventarioSalvo(ctx, moduloId))?.dados.categorias[1]).toEqual(antes.categorias[1]);
+    }
     expect(JSON.stringify(salvo.envelope)).not.toContain('campo-fora-do-contrato');
     expect(JSON.stringify(salvo.envelope)).toContain('pasta/prato.jpg');
     expect(await (await cenario()).ctx.cliente.detalheCatalogProducao.count()).toBe(0);

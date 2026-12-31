@@ -2,9 +2,9 @@ import { isDeepStrictEqual } from 'node:util';
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { ofertaDoInventario } from '@/lib/erp/oferta-inventario';
-import { doParceiro } from '@/lib/erp/tenant';
+import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { identificarLeituraCatalog } from '../ifood/autorizacao-catalog-producao';
-import type { capturarCatalogDetalhado } from '../ifood/captura-catalog-detalhada';
+import { validarCoberturaDetalhada, type capturarCatalogDetalhado } from '../ifood/captura-catalog-detalhada';
 import { lerProjecaoCardapio } from '../ifood/catalog-projecao-cardapio';
 import { esquemaInventario } from '../ifood/inventario-producao';
 import { consumoCatalog, type ReciboCatalog } from '../ifood/leitura-catalog-producao';
@@ -20,11 +20,25 @@ const provas = z.array(z.strictObject({
 // necessário para reprocessar a projeção, nunca campos arbitrários da resposta.
 const permitidos = new Set([
   'versao','origem','parceiroId','lojaId','marcaId','moduloId','merchantId','catalogId','groupId',
-  'categorias','categoria','detalhes','id','itemsCount','itemCount','item','items','itemId','categoryId',
+  'categorias','categoria','divergencia','detalhes','id','itemsCount','itemCount','item','items','itemId','categoryId',
   'status','name','type','description','imagePath','externalCode','productId','products','optionGroups',
   'options','optionIds','optionGroupType','min','max','price','value','originalValue','contextModifiers',
   'catalogContext','itemContextId','optionContextId','parentOptionId',
 ]);
+
+// A atualização detalhada exige o retrato da mesma revisão de app,
+// loja, grant e módulo. Nunca usar outra conexão como referência.
+export async function inventarioAnterior(tx: ClienteDoParceiro, origem: OrigemCatalog) {
+  const moduloId = origem.moduloId;
+  const origemSha256 = identificarLeituraCatalog({ autorizacaoId: moduloId, operacao: 'IMPORTAR_INVENTARIO', origem });
+  const salvo = await tx.inventarioCatalogProducao.findFirst({
+    where: { moduloId, autorizacao: { moduloId, origemSha256, consumidaEm: { not: null }, revogadaEm: null } },
+    orderBy: [{ autorizacao: { consumidaEm: 'desc' } }, { observadoEm: 'desc' }, { autorizacaoId: 'desc' }],
+    select: { dados: true },
+  });
+  const r = esquemaInventario.safeParse(salvo?.dados);
+  return r.success && r.data.categorias.some(c => c.itens.length) ? r.data : null;
+}
 
 export async function gravarDetalheCatalog(
   origem: OrigemCatalog, autorizacaoId: string, dados: Awaited<ReturnType<typeof capturarCatalogDetalhado>>,
@@ -38,19 +52,15 @@ export async function gravarDetalheCatalog(
   const envelope = JSON.stringify(dados.envelope, [...permitidos]);
   const leitura = lerProjecaoCardapio(escopo, JSON.parse(envelope));
   if (leitura.versao !== 2 || !isDeepStrictEqual(leitura.ofertas, dados.ofertas)) return false;
-  const padrao = new Map(leitura.ofertas.filter(o => o.contexto === 'DEFAULT').map(o => [o.itemId.toLowerCase(), o]));
-  const itens = inventario.categorias.flatMap(c => c.itens.map(i => ({ i, c })));
-  if (!itens.length || itens.length !== padrao.size || !itens.every(({ i, c }) => {
-    const o = padrao.get(i.id);
-    return o && !i.pendencia && c.id === o.categoriaId && i.produtoId === o.produtoId.toLowerCase()
-      && i.itemContextoId === o.itemContextId.toLowerCase() && i.status === o.status;
-  })) return false;
+  const itens = inventario.categorias.flatMap(c => c.itens);
   if (!provas.safeParse(recibos).success || new Set(recibos.map(r => r.recurso)).size !== recibos.length
     || recibos.length !== 2 + inventario.categorias.length + itens.length) return false;
   const canonico = JSON.stringify([pedido.operacao, pedido.origem]);
   const origemSha256 = identificarLeituraCatalog(pedido);
   return doParceiro(parceiroId, banco).transacao(async tx => {
     if (!await travarOrigemCatalog(tx, origem)) return false;
+    const anterior = await inventarioAnterior(tx, origem);
+    if (!anterior || !validarCoberturaDetalhada(inventario, JSON.parse(envelope), leitura.ofertas, anterior)) return false;
     // Se a nova identidade romper qualquer decisão ativa, manter a versão
     // servida. Não reatribuir ficha por nome, posição ou código.
     const anteriores = await tx.vinculoInventarioCatalog.findMany({
@@ -59,7 +69,8 @@ export async function gravarDetalheCatalog(
     });
     const assinaturas = new Map(inventario.categorias.flatMap((c, ci) => c.itens.map((i, ii) =>
       [i.id, ofertaDoInventario({ dados: inventario, origemSha256 }, ci + '-' + ii)?.assinatura] as const)));
-    if (anteriores.some(v => v.fichaId && assinaturas.get(v.itemId) !== v.assinatura)) return false;
+    const pendentes = new Set(itens.filter(i => i.pendencia).map(i => i.id));
+    if (anteriores.some(v => v.fichaId && (pendentes.has(v.itemId) || assinaturas.get(v.itemId) !== v.assinatura))) return false;
     const [r] = await tx.sql<{ ok: boolean }>`SELECT erp_gravar_detalhe_catalog(
       ${parceiroId}, ${autorizacaoId}, ${canonico}, ${JSON.stringify(inventario)}::jsonb,
       ${envelope}::jsonb, ${JSON.stringify(recibos)}::jsonb) AS ok
