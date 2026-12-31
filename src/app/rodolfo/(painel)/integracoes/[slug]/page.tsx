@@ -69,13 +69,13 @@ export default async function IntegracoesDoParceiroNoNivel1(
     const consulta = consultas.get(moduloId);
     if (!consulta) return null;
     const { decisao, importar, inventario, anterior, autorizacao } = consulta;
-    const comando = inventario ? 'integracao:importar-inventario' : 'integracao:conferir-catalog-producao';
+    const comando = inventario ? 'integracao:importar-inventario-detalhado' : 'integracao:conferir-catalog-producao';
     const loja = [c.nomeExterno, c.loja.nome, c.marca?.nome, c.idCurto && 'iFood ' + c.idCurto, c.idExterno].filter(Boolean).join(' · ');
     return (
       <div className="space-y-2 text-[13px] text-suave">
         {autorizacao ? (
           <>
-            <p>{inventario ? 'Importação autorizada até' : 'Uma consulta autorizada até'} {QUANDO.format(autorizacao.expiraEm)} (horário de Brasília). Execute uma vez no console privado do worker em /app.</p>
+            <p>{inventario ? 'Importação detalhada de itens, preços e complementos autorizada até' : 'Uma consulta autorizada até'} {QUANDO.format(autorizacao.expiraEm)} (horário de Brasília). Execute uma vez no console privado do worker em /app.</p>
             <code className="block select-all break-all rounded-md bg-campo p-2 text-texto">
               {`sh -c '. ./scripts/exportar-segredos.sh && npm run ${comando} -- --parceiro ${parceiro.id} --autorizacao ${autorizacao.id}'`}
             </code>

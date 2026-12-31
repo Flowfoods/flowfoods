@@ -19,13 +19,18 @@ const origem = z.strictObject({
   parceiroId: segmento, lojaId: segmento, marcaId: segmento.nullable(), moduloId: segmento,
   merchantId: uuid, catalogId: segmento, groupId: segmento.nullable(),
 });
-const dinheiro = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER / 100);
+const dinheiro = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER / 100)
+  .refine(v => Math.round(v * 100) / 100 === v);
+const preco = z.looseObject({ value: dinheiro.nullish(), originalValue: dinheiro.nullish() })
+  .refine(p => p.originalValue == null || (p.value != null && p.originalValue > p.value));
+const codigo = z.union([texto, z.literal('')]).nullish();
 const comercial = z.looseObject({
-  price: z.looseObject({ value: dinheiro, originalValue: dinheiro.nullish() }).nullish(),
-  externalCode: texto.nullish(), status: statusCatalog.optional(),
+  price: preco.nullish(),
+  externalCode: codigo, status: statusCatalog.optional(),
 });
 const modificador = comercial.extend({
   catalogContext: z.enum(['DEFAULT', 'WHITELABEL', 'INDOOR']), itemContextId: uuid.optional(), optionContextId: uuid.optional(),
+  parentOptionId: uuid.nullish(),
 });
 const venda = comercial.extend({
   id: uuid, productId: uuid, name: texto.nullish(), status: statusCatalog,
@@ -34,7 +39,7 @@ const venda = comercial.extend({
 const referencia = z.looseObject({ id: uuid, min: z.int().nonnegative().optional(), max: z.int().nonnegative().optional() });
 const produto = z.looseObject({
   id: uuid, name: texto, description: z.string().max(4000).nullish(),
-  imagePath: z.string().min(1).max(2048).nullish(), externalCode: texto.nullish(),
+  imagePath: z.string().max(2048).nullish(), externalCode: codigo,
   optionGroups: z.array(referencia).max(500).nullish(),
 });
 const grupo = referencia.extend({
@@ -87,11 +92,11 @@ function indexar<T extends { id: string }>(lista: T[]) {
 
 function dadosDaVenda(v: Venda, p: Produto, contexto?: Modificador) {
   // O preço de outro contexto não comprova o preço original desta ocorrência.
-  const preco = contexto?.price ?? v.price;
+  const preco = contexto?.price === undefined ? v.price : contexto.price;
   return {
     produtoId: p.id, nome: v.name ?? p.name, nomeProduto: p.name,
-    descricao: p.description ?? null, imagem: p.imagePath ?? null,
-    codigoExterno: contexto?.externalCode ?? v.externalCode ?? null,
+    descricao: p.description?.trim() ? p.description : null, imagem: p.imagePath?.trim() ? p.imagePath : null,
+    codigoExterno: (contexto?.externalCode ?? v.externalCode) || null,
     statusBase: v.status, status: contexto?.status ?? v.status,
     preco: preco?.value ?? null, original: preco?.originalValue ?? null,
   };

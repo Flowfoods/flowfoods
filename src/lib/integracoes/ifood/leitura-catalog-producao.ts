@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { capturarCatalogDetalhado } from './captura-catalog-detalhada';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { REFERENCIA_CATALOG as segredo } from '../core/campos';
@@ -81,6 +83,14 @@ export async function conferirCatalogProducao(entrada: Pedido, d: DependenciasCa
   return executar(entrada, d, null);
 }
 
+type Detalhado = Awaited<ReturnType<typeof capturarCatalogDetalhado>>;
+export type ReciboCatalog = { recurso: string; resposta: string; http: number; inicio: string };
+type SalvarDetalhado = (cadastro: z.infer<typeof origem>, autorizacaoId: string, dados: Detalhado, recibos: ReciboCatalog[]) => Promise<boolean>;
+
+export function importarCatalogDetalhado(entrada: Pedido, d: DependenciasCatalogProducao, gravar: SalvarDetalhado) {
+  return executar(entrada, d, null, gravar);
+}
+
 type SalvarInventario = (cadastro: z.infer<typeof origem>, autorizacaoId: string, dados: Inventario) => Promise<boolean>;
 
 // Não serializar a exceção, chaves desconhecidas, índices, IDs, campos livres ou o corpo HTTP.
@@ -109,7 +119,10 @@ export function importarCatalogProducao(entrada: Pedido, d: DependenciasCatalogP
 }
 
 // A seleção de operação é feita pelo comando, nunca pelo conteúdo recebido do iFood.
-async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar: SalvarInventario | null) {
+async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvarV1: SalvarInventario | null, salvarV2?: SalvarDetalhado) {
+  const salvar = salvarV1 ?? salvarV2;
+  const recibos: ReciboCatalog[] = [];
+  const sha = (valor: string) => createHash('sha256').update(valor).digest('hex');
   const leitura: { http: number | null; inicioGet: string | null; duracaoMs: number | null } = {
     http: null, inicioGet: null, duracaoMs: null,
   };
@@ -120,7 +133,8 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
   let recebida = false;
   const falha = (motivo: string, codigo: 1 | 2 = fase === 'preparo' ? 2 : 1) => ({
     codigo,
-    recibo: { estado: codigo === 2 ? 'RECUSADA' : 'INCONCLUSIVA', motivo, ...leitura, catalogos: null },
+    recibo: { estado: codigo === 2 ? 'RECUSADA' : 'INCONCLUSIVA', motivo, ...leitura, catalogos: null,
+      ...(salvarV2 && fase === 'consulta' && { versao: 2, etapa, consultas, recibos }) },
   });
   try {
     const { autorizacaoId, ...destino } = pedido.parse(entrada);
@@ -182,6 +196,11 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
         leitura.duracaoMs = z.int().nonnegative().parse(agora() - desde);
       });
       leitura.http = z.int().min(100).max(599).parse(resposta.status);
+      if (salvarV2) {
+        // Não guardar OAuth, cabeçalhos, URL ou o corpo não validado.
+        recibos.push({ recurso: sha(esperada), resposta: sha(resposta.corpo),
+          http: leitura.http, inicio: new Date(inicio).toISOString() });
+      }
       if (salvar && leitura.http === 200 && (/rel\s*=\s*"?next\b/i.test(resposta.cabecalhos.link ?? '')
         || resposta.cabecalhos['x-next-page'] || resposta.cabecalhos['x-next-cursor'])) {
         paginada = true;
@@ -200,7 +219,7 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
     if (salvar) {
       const repetidos = new Set<string>();
       let produtosDivergentes = 0;
-      const inventario = await lerInventario(destino.merchantId, async caminho => {
+      const consultar = async (caminho: string) => {
         const rota = caminho.slice(raiz.length);
         etapa = rota === '/catalogs' ? 'catalogos' : rota.startsWith('/catalogs/') ? 'categorias'
           : rota.startsWith('/categories/') ? 'itens' : 'detalhe';
@@ -215,17 +234,31 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvar:
         if (!resposta.ok || resposta.status !== 200) throw new Error('Leitura de inventário inconclusiva.');
         recebida = true;
         return resposta.dados;
-      }, campo => {
+      };
+      const observar = (campo: string) => {
         if (campo === 'produtoDivergente') produtosDivergentes++;
         else repetidos.add(campo);
-      });
+      };
+      const detalhado = salvarV2 ? await capturarCatalogDetalhado({
+        parceiroId: destino.parceiroId, lojaId: destino.lojaId, marcaId: destino.marcaId,
+        merchantId: destino.merchantId, moduloId: cadastro.moduloId,
+      }, consultar, observar) : null;
+      const inventario = detalhado ? detalhado.inventario : await lerInventario(destino.merchantId, consultar, observar);
       const itens = inventario.categorias.flatMap(c => c.itens);
       if (!itens.length) return falha('sem-itens');
       etapa = 'revalidacao';
       if (!await vigente()) return falha('origem-alterada');
       etapa = 'gravacao';
-      if (!await salvar(cadastro, autorizacaoId, inventario)) return falha('gravacao');
+      const ok = detalhado && salvarV2
+        ? await salvarV2(cadastro, autorizacaoId, detalhado, recibos)
+        : await salvarV1?.(cadastro, autorizacaoId, inventario);
+      if (!ok) return falha('gravacao');
+      const ofertas = detalhado?.ofertas.flatMap(i => [i, ...i.opcoes]);
       return { codigo: 0, recibo: { estado: 'IMPORTADO', ...leitura, catalogos: 1, consultas: visitadas.size,
+        ...(detalhado && ofertas && { versao: 2, respostas: sha(JSON.stringify(recibos)),
+          ocorrencias: ofertas.length, opcoes: ofertas.length - detalhado.ofertas.length,
+          precos: ofertas.filter(o => o.preco !== null).length, descricoes: ofertas.filter(o => o.descricao).length,
+          imagens: ofertas.filter(o => o.imagem).length }),
         categorias: inventario.categorias.length, itens: itens.length,
         produtos: new Set(itens.flatMap(i => i.produtoId ? [i.produtoId] : [])).size,
         semProduto: itens.filter(i => !i.produtoId).length,

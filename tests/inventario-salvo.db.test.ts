@@ -80,6 +80,113 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     return { ctx, alvo, moduloId: modulo.id, gravar, consumir, origem, autorizacaoId };
   }
 
+  it.each(['sucesso','negada','paginada','divergente'])('detalhado · %s, um consumo e nenhuma repetição', async modo => {
+    const { ctx, alvo, moduloId, autorizacaoId } = await cenario();
+    const status = 'AVAILABLE';
+    const categoria = { id: 'pratos', name: 'Pratos sintéticos', status, itemsCount: 1 };
+    const item = { id: randomUUID(), productId: randomUUID(), type: 'DEFAULT', categoryId: 'pratos', status,
+      price: { value: 21.9, originalValue: 26.9 },
+      contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: randomUUID() }] };
+    const produto = { id: item.productId, name: 'Prato exemplo', description: 'Descrição comercial', imagePath: 'pasta/prato.jpg' };
+    const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', DATABASE_URL: url,
+      INTEGRACAO_CHAVE_CIFRAGEM: 'd'.repeat(64), IFOOD_CATALOG_CLIENT_SECRET: 'teste-local' };
+    const caminhos = new Set<string>();
+    const transporte = vi.fn(async (p: PedidoHttp) => {
+      const r = (corpo: unknown, status = 200, cabecalhos: Record<string, string> = {}) =>
+        ({ status, corpo: JSON.stringify(corpo), cabecalhos });
+      if (p.metodo === 'POST' && p.url.endsWith('/oauth/token')) return r({ accessToken: 'teste-local', expiresIn: 3600 });
+      if (p.metodo !== 'GET' || caminhos.has(p.url) || !p.url.includes('/merchants/' + alvo.merchantId + '/')) throw Error();
+      caminhos.add(p.url);
+      if (modo === 'negada') return r({}, 403);
+      if (modo === 'paginada') return r([], 200, { 'x-next-page': '2' });
+      if (p.url.endsWith('/catalogs')) return r([{ catalogId: 'cardapio', context: ['DEFAULT'], status, modifiedAt: 1 }]);
+      if (p.url.endsWith('/categories?includeItems=false')) return r([categoria]);
+      if (p.url.endsWith('/categories/pratos/items')) return r({ categoryId: 'pratos', items: [item], products: [produto] });
+      if (p.url.endsWith('/items/' + item.id + '/flat')) return r({
+        item: modo === 'divergente' ? { ...item, id: randomUUID() } : item, products: [produto],
+        optionGroups: [], options: [], extensao: 'campo-fora-do-contrato',
+      });
+      throw Error();
+    });
+    const executar = () => executarComandoCatalogProducao(['--parceiro', alvo.parceiroId, '--autorizacao', autorizacaoId],
+      { env, transporte, importarInventario: true, detalhado: true });
+    const resultado = await executar();
+    expect(resultado.codigo, JSON.stringify(resultado.recibo)).toBe(modo === 'sucesso' ? 0 : 1);
+    expect(JSON.stringify(resultado.recibo)).not.toMatch(/teste-local|Prato exemplo|campo-fora-do-contrato|prato.jpg/);
+    const total = ['sucesso','divergente'].includes(modo) ? 4 : 1;
+    expect(caminhos.size).toBe(total);
+    expect((await executar()).codigo).toBe(2);
+    expect(transporte).toHaveBeenCalledTimes(total + 1);
+    expect(await ctx.cliente.inventarioCatalogProducao.count()).toBe(modo === 'sucesso' ? 1 : 0);
+    expect(await ctx.cliente.detalheCatalogProducao.count()).toBe(modo === 'sucesso' ? 1 : 0);
+    expect(await ctx.cliente.integracaoConexaoModulo.findFirst({ where: { id: moduloId } })).toMatchObject({ estado: 'AUTORIZADO' });
+    if (modo !== 'sucesso') return;
+    const salvo = await ctx.cliente.detalheCatalogProducao.findFirstOrThrow({});
+    expect(salvo.recibos).toHaveLength(4);
+    expect(JSON.stringify(salvo.envelope)).not.toContain('campo-fora-do-contrato');
+    expect(JSON.stringify(salvo.envelope)).toContain('pasta/prato.jpg');
+    expect(await (await cenario()).ctx.cliente.detalheCatalogProducao.count()).toBe(0);
+    await expect(ctx.cliente.detalheCatalogProducao.deleteMany({})).rejects.toThrow();
+    expect((await lerInventarioSalvo(ctx, moduloId))?.dados.categorias[0].itens[0].id).toBe(item.id);
+  }, 30_000);
+
+  it('quatro vínculos resistem à ordem da V2 e identidade alterada não substitui o snapshot', async () => {
+    const { ctx, origem, moduloId, autorizacaoId, consumir } = await cenario();
+    const { cliente, parceiro: { id: parceiroId } } = ctx;
+    const status = 'AVAILABLE' as const;
+    const c = { id: 'pratos', nome: 'Lanches', status };
+    const itens = Array.from({ length: 4 }, (_, n) => ({ id: randomUUID(), produtoId: randomUUID(),
+      itemContextoId: randomUUID(), nome: 'Item ' + n, nomeProduto: 'Produto ' + n, codigoExterno: null, status }));
+    const anterior = { catalogoId: 'cardapio', grupoId: null, categorias: [{ ...c, itens }] };
+    await consumir();
+    expect(await gravarInventario(origem, autorizacaoId, anterior, db)).toBe(true);
+    const ficha = await cliente.fichaTecnica.create({ data: {
+      parceiroId, nome: 'Ficha em uso', tipo: 'PRATO', rendimentoMilesimos: 1000, unidadeRendimento: 'UN',
+    } });
+    await cliente.produtoVenda.create({ data: { parceiroId, nome: 'Produto', fichaId: ficha.id } });
+    for (const i of itens.keys()) {
+      const tela = await carregarRevisao(ctx, moduloId);
+      expect((await confirmarVinculo(ctx, moduloId, { revisao: tela!.revisao, produto: 0,
+        versao: 0, confirmado: true, chave: '0-' + i })).ok).toBe(true);
+    }
+    const antes = await cliente.vinculoInventarioCatalog.findMany({ orderBy: { itemId: 'asc' } });
+    expect(antes).toHaveLength(4);
+    for (const mudou of [false, true]) {
+      const id = randomUUID();
+      const pedido = { autorizacaoId: id, operacao: 'IMPORTAR_INVENTARIO', origem };
+      await cliente.autorizacaoLeituraCatalog.create({ data: {
+        id, parceiroId, moduloId, autorId: 'operador', origemSha256: identificarLeituraCatalog(pedido),
+        expiraEm: new Date(Date.now() + 60_000),
+      } });
+      const ofertas = itens.slice().reverse().map((i, n) => ({
+        item: { id: i.id, name: mudou && !n ? 'Nome alterado' : i.nome, categoryId: c.id, type: 'DEFAULT',
+          productId: i.produtoId, status, price: { value: n + 10 },
+          contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: i.itemContextoId }] },
+        products: [{ id: i.produtoId, name: i.nomeProduto }], options: [], optionGroups: [],
+      }));
+      const transporte = vi.fn(async (p: PedidoHttp) => {
+        const valor = p.metodo === 'POST' ? { accessToken: 'exemplo', expiresIn: 3600 }
+          : p.url.endsWith('/catalogs') ? [{ catalogId: 'cardapio', context: ['DEFAULT'], status, modifiedAt: 1 }]
+          : p.url.includes('/categories?') ? [{ id: c.id, name: c.nome, status, itemsCount: 4 }]
+          : p.url.endsWith('/items') ? { categoryId: c.id, items: ofertas.map(o => o.item), products: ofertas.flatMap(o => o.products) }
+          : ofertas.find(o => p.url.endsWith('/items/' + o.item.id + '/flat'));
+        return { status: 200, cabecalhos: {}, corpo: JSON.stringify(valor) };
+      });
+      const env = { SERVICO_DA_INTEGRACAO: '1', INTEGRACAO_IFOOD_ATIVA: 'true', DATABASE_URL: url,
+        INTEGRACAO_CHAVE_CIFRAGEM: 'd'.repeat(64), IFOOD_CATALOG_CLIENT_SECRET: 'teste-local' };
+      const r = await executarComandoCatalogProducao(['--parceiro', parceiroId, '--autorizacao', id],
+        { env, transporte, importarInventario: true, detalhado: true });
+      expect(r.codigo, JSON.stringify(r.recibo)).toBe(mudou ? 1 : 0);
+      if (mudou) expect(r.recibo).toMatchObject({ motivo: 'gravacao', consultas: 7, etapa: 'gravacao',
+        recibos: expect.arrayContaining([expect.objectContaining({ http: 200 })]) });
+      expect(await cliente.detalheCatalogProducao.count()).toBe(1);
+      expect(await cliente.inventarioCatalogProducao.count()).toBe(2);
+      expect(await cliente.vinculoInventarioCatalog.findMany({ orderBy: { itemId: 'asc' } })).toEqual(antes);
+      const atual = await carregarRevisao(ctx, moduloId);
+      expect(Object.values(atual!.estados).filter(e => e.vinculado !== null)).toHaveLength(4);
+    }
+  }, 60_000);
+
   async function cardapio() {
     const { ctx, moduloId, alvo, origem, consumir, autorizacaoId } = await cenario();
     const { cliente, parceiro: { id: parceiroId } } = ctx;
