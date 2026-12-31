@@ -98,6 +98,12 @@ describe.skipIf(!url)('Itens pausados do parceiro no PostgreSQL descartável', (
       expect(grade.selecionada).toBe(vitrines[0].chave);
       expect(grade.cobertura).toBe('itens');
       expect(grade.linhas.map(l => l.nome).sort()).toEqual(['Oferta ativa', 'Prato do dia', 'Suco', 'Água'].sort());
+      expect(grade.linhas.find(l => l.nome === 'Suco')).toMatchObject({
+        contexto: 'Contexto não confirmado', pausas: ['categoria'], pendente: true,
+      });
+      expect(grade.linhas.find(l => l.nome === 'Água')).toMatchObject({
+        contexto: 'Contexto ambíguo', pausas: ['categoria', 'item'], pendente: true,
+      });
       expect(new Set(grade.linhas.map(l => l.chave)).size).toBe(4);
       for (const linha of grade.linhas) expect(linha.financeiro).toBeNull();
       const texto = JSON.stringify(grade);
