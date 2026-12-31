@@ -669,6 +669,7 @@ model ParceiroFlow {
   erpAutorizacoesCatalog     AutorizacaoLeituraCatalog[]
   erpInventariosCatalog      InventarioCatalogProducao[]
   erpVinculosInventarioCatalog VinculoInventarioCatalog[]
+  erpOcorrenciasCatalogFicha OcorrenciaCatalogFicha[]
   erpIntegracaoExecucoes      IntegracaoExecucao[]
   erpIntegracaoPayloads       IntegracaoPayload[]
   erpIntegracaoSnapshots      IntegracaoSnapshot[]
@@ -745,6 +746,7 @@ enum Conservacao {
 
 // N3: a loja/unidade, onde a operação acontece. Pertence a um parceiro (N2).
 model Loja {
+  ocorrenciasCatalogFicha OcorrenciaCatalogFicha[]
   id         String       @id @default(cuid())
   parceiroId String
   parceiro   ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
@@ -1551,6 +1553,7 @@ model SubsecaoFicha {
 }
 
 model FichaTecnica {
+  ocorrenciasCatalogFicha OcorrenciaCatalogFicha[]
   id                     String         @id @default(cuid())
   parceiroId             String
   parceiro               ParceiroFlow   @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
@@ -3860,6 +3863,7 @@ model AutorizacaoLeituraCatalog {
 
 // Uma captura imutável por autorização consumida, sem payload bruto ou referências a fichas.
 model InventarioCatalogProducao {
+  ocorrenciasCatalogFicha OcorrenciaCatalogFicha[]
   parceiroId    String
   moduloId      String
   autorizacaoId String
@@ -3898,6 +3902,59 @@ model VinculoInventarioCatalog {
   @@id([parceiroId, moduloId, itemId, versao])
   @@index([parceiroId, produtoId], map: "VIC_produto_idx")
   @@index([parceiroId, fichaId], map: "VIC_ficha_idx")
+}
+
+// Decisão imutável por ocorrência de item ou complemento. A ficha de finalização
+// é a identidade comum. Os preços e as fotos pertencem à versão comercial.
+model OcorrenciaCatalogFicha {
+  parceiroId        String
+  moduloId          String
+  autorizacaoId     String
+  lojaId            String
+  marcaId           String?
+  merchantId        String
+  catalogoId        String
+  grupoCatalogoId   String?
+  categoriaId       String
+  itemId            String
+  produtoItemId     String
+  itemContextoId    String
+  contexto          String
+  grupoId           String?
+  opcaoId           String?
+  opcaoContextoId   String?
+  produtoId         String
+  chave             String
+  versao            Int
+  revisao           String
+  envio             String
+  acao              String
+  nome              String
+  descricao         String?
+  codigoExterno     String?
+  preco             Decimal? @db.Decimal(16, 2)
+  precoOriginal     Decimal? @db.Decimal(16, 2)
+  estado            String
+  fichaId           String?
+  fichaNome         String?
+  fichaRevisao      String?
+  composicao        String?
+  porcaoMg          Int?
+  motivo            String?
+  fotoHash          String?
+  fotoMime          String?
+  foto              Bytes?
+  miniatura         Bytes?
+  autorId           String
+  autorNome         String
+  criadoEm          DateTime @default(now()) @db.Timestamptz(3)
+  parceiro          ParceiroFlow @relation(fields: [parceiroId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "OCF_parceiro_fk")
+  inventario        InventarioCatalogProducao @relation(fields: [parceiroId, moduloId, autorizacaoId], references: [parceiroId, moduloId, autorizacaoId], onDelete: Restrict, onUpdate: Restrict, map: "OCF_inventario_fk")
+  ficha             FichaTecnica? @relation(fields: [parceiroId, fichaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "OCF_ficha_fk")
+  loja              Loja @relation(fields: [parceiroId, lojaId], references: [parceiroId, id], onDelete: Restrict, onUpdate: Restrict, map: "OCF_loja_fk")
+
+  @@id([parceiroId, moduloId, chave, versao])
+  @@index([parceiroId, fichaId], map: "OCF_ficha_idx")
 }
 
 // INT-1.6: controle global do serviço, sem segredo nem relação navegável para tenant.

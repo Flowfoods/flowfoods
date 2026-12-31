@@ -1,0 +1,221 @@
+import { JPG_LIMPO, PNG_LIMPO } from './erp-fotos-teste';
+import { createHash, randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
+import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
+import { revisarOcorrencias, registrarOcorrencia } from '@/lib/erp/ocorrencias-catalog';
+import { gravarInventario } from '@/lib/integracoes/core/inventario-salvo';
+import { identificarLeituraCatalog, consumirLeituraCatalog } from '@/lib/integracoes/ifood/autorizacao-catalog-producao';
+import { buscarOrigemCatalogProducao } from '@/lib/integracoes/ifood/origem-catalog-producao';
+import { criarAppCatalog, criarLojaCatalog, criarVinculoCatalog, limparCenarioCatalog } from './ifood-catalog-producao-apoio';
+import { perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+
+const teste = vi.hoisted(() => ({ db: null as PrismaClient | null }));
+vi.mock('@/lib/erp/base', () => ({ baseDoErp: () => teste.db }));
+vi.mock('@/lib/db', async original => {
+  const modulo = await original<typeof import('@/lib/db')>();
+  return { ...modulo, get prisma() { return modulo.travarTenant(teste.db!); } };
+});
+const url = process.env.ERP_DB_TESTE;
+const porcao = { porcaoMg: 20000, composicao: 'Bacon em tiras, uma porção', equivalenciaConferida: true };
+const criar = { ...porcao, acao: 'CRIAR' };
+const status = 'AVAILABLE' as const;
+
+describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas', () => {
+  let db: PrismaClient, perfil: PerfilDoBanco, app: Awaited<ReturnType<typeof criarAppCatalog>>;
+  const parceiros: string[] = [];
+  beforeAll(async () => {
+    if (!['localhost', '127.0.0.1'].includes(new URL(url!).hostname)) throw new Error('Somente banco local de teste.');
+    db = new PrismaClient({ datasources: { db: { url } } });
+    teste.db = db;
+    perfil = await perfilDoBanco(db);
+    app = await criarAppCatalog(db);
+  });
+  afterAll(async () => {
+    if (!db) return;
+    try { await limparCenarioCatalog(db, perfil, parceiros, app?.id); } finally { await db.$disconnect(); }
+  }, 60_000);
+
+  async function vitrine(loja: Awaited<ReturnType<typeof criarLojaCatalog>>, preco = 4.5) {
+    const { parceiroId, cliente, lojaId } = loja;
+    const { alvo, modulo: { id: moduloId } } = await criarVinculoCatalog(loja, app, { nomeMarca: randomUUID() });
+    const origem = await buscarOrigemCatalogProducao(alvo, db);
+    if (!origem) throw new Error('Origem inválida');
+    const autorizacaoId = randomUUID(), operacao = 'IMPORTAR_INVENTARIO';
+    const pedido = { autorizacaoId, operacao, origem };
+    await cliente.autorizacaoLeituraCatalog.create({ data: {
+      id: autorizacaoId, parceiroId, moduloId, autorId: 'operador', origemSha256: identificarLeituraCatalog(pedido),
+      expiraEm: new Date(Date.now() + 60_000),
+    } });
+    expect(await consumirLeituraCatalog(pedido, db)).not.toBeNull();
+    const id = randomUUID(), produtoId = randomUUID(), grupoId = randomUUID();
+    const categoriaId = randomUUID(), itemContextoId = randomUUID();
+    const item = { id, produtoId, itemContextoId, status, nome: 'Sanduíche', nomeProduto: 'Sanduíche', codigoExterno: null };
+    const categoria = { id: categoriaId, nome: 'Lanches', status, itens: [item] };
+    expect(await gravarInventario(origem, autorizacaoId, { catalogoId: 'cat', grupoId: null, categorias: [categoria] }, db)).toBe(true);
+    const ctx: ContextoDoParceiro = {
+      sessao: { userId: 'operador', autorNome: 'Revisão sintética' }, alcance: ALCANCE_FLOWFOODS,
+      parceiro: await db.parceiroFlow.findUniqueOrThrow({ where: { id: parceiroId } }), cliente, podeEscrever: true, bloqueio: null,
+    };
+    const options = ['Bacon', 'Bacon duplo', 'Sem cebola', 'Bacon'].map(name => ({
+      id: randomUUID(), name, status, productId: randomUUID(), price: { value: preco },
+      contextModifiers: [{ catalogContext: 'DEFAULT', optionContextId: randomUUID() }],
+    }));
+    const detalhe = {
+      item: { id, type: 'DEFAULT', productId: produtoId, categoryId: categoriaId, status,
+        contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: itemContextoId }] },
+      products: [{ id: produtoId, name: item.nome, imagePath: 'imagens/lanche.png', optionGroups: [{ id: grupoId }] },
+        ...options.map(o => ({ id: o.productId, name: o.name }))],
+      options, optionGroups: [{ id: grupoId, name: 'Extras', status, optionGroupType: 'OFFER_UNIT', optionIds: options.map(o => o.id) }],
+    };
+    const envelope = { versao: 2, origem: { parceiroId, lojaId, moduloId, marcaId: alvo.marcaId,
+      merchantId: alvo.merchantId, catalogId: 'cat', groupId: null },
+    categorias: [{ categoria: { id: categoriaId, name: 'Lanches', status }, detalhes: [detalhe] }] };
+    const fonte = { autorizacaoId, envelope };
+    const consultar = () => revisarOcorrencias(ctx, moduloId, fonte);
+    const tela = await consultar();
+    if (!tela) throw new Error('Revisão não disponível');
+    const escolher = (i: number, dados: object, versao = 0) =>
+      ({ revisao: tela.revisao, chave: tela.linhas[i].chave, versao, ...dados });
+    const confirmar = (i: number, dados: object, versao = 0) => registrarOcorrencia(ctx, moduloId, fonte, escolher(i, dados, versao));
+    return { ctx, fonte, tela, consultar, confirmar, escolher, moduloId, detalhe };
+  }
+
+  it('cria uma única ficha incompleta, exige equivalência e preserva os preços de cada ocorrência', async () => {
+    const loja = await criarLojaCatalog(db, parceiros);
+    const a = await vitrine(loja), b = await vitrine(loja, 0);
+    const { cliente } = loja;
+    const repetido = await Promise.all([a.confirmar(1, criar), a.confirmar(1, criar)]);
+    expect(repetido.every(r => r.ok)).toBe(true);
+    expect(await cliente.fichaTecnica.count()).toBe(1);
+    const ficha = await cliente.fichaTecnica.findFirstOrThrow({ include: { itens: true } });
+    expect(ficha.itens).toEqual([]);
+    const vincular = { ...porcao, acao: 'VINCULAR', fichaId: ficha.id, fichaRevisao: (await b.consultar())!.candidatas[0].fichaRevisao };
+    expect((await b.confirmar(1, vincular)).ok).toBe(true);
+    expect((await a.confirmar(2, { ...vincular, porcaoMg: 40000, motivo: 'Porção distinta' })).ok).toBe(false);
+    expect((await a.confirmar(4, { ...vincular, composicao: 'Outro ingrediente' })).ok).toBe(false);
+    expect((await a.confirmar(2, { ...criar, porcaoMg: 40000 })).ok).toBe(true);
+    expect((await a.confirmar(3, { acao: 'MONTAGEM', motivo: 'Retirada sem consumo próprio' })).ok).toBe(true);
+    expect(await cliente.fichaTecnica.count()).toBe(2);
+    const linhas = (await a.consultar())!.linhas;
+    expect(linhas).toHaveLength(5);
+    expect(linhas[1]).toMatchObject({ fichaId: ficha.id, incompleta: true, versao: 1, preco: 4.5 });
+    expect(linhas[2].fichaId).not.toBe(ficha.id);
+    expect(linhas[3]).toMatchObject({ fichaId: null, montagem: true });
+    expect(linhas[4]).toMatchObject({ fichaId: null, versao: 0 });
+    expect((await b.consultar())!.linhas[1]).toMatchObject({ fichaId: ficha.id, preco: 0 });
+    expect((await a.confirmar(1, { acao: 'REMOVER', motivo: 'Revisão manual' }, 1)).ok).toBe(true);
+    expect((await a.consultar())!.linhas[1].fichaId).toBeNull();
+    expect((await b.consultar())!.linhas[1].fichaId).toBe(ficha.id);
+    expect(await cliente.ocorrenciaCatalogFicha.count()).toBe(5);
+    expect(await cliente.fichaTecnica.count()).toBe(2);
+    expect((await a.confirmar(1, criar)).ok).toBe(false);
+    expect(linhas[1]).toMatchObject({ principal: 'Sanduíche', grupo: 'Extras', opcaoId: a.detalhe.options[0].id });
+    expect(linhas[1].opcaoId).not.toBe(linhas[4].opcaoId);
+    expect((await b.consultar())!.candidatas.find(f => f.id === ficha.id)).toMatchObject({ porcaoMg: 20000, composicao: porcao.composicao });
+    const maior = { ...criar, nomeInterno: 'Bacon 40 g', porcaoMg: 40000 };
+    expect((await a.confirmar(4, maior)).ok).toBe(false);
+    expect((await a.confirmar(4, { ...maior, motivo: 'Homônimo com porção diferente' })).ok).toBe(true);
+    const extra = await cliente.ocorrenciaCatalogFicha.findFirstOrThrow({ where: { chave: linhas[4].chave } });
+    expect(extra).toMatchObject({ nome: 'Bacon', fichaNome: 'Bacon 40 g', porcaoMg: 40000 });
+    expect(extra.fichaId).not.toBe(ficha.id);
+    a.detalhe.options[0].price.value = 4.575;
+    expect(await a.consultar()).toBeNull();
+  });
+
+  it('bloqueia outra rede, vitrine, captura, catálogo ou contexto e uma revisão sem permissão', async () => {
+    const l = await criarLojaCatalog(db, parceiros), outra = await criarLojaCatalog(db, parceiros);
+    const a = await vitrine(l), b = await vitrine(outra);
+    const envio = a.escolher(1, criar);
+    expect((await registrarOcorrencia(b.ctx, a.moduloId, a.fonte, envio)).ok).toBe(false);
+    expect((await registrarOcorrencia(a.ctx, a.moduloId, b.fonte, envio)).ok).toBe(false);
+    expect((await registrarOcorrencia({ ...a.ctx, podeEscrever: false }, a.moduloId, a.fonte, envio)).ok).toBe(false);
+    expect((await registrarOcorrencia(a.ctx, a.moduloId, { ...a.fonte, autorizacaoId: randomUUID() }, envio)).ok).toBe(false);
+    expect((await a.confirmar(1, { ...criar, equivalenciaConferida: false })).ok).toBe(false);
+    expect((await a.confirmar(0, { acao: 'MONTAGEM', motivo: 'Sem ficha' })).ok).toBe(false);
+    expect((await b.confirmar(1, criar)).ok).toBe(true);
+    const fichaId = (await b.consultar())!.linhas[1].fichaId;
+    expect((await a.confirmar(1, { ...porcao, acao: 'VINCULAR', fichaId, fichaRevisao: (await b.consultar())!.candidatas[0].fichaRevisao })).ok).toBe(false);
+    a.fonte.envelope.origem.catalogId = 'outra';
+    expect((await a.confirmar(1, criar)).ok).toBe(false);
+    a.fonte.envelope.origem.catalogId = 'cat';
+    a.detalhe.options[0].contextModifiers[0].optionContextId = randomUUID();
+    expect((await a.confirmar(1, criar)).ok).toBe(false);
+    expect(await l.cliente.ocorrenciaCatalogFicha.count()).toBe(0);
+    expect(await l.cliente.fichaTecnica.count()).toBe(0);
+  });
+
+  it('separa o salão sem prova, mantém item e opções padrão e rejeita gravação fora da captura', async () => {
+    const loja = await criarLojaCatalog(db, parceiros), a = await vitrine(loja);
+    const itemContextId = randomUUID(), optionContextId = randomUUID();
+    a.detalhe.item.contextModifiers.push({ catalogContext: 'INDOOR', itemContextId });
+    a.detalhe.options[0].contextModifiers.push({ catalogContext: 'INDOOR', optionContextId });
+    const mista = await a.consultar();
+    expect(mista?.linhas).toEqual(a.tela.linhas);
+    expect(mista?.pendencias).toEqual([{
+      itemId: a.detalhe.item.id, categoriaId: a.detalhe.item.categoryId,
+      contexto: 'INDOOR', itemContextoId: itemContextId, nome: 'Sanduíche',
+      complementos: 4, motivo: 'Contexto sem confirmação na captura.',
+    }]);
+    expect(a.tela.pendencias).toEqual([]);
+    expect(mista?.revisao).not.toBe(a.tela.revisao);
+    expect((await a.confirmar(1, criar)).ok).toBe(false);
+    const decisao = { ...a.escolher(1, criar), revisao: mista!.revisao };
+    const gravar = (v: object) => registrarOcorrencia(a.ctx, a.moduloId, a.fonte, v);
+    expect((await gravar({ ...decisao, contexto: 'INDOOR' })).ok).toBe(false);
+    expect((await gravar({ ...decisao, chave: '0'.repeat(64) })).ok).toBe(false);
+    expect((await gravar(decisao)).ok).toBe(true);
+    expect(await loja.cliente.ocorrenciaCatalogFicha.findMany({
+      select: { contexto: true, opcaoContextoId: true },
+    })).toEqual([{ contexto: 'DEFAULT', opcaoContextoId: a.detalhe.options[0].contextModifiers[0].optionContextId }]);
+    a.detalhe.item.contextModifiers[0].itemContextId = randomUUID();
+    expect(await a.consultar()).toBeNull();
+    expect((await gravar(decisao)).ok).toBe(false);
+  });
+
+  it('guarda a foto comercial autorizada por versão, sem trocar receita ou preço', async () => {
+    const loja = await criarLojaCatalog(db, parceiros), a = await vitrine(loja);
+    const foto = (bytes: Uint8Array) => ({ url: 'https://fotos.example.invalid/imagens/lanche.png',
+      bytes, sha256: createHash('sha256').update(bytes).digest('hex') });
+    const fonte = { ...a.fonte, hostDeFotos: 'fotos.example.invalid', foto: foto(PNG_LIMPO) };
+    const salvar = async (f: typeof fonte, acao: object, versao: number) => {
+      const previa = await revisarOcorrencias(a.ctx, a.moduloId, f);
+      if (!previa) return false;
+      return (await registrarOcorrencia(a.ctx, a.moduloId, f, { ...a.escolher(0, acao, versao), revisao: previa.revisao })).ok;
+    };
+    for (const falha of [{ sha256: '0'.repeat(64) }, { url: 'https://fotos.example.invalid.evil/imagens/lanche.png' },
+      { url: 'https://fotos.example.invalid/outra.png' }, foto(new Uint8Array([1, 2, 3]))]) {
+      expect(await salvar({ ...fonte, foto: { ...fonte.foto, ...falha } }, criar, 0)).toBe(false);
+    }
+    expect(await salvar(fonte, { ...criar, composicao: 'Pão e hambúrguer', porcaoMg: 200000 }, 0)).toBe(true);
+    const ficha = await loja.cliente.fichaTecnica.findFirstOrThrow();
+    const fichaId = ficha.id;
+    const nova = { ...fonte, foto: foto(JPG_LIMPO) };
+    const acao = { ...porcao, composicao: 'Pão e hambúrguer', porcaoMg: 200000, acao: 'VINCULAR', fichaId, fichaRevisao: (await a.consultar())!.candidatas[0].fichaRevisao };
+    expect(await salvar(nova, acao, 1)).toBe(true);
+    const versoes = await loja.cliente.ocorrenciaCatalogFicha.findMany({ orderBy: { versao: 'asc' } });
+    expect(versoes.map(v => v.fotoHash)).toEqual([fonte.foto.sha256, nova.foto.sha256]);
+    expect(versoes.every(v => v.miniatura?.length && v.foto?.length && v.fichaId === fichaId)).toBe(true);
+    expect(await loja.cliente.fichaTecnica.findFirstOrThrow()).toEqual(ficha);
+    expect(await loja.cliente.produtoCanal.count()).toBe(0);
+  });
+
+  it('exige justificativa para nomes diferentes e mantém a escolha auditável e imutável', async () => {
+    const loja = await criarLojaCatalog(db, parceiros), a = await vitrine(loja);
+    const ficha = await loja.cliente.fichaTecnica.create({ data: {
+      parceiroId: loja.parceiroId, nome: 'Porção da casa', tipo: 'PRATO', rendimentoMilesimos: 1000, unidadeRendimento: 'UN',
+    } });
+    const acao = { ...porcao, acao: 'VINCULAR', fichaId: ficha.id, fichaRevisao: (await a.consultar())!.candidatas[0].fichaRevisao };
+    expect((await a.confirmar(1, acao)).ok).toBe(false);
+    const motivo = 'Manter nome interno da cozinha';
+    expect((await a.confirmar(1, { ...acao, motivo })).ok).toBe(true);
+    const evento = await loja.cliente.ocorrenciaCatalogFicha.findFirstOrThrow();
+    expect(evento).toMatchObject({ nome: 'Bacon', fichaNome: ficha.nome, motivo, autorId: 'operador', fichaId: ficha.id });
+    await expect(loja.cliente.ocorrenciaCatalogFicha.create({ data: {
+      ...evento, versao: 2, opcaoId: randomUUID(),
+    } })).rejects.toThrow();
+    await expect(loja.cliente.ocorrenciaCatalogFicha.deleteMany({})).rejects.toThrow();
+    await expect(loja.cliente.ocorrenciaCatalogFicha.updateMany({ data: { motivo: 'reescrita' } })).rejects.toThrow();
+  });
+});
