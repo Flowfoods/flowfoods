@@ -4,7 +4,7 @@ import type { CanalVenda } from './canal-campos';
 export const grupos = ['Quebra-cabeças', 'Estrelas', 'Abacaxis', 'Cavalos de batalha'] as const;
 export const dimensoes = ['rede', 'loja', 'vitrine', 'setor', 'subsetor', 'canal', 'dia', 'turno', 'itemId'] as const;
 export type Dimensao = (typeof dimensoes)[number];
-export type Recorte = Partial<Record<Dimensao, readonly string[]>> & { de?: string; ate?: string };
+export type Recorte = Partial<Record<Dimensao, readonly string[]>> & { de?: string; ate?: string; popularidadeBp?: number };
 export type CortesMatriz = { mixBp: number; contribuicao: number };
 
 /** Linha já reconciliada. Preço efetivo, custo histórico e taxa por unidade em centavos.
@@ -20,6 +20,8 @@ export type LinhaEngenharia = Record<Dimensao, string> & {
   taxa: number | null;
   farol: CortesDoFarol | null;
   base: 'ESTIMADA' | 'REALIZADA';
+  situacao?: 'CONCLUIDA' | 'CANCELADA';
+  fichaIncompleta?: boolean;
 };
 
 const inteiro = (n: number | null): n is number => n !== null && Number.isSafeInteger(n) && n >= 0;
@@ -50,7 +52,7 @@ function agrupar(linhas: readonly LinhaEngenharia[], filtro: Recorte) {
     vistos.add(l.id);
     dataDoDia(l.dia);
     // Destacar um item não muda o denominador nem as referências.
-    if (!noRecorte(l, filtro)) continue;
+    if (l.situacao === 'CANCELADA' || !noRecorte(l, filtro)) continue;
 
     const a: Acumulado = agrupados.get(l.itemId) ?? {
       itemId: l.itemId, nome: l.nome, base: l.base, unidades: 0, receita: 0,
@@ -64,7 +66,7 @@ function agrupar(linhas: readonly LinhaEngenharia[], filtro: Recorte) {
       a.nome = l.nome;
     }
     if (!inteiro(l.unidades)) a.motivo = 'Quantidade pendente';
-    else if (!l.versaoFicha?.trim() || !inteiro(l.custo)) a.motivo = 'Custo histórico pendente';
+    else if (l.fichaIncompleta || !l.versaoFicha?.trim() || !inteiro(l.custo)) a.motivo = 'Custo histórico pendente';
     else if (!inteiro(l.preco) || !inteiro(l.taxa)) a.motivo = 'Preço ou taxa pendente';
     else if (l.base !== a.base) a.motivo = 'Bases estimada e realizada misturadas';
     else {
@@ -85,15 +87,18 @@ const somaDasContribuicoes = (itens: readonly Valores[]) => itens.reduce((soma, 
 const REGRA_DE_POPULARIDADE_BP = 7000;
 
 /** Coordenadas para exibição. As decisões abaixo usam as frações exatas. */
-export function cortesClassicos(elegiveis: readonly Valores[]): CortesMatriz | null {
+export function cortesClassicos(elegiveis: readonly Valores[], popularidadeBp = REGRA_DE_POPULARIDADE_BP): CortesMatriz | null {
+  if (!inteiro(popularidadeBp) || popularidadeBp > 10000) throw new RangeError('Confira o percentual de popularidade.');
   const unidades = elegiveis.reduce((n, p) => n + p.unidades, 0);
   return unidades > 0 ? {
-    mixBp: REGRA_DE_POPULARIDADE_BP / elegiveis.length,
+    mixBp: popularidadeBp / elegiveis.length,
     contribuicao: Number(somaDasContribuicoes(elegiveis)) / unidades,
   } : null;
 }
 
 export function calcularMatriz(linhas: readonly LinhaEngenharia[], filtro: Recorte, cortes?: CortesMatriz) {
+  const popularidadeBp = filtro.popularidadeBp ?? REGRA_DE_POPULARIDADE_BP;
+  if (!inteiro(popularidadeBp) || popularidadeBp > 10000) throw new RangeError('Confira o percentual de popularidade.');
   if ((cortes && (!inteiro(cortes.mixBp) || cortes.mixBp > 10000 || !Number.isSafeInteger(cortes.contribuicao))) ||
       (filtro.de && filtro.ate && filtro.de > filtro.ate)) throw new RangeError('Confira os cortes e o período.');
   if (filtro.de) dataDoDia(filtro.de);
@@ -112,7 +117,7 @@ export function calcularMatriz(linhas: readonly LinhaEngenharia[], filtro: Recor
     const margem = saldo(a);
     const popular = cortes
       ? u * 10000n >= BigInt(cortes.mixBp) * todos
-      : u * 10000n * BigInt(elegiveis.length) >= BigInt(REGRA_DE_POPULARIDADE_BP) * todos;
+      : u * 10000n * BigInt(elegiveis.length) >= BigInt(popularidadeBp) * todos;
     const rentavel = cortes ? margem >= BigInt(cortes.contribuicao) * u : margem * todos >= contribuicaoTotal * u;
     const grupo = grupos[(rentavel ? 0 : 2) + (popular ? 1 : 0)];
     const cmv = a.receita > 0 ? { num: BigInt(a.custo) * 10000n, den: BigInt(a.receita) } : null;
@@ -134,6 +139,8 @@ export type PontoEngenharia = ReturnType<typeof calcularMatriz>['pontos'][number
 export function periodoAnterior(
   atual: readonly LinhaEngenharia[], anterior: readonly LinhaEngenharia[], filtro: Recorte, cortes?: CortesMatriz,
 ): ReturnType<typeof calcularMatriz> & { aviso?: string } {
+  atual = atual.filter(l => l.situacao !== 'CANCELADA');
+  anterior = anterior.filter(l => l.situacao !== 'CANCELADA');
   if (!atual.length || !anterior.length) return calcularMatriz([], filtro, cortes);
   if ([...atual, ...anterior].some(l => l.rede !== atual[0].rede)) throw new Error('Redes diferentes.');
   const inicioAtual = atual.reduce((a, x) => Math.min(a, dataDoDia(x.dia)), Infinity);

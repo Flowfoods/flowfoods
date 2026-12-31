@@ -31,6 +31,7 @@ import type { ClienteDoParceiro } from './tenant';
 import { checkVioladoDe, ehDeadlock, ehErroDeUnicidade } from './tenant';
 import { listarHistorico } from './historico';
 import { idsDeFichaPelaBusca } from './busca';
+import { resumirSaude } from './saude-do-cardapio';
 import { cmvDaLista, custoPorCanal, contextoMateriaisDaFicha, materiaisDaFicha, salvarEmbalagensNaTransacao, RecusaDoCanal } from './canais';
 import { filtrosFaixasCmvCanonicos, type FiltroDaFaixaDoCmv } from './cmv-faixas-campos';
 import { classificacaoDaLinha, ErroDeClassificacao, resolverClassificacao, SELECAO_DA_CLASSIFICACAO, travarClassificacao } from './ficha-secoes';
@@ -758,10 +759,22 @@ export async function compensarFotoUnificada(cliente: ClienteDoParceiro, foto: M
   }
 }
 
+/** Identidade estável do recibo de exclusão. Um reenvio do formulário antigo
+ * não pode recriar a ficha. A chave de envio não fica exposta no histórico. */
+export function reciboExclusaoFicha(parceiroId: string, chaveEnvio: string) {
+  return 'fx' + createHash('sha256').update(JSON.stringify([parceiroId, chaveEnvio])).digest('hex').slice(0, 32);
+}
+
 /** A criação reconhece apenas a identidade original; não promete estado/versões atuais. */
 async function reconhecerEnvio(tx: ClienteDoParceiro, chaveEnvio: string, hashEnvio: string): Promise<ResultadoFichaUnificada | null> {
   const anterior = await tx.fichaTecnica.findFirst({ where: { chaveEnvio }, select: { id: true, hashEnvio: true } });
-  if (!anterior) return null;
+  if (!anterior) {
+    const excluida = await tx.historicoAlteracao.findFirst({
+      where: { id: reciboExclusaoFicha(tx.parceiroId, chaveEnvio), entidade: 'FichaTecnica', acao: 'EXCLUIU' },
+      select: { id: true },
+    });
+    return excluida ? { ok: false, erros: { geral: 'A ficha deste envio foi excluída. Abra um novo cadastro.' }, conflito: true } : null;
+  }
   return anterior.hashEnvio === hashEnvio
     ? { ok: true, id: anterior.id, mudou: [], repetido: true }
     : { ok: false, erros: { geral: CONFLITO_DO_ENVIO }, conflito: true };
@@ -940,7 +953,10 @@ function filtroDoBanco(f: FiltrosDeFicha, incompletos: string[], idsDaBusca: str
     ...(f.secao ? { secaoId: f.secao === 'sem' ? null : f.secao } : {}),
     ...(f.secao && f.secao !== 'sem' && f.subsecao ? { subsecaoId: f.subsecao === 'sem' ? null : f.subsecao } : {}),
     ...(f.situacao === 'ativas' ? { ativa: true } : f.situacao === 'desativadas' ? { ativa: false } : {}),
-    ...(f.incompleto ? { itens: { some: { OR: [{ insumo: SEM_PRECO_NEM_COMPRA }, { subfichaId: { in: incompletos } }] } } } : {}),
+    ...(f.incompleto ? { OR: [
+      { itens: { none: {} } },
+      { itens: { some: { OR: [{ insumo: SEM_PRECO_NEM_COMPRA }, { subfichaId: { in: incompletos } }] } } },
+    ] } : {}),
   };
 }
 
@@ -966,7 +982,7 @@ const SELECAO_DA_LISTA = {
  * Página da lista com o total, custo calculado na hora (nunca gravado), em cascata. O filtro do CMV só vale com
  * `verPrecos` (quem não vê preços não pode descobrir o status pela lista que volta).
  */
-export async function listarFichas(cliente: ClienteDoParceiro, filtros: Partial<FiltrosDeFicha> = {}, opcoes: { verPrecos?: boolean } = {}) {
+export async function listarFichas(cliente: ClienteDoParceiro, filtros: Partial<FiltrosDeFicha> = {}, opcoes: { verPrecos?: boolean; comSaude?: boolean } = {}) {
   const verPrecos = opcoes.verPrecos === true;
   const f = filtrosDaFichaPermitidos({ ...FILTROS_DE_FICHA_PADRAO, ...filtros, cmv: filtrosCmvCanonicos(filtros.cmv ?? []), faixasCmv: filtrosFaixasCmvCanonicos(filtros.faixasCmv ?? []) }, verPrecos);
   if (!f.secao || f.secao === 'sem') f.subsecao = null;
@@ -1010,7 +1026,18 @@ export async function listarFichas(cliente: ClienteDoParceiro, filtros: Partial<
       take: FICHAS_POR_PAGINA,
       select: SELECAO_DA_LISTA,
     });
-    const cascata = cascataCmv ?? await custosEmCascata(tx, [], lidas);
+    // Os indicadores acompanham o mesmo recorte em todas as páginas. Quando o CMV já filtrou os
+    // pratos ativos, seus IDs e contas já estão em memória. Fora da página basta ler IDs e custos.
+    const comSaude = verPrecos && opcoes.comSaude === true;
+    let pratos: string[] = [];
+    if (comSaude && f.situacao !== 'desativadas' && f.tipo !== 'PRE_PREPARO') {
+      if (paginas === 1) pratos = lidas.filter(l => l.ativa && l.tipo === 'PRATO').map(l => l.id);
+      else if (idsDoCmv && f.situacao === 'ativas') pratos = idsDoCmv;
+      else pratos = (await tx.fichaTecnica.findMany({
+        where: { AND: [where, { ativa: true, tipo: 'PRATO' }] }, select: { id: true },
+      })).map(l => l.id);
+    }
+    const cascata = cascataCmv ?? await custosEmCascata(tx, pratos, lidas);
     const linhas = lidas.map((l) => ({
       id: l.id,
       classificacao: classificacaoDaLinha(l),
@@ -1027,10 +1054,14 @@ export async function listarFichas(cliente: ClienteDoParceiro, filtros: Partial<
       validades: validadesDaLinha(l),
       consumoImediato: l.consumoImediato,
     }));
-    if (verPrecos && !mapaCmv) mapaCmv = await cmvDaLista(tx, linhas);
-    // Nunca enviar mapas do universo inteiro nem apurar CMV para quem não tem precos.ver.
     const visiveis = new Set(linhas.map(l => l.id));
+    if (verPrecos && !mapaCmv) {
+      const outras = pratos.filter(id => !visiveis.has(id)).map(id => ({ id, tipo: 'PRATO', custo: cascata.custo(id)! }));
+      mapaCmv = await cmvDaLista(tx, [...linhas, ...outras]);
+    }
+    // Nunca enviar mapas do universo inteiro nem apurar CMV para quem não tem precos.ver.
     return { linhas, total, pagina, paginas, filtros: { ...f, pagina }, avisoFiltro,
+      ...(comSaude ? { saude: resumirSaude(pratos.map(id => ({ id, custoCompleto: !custoIncompleto(cascata.custo(id)!) })), mapaCmv!) } : {}),
       ...(verPrecos ? {
         cmv: new Map([...mapaCmv!].filter(([id]) => visiveis.has(id))),
         correspondenciasCmv: new Map([...correspondencias].filter(([id]) => visiveis.has(id))),
@@ -1156,9 +1187,8 @@ export async function obterFicha(cliente: ClienteDoParceiro, id: string, opcoes:
 export type FichaDetalhada = NonNullable<Awaited<ReturnType<typeof obterFicha>>>;
 
 /**
- * F4 — o que a lixeira da lista mostra antes de desativar: onde a ficha é usada. Não existe excluir ficha de vez
- * (o plano não especificou e há produção, estoque e histórico ligados): a lixeira DESATIVA, e esta leitura diz o que
- * continua como está.
+ * Referências exibidas antes de desativar. A exclusão definitiva tem uma
+ * verificação própria em ficha-exclusao.ts, repetida sob trava na gravação.
  */
 export async function lerRemocaoDaFicha(cliente: ClienteDoParceiro, id: string) {
   if (typeof id !== 'string' || !/^[a-z0-9]{1,64}$/i.test(id)) return null;

@@ -4,6 +4,7 @@ import { useContext, useState } from 'react';
 import { CirclePause, Clock3, ShieldAlert } from 'lucide-react';
 import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import { COR } from '@/lib/erp/modulos';
+import { Miniatura } from './miniatura';
 import { PageHeader } from '../../ui/cabecalho';
 import { CAMPO, ROTULO } from '../../ui/campos';
 import { BotaoFiltro } from '../../ui/filtro-popup';
@@ -68,8 +69,10 @@ function Estado({ linha }: { linha: LinhaGrade }) {
   </div>;
 }
 
-export function Disponibilidade({ dados, base, parceiro }: { dados: Grade; base: string; parceiro: string }) {
-  const [f, aplicar] = useState(inicial);
+export function Disponibilidade({ dados, base, parceiro, restritas = false, resumo }: {
+  dados: Grade; base: string; parceiro: string; restritas?: boolean; resumo?: React.ReactNode;
+}) {
+  const [f, aplicar] = useState({ ...inicial, estado: restritas ? 'pausado' : '' });
   const vitrine = dados.vitrines.find(v => v.chave === dados.selecionada);
   const data = dados.observadoEm && new Date(dados.observadoEm);
   const temLeitura = !!(vitrine && dados.cobertura && data && Number.isFinite(data.getTime()));
@@ -90,7 +93,7 @@ export function Disponibilidade({ dados, base, parceiro }: { dados: Grade; base:
           <input id="disponibilidade-busca" className={CAMPO + ' sm:!min-h-11'} type="search" placeholder="Nome do produto"
             value={f.busca} onChange={e => aplicar({ ...f, busca: e.target.value })}/>
         </div>}
-        {!!dados.vitrines.length && <BotaoFiltro id="disp-filtro">
+        {!!dados.vitrines.length && <BotaoFiltro id="disp-filtro" contornado>
           <Opcoes dados={dados} atual={f} aplicar={aplicar}/>
         </BotaoFiltro>}
       </div>
@@ -98,9 +101,12 @@ export function Disponibilidade({ dados, base, parceiro }: { dados: Grade; base:
     <p className="flex items-start gap-2 text-sm text-suave"><ShieldAlert size={18} className="shrink-0" aria-hidden/>
       O cadastro não confirma estoque, horários ou disponibilidade para venda. Por enquanto, o desbloqueio ainda é feito no iFood.
     </p>
+    {resumo}
     {!temLeitura || !data ? <p role="status">{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.'
       : !vitrine ? 'Escolha uma loja e vitrine em Filtro.' : 'Aguardando leitura do catálogo.'}</p> : <>
       <p className="text-sm text-suave">Leitura de {data.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} (Brasília).
+        {!!dados.totalVitrinesLoja && ' Cobertura desta leitura · 1 de ' + dados.totalVitrinesLoja +
+          (dados.totalVitrinesLoja === 1 ? ' vitrine.' : ' vitrines.')}
         {dados.cobertura === 'itens' && ' Complementos não consultados.'}</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div role="status" className="text-sm">{linhas.length} de {dados.linhas.length} no recorte
@@ -116,8 +122,14 @@ export function Disponibilidade({ dados, base, parceiro }: { dados: Grade; base:
       </dl>}
       {linhas.length ? <ul className="divide-y divide-linha rounded-xl border border-linha bg-painel">
         {linhas.map(l => <li key={l.chave} className="grid min-w-0 gap-2 p-4 text-sm sm:grid-cols-2 sm:items-center">
-          <div><strong className="text-base">{l.nome}</strong>
-            <p className="text-suave">{[l.categoria, l.grupo, l.principal, l.contexto].filter(Boolean).join(' · ')}</p>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={'shrink-0 overflow-hidden rounded-full ' + (l.pausas.length ? 'grayscale' : '')}>
+              <Miniatura base={base + '/fichas'} id={l.ficha?.id ?? ''} foto={l.ficha?.foto ?? null}/>
+            </span>
+            <div><strong className="text-base">{l.nome}</strong>
+              <p className="text-suave">{[l.categoria, l.grupo, l.principal, l.contexto].filter(Boolean).join(' · ')}</p>
+              {l.pendente && <p>Identidade em conferência</p>}
+            </div>
           </div>
           <Estado linha={l}/>
         </li>)}

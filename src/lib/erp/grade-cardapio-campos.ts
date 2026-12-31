@@ -3,13 +3,15 @@ import type { ResultadoDoFarol } from './cmv-faixas-campos';
 export type LinhaGrade = {
   chave: string; categoriaId: string; categoria: string; nome: string;
   grupo: string | null; principal: string | null; contexto: string;
+  vinculoDaOferta?: boolean; fotoComercialPendente?: boolean;
   duracao?: string; previsao?: string;
   pausas: string[]; pendente: boolean; descricao: string | null;
   ficha: { id: string; nome: string; foto: string | null } | null;
-  financeiro: { preco: number | null; cmv: string | null; faixa: ResultadoDoFarol['faixa'] } | null;
+  financeiro: { precoOriginal?: number | null; interno?: number | null; cmvOferta?: string | null; preco: number | null; cmv: string | null; faixa: ResultadoDoFarol['faixa'] } | null;
 };
 
 export type Grade = {
+  totalVitrinesLoja?: number;
   vitrines: { chave: string; nome: string }[];
   selecionada: string | null;
   observadoEm: string | null;

@@ -30,7 +30,7 @@ function retornoFuturo(p: Pausa, referencia: number) {
 function linha(p: Pausa, leitura: Loja['observadoEm'], referencia: number) {
   const tipo = p.tipo === 'COMPLEMENTO' ? 'Complemento' : p.tipo === 'ITEM' ? 'Produto' : 'Oferta';
   const futuro = retornoFuturo(p, referencia);
-  const previsao = p.retorno
+  const previsao = p.semInformacao ? 'Retorno a confirmar' : p.retorno
     ? (futuro ? 'Retorno previsto em ' : 'Previsão vencida em ') + horario.format(new Date(p.retorno)) + ' (Brasília)'
     : 'Sem previsão';
   return `<li style="padding:14px;list-style:none">
@@ -69,10 +69,10 @@ function ranking(h: Loja['historico']) {
 <div style="${observacao}">Últimos 7 dias</div></li>`).join(separador) + '</ol>';
 }
 
-function secao(l: Loja, referencia: number, admin: boolean, zero: boolean) {
+function secao(l: Loja, referencia: number, admin: boolean, zero: boolean, recorte = false) {
   const lista = [...l.pausas].sort((a, b) => (b.transicoes ?? -1) - (a.transicoes ?? -1));
   const numero = lista.length === 1 ? '1 pausa' : lista.length + ' pausas';
-  const titulo = admin ? escapar(l.nome) : 'Itens pausados agora';
+  const titulo = admin ? escapar(l.nome) : recorte ? 'Pausas e restrições na captura' : 'Itens pausados agora';
   const parcial = l.cobertura !== 'COMPLETA';
   const aviso = l.cobertura !== 'COMPLETA' ? problemas[l.cobertura] + ' · Conferência pendente'
     : lista.length ? numero + ' no momento' : 'Nenhuma pausa ativa';
@@ -83,7 +83,7 @@ function secao(l: Loja, referencia: number, admin: boolean, zero: boolean) {
 ${lista.length ? '<ul style="list-style:none;margin:0;padding:0;border-top:1px solid #e3dacd">' +
   lista.map(p => linha(p, l.observadoEm, referencia)).join(separador) + '</ul>' : ''}
 </div>`;
-  return atual + (l.historico || (!parcial && !zero) ? ranking(l.historico) : '');
+  return atual + (l.historico || recorte || (!parcial && !zero) ? ranking(l.historico) : '');
 }
 
 const tons = {
@@ -100,8 +100,11 @@ function indicador(rotulo: string, valor: number | string | null, tom: keyof typ
 </div></td>`;
 }
 
-/** Exclusivamente para a prévia em memória. O chamador já validou lojas, pessoa e permissão. */
-export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], admin: boolean, referencia: number) {
+/** Projeção da prévia. O chamador já validou lojas, pessoa e permissão. */
+export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], admin: boolean, referencia: number,
+  recorte?: { vitrine: string; slug: string | null }) {
+  if (recorte && (!/^[a-f0-9]{64}$/.test(recorte.vitrine) || (recorte.slug !== null && !/^[a-z0-9_-]+$/i.test(recorte.slug))))
+    throw new Error('Confira a origem da prévia.');
   const fontes = new Map(dados.lojas.map(l => [l.lojaId, l]));
   const pendentes = autorizadas.filter(id => fontes.get(id)?.cobertura !== 'COMPLETA').length;
   const pausas = dados.lojas.flatMap(l => l.pausas);
@@ -117,12 +120,12 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
   const data = !admin && unica?.observadoEm ? horario.format(new Date(unica.observadoEm)).replace(', ', ' · Atualizado às ') + ' (Brasília)' : dia;
   const visivel = (valor: number) => !valor && pendentes ? null : valor;
   const retornos = n - semPrazo;
-  const cards = indicador(pendentes ? 'Pausados observados' : 'Itens pausados', visivel(n), zero ? 'verde' : 'vermelho')
-    + indicador(vencida ? 'Sem previsão válida' : 'Sem previsão', visivel(semPrazo), zero ? 'verde' : 'laranja')
-    + (pendentes ? indicador('Lojas conferidas', cobertura, 'neutro')
+  const cards = indicador(recorte ? 'Com restrição' : pendentes ? 'Pausados observados' : 'Itens pausados', visivel(n), zero ? 'verde' : 'vermelho')
+    + indicador(recorte ? 'Retorno a confirmar' : vencida ? 'Sem previsão válida' : 'Sem previsão', visivel(semPrazo), zero ? 'verde' : 'laranja')
+    + (recorte ? indicador('Cobertura', 'Parcial', 'neutro') : pendentes ? indicador('Lojas conferidas', cobertura, 'neutro')
       : indicador(retornos === 1 ? 'Retorno previsto' : 'Retornos previstos', retornos, 'verde'));
   const atencao = semPrazo === 1 ? '1 item precisa de atenção.' : semPrazo + ' itens precisam de atenção.';
-  const mensagem = pendentes ? '<strong>Leitura pendente.</strong> ' + (pendentes === 1 ? 'Uma loja aguarda dados.' : pendentes + ' lojas aguardam dados.') +
+  const mensagem = recorte ? 'Esta prévia considera uma vitrine. A captura não confirma o estoque, os horários ou a duração das pausas.' : pendentes ? '<strong>Leitura pendente.</strong> ' + (pendentes === 1 ? 'Uma loja aguarda dados.' : pendentes + ' lojas aguardam dados.') +
     ' Os totais representam apenas o que foi observado.' : semPrazo ? '<strong>' + atencao + '</strong> Confira a reposição e as previsões de retorno.'
       : 'Confira a reposição e acompanhe os retornos programados.';
   const destaque = zero
@@ -130,10 +133,13 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
     : `<div style="border-left:3px solid #9f6409;background:#f8f2e5;padding:13px 14px;color:#704813;border-radius:6px">${mensagem}</div>`;
   const secoes = autorizadas.map(id => {
     const l = fontes.get(id);
-    return l ? secao(l, referencia, admin, zero) : '<p>Uma loja está sem leitura. Conferência pendente.</p>';
+    return l ? secao(l, referencia, admin, zero, !!recorte) : '<p>Uma loja está sem leitura. Conferência pendente.</p>';
   }).join('');
   // O Barney ainda não dispõe da consulta filtrada do parceiro. Não trocar de perfil pelo link.
   const caminho = admin ? '/rodolfo/erp' : '/erp/integracoes/itens-pausados?loja=' + encodeURIComponent(autorizadas[0]);
+  const href = recorte
+    ? (recorte.slug ? '/rodolfo/erp/' + recorte.slug : '/erp') + '/fichas/disponibilidade?vitrine=' + recorte.vitrine + '&amp;estado=pausado'
+    : 'https://erp.invalid' + caminho;
   const acao = admin ? 'Abrir rede no Barney' : zero ? 'Acompanhar no FlowFoods' : 'Revisar e desbloquear no FlowFoods';
   const aviso = admin ? 'A revisão por loja é feita no ERP do parceiro.' : 'Por enquanto, o desbloqueio ainda é feito no iFood.';
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -151,7 +157,7 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>
 <td><strong style="font:700 28px/1 Georgia,serif;letter-spacing:-1px">Flow<span style="color:#bc382e">Foods</span></strong>
 <div style="font-size:12px;color:#61594e">Inteligência de cardápio</div></td>
-<td align="right"><span style="font-size:11px;color:#65594c;background:#f2eee6;padding:6px 10px;border-radius:20px;text-transform:uppercase">Simulação</span></td></tr></table></div>
+<td align="right"><span style="font-size:11px;color:#65594c;background:#f2eee6;padding:6px 10px;border-radius:20px;text-transform:uppercase">${recorte ? 'Prévia' : 'Simulação'}</span></td></tr></table></div>
 <div class="corpo" style="padding:24px 28px">
 <strong style="color:#915707;font-size:11px;letter-spacing:1.2px;text-transform:uppercase">Disponibilidade · Resumo diário</strong>
 <h1 class="chamada" style="margin:6px 0;font:normal 31px/1.2 Georgia,serif;letter-spacing:-.6px">${escopo}</h1>
@@ -159,9 +165,9 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;margin-bottom:13px"><tr>${cards}</tr></table>
 ${destaque}${secoes}
 <div style="margin-top:20px;text-align:center">
-<a style="display:block;padding:15px 12px;background:#bc382e;color:#fff;font-size:15px;font-weight:bold;border-radius:10px;text-decoration:none" href="https://erp.invalid${caminho}">${acao} →</a>
+<a style="display:block;padding:15px 12px;background:#bc382e;color:#fff;font-size:15px;font-weight:bold;border-radius:10px;text-decoration:none" href="${href}"${recorte ? ' target="_top"' : ''}>${acao} →</a>
 <p style="font-size:12px;color:#61594e;margin:10px 0 0">Acesso somente para consulta. ${aviso}</p></div></div>
 <footer class="corpo" style="border-top:1px solid #e3dacd;background:#f8f4eb;font-size:12px;color:#61594e;padding:16px 28px">
-FlowFoods · Resumo da última leitura do cardápio. Dados ilustrativos. Nenhum envio ou desbloqueio real. O acesso depende das permissões do usuário.</footer>
+FlowFoods · Resumo da última leitura do cardápio. ${recorte ? 'Dados da captura selecionada.' : 'Dados ilustrativos.'} Nenhum envio ou desbloqueio real. O acesso depende das permissões do usuário.</footer>
 </main></body></html>`;
 }

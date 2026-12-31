@@ -11,6 +11,7 @@
 
 import type { CanalVenda } from '@prisma/client';
 import { ORDEM_DOS_CANAIS } from './canal-campos';
+import { FAIXAS_DO_CMV, type FaixaDoCmv } from './cmv-faixas-campos';
 import { cmvDaLista } from './canais';
 import type { CmvDoCanal } from './cmv-produto-campos';
 import { custosEmCascata } from './ficha-custos';
@@ -30,6 +31,7 @@ export interface SaudeDoCanal {
 }
 
 export interface SaudeDoCardapio {
+  ifood?: { metaBp: number | null; farois: Record<FaixaDoCmv, number> };
   pratos: number;
   /** Pratos com o custo dos ingredientes incompleto (falta preço de insumo). */
   custoIncompleto: number;
@@ -40,6 +42,8 @@ export interface SaudeDoCardapio {
 
 /** Pura: junta o CMV de cada prato. `cmv` = o que `cmvDaLista` devolve (por id). */
 export function resumirSaude(pratos: readonly { id: string; custoCompleto: boolean }[], cmv: ReadonlyMap<string, readonly CmvDoCanal[]>): SaudeDoCardapio {
+  const farois = Object.fromEntries(FAIXAS_DO_CMV.map(f => [f, 0])) as Record<FaixaDoCmv, number>;
+  const metas = new Set<number | null>();
   const canais = new Map<CanalVenda, SaudeDoCanal>(ORDEM_DOS_CANAIS.map((c) => [c, { canal: c, ofertados: 0, dentro: 0, acima: 0, semCusto: 0, semMeta: 0, semPreco: 0 }]));
   let prontos = 0;
   for (const p of pratos) {
@@ -47,6 +51,11 @@ export function resumirSaude(pratos: readonly { id: string; custoCompleto: boole
     let todos = contas.some((x) => x.ofertado);
     for (const x of contas) {
       if (!x.ofertado || x.status === 'naoOfertado') continue;
+      if (x.canal === 'IFOOD') {
+        metas.add(x.metaBp);
+        const faixa = x.farol?.faixa;
+        if (faixa && Object.hasOwn(farois, faixa)) farois[faixa as FaixaDoCmv]++;
+      }
       const s = canais.get(x.canal)!;
       s.ofertados++;
       if (x.status === 'dentro') s.dentro++;
@@ -62,6 +71,7 @@ export function resumirSaude(pratos: readonly { id: string; custoCompleto: boole
   }
   return {
     pratos: pratos.length,
+    ifood: { metaBp: metas.size === 1 ? [...metas][0] : null, farois },
     custoIncompleto: pratos.filter((p) => !p.custoCompleto).length,
     canais: ORDEM_DOS_CANAIS.map((c) => canais.get(c)!),
     prontos,

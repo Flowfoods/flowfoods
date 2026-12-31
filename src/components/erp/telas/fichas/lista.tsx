@@ -22,6 +22,7 @@ export type LinhaNaTela = Omit<LinhaDeFicha, 'custo'> & { custo: CustoDaFicha | 
 export const linhasSemCusto = (linhas: readonly LinhaDeFicha[]): LinhaNaTela[] => linhas.map((l) => ({ ...l, custo: null }));
 import {
   custoIncompleto,
+  motivoSemSubtotal,
   FICHAS_POR_PAGINA,
   formatarRendimento,
   porUnidadeDeRendimento,
@@ -43,6 +44,8 @@ import { APRESENTACAO_DA_FAIXA, AVISO_DO_ARREDONDAMENTO } from './farol';
 import { ExplicacaoNoPonto } from '../../ui/ponto-de-ajuda';
 import { TextoClassificacao } from './texto-classificacao';
 import { CmvCompacto, CmvPorCanalCompacto, LinkDosDetalhesDoCmv } from './cmv-compacto';
+import { DadosDaFicha } from './resultados';
+import type { ResultadoVendas } from '@/lib/erp/ficha-vendas';
 
 function hrefCom(base: string, f: FiltrosDeFicha, mudar: Partial<FiltrosDeFicha>): string {
   const q = queryDosFiltrosDeFicha({ ...f, pagina: 1, ...mudar });
@@ -77,6 +80,8 @@ function AcoesDaFicha({ l, base, f, empilhado = false }: { l: { id: string; nome
 
 /** Custo por porção (ou kg); `empilhado` (celular): o "por porção" vai embaixo e o nome ganha espaço. */
 function CustoPorRende({ l, empilhado = false }: { l: LinhaDeFicha; empilhado?: boolean }) {
+  const motivo = motivoSemSubtotal(l.custo);
+  if (motivo) return <span className="block text-[12px] text-suave">—<span className="block">{motivo}</span></span>;
   if (custoIncompleto(l.custo)) return <Selo tom="alerta">{empilhado ? 'Incompleto' : 'Custo incompleto'}</Selo>;
   return (
     <span className={empilhado ? 'block' : 'whitespace-nowrap'}>
@@ -103,7 +108,8 @@ export function TelaListaFichas({
   paginas,
   novaHref,
   importarHref,
-  cmv: precos,
+  cmv,
+  vendas,
   correspondenciasCmv,
   correspondenciasFaixasCmv,
   acoes = false,
@@ -120,6 +126,7 @@ export function TelaListaFichas({
   importarHref?: string;
   /** N.2: preço, CMV e farol por canal das fichas de prato (só para quem vê preços; nem sai do servidor para os outros). */
   cmv?: ReadonlyMap<string, CmvDoCanal[]>;
+  vendas?: ResultadoVendas;
   correspondenciasCmv?: ReadonlyMap<string, FiltroDoCmv[]>;
   correspondenciasFaixasCmv?: ReadonlyMap<string, FiltroDaFaixaDoCmv[]>;
   /** F4: caneta e lixeira na linha (quem edita fichas e não está bloqueado; a página e a action conferem de novo). */
@@ -168,6 +175,12 @@ export function TelaListaFichas({
 
   // N.5: a página inteira vem com ou sem custos (o servidor decide pela permissão).
   const verCustos = linhas.every((l) => l.custo !== null);
+  const precos = verCustos ? cmv : undefined;
+  const indisponivel = <span className="block text-[12px] text-suave">Dados indisponíveis · confira os produtos de venda.</span>;
+  const dados = (id: string) => ({
+    preco: precos?.get(id)?.find(x => x.canal === 'IFOOD' && x.ofertado)?.precoCentavos ?? null,
+    venda: vendas?.porFicha.get(id),
+  });
   const de = (pagina - 1) * FICHAS_POR_PAGINA + 1;
   const ate = de + linhas.length - 1;
 
@@ -198,10 +211,11 @@ export function TelaListaFichas({
               <ChevronRight size={16} aria-hidden className="ff-seta-da-linha" />
             </Link>
             </div>
-            {(l.classificacao.secao || l.classificacao.subsecao || precos?.has(l.id) || correspondenciasCmv?.get(l.id)?.length || correspondenciasFaixasCmv?.get(l.id)?.length) ? <div className="min-w-0 space-y-2 px-4 pb-3">
+            {(l.classificacao.secao || l.classificacao.subsecao || (precos && l.tipo === 'PRATO') || correspondenciasCmv?.get(l.id)?.length || correspondenciasFaixasCmv?.get(l.id)?.length) ? <div className="min-w-0 space-y-2 px-4 pb-3">
               <TextoClassificacao classificacao={l.classificacao} />
               <Correspondencias pares={correspondenciasCmv?.get(l.id)} faixas={correspondenciasFaixasCmv?.get(l.id)} />
               {precos?.get(l.id) && <CmvPorCanalCompacto contas={precos.get(l.id)!} href={hrefDoDetalhe(base, l.id, f)} nome={l.nome} />}
+              {precos && l.tipo === 'PRATO' && (precos.has(l.id) ? <DadosDaFicha {...dados(l.id)} /> : indisponivel)}
             </div> : null}
             {acoes && (
               <div className="-mt-1 flex justify-end px-3 pb-1.5">
@@ -217,15 +231,6 @@ export function TelaListaFichas({
           Fichas técnicas, {total} no total.{verCustos ? ' Custo = soma dos insumos pelo custo de referência; por porção = custo dividido pelo rendimento.' : ''}
         </caption>
         <thead>
-          {precos && (
-            <tr className="hidden bg-forte text-[12px] text-suave 2xl:table-row">
-              <td colSpan={4} />
-              <th scope="colgroup" colSpan={3} className="border-b border-linha px-3 pr-5 pt-2 text-center font-semibold">
-                CMV ao seu preço
-              </th>
-              {acoes && <td />}
-            </tr>
-          )}
           <tr className="bg-forte text-left text-[12px] text-suave">
             <th scope="col" className="h-10 pl-4 pr-3 font-semibold sm:pl-5">
               Ficha
@@ -246,13 +251,9 @@ export function TelaListaFichas({
                 </th>
               </>
             )}
-            {precos &&
-              (['LOJA', 'DELIVERY_PROPRIO', 'IFOOD'] as const).map((c) => (
-                <th key={c} scope="col" className="hidden h-10 px-3 text-right font-semibold xl:table-cell">
-                  <span className="sr-only">CMV no </span>
-                  {CANAIS[c].curto}
-                </th>
-              ))}
+            {precos && ['CMV iFood', 'Preço interno iFood', 'Unidades', 'Valor vendido', 'ABC'].map(nome => (
+              <th key={nome} scope="col" className="hidden h-10 px-2 text-right font-semibold xl:table-cell">{nome}</th>
+            ))}
             <th scope="col" className={`hidden h-10 px-3 pr-5 font-semibold ${precos ? '' : 'lg:table-cell'}`}>
               Situação
             </th>
@@ -287,7 +288,18 @@ export function TelaListaFichas({
                       <span className={precos ? '' : 'lg:hidden'}>{!l.ativa && ' · Desativada'}</span>
                     </div>
                     {(l.consumoImediato || validadesEmTexto(l.validades)) && <div className="text-[12px] leading-snug text-suave">{l.consumoImediato ? 'Consumo imediato' : validadesEmTexto(l.validades)}</div>}
-                    {precos?.get(l.id)?.length ? <div className="hidden xl:block"><LinkDosDetalhesDoCmv href={hrefDoDetalhe(base, l.id, f)} nome={l.nome} /></div> : null}
+                    {precos?.get(l.id)?.length ? <div className="hidden xl:block">
+                      <details>
+                        <summary className="cursor-pointer py-1 text-[12px] font-medium text-suave">CMV da loja e delivery</summary>
+                        <dl className="flex flex-wrap gap-3 py-2">
+                          {precos.get(l.id)!.filter(x => x.canal !== 'IFOOD').map(x => <div key={x.canal}>
+                            <dt className="text-[12px] text-suave">{CANAIS[x.canal].curto}</dt>
+                            <dd><CmvCompacto conta={x} /></dd>
+                          </div>)}
+                        </dl>
+                      </details>
+                      <LinkDosDetalhesDoCmv href={hrefDoDetalhe(base, l.id, f)} nome={l.nome} />
+                    </div> : null}
                   </div>
                 </div>
               </td>
@@ -298,9 +310,9 @@ export function TelaListaFichas({
               {l.custo && (
                 <>
                   <td className="hidden whitespace-nowrap px-3 py-2 text-right 2xl:table-cell">
-                    {custoIncompleto(l.custo) ? (
+                    {motivoSemSubtotal(l.custo) ? '—' : custoIncompleto(l.custo) ? (
                       <span className="text-suave" title={`Falta preço em: ${l.custo.faltaPreco.join(', ')}`}>
-                        {formatarFracao(l.custo.total)} + ?
+                        {formatarFracao(l.custo.total)} parcial
                       </span>
                     ) : (
                       formatarFracao(l.custo.total)
@@ -308,20 +320,21 @@ export function TelaListaFichas({
                   </td>
                   <td className="px-3 py-2 text-right">
                     <CustoPorRende l={{ ...l, custo: l.custo }} />
-                    <span className="block text-[12px] text-suave 2xl:hidden">Receita: {formatarFracao(l.custo.total)}{custoIncompleto(l.custo) ? ' + ?' : ''}</span>
+                    {!motivoSemSubtotal(l.custo) && <span className="block text-[12px] text-suave 2xl:hidden">Receita: {formatarFracao(l.custo.total)}{custoIncompleto(l.custo) ? ' parcial' : ''}</span>}
                   </td>
                 </>
               )}
               {precos &&
                 (precos.get(l.id) ? (
-                  precos.get(l.id)!.map((x) => (
-                    <td key={x.canal} className="hidden w-32 px-2.5 py-2 text-right align-top last:pr-5 xl:table-cell">
-                      <CmvCompacto conta={x} />
+                  <>
+                    <td className="hidden w-28 px-2 py-2 text-right xl:table-cell">
+                      {precos.get(l.id)!.filter(x => x.canal === 'IFOOD').map(x => <CmvCompacto key={x.canal} conta={x} />)}
                     </td>
-                  ))
+                    <DadosDaFicha {...dados(l.id)} celulas />
+                  </>
                 ) : (
-                  <td colSpan={3} className="hidden px-3 py-2 pr-5 text-right text-[12px] text-suave xl:table-cell">
-                    não se vende
+                  <td colSpan={5} className="hidden px-3 py-2 pr-5 text-right text-[12px] text-suave xl:table-cell">
+                    {l.tipo === 'PRATO' ? indisponivel : 'não se vende'}
                   </td>
                 ))}
               <td className={`hidden py-2 pl-3 pr-5 ${precos ? '' : 'lg:table-cell'}`}>
@@ -333,9 +346,12 @@ export function TelaListaFichas({
                 </td>
               )}
             </tr>
-            {precos?.get(l.id)?.length ? <tr className="xl:hidden">
+            {precos && l.tipo === 'PRATO' ? <tr className="xl:hidden">
               <td colSpan={2 + (acoes ? 1 : 0)} className="px-5 pb-3 pt-1">
-                <CmvPorCanalCompacto contas={precos.get(l.id)!} href={hrefDoDetalhe(base, l.id, f)} nome={l.nome} />
+                {precos.has(l.id) ? <>
+                  <CmvPorCanalCompacto contas={precos.get(l.id)!} href={hrefDoDetalhe(base, l.id, f)} nome={l.nome} />
+                  <DadosDaFicha {...dados(l.id)} />
+                </> : indisponivel}
               </td>
             </tr> : null}
             </Fragment>

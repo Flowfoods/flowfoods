@@ -1,3 +1,4 @@
+import { camposDaRevisao as campos } from './ocorrencia-grade';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { comInventarioParaVinculo, consultarComInventario, type CapturaCatalog } from '@/lib/integracoes/core/inventario-salvo';
@@ -8,8 +9,7 @@ import type { ContextoDoParceiro } from './contexto-base';
 import { pode } from './permissoes';
 import { checkVioladoDe, ehDeadlock, ehErroDeUnicidade, ErroDeTenant, type ClienteDoParceiro } from './tenant';
 
-/** Entrada interna de laboratório, nunca serializada para o cliente. Sem
- * leitor remoto ou action de produção. A origem esperada vem do banco. */
+/** Entrada interna, nunca serializada para o cliente. A origem esperada vem do banco. */
 type Fonte = { autorizacaoId: string; envelope: unknown; foto?: CopiaComercial; hostDeFotos?: string };
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const texto = z.string().trim().min(1).max(250).regex(/^[^\p{Cc}]+$/u);
@@ -76,12 +76,7 @@ function projetar(ctx: ContextoDoParceiro, salvo: CapturaCatalog, moduloId: stri
   return { revisao, linhas, pendencias };
 }
 
-const campos = {
-  id: true, nome: true, atualizadoEm: true, rendimentoMilesimos: true, unidadeRendimento: true,
-  itens: { orderBy: { id: 'asc' as const }, select: {
-    insumoId: true, subfichaId: true, quantidadeMilesimos: true, fatorCorrecaoMilesimos: true,
-  } },
-} as const;
+
 const elegivel = { ativa: true, tipo: 'PRATO' as const };
 
 function conflito(e: unknown) {
@@ -136,6 +131,7 @@ async function conferirFicha(tx: ClienteDoParceiro, p: Extract<z.infer<typeof es
   if (p.acao === 'CRIAR') {
     const interno = p.nomeInterno ?? nome;
     exigir(interno.length <= 120 && interno.trim() === interno && (interno === nome || p.motivo));
+    exigir(!await tx.fichaTecnica.findFirst({ where: { nome: { equals: interno, mode: 'insensitive' } }, select: { id: true } }));
     // Rascunho sem linhas de receita. Nenhum preço, insumo ou custo é inferido.
     return tx.fichaTecnica.create({ data: {
       parceiroId, nome: interno, descricao: descricao && descricao.length <= 280 ? descricao : null, tipo: 'PRATO',
@@ -157,12 +153,32 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
   if (!parsed.success) return recusar;
   const p = parsed.data;
   try {
+    // Decodificar e redimensionar fora da trava de escrita. A autorização,
+    // a revisão da oferta e a origem da imagem são reconferidas ao gravar.
+    let copia: Awaited<ReturnType<typeof fotoComercial>> | undefined;
+    let caminho: string | null = null;
+    if (fonte.foto && p.acao !== 'REMOVER') {
+      caminho = await consultarComInventario(ctx, moduloId, async (_, salvo) => {
+        const { revisao, linhas } = projetar(ctx, salvo, moduloId, fonte);
+        exigir(revisao === p.revisao);
+        return linhas.find(l => l.chave === p.chave)?.imagem ?? null;
+      });
+      exigir(caminho);
+      copia = await fotoComercial(caminho, fonte.hostDeFotos, fonte.foto);
+      exigir(copia);
+    }
     return await comInventarioParaVinculo(ctx, moduloId, async (tx, salvo) => {
       const { revisao, linhas } = projetar(ctx, salvo, moduloId, fonte);
       const alvo = linhas.find(l => l.chave === p.chave);
       exigir(alvo && revisao === p.revisao);
       const { imagem, grupo, principal, ...registro } = alvo;
       exigir(!alvo.opcaoId || (grupo && principal));
+      if (!alvo.opcaoId) {
+        const legado = await tx.vinculoInventarioCatalog.findFirst({
+          where: { moduloId, itemId: alvo.itemId }, orderBy: { versao: 'desc' }, select: { fichaId: true },
+        });
+        exigir(!legado?.fichaId);
+      }
       const anterior = await tx.ocorrenciaCatalogFicha.findFirst({
         where: { moduloId, chave: p.chave }, orderBy: { versao: 'desc' },
         select: { envio: true, versao: true, acao: true },
@@ -170,10 +186,10 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
       const envio = hash([ctx.sessao.userId, p]);
       if (anterior?.envio === envio && anterior.versao === p.versao + 1) return { ok: true, mensagem: 'Decisão já registrada.' };
       exigir((anterior?.versao ?? 0) === p.versao);
+      if (p.acao === 'CRIAR') exigir(!anterior || anterior.acao === 'REMOVER');
       if (p.acao === 'REMOVER') exigir(anterior && anterior.acao !== 'REMOVER');
       if (p.acao === 'MONTAGEM') exigir(alvo.opcaoId);
-      const copia = fonte.foto && p.acao !== 'REMOVER' ? await fotoComercial(imagem, fonte.hostDeFotos, fonte.foto) : undefined;
-      exigir(copia !== null);
+      if (copia) exigir(imagem === caminho && copia.fotoHash === fonte.foto?.sha256);
       const consumo = p.acao === 'VINCULAR' || p.acao === 'CRIAR' ? p : null;
       const ficha = consumo && await conferirFicha(tx, consumo, alvo.nome, alvo.descricao);
       await tx.ocorrenciaCatalogFicha.create({ data: {

@@ -68,6 +68,7 @@ async function consultar(cliente: ClienteDoParceiro, origem: OrigemCatalog, comD
     // Uma coleta antiga que terminou depois não substitui a mais nova.
     orderBy: [{ autorizacao: { consumidaEm: 'desc' } }, { observadoEm: 'desc' }, { autorizacaoId: 'desc' }],
     select: {
+      detalhe: comDados ? { select: { envelope: true } } : false,
       dados: comDados, observadoEm: true, autorizacaoId: true,
       modulo: { select: { conexao: { select: { nomeExterno: true, loja: { select: { nome: true } } } } } },
     },
@@ -88,7 +89,7 @@ async function lerCaptura(cliente: ClienteDoParceiro, origem: OrigemCatalog) {
   if (!dados.success) return null;
   return {
     autorizacaoId: registro.autorizacaoId, origemSha256: captura.origemSha256,
-    dados: dados.data, observadoEm: registro.observadoEm, lojaId: alvo.lojaId, marcaId: alvo.marcaId,
+    envelope: registro.detalhe?.envelope, dados: dados.data, observadoEm: registro.observadoEm, lojaId: alvo.lojaId, marcaId: alvo.marcaId,
     loja: registro.modulo.conexao.loja.nome, vitrine: registro.modulo.conexao.nomeExterno, merchantId: alvo.merchantId,
   };
 }
@@ -178,6 +179,6 @@ export async function lerGradeDaCaptura(ctx: ContextoDoParceiro, moduloId: strin
     if (!salvo) return null;
     const financeiro = pode(ctx.alcance, 'precos.ver', { lojaId });
     const linhas = await projetarGradeSalva(tx, salvo, moduloId, vitrine, financeiro);
-    return { linhas, observadoEm: salvo.observadoEm.toISOString() };
+    return { linhas, observadoEm: salvo.observadoEm.toISOString(), comDetalhes: !!salvo.envelope };
   }, { repetivel: true });
 }

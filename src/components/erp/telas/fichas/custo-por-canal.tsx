@@ -130,11 +130,17 @@ function Taxa({ c, preco, linkDosCanais }: { c: CamadasDoCanal; preco: number | 
   );
 }
 
+function subtotal(valor: CamadasDoCanal['daFicha'], pendencias: readonly string[]) {
+  if (!pendencias.length) return formatarFracao(valor);
+  if (!valor.num) return pendencias.includes('composição pendente') ? '— Composição pendente' : '— Custo não informado';
+  return formatarFracao(valor) + ' parcial';
+}
+
 /** Custo físico (insumos + embalagens): a base do CMV. Incompleto mostra a parte conhecida, identificada. */
 function CustoFisico({ x }: { x: CmvDoCanal }) {
   return (
     <>
-      <span className={`font-semibold ${x.fisico.completo ? 'text-texto' : 'text-atencao'}`}>{formatarFracao(x.fisico.valor)}</span>
+      <span className={`font-semibold ${x.fisico.completo ? 'text-texto' : 'text-atencao'}`}>{!x.fisico.completo && !x.fisico.valor.num ? '—' : formatarFracao(x.fisico.valor)}</span>
       {!x.fisico.completo && (
         <span className="mt-1 block">
           <Selo tom="alerta">Incompleto</Selo>
@@ -359,8 +365,7 @@ function Conteudo({
             </th>
             {camadas.map((c) => (
               <td key={c.canal} className={`${td} last:pr-5`}>
-                {formatarFracao(c.daFicha)}
-                {c.insumosSemPreco.length > 0 && <span className="block text-[12px] text-atencao">+ custo não informado</span>}
+                {subtotal(c.daFicha, c.insumosSemPreco)}
               </td>
             ))}
           </tr>
@@ -373,7 +378,7 @@ function Conteudo({
             </th>
             {camadas.map((c) => (
               <td key={c.canal} className={`${td} last:pr-5`}>
-                {c.canal === 'LOJA' ? TRACO : c.embalagens.length ? formatarFracao(c.embalagensTotal) : <span className="text-[13px] text-atencao">sem embalagem</span>}
+                {c.canal === 'LOJA' ? TRACO : c.embalagens.length ? subtotal(c.embalagensTotal, c.embalagensSemPreco) : <span className="text-[13px] text-atencao">sem embalagem</span>}
               </td>
             ))}
           </tr>
@@ -485,7 +490,7 @@ function Conteudo({
               <dl className="mt-2 space-y-1.5 text-[13px] tabular-nums">
                 <div className="flex justify-between gap-3">
                   <dt className="text-suave">Insumos da receita</dt>
-                  <dd>{formatarFracao(c.daFicha)}</dd>
+                  <dd className="text-right">{subtotal(c.daFicha, c.insumosSemPreco)}</dd>
                 </div>
                 {x.canal !== 'LOJA' && (
                   <div className="flex justify-between gap-3">
@@ -493,7 +498,7 @@ function Conteudo({
                       Embalagens
                       {c.embalagens.length ? ` (${c.embalagens.map((e) => `${e.nome} ${formatarQuantidade(e.quantidadeMilesimos, e.unidade)}`).join(', ')})` : ''}
                     </dt>
-                    <dd className="shrink-0">{c.embalagens.length ? formatarFracao(c.embalagensTotal) : <span className="text-atencao">sem embalagem</span>}</dd>
+                    <dd className="text-right">{c.embalagens.length ? subtotal(c.embalagensTotal, c.embalagensSemPreco) : <span className="text-atencao">sem embalagem</span>}</dd>
                   </div>
                 )}
                 <div className="flex justify-between gap-3 border-t border-linha pt-1.5">

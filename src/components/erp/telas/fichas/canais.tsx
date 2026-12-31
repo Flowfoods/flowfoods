@@ -106,6 +106,7 @@ const O_QUE_ENTRA: Record<(typeof ORDEM_DOS_CANAIS)[number], string> = {
 
 export function TelaCanaisDeVenda({
   base,
+  ofertas,
   contexto,
   taxa,
   versao,
@@ -127,6 +128,7 @@ export function TelaCanaisDeVenda({
 }: {
   /** Base das fichas. */
   base: string;
+  ofertas?: React.ReactNode;
   contexto: string;
   taxa: TaxaDoCanal | null;
   versao: string;
@@ -169,6 +171,8 @@ export function TelaCanaisDeVenda({
         }
       />
       {mensagem && <Aviso tom="ok" titulo={mensagem} />}
+      {ofertas}
+      {ofertas && <h2 className="font-serif text-xl font-semibold text-texto">Configuração dos canais</h2>}
       {/* QA-03 (24/10): a coluna de alterações só vai ao lado a partir de 1280 px; no tablet ela desce e a tabela e as metas ganham a largura toda. */}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">

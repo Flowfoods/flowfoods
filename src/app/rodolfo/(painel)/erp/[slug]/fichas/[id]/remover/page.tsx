@@ -1,11 +1,12 @@
-/** ERP, remover (desativar) a ficha de um parceiro pelo nível 1 (F4). Lida pelo portão do parceiro do slug: de outro, 404. */
+/** Remoção pelo nível 1. A leitura fica no parceiro do slug, de outro parceiro retorna 404. */
 
 import { notFound } from 'next/navigation';
 import { exigirParceiro, exigirPermissao } from '@/lib/erp/contexto';
 import { deSeguroDaFicha } from '@/lib/erp/ficha-campos';
 import { lerRemocaoDaFicha } from '@/lib/erp/fichas';
 import { TelaRemoverFicha } from '@/components/erp/telas/fichas/remover';
-import { acaoSituacaoFicha } from '../../actions';
+import { previaExclusaoFicha } from '@/lib/erp/ficha-exclusao';
+import { acaoExcluirFicha, acaoSituacaoFicha } from '../../actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,6 +26,8 @@ export default async function ParceiroRemoverFichaPage(
       de={deSeguroDaFicha(searchParams.de)}
       contexto={ctx.parceiro.nome}
       bloqueio={ctx.bloqueio}
+      exclusao={await previaExclusaoFicha(ctx, ficha.id)}
+      acaoExcluir={acaoExcluirFicha.bind(null, ctx.parceiro.slug, ficha.id)}
       acaoSituacao={acaoSituacaoFicha.bind(null, ctx.parceiro.slug, ficha.id)}
     />
   );

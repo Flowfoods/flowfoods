@@ -34,6 +34,9 @@ test.describe('Cardápio · rotas protegidas', () => {
       await expect(page.getByRole('heading', { name: titulo, level: 1, exact: true })).toBeVisible();
       if (rota === 'disponibilidade') {
         await expect(page.getByRole('link', { name: 'Consultar itens pausados' })).toHaveAttribute('href', '/erp/integracoes/itens-pausados');
+        await expect(page.getByText('Nenhuma vitrine disponível para consulta.', { exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: /^(Pausar|Reativar|Desbloquear|Enviar resumo)/ })).toHaveCount(0);
+        await expect(page.getByText(/Ativos no cadastro|Em pausa ou com restrição|A confirmar/)).toHaveCount(0);
       }
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme });

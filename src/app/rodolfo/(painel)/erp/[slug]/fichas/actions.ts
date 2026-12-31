@@ -18,6 +18,7 @@ import type { EstadoConfiguracao } from '@/lib/erp/canal-config-campos';
 import { concluir, querAtivo, recusado } from '@/components/erp/telas/cadastro/executar';
 import { concluirEtapaDaFicha } from '@/components/erp/telas/fichas/continuar';
 import { deSeguroDaFicha } from '@/lib/erp/ficha-campos';
+import { excluirFicha } from '@/lib/erp/ficha-exclusao';
 import type { EstadoDasFotos, EstadoImportacao } from '@/components/erp/telas/fichas/estado';
 import { revalidatePath } from 'next/cache';
 import { mudarFotosDaFicha } from '@/lib/erp/ficha-fotos';
@@ -127,6 +128,16 @@ export async function acaoEditarFicha(slug: string, id: string, anterior: Estado
   await auditarFicha(ctx, 'erp_ficha_alterada', r);
   const proxima = form.get('continuar') === 'embalagens' && envio.entrada.tipo === 'PRATO' && !recusaDaAcao(ctx, 'precos.ver');
   return concluirEtapaDaFicha(r, anterior, base, { mudou: 'editada', igual: 'igual' }, proxima ? 'embalagens' : null, { de: deSeguroDaFicha(form.get('de'), !recusaDaAcao(ctx, 'precos.ver')) });
+}
+
+export async function acaoExcluirFicha(slug: string, id: string, anterior: EstadoCadastro, form: FormData): Promise<EstadoCadastro> {
+  const { ctx, negado, base } = await paraEditar(slug);
+  if (negado) return recusado(anterior, negado);
+  const r = await excluirFicha(ctx, id, form);
+  await auditarFicha(ctx, 'erp_ficha_excluida', r);
+  return concluir(r, anterior, base, { mudou: 'excluida' }, undefined, undefined, 'insumo', {
+    de: deSeguroDaFicha(form.get('de')), aLista: true,
+  });
 }
 
 export async function acaoSituacaoFicha(slug: string, id: string, anterior: EstadoCadastro, form: FormData): Promise<EstadoCadastro> {

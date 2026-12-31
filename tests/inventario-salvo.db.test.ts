@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { salvarVinculo } from '@/app/rodolfo/(painel)/integracoes/[slug]/catalogo/acoes';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
+import { prepararVinculos, salvarNaGrade } from '@/lib/erp/oferta-ficha-integrada';
 import { carregarRevisao, confirmarVinculo } from '@/lib/erp/vinculos-inventario';
 import { lerGradeCardapio } from '@/lib/integracoes/core/grade-cardapio';
 import { gravarInventario, lerInventarioSalvo, temInventarioSalvo } from '@/lib/integracoes/core/inventario-salvo';
@@ -169,6 +170,48 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     expect(await (await cenario()).ctx.cliente.detalheCatalogProducao.count()).toBe(0);
     await expect(ctx.cliente.detalheCatalogProducao.deleteMany({})).rejects.toThrow();
     expect((await lerInventarioSalvo(ctx, moduloId))?.dados.categorias[0].itens[0].id).toBe(item.id);
+    const grade = await lerGradeCardapio(ctx);
+    expect(grade.cobertura).toBe('itensEComplementos');
+    if (isolada) expect(grade.linhas[1]).toMatchObject({
+      pendente: true, nome: 'Item sem nome', ficha: null, financeiro: { preco: null },
+    });
+    expect(grade.linhas[0]).toMatchObject({ descricao: 'Descrição comercial', financeiro: { preco: 21.9, precoOriginal: 26.9 } });
+    expect(await prepararVinculos({ ...ctx, podeEscrever: false }, undefined, grade)).toBeNull();
+    const r = await prepararVinculos(ctx, undefined, grade);
+    expect(r?.decisoes).toHaveLength(1);
+    const linhaSelecionada = r!.decisoes[0];
+    expect(linhaSelecionada.oferta).toBe(grade.linhas[0].chave);
+    const base = { revisao: r!.revisao, chave: linhaSelecionada.chave, versao: 0 };
+    const criar = { ...base, acao: 'CRIAR', porcaoMg: 120000, composicao: 'Massa sintética', equivalenciaConferida: true };
+    const confirmar = (pedido: object) => salvarNaGrade(ctx, undefined, r!.vitrine, pedido);
+    expect((await salvarNaGrade(ctx, 'loja-errada', r!.vitrine, criar)).ok).toBe(false);
+    expect((await confirmar({ ...criar, porcaoMg: 0 })).ok).toBe(false);
+    expect((await confirmar({ ...criar, nomeInterno: 'Outro nome' })).ok).toBe(false);
+    expect((await confirmar(criar)).ok).toBe(true);
+    expect((await confirmar(criar)).ok).toBe(true);
+    expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
+    const ficha = await ctx.cliente.fichaTecnica.findFirstOrThrow({ include: { itens: true } });
+    expect(ficha).toMatchObject({ nome: 'Prato exemplo', descricao: 'Descrição comercial', itens: [] });
+    expect(await ctx.cliente.produtoVenda.count()).toBe(0);
+    const recarregada = await lerGradeCardapio(ctx);
+    expect(recarregada.linhas[0].ficha?.id).toBe(ficha.id);
+    expect(recarregada.linhas[0].fotoComercialPendente).toBe(true);
+    const leitura = await lerGradeCardapio({ ...ctx, podeEscrever: false });
+    expect(leitura.linhas[0].ficha?.id).toBe(ficha.id);
+    expect(await prepararVinculos({ ...ctx, podeEscrever: false }, undefined, leitura)).toBeNull();
+    const proxima = await prepararVinculos(ctx, undefined, recarregada);
+    expect(recarregada.linhas[0].ficha?.id).toBe(ficha.id);
+    expect(proxima?.decisoes[0]).toMatchObject({ versao: 1, incompleta: true });
+    expect((await confirmar({ ...base, versao: 1, acao: 'REMOVER', motivo: 'Revisão de exemplo' })).ok).toBe(true);
+    const desvinculada = await lerGradeCardapio(ctx);
+    const revisao = await prepararVinculos(ctx, undefined, desvinculada);
+    expect(desvinculada.linhas[0].ficha).toBeNull();
+    expect((await confirmar({ ...criar, versao: 2 })).ok).toBe(false);
+    expect((await confirmar({ ...criar, acao: 'VINCULAR', versao: 2, fichaId: ficha.id,
+      fichaRevisao: revisao!.candidatas[0].fichaRevisao })).ok).toBe(true);
+    expect(await ctx.cliente.ocorrenciaCatalogFicha.count()).toBe(3);
+    expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
+    expect(transporte).toHaveBeenCalledTimes(total + 1);
   }, 30_000);
 
   it('quatro vínculos resistem à ordem da V2 e identidade alterada não substitui o snapshot', async () => {

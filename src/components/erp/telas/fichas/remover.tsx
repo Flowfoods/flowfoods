@@ -1,11 +1,9 @@
-/**
- * F4 — a lixeira da lista de fichas, a MESMA tela para o nível 1 e para a pessoa do parceiro. Mostra onde a ficha é usada e
- * então oferece DESATIVAR (não existe excluir ficha de vez). Desativada: o caminho é reativar no detalhe. A decisão final é
- * do servidor (`mudarSituacaoFicha`), que confere a permissão e a versão de novo.
- */
+/** O servidor revalida a ficha e todos os vínculos ao confirmar a exclusão. */
 
 import Link from 'next/link';
 import type { FichaParaRemover } from '@/lib/erp/fichas';
+import type { PreviaExclusaoFicha } from '@/lib/erp/ficha-exclusao';
+import { FormExcluirFicha } from './form-excluir-ficha';
 import { TIPOS_DE_FICHA } from '@/lib/erp/ficha-campos';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '../../ui/cabecalho';
@@ -37,6 +35,8 @@ export function TelaRemoverFicha({
   contexto,
   bloqueio,
   acaoSituacao,
+  exclusao,
+  acaoExcluir,
 }: {
   ficha: FichaParaRemover;
   /** /erp/fichas ou /rodolfo/erp/<slug>/fichas */
@@ -46,6 +46,8 @@ export function TelaRemoverFicha({
   contexto?: string;
   bloqueio: string | null;
   acaoSituacao: AcaoDeCadastro;
+  exclusao: PreviaExclusaoFicha;
+  acaoExcluir: AcaoDeCadastro;
 }) {
   const lista = `${base}${de ? `?${de}` : ''}`;
   const aqui = `${base}/${f.id}${de ? `?de=${encodeURIComponent(de)}` : ''}`;
@@ -62,7 +64,7 @@ export function TelaRemoverFicha({
         subtitulo={[contexto, f.nome, TIPOS_DE_FICHA[f.tipo], f.ativa ? null : 'desativada'].filter(Boolean).join(' · ')}
       />
 
-      <Painel titulo="Onde esta ficha é usada" subtitulo={vinculos.length === 0 ? 'Em nenhum outro lugar' : vezes(vinculos.length, 'tipo de registro', 'tipos de registro')}>
+      <Painel titulo="Onde esta ficha é usada">
         {vinculos.length === 0 ? (
           <p className="text-sm text-texto">Nenhuma outra ficha, produção, lista do dia, requisição ou produto de venda usa “{f.nome}”.</p>
         ) : (
@@ -74,14 +76,11 @@ export function TelaRemoverFicha({
             ))}
           </ul>
         )}
-        <p className="mt-3 border-t border-linha pt-3 text-[13px] text-suave">
-          Remover uma ficha é desativar: ela sai da lista padrão e da escolha nas outras fichas e na produção. Nada é apagado: receita, preços, produções e histórico continuam como estão, e dá para reativar.
-        </p>
       </Painel>
 
       {bloqueio && <Aviso tom="alerta" titulo={bloqueio} />}
 
-      <Painel titulo={f.ativa ? 'Desativar' : 'Já está desativada'}>
+      <Painel titulo={f.ativa ? 'Desativar' : 'Já está desativada'} subtitulo="Reversível">
         {f.ativa ? (
           <fieldset disabled={!!bloqueio} className="min-w-0">
             <FormSituacao acao={acaoSituacao} ativo oQue="ficha" idBase="remover-ficha" ocultos={ocultos} />
@@ -93,6 +92,13 @@ export function TelaRemoverFicha({
               Reativar no detalhe
             </Link>
           </p>
+        )}
+      </Painel>
+      <Painel titulo="Excluir definitivamente" subtitulo="Esta ação não pode ser desfeita">
+        {exclusao.permitida && !bloqueio ? (
+          <FormExcluirFicha key={exclusao.revisao} acao={acaoExcluir} previa={exclusao} id={f.id} nome={f.nome} de={de} />
+        ) : (
+          <p className="text-sm text-suave">{exclusao.permitida ? bloqueio : exclusao.motivo}</p>
         )}
       </Painel>
     </div>

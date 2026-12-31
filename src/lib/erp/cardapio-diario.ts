@@ -14,7 +14,7 @@ const instante = z.iso.datetime({ offset: true }).refine(
 const pausa = z.strictObject({
   ocorrenciaId: id, nome: texto, motivo: texto.nullable(), retorno: instante.nullable(),
   tipo: z.enum(['ITEM', 'COMPLEMENTO']).optional(), inicio: instante.nullable().optional(),
-  transicoes: z.int().positive().nullable(),
+  semInformacao: z.literal(true).optional(), transicoes: z.int().positive().nullable(),
 });
 const entradaEmPausa = z.strictObject({
   eventoId: id, ocorrenciaId: id, nome: texto, em: instante,

@@ -18,8 +18,10 @@ import { FecharFiltro } from './limpar-filtro';
 import { Dialogo } from './Dialogo';
 import { classeDeBotao } from './estilos';
 
-export function BotaoFiltro({ id, titulo = 'Filtros', fecharAoMudar = '', children }: {
+export function BotaoFiltro({ id, titulo = 'Filtros', fecharAoMudar = '', children, contornado = false }: {
   id: string;
+  /** O Cardápio reserva a cor de ação para a inclusão de uma ficha. */
+  contornado?: boolean;
   titulo?: string;
   /** Se a navegação mudar a seleção enquanto o diálogo está aberto, descarta os campos antigos sem recriar o botão. */
   fecharAoMudar?: string;
@@ -40,7 +42,9 @@ export function BotaoFiltro({ id, titulo = 'Filtros', fecharAoMudar = '', childr
         aria-haspopup="dialog"
         aria-expanded={aberto}
         aria-controls={id}
-        className={classeDeBotao('primario', 'shrink-0 sm:!min-h-11')}
+        className={contornado
+          ? classeDeBotao('fantasma', 'shrink-0 border border-linha-forte bg-painel !text-texto sm:!min-h-11')
+          : classeDeBotao('primario', 'shrink-0 sm:!min-h-11')}
       >
         Filtro
       </button>

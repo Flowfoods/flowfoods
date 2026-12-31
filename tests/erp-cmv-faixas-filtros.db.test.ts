@@ -69,6 +69,23 @@ describe.skipIf(!URL_TESTE)('3B · dois grupos de filtros e fotografia real', { 
     expect(new Set([...um.cmv!.keys(), ...dois.cmv!.keys()])).toEqual(new Set(ids.slice(0, 56)));
   });
 
+  it('C1 soma a saúde dos pratos ativos de todo o recorte e só devolve contas da página autorizada', async () => {
+    const opcoes = { verPrecos: true, comSaude: true };
+    const consulta = { q: 'Alvo', secao: secaoId };
+    const geral = await listarFichas(a, { ...consulta, pagina: 2 }, opcoes);
+    expect(geral.saude).toMatchObject({ pratos: 80, prontos: 80 });
+    expect(geral.cmv?.size).toBe(30);
+    const selecao = { ...consulta, cmv: CMV, faixasCmv: FAIXAS };
+    const inicio = await listarFichas(a, selecao, opcoes);
+    const fim = await listarFichas(a, { ...selecao, pagina: 2 }, opcoes);
+    expect(inicio.saude).toMatchObject({ pratos: 56, prontos: 56, ifood: { farois: { confortavel: 52 } } });
+    expect(fim.saude).toEqual(inicio.saude);
+    expect(fim.cmv?.size).toBe(6);
+    const restrita = await listarFichas(a, selecao, { verPrecos: false, comSaude: true });
+    expect(restrita.saude).toBeUndefined();
+    expect(restrita.cmv).toBeUndefined();
+  });
+
   it('classificação/nome/tipo/situação refinam antes da conta; nenhuma seleção libera os80 e não vende pré-preparo', async () => {
     expect((await listarFichas(a, { q: 'Alvo' }, { verPrecos: true })).total).toBe(80);
     expect((await listarFichas(a, { q: 'Alvo', secao: secaoId, subsecao: filhoId, cmv: CMV, faixasCmv: FAIXAS }, { verPrecos: true })).total).toBe(28);

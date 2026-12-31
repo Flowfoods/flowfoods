@@ -821,9 +821,14 @@ async function contasDaLista(cliente: ClienteDoParceiro, pratos: readonly { id: 
     await anexarUltimasCompras(tx, insumos);
     let n = 0;
     const comCompra = produtos.map((p) => ({ ...p, embalagens: p.embalagens.map((e) => ({ ...e, insumo: insumos[n++] })) }));
-    const porFicha = new Map(comCompra.map(p => [p.fichaId, p]));
+    // A grade não escolhe entre produtos gerais de uma mesma ficha. Sem
+    // produto a receita usa os padrões. Com dois ou mais (mesmo inativos)
+    // não há como escolher preço, embalagem nem disponibilidade de canal.
+    const porFicha = new Map<string, (typeof comCompra)[number] | null>();
+    for (const p of comCompra) porFicha.set(p.fichaId, porFicha.has(p.fichaId) ? null : p);
     for (const f of pratos) {
       const p = porFicha.get(f.id);
+      if (p === null) continue;
       const entradas: EntradaDoCanal[] = ORDEM_DOS_CANAIS.map((canal) => ({
         canal,
         custoDaFicha: f.custo,

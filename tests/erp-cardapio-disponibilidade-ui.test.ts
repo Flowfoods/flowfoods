@@ -46,6 +46,17 @@ describe('Disponibilidade de cadastro em modo de consulta', () => {
     expect(indefinido).toContain('text-atencao');
     expect(indefinido).toContain('Sem previsão');
   });
+  it('o atalho do resumo restringe à mesma vitrine, conta restrições e mostra a foto autorizada', () => {
+    const l = dados.linhas[0];
+    const h = renderToStaticMarkup(createElement(Disponibilidade, { base: '/erp', parceiro: 'Teste', restritas: true,
+      dados: { ...dados, totalVitrinesLoja: 4, linhas: [{ ...l, ficha: { id: 'abc', nome: '', foto: 'hash' } },
+        { ...l, nome: 'Pão ativo', chave: 'v', pausas: [] }] } }));
+    expect(h).toContain('1 de 4 vitrines');
+    expect(h).toContain('/erp/fichas/abc/foto?v=hash');
+    expect(h).toContain('grayscale');
+    expect(h).toContain('1 de 2 no recorte');
+    expect(h).not.toContain('Pão ativo');
+  });
   it('não transforma a falta de captura em zero', () => {
     const h = abrir({ ...dados, cobertura: null, linhas: [], observadoEm: null });
     expect(h).toContain('Aguardando leitura');
