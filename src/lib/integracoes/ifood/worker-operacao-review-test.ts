@@ -3,7 +3,7 @@ import type { OperacaoReviewTest, PrismaClient } from '@prisma/client';
 import { doParceiro, type ClienteDoParceiro } from '@/lib/erp/tenant';
 import { integracaoIfoodAtiva } from '../core/cofre';
 import { origemDoPeriodoReview, prazoAtivoDaOrigem, travarReviewDaLoja } from '../core/consulta-periodo-review-test';
-import { destinoReviewTeste, ehLeituraAvulsaReview, encerrarOperacoesVencidas } from '../core/operacao-review-test';
+import { bloqueioPorRecusaReview, destinoReviewTeste, ehLeituraAvulsaReview, encerrarOperacoesVencidas } from '../core/operacao-review-test';
 import type { DependenciasMerchantTest } from './merchant-worker-test';
 import { executarOperacaoReview, type AlvoOperacaoReview, type DependenciasOperacaoReview, type ResultadoOperacaoReview } from './review-operacao-test';
 import type { TipoOperacaoReview } from './review-resposta';
@@ -45,6 +45,7 @@ async function revalidar(cliente: ClienteDoParceiro, r: OperacaoReviewTest, env:
         AND erp_operacao_review_test_valida(o.operacao,o."lojaId",o."reciboId",o."sugestaoId",o.revisao,o."usuarioId")`;
     if (!alvo) return null;
     if (etapa === 'enviar') {
+      if (alvo.texto === null || await bloqueioPorRecusaReview(tx, r.sugestaoId, r.operacao, alvo.texto)) return null;
       const linhas = await tx.sql`UPDATE "OperacaoReviewTest" SET situacao='ENVIANDO',"enviadoEm"=clock_timestamp()
         WHERE "parceiroId"=${tx.parceiroId} AND id=${r.id} AND posse=${r.posse}::uuid AND situacao='PENDENTE'
           AND "limiteEm">clock_timestamp() RETURNING id`;

@@ -159,7 +159,7 @@ export async function executarOperacaoReview(alvo: AlvoOperacaoReview, d: Depend
       if (n > 0) await (d.aguardar ?? esperar)(2_000);
       const lido = await lerDetalhe('RELEITURA').catch(() => null);
       leitura = lido === null ? 'leitura-indisponivel' : lerRespostaDaLojaReview(ids, texto, lido);
-      if (alvo.operacao === 'CONFLITO' && recusada && leitura === 'sem-resposta') {
+      if (recusada && leitura === 'sem-resposta') {
         const depois = conferirDetalheReview(ids, lido);
         if (depois.estado !== 'conferido' || versaoDosFatos(itemDoReciboReviewTest(depois.avaliacao)) !== alvo.fatosVersao) {
           return finalizar('INCERTA', 'avaliacao-mudou');

@@ -73,13 +73,23 @@ export async function encerrarOperacoesVencidas(cliente: ClienteDoParceiro) {
       OR (situacao='ENVIANDO' AND "enviadoEm"<=clock_timestamp()-${margemReview.aposEnvio}*interval '1 second')) RETURNING id`;
 }
 
-/** Uma redação recusada continua bloqueada mesmo que só os espaços das pontas ou o editor mudem. */
-async function redacaoRecusada(tx: ClienteDoParceiro, sugestaoId: string, texto: string) {
-  const recusas = await tx.sql<{ texto: string }>`SELECT v.texto FROM "OperacaoReviewTest" o
+/** Mesma trava na tela, na solicitação e antes do POST. A sugestão identifica a avaliação em todos os recibos. */
+export async function bloqueioPorRecusaReview(tx: ClienteDoParceiro, sugestaoId: string, operacao: string, texto: string) {
+  const recusas = await tx.sql<{ operacao: string; http: number; motivo: string; texto: string }>`
+    SELECT o.operacao,o.http,o.motivo,v.texto FROM "OperacaoReviewTest" o
     JOIN "ReviewSugestaoRevisao" v ON v."parceiroId"=o."parceiroId" AND v."sugestaoId"=o."sugestaoId" AND v.numero=o.revisao
     WHERE o."parceiroId"=${tx.parceiroId} AND o."sugestaoId"=${sugestaoId} AND o.operacao IN ('RESPONDER','CONFLITO')
-      AND o.situacao='RECUSADA' AND o.http IN (400,422)`;
-  return recusas.some(r => r.texto.trim() === texto.trim());
+      AND o.situacao='RECUSADA' AND o.http IN (400,409,422)`;
+  // Antes de recusa-conferida, RESPONDER podia gravar texto-recusado até com detalhe inválido ou indisponível.
+  // Um GET 200 no histórico também não prova que os fatos e a ausência de resposta foram validados.
+  if (recusas.some(r => r.http === 409 ? r.operacao !== 'CONFLITO' || r.motivo !== 'conflito'
+    : r.operacao === 'RESPONDER' && r.motivo !== 'recusa-conferida'))
+    return 'O recibo anterior não comprova a releitura da avaliação. Novo envio bloqueado.';
+  if (operacao === 'CONFLITO' && recusas.some(r => r.operacao === 'CONFLITO' && r.http === 409))
+    return 'Conflito já conferido nesta avaliação. Novo teste bloqueado.';
+  if (recusas.some(r => r.http !== 409 && r.texto.trim() === texto.trim()))
+    return 'O iFood recusou o envio. Confira o motivo antes de revisar e aprovar outra redação.';
+  return null;
 }
 
 export function ehLeituraAvulsaReview(operacao: string): operacao is 'AUSENTE' | 'LIMITE' {
@@ -130,8 +140,11 @@ async function conferirOperacoes(ctx: ContextoDoParceiro, tx: ClienteDoParceiro,
   else if (enviada) aviso = emCurso ? null : 'O envio ficou sem confirmação. Confira por leitura. O ERP não repete o envio.';
   else if (!envio) aviso = 'O iFood não aceita resposta para esta avaliação.';
   else if (!tamanho.valida) aviso = `Resposta com ${tamanho.caracteres} caracteres. O iFood aceita de ${limites.minimo} a ${limites.maximo}. Envio bloqueado.`;
-  else if (await redacaoRecusada(tx, caso.sugestaoId, rascunho.texto)) aviso = 'O iFood recusou esta redação. Salve um texto novo e aprove a versão.';
-  else if (rascunho.estado !== 'APROVADA' || editorial.fatosVersao !== versaoDosFatos(a.avaliacao)) aviso = 'Aprove a revisão da resposta para liberar o envio.';
+  else {
+    aviso = await bloqueioPorRecusaReview(tx, caso.sugestaoId, envio, rascunho.texto);
+    if (!aviso && (rascunho.estado !== 'APROVADA' || editorial.fatosVersao !== versaoDosFatos(a.avaliacao)))
+      aviso = 'Aprove a revisão da resposta para liberar o envio.';
+  }
 
   const operacoes: TipoOperacaoReview[] = emCurso || retomarEm ? [] : [
     ...(enviada && !publicada ? ['CONFERIR' as const] : envio && !aviso ? [envio] : []), 'AUSENTE', 'LIMITE'];

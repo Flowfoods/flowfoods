@@ -7,7 +7,8 @@ import { conferirCanaisPainelMerchantTest, conferirDetalhePainelMerchantTest, co
   paginaMerchantTestValida } from './merchant-painel-test';
 import { resumirPausasMerchantTest } from './merchant-pausas-test';
 import { alvoCiclo } from './ciclo-merchant-tipos';
-import { compararPausaSemFuso, diagnosticarPausaRecusada, type LeitorPausaPendente } from './diagnostico-pausas-test';
+import { compararPausaSemFuso, diagnosticarPausaRecusada, pausaUtcDaProposta,
+  type LeitorPausaPendente } from './diagnostico-pausas-test';
 import { origemMerchantTest, type OrigemDaLeitura } from './merchant-recibo-test';
 import { confirmarMerchantTest, type DependenciasMerchantTest } from './merchant-worker-test';
 import type { Transporte } from './transporte';
@@ -77,20 +78,25 @@ Promise<ResultadoPainelMerchantTest> {
     const r = await d.transporte(p);
     registro.http = r.status;
     if (r.status === 200) {
-      const corpo: unknown = JSON.parse(r.corpo);
+      let corpo: unknown = JSON.parse(r.corpo);
       if (etapa === 'LISTA' && !paginaMerchantTestValida(corpo)) throw new Error('Página inválida.');
       if (etapa === 'DETALHE') conferirDetalhePainelMerchantTest(id, corpo);
       if (etapa === 'STATUS') conferirCanaisPainelMerchantTest(id, corpo);
       if (etapa === 'PAUSAS') {
         try { resumirPausasMerchantTest(id, corpo); }
         catch (erro) {
-          if (alvoCiclo(alvo.lojaId, id)) {
-            causaPausas = diagnosticarPausaRecusada(id, corpo);
-            if (causaPausas === 'pausas-local' && d.lerPausaPendente) {
-              causaPausas = compararPausaSemFuso(id, corpo, await d.lerPausaPendente());
-            }
+          if (!alvoCiclo(alvo.lojaId, id)) throw erro;
+          causaPausas = diagnosticarPausaRecusada(id, corpo);
+          if (causaPausas !== 'pausas-local' || !d.lerPausaPendente) throw erro;
+          const proposta = await d.lerPausaPendente();
+          const utc = pausaUtcDaProposta(alvo, corpo, proposta);
+          if (!utc) {
+            causaPausas = compararPausaSemFuso(id, corpo, proposta);
+            throw erro;
           }
-          throw erro;
+          resumirPausasMerchantTest(id, utc);
+          corpo = utc;
+          causaPausas = undefined;
         }
       }
       // confirmarMerchantTest só prossegue com a última página se contiver a loja pedida.

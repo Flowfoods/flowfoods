@@ -79,7 +79,22 @@ describe('Merchant TEST · comparação de uma pausa sem fuso', () => {
     expect(compararPausaSemFuso(id, [{ ...local, ...dados }], copia)).toBe(codigo);
   });
 
-  it('mantém o resultado inconclusivo mesmo se o marcador coincidir sem ID anterior', async () => {
+  it.each([true, false])('M1 interpreta só o intervalo exato em UTC e preserva o registro (ID gravado %s)', async comId => {
+    const registro = { ...local, start: proposta.start.slice(0, -1), end: proposta.end.slice(0, -1) + '.000' };
+    const s = simular({ etapa: 3, resposta: [registro] });
+    const lerPausaPendente = vi.fn(async () => comId ? copia : { tipo: 'PAUSA' as const, proposta });
+    const unico = vi.spyOn(ciclo, 'alvoCiclo').mockReturnValue(true);
+    try {
+      const r = await consultarPainelMerchantTest(alvo, { ...s.deps, lerPausaPendente });
+      expect(r).toMatchObject({ situacao: 'CONFERIDA', motivo: null,
+        resultado: { painel: { pausas: [{ inicio: proposta.start, fim: proposta.end }] } } });
+      expect(lerPausaPendente).toHaveBeenCalledOnce();
+      expect(s.pedidos.slice(1).map(p => p.metodo)).toEqual(['GET', 'GET', 'GET', 'GET', 'GET']);
+      expect(JSON.stringify(r)).not.toMatch(/FlowFoods TEST|controle|oculto/);
+    } finally { unico.mockRestore(); }
+  });
+
+  it('mantém o resultado inconclusivo mesmo se o marcador coincidir na hora do Acre', async () => {
     const s = simular({ etapa: 3, resposta: [local] });
     const lerPausaPendente = vi.fn(async () => ({ tipo: 'PAUSA' as const, proposta }));
     const unico = vi.spyOn(ciclo, 'alvoCiclo').mockReturnValue(true);

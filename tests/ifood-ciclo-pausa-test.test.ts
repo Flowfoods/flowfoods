@@ -133,6 +133,14 @@ describe('M2 · uma pausa por solicitação', () => {
     expect(a.escritas()).toEqual(['POST /interruptions', 'DELETE /interruptions/interrupt-001']);
   });
 
+  it('não trata um 201 recusado pelo cliente como timeout, nem tenta apagar pelo marcador', async () => {
+    const a = ambiente();
+    a.estado.criar = p => ({ ...resposta(201, p), ok: false });
+    expect(await executarCicloPausa(a.c)).toEqual({ situacao: 'RECUPERAR', motivo: 'pausa-divergente' });
+    expect(a.ordem.at(-1)).toBe('POST /interruptions');
+    expect(a.gravacoes).toHaveLength(1);
+  });
+
   it('não interpreta lista ainda vazia após timeout como ausência definitiva', async () => {
     const a = ambiente();
     a.estado.criar = () => { a.estado.lista = []; return resposta(null); };
@@ -194,6 +202,19 @@ describe('M2 · recuperação sem nova criação', () => {
     vi.mocked(Date.now).mockReturnValue(Date.parse(proposta.end));
     expect((await executarCicloPausa(a.c)).situacao).toBe('CONFERIDO');
     expect(a.ordem).toEqual(['GET /interruptions', 'GET /interruptions', 'GET /status']);
+  });
+
+  it.each([[-1, 1], [1, -1]])('uma leitura atravessando o fim (%i → %i ms) não solta a trava', async (antes, depois) => {
+    const a = ambiente();
+    a.c.backup = backup;
+    const fim = Date.parse(proposta.end);
+    vi.mocked(Date.now).mockReturnValue(fim + antes);
+    a.estado.consultar = () => {
+      vi.mocked(Date.now).mockReturnValue(fim + depois);
+      return resposta(200, []);
+    };
+    expect((await executarCicloPausa(a.c)).situacao).toBe('RECUPERAR');
+    expect(a.ordem).toEqual(['GET /interruptions']);
   });
 
   it.each([{}, { ...backup, idPausa: '../alvo' }, { ...backup, proposta: { ...proposta, description: 'qualquer' } },

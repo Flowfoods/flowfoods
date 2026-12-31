@@ -108,8 +108,9 @@ describe('Regras da resposta oficial de Avaliações', () => {
     ['RESPONDER', null, 'sem-resposta', 'INCERTA', 'sem-confirmacao'],
     ['RESPONDER', 503, 'sem-resposta', 'INCERTA', 'sem-confirmacao'],
     ['RESPONDER', 503, 'outra-resposta', 'INCERTA', 'outra-resposta'],
-    ['RESPONDER', 400, 'sem-resposta', 'RECUSADA', 'texto-recusado'],
-    ['RESPONDER', 422, 'leitura-indisponivel', 'RECUSADA', 'texto-recusado'],
+    ['RESPONDER', 400, 'sem-resposta', 'RECUSADA', 'recusa-conferida'],
+    ['RESPONDER', 400, 'leitura-indisponivel', 'INCERTA', 'recusa-sem-leitura'],
+    ['RESPONDER', 422, 'leitura-indisponivel', 'INCERTA', 'recusa-sem-leitura'],
     ['RESPONDER', 422, 'encontrada', 'INCERTA', 'recusa-com-resposta'],
     ['RESPONDER', 400, 'outra-resposta', 'INCERTA', 'recusa-com-resposta'],
     ['RESPONDER', 409, 'sem-resposta', 'INCERTA', 'conflito'],
@@ -117,7 +118,7 @@ describe('Regras da resposta oficial de Avaliações', () => {
     ['RESPONDER', 403, 'leitura-indisponivel', 'RECUSADA', 'acesso-recusado'],
     ['RESPONDER', 429, 'leitura-indisponivel', 'RECUSADA', 'limite-de-chamadas'],
     ['CONFLITO', 409, 'sem-resposta', 'RECUSADA', 'conflito'],
-    ['CONFLITO', 422, 'sem-resposta', 'RECUSADA', 'texto-recusado'],
+    ['CONFLITO', 422, 'sem-resposta', 'RECUSADA', 'recusa-conferida'],
     ['CONFLITO', 409, 'leitura-indisponivel', 'INCERTA', 'conflito'],
     ['CONFLITO', 422, 'leitura-indisponivel', 'INCERTA', 'recusa-sem-leitura'],
     ['CONFLITO', 409, 'outra-resposta', 'INCERTA', 'recusa-com-resposta'],
@@ -172,7 +173,7 @@ describe('Execução das operações de Avaliações TEST com o iFood simulado',
   });
 
   it.each([
-    [400, 'RECUSADA', 'texto-recusado', 1], [422, 'RECUSADA', 'texto-recusado', 1], [409, 'INCERTA', 'conflito', 1],
+    [400, 'RECUSADA', 'recusa-conferida', 1], [422, 'RECUSADA', 'recusa-conferida', 1], [409, 'INCERTA', 'conflito', 1],
     [500, 'INCERTA', 'sem-confirmacao', 3], [401, 'RECUSADA', 'acesso-recusado', 0], [403, 'RECUSADA', 'acesso-recusado', 0], [429, 'RECUSADA', 'limite-de-chamadas', 0],
   ] as const)('HTTP %s no envio fica %s, sem novo POST nem nova credencial', async (http, situacao, motivo, releituras) => {
     const { rotas, json, executar, feitas } = massa();
@@ -233,10 +234,25 @@ describe('Execução das operações de Avaliações TEST com o iFood simulado',
     expect(feitas()).toEqual(['POST ' + oauth, 'GET ' + merchants]);
   });
 
-  it.each([409, 422])('prova a recusa %s numa avaliação publicada e confere que nada mudou', async http => {
+  it.each([400, 422])('o HTTP %i de envio normal não basta se a releitura falhar ou mudar os fatos', async http => {
+    for (const mudou of [true, false]) {
+      const { rotas, avaliacao, json, executar, posts } = massa();
+      rotas.aoEnviar = () => {
+        rotas.aoLer = () => mudou ? json({ ...avaliacao, status: 'PUBLISHED' }) : json({}, 503);
+        return json({ error: 'DADO_PRIVADO' }, http);
+      };
+      const resultado = await executar();
+      expect(resultado).toMatchObject({ situacao: 'INCERTA', http, motivo: mudou ? 'avaliacao-mudou' : 'recusa-sem-leitura' });
+      expect(JSON.stringify(resultado)).not.toContain('DADO_PRIVADO');
+      expect(posts()).toHaveLength(1);
+    }
+  });
+
+  it.each([400, 409, 422])('confere a recusa %i numa avaliação publicada e só admite conflito no 409', async http => {
     const { rotas, json, executar, posts } = massa('CONFLITO');
     rotas.aoEnviar = () => json({}, http);
-    expect(await executar()).toMatchObject({ situacao: 'RECUSADA', http, chamadas: [{}, {}, { etapa: 'RESPOSTA', http }, { etapa: 'RELEITURA', http: 200 }] });
+    expect(await executar()).toMatchObject({ situacao: 'RECUSADA', http, motivo: http === 409 ? 'conflito' : 'recusa-conferida',
+      chamadas: [{}, {}, { etapa: 'RESPOSTA', http }, { etapa: 'RELEITURA', http: 200 }] });
     expect(posts()).toHaveLength(1);
   });
 

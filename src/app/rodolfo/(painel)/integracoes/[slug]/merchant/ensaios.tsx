@@ -61,7 +61,7 @@ function ReciboEnsaio({ ultimo: u }: { ultimo: NonNullable<Ciclo['ultimo']> }) {
   const titulo = u.acao === 'PAUSA' ? 'Pausa' : u.acao === 'GRADE' ? 'Horários' : 'Recuperação';
   const motivo = u.motivo && motivos.get(u.motivo);
   const status = u.passos.filter(p => p.metodo === 'GET' && p.rota === 'STATUS');
-  const mudanca = status.length === 3 && status.every((p, i) => p.http === 200 && p.disponivel === (i !== 1));
+  const sequenciaEsperada = status.length === 3 && status.every((p, i) => p.http === 200 && p.disponivel === (i !== 1));
   return <section aria-label="Último ensaio Merchant" className="space-y-3 border-t border-linha pt-4">
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="font-semibold">{u.recuperacao && 'Recuperação · '}{titulo}{u.dia && <> · {dias.get(u.dia)}</>}
@@ -74,9 +74,13 @@ function ReciboEnsaio({ ultimo: u }: { ultimo: NonNullable<Ciclo['ultimo']> }) {
       : conferido && u.recuperacao ? <p>O ERP conferiu a recuperação. O ensaio original continua sem comprovação completa.</p>
       : conferido ? <p>O ERP conferiu o estado final da loja. A homologação do módulo depende do parecer do iFood.</p>
       : <p>{motivo || 'Confira o histórico de chamadas no iFood Developer antes de prosseguir.'}</p>}
-    {u.acao === 'PAUSA' && !u.recuperacao && (mudanca
-      ? <p>Mudança de disponibilidade observada · disponível → indisponível → disponível.</p>
-      : <p>A mudança de disponibilidade não foi demonstrada. Confira as validações do canal, inclusive a conexão com o iFood.</p>)}
+    {u.acao === 'PAUSA' && !u.recuperacao && !pendente &&
+      <Aviso tom="alerta" titulo="O efeito da pausa exige conferência separada do estado final.">
+        {!sequenciaEsperada && 'O recibo não mostra a sequência esperada. '}
+        Compare os três status de entrega com o vídeo. Confira se a loja estava disponível antes da pausa,
+        ficou indisponível durante a pausa e voltou a receber pedidos após a remoção.
+        Verifique o motivo da indisponibilidade e a conexão com o iFood.
+      </Aviso>}
     {u.passos.length > 0 && <Historico passos={u.passos} />}
   </section>;
 }

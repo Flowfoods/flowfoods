@@ -1280,12 +1280,12 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect(await o.ler()).toMatchObject({ operacoes: ['CONFERIR', 'AUSENTE', 'LIMITE'], aviso: expect.stringContaining('sem confirmação') });
   }, 30_000);
 
-  it('uma redação recusada exige outro texto e nova aprovação', async () => {
+  it('a recusa conferida exige outro texto e nova aprovação sem atribuir a causa ao conteúdo', async () => {
     const o = await prepararOperacao();
     await o.solicitar('RESPONDER');
     await o.executar({ http: 422, publicar: false });
-    expect(await o.linhas()).toMatchObject([{ situacao: 'RECUSADA', motivo: 'texto-recusado', http: 422 }]);
-    expect(await o.ler()).toMatchObject({ operacoes: ['AUSENTE', 'LIMITE'], aviso: 'O iFood recusou esta redação. Salve um texto novo e aprove a versão.' });
+    expect(await o.linhas()).toMatchObject([{ situacao: 'RECUSADA', motivo: 'recusa-conferida', http: 422 }]);
+    expect(await o.ler()).toMatchObject({ operacoes: ['AUSENTE', 'LIMITE'], aviso: expect.stringContaining('Confira o motivo') });
     await o.aprovar('  ' + o.texto + '\n');
     expect((await o.solicitar('RESPONDER')).ok).toBe(false);
     await o.salvar('Obrigado por avisar. Já ajustamos o preparo.');
@@ -1296,6 +1296,49 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     await o.executar();
     expect((await o.linhas()).map(l => [l.situacao, l.revisao])).toEqual([['RECUSADA', 2], ['CONFIRMADA', 4]]);
     expect(o.envios).toEqual([o.texto, 'Obrigado por avisar. Já ajustamos o preparo.']);
+  }, 30_000);
+
+  it.each([400, 422])('recusa %i sem releitura mantém a avaliação bloqueada mesmo após nova aprovação', async http => {
+    const o = await prepararOperacao();
+    expect((await o.solicitar('RESPONDER')).ok).toBe(true);
+    await o.executar({ http, publicar: false, durantePost: async () => { o.detalhe.merchant.id = randomUUID(); } });
+    expect(await o.linhas()).toMatchObject([{ situacao: 'INCERTA', motivo: 'recusa-sem-leitura', http }]);
+    await o.aprovar('Obrigado pelo retorno. Vamos reavaliar o atendimento.');
+    expect(await o.ler()).toMatchObject({ operacoes: ['CONFERIR', 'AUSENTE', 'LIMITE'], revisao: 2, textoAprovado: null });
+    expect((await o.solicitar('RESPONDER')).ok).toBe(false);
+    expect(o.envios).toEqual([o.texto]);
+  }, 30_000);
+
+  it.each([400, 422])('recibo antigo %i sem releitura comprovada impede até outro texto aprovado e já enfileirado', async http => {
+    const o = await prepararOperacao();
+    expect((await o.solicitar('RESPONDER')).ok).toBe(true);
+    const [{ id, parceiroId, lojaId, sugestaoId, usuarioId, reciboId }] = await o.linhas();
+    await o.mudar(id, 'posse=gen_random_uuid()');
+    await o.mudar(id, `situacao='ENVIANDO',"enviadoEm"=clock_timestamp()`);
+    await o.mudar(id, `situacao='RECUSADA',http=${http},motivo='texto-recusado',"concluidoEm"=now(),posse=NULL`);
+    const [legado] = await o.linhas();
+    await o.aprovar('Obrigado por nos ajudar a melhorar o atendimento.');
+    expect(await o.ler()).toMatchObject({ operacoes: ['AUSENTE', 'LIMITE'], revisao: 3, textoAprovado: null,
+      aviso: expect.stringContaining('não comprova a releitura') });
+    expect((await o.solicitar('RESPONDER')).ok).toBe(false);
+    await o.cliente.operacaoReviewTest.create({ data: { parceiroId, lojaId, sugestaoId, usuarioId, reciboId, revisao: 3, operacao: 'RESPONDER' } });
+    await o.executar();
+    const [original, nova] = await o.linhas();
+    expect(original).toEqual(legado);
+    expect(nova).toMatchObject({ situacao: 'BLOQUEADA', enviadoEm: null });
+    expect(o.envios).toEqual([]);
+  }, 30_000);
+
+  it.each(['RESPONDER', 'CONFLITO'] as const)('a fila bloqueia %s com o mesmo texto recusado, até após nova aprovação', async operacao => {
+    const o = await prepararOperacao({ status: operacao === 'CONFLITO' ? 'PUBLISHED' : 'NOT_REPLIED', nota: 4 });
+    expect((await o.solicitar(operacao)).ok).toBe(true);
+    await o.executar({ http: 422, publicar: false });
+    const [{ parceiroId, lojaId, sugestaoId, usuarioId, reciboId }] = await o.linhas();
+    await o.aprovar('  ' + o.texto + '  ');
+    await o.cliente.operacaoReviewTest.create({ data: { parceiroId, lojaId, sugestaoId, usuarioId, reciboId, revisao: 3, operacao } });
+    await o.executar();
+    expect((await o.linhas())[1]).toMatchObject({ situacao: 'BLOQUEADA', enviadoEm: null });
+    expect(o.envios).toEqual([o.texto]);
   }, 30_000);
 
   it.each([['curto', 'Obrigado'], ['longo', 'a'.repeat(301)]])('bloqueia texto %s antes de qualquer chamada', async (_caso, texto) => {
@@ -1347,6 +1390,34 @@ describe.skipIf(!url)('consulta de Avaliações TEST por período e loja', () =>
     expect((await o.linhas()).map(l => [l.operacao, l.situacao, l.http, l.enviadoEm !== null])).toEqual([
       ['CONFLITO', 'RECUSADA', 409, true], ['AUSENTE', 'CONFIRMADA', 404, false], ['LIMITE', 'CONFIRMADA', 400, false]]);
     expect(o.envios).toHaveLength(1);
+  }, 30_000);
+
+  it('não repete o conflito de quatro estrelas após nova aprovação, listagem ou reserva anterior à trava', async () => {
+    const o = await prepararOperacao({ status: 'PUBLISHED', nota: 4 });
+    expect((await o.solicitar('CONFLITO')).ok).toBe(true);
+    await o.executar({ http: 409, publicar: false });
+    const [recusa] = await o.linhas();
+    expect(recusa).toMatchObject({ situacao: 'RECUSADA', motivo: 'conflito', http: 409 });
+    expect((await o.solicitar('CONFLITO')).ok).toBe(false);
+    await o.aprovar('Agradecemos por nos contar sua experiência.');
+    expect((await o.solicitar('CONFLITO')).ok).toBe(false);
+
+    expect(await solicitarConsultaPeriodoReviewTest(o.ctx, { ...o.entrada, anterior: o.alvo.recibo })).toEqual({ ok: true });
+    const { id, status, visibility, version } = o.detalhe;
+    await o.gerar([4], { camposDoItem: () => ({ id: id.toUpperCase(), status, visibility, version }) });
+    const recibo = (await lerConsultaPeriodoReviewTest(o.ctx, o.lojaId))!.recibo!.id;
+    expect(recibo).not.toBe(o.alvo.recibo);
+    const alvo = { ...o.alvo, recibo };
+    expect(await lerOperacoesReviewTest(o.ctx, alvo, o.liberado)).toMatchObject({
+      operacoes: ['AUSENTE', 'LIMITE'], revisao: 3, textoAprovado: null, aviso: expect.stringContaining('Conflito já conferido'),
+    });
+    expect((await solicitarOperacaoReviewTest(o.ctx, alvo, { operacao: 'CONFLITO', revisao: 3, anterior: recusa.id }, o.liberado)).ok).toBe(false);
+    // Um pedido antigo já na fila também precisa parar antes do POST.
+    const { parceiroId, lojaId, sugestaoId, usuarioId } = recusa;
+    await o.cliente.operacaoReviewTest.create({ data: { parceiroId, lojaId, sugestaoId, usuarioId, reciboId: recibo, revisao: 3, operacao: 'CONFLITO' } });
+    await o.executar();
+    expect((await o.linhas())[1]).toMatchObject({ situacao: 'BLOQUEADA', enviadoEm: null });
+    expect(o.envios).toEqual([o.texto]);
   }, 30_000);
 
   it('o banco recusa apagar, reabrir ou desviar uma operação registrada', async () => {

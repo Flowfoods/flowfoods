@@ -1,9 +1,10 @@
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import type { referenciaPausaPendente } from '../core/ciclo-merchant-test';
-import { instante, uuidMerchant } from './merchant-recibo-test';
+import { alvoCiclo } from './ciclo-merchant-tipos';
+import { instante, uuidMerchant, type OrigemDaLeitura } from './merchant-recibo-test';
 
-// Só para explicar um GET já recusado. Não converte horários nem identifica uma pausa para exclusão.
+// O diagnóstico sozinho nunca autoriza remover uma pausa.
 // Nenhuma chave desconhecida ou valor do provedor atravessa o limite do worker.
 const campos = new Set(['merchantId', 'storeId', 'id', 'description', 'start', 'end']);
 const local = z.iso.datetime({ local: true });
@@ -18,8 +19,7 @@ const unica = z.tuple([z.strictObject({
   start: relogio, end: relogio, merchantId: uuidMerchant.optional(), storeId: uuidMerchant.optional(),
 })]);
 
-// A proposta é um instante conhecido. Projetamos somente esse instante em dois relógios de
-// referência. Nunca atribuir fuso ao GET, concluir vigência ou autorizar remoção por coincidência.
+// A projeção no horário do Acre é apenas diagnóstica.
 export function compararPausaSemFuso(merchantId: string, bruto: unknown,
   referencia: Awaited<ReturnType<LeitorPausaPendente>>) {
   if (!referencia) return 'pausas-local';
@@ -44,6 +44,17 @@ export function compararPausaSemFuso(merchantId: string, bruto: unknown,
   if (!inicio || !fim) return 'pausas-local-incompativel';
   return p.start === inicio && p.end === fim
     ? 'pausas-local-acre' : 'pausas-local-divergente';
+}
+
+// Orientação técnica do iFood para a loja TEST. UTC vale para /interruptions, nunca para a grade.
+// Aplicar somente na TEST autorizada, ao único intervalo que reproduz exatamente
+// o marcador e os dois instantes da proposta. Só admite frações nulas.
+export function pausaUtcDaProposta(origem: OrigemDaLeitura, bruto: unknown,
+  referencia: Awaited<ReturnType<LeitorPausaPendente>>) {
+  if (origem.ambiente !== 'TEST' || !alvoCiclo(origem.lojaId, origem.merchantId) ||
+      compararPausaSemFuso(origem.merchantId, bruto, referencia) !== 'pausas-local-literal') return null;
+  const [p] = unica.parse(bruto);
+  return [{ ...p, start: p.start + 'Z', end: p.end + 'Z' }];
 }
 
 function tempo(t: unknown) {

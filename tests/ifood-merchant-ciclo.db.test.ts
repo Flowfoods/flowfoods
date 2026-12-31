@@ -251,15 +251,21 @@ describe.skipIf(!url)('Merchant TEST · pausa, grade e recuperação exclusiva',
     await processarUmaConsultaMerchantTest(parceiroId, s.deps, db);
 
     const recibo = (await ler())!.recibo!;
-    expect(recibo).toMatchObject({ situacao: 'INCONCLUSIVA', motivo: comCopia ? 'pausas-local-literal' : 'pausas-local' });
-    expect(recibo.resultado).toEqual({ painel: null, chamadas: ['LISTA', 'DETALHE', 'STATUS', 'PAUSAS']
-      .map(etapa => ({ etapa, em: expect.any(String), http: 200 })) });
+    const etapas = ['LISTA', 'DETALHE', 'STATUS', 'PAUSAS'];
+    if (comCopia) {
+      etapas.push('HORARIOS');
+      expect(recibo).toMatchObject({ situacao: 'CONFERIDA', motivo: null,
+        resultado: { painel: { pausas: [{ inicio: start, fim: end }] } } });
+    } else {
+      expect(recibo).toMatchObject({ situacao: 'INCONCLUSIVA', motivo: 'pausas-local', resultado: { painel: null } });
+    }
+    expect(recibo.resultado?.chamadas).toEqual(etapas.map(etapa => ({ etapa, em: expect.any(String), http: 200 })));
     const tela = JSON.stringify(recibo);
-    for (const valor of [merchantId, registro.id, description, registro.start, registro.end, 'token-sintetico']) {
+    for (const valor of [merchantId, registro.id, description, JSON.stringify(registro.start), JSON.stringify(registro.end), 'token-sintetico']) {
       expect(tela).not.toContain(valor);
     }
     const chamadas = s.pedidos.filter(p => !p.url.endsWith('/oauth/token'));
-    expect(chamadas.map(p => p.metodo)).toEqual(['GET', 'GET', 'GET', 'GET']);
+    expect(chamadas.map(p => p.metodo)).toEqual(etapas.map(() => 'GET'));
     expect(s.estado.pausas).toEqual([registro]);
     expect(await q.fila.findFirst()).toEqual(ciclo);
     if (comCopia) expect((await q.pedir(grade)).ok).toBe(false);

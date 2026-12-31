@@ -52,9 +52,8 @@ export function resumoDaOperacao({ operacao, situacao, motivo, http }: Pick<Oper
   if (operacao === 'CONFLITO' && situacao === 'RECUSADA' && http === 409 && motivo === 'conflito') {
     return { selo: 'Recusa prevista', tom: 'ok', mensagem: 'O iFood recusou o envio por conflito de estado. A nova leitura mostrou os mesmos dados conferidos e nenhuma resposta da loja.' } as const;
   }
-  const mensagem = motivo === 'texto-recusado' ? http === 422
-      ? 'O iFood não aceitou a resposta. O motivo pode ser o conteúdo ou uma moderação em andamento. Veja a mensagem no iFood Developer antes de aprovar um texto novo.'
-      : 'O iFood recusou o tamanho ou o formato do texto. Salve um texto novo e aprove a versão.'
+  const mensagem = motivo === 'recusa-conferida' || motivo === 'texto-recusado'
+    ? 'O iFood recusou o envio. O código HTTP sozinho não identifica a causa. Confira o motivo no iFood Developer antes de revisar a resposta.'
     : motivo === 'resposta-encontrada' ? `A leitura mostra o texto enviado.${operacao === 'CONFERIR' ? '' : ' A confirmação do envio não chegou.'}`
     : motivo === 'prazo-encerrado' ? situacao === 'INCERTA' ? 'O serviço parou depois da reserva do envio. Confira por leitura.' : 'O prazo do pedido terminou sem resultado.'
     : mensagens[motivo ?? ''] ?? (situacao !== 'INCERTA' ? semValidade : mensagens[envia ? 'sem-confirmacao' : 'leitura-indisponivel']);
