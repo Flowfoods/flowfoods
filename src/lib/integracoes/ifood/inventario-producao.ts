@@ -83,7 +83,7 @@ function selecionarCatalogo(merchantId: string, resposta: unknown) {
   exigir(padroes.length === 1, 'contexto');
   const escolhido = z.object({ catalogId: segmento, groupId: segmento.nullish(), status: statusCatalog })
     .parse(resposta[catalogos.indexOf(padroes[0])]);
-  return { catalogId: escolhido.catalogId, grupoId: escolhido.groupId ?? null };
+  return { catalogId: escolhido.catalogId, grupoId: escolhido.groupId ?? null, contextos: padroes[0].context };
 }
 
 const categoriaListada = z.object({
@@ -230,16 +230,28 @@ function projetar(linhas: Linha[], produtos: Map<string, Produto>, lote: Lote) {
   };
 }
 
+// O coletor detalhado acompanha a MESMA varredura. A leitura legada continua
+// pedindo o flat apenas para resolver lacunas de identidade da venda.
+type Detalhar = (entrada: {
+  catalogo: ReturnType<typeof selecionarCatalogo>;
+  categoria: z.infer<typeof categoriaListada>;
+  original: unknown;
+  listagem: unknown;
+}) => { item(listado: unknown, detalhe: unknown): void; concluir(): void };
+
 /** A autorização, o prazo e o transporte pertencem ao chamador. Cada rota é lida uma única vez. */
 export async function lerInventario(
   merchantId: string, ler: (caminho: string) => Promise<unknown>, observar: Observar = () => {},
+  detalhar?: Detalhar,
 ): Promise<Inventario> {
   merchantId = uuid.parse(merchantId);
   const base = '/catalog/v2.0/merchants/' + merchantId;
-  const { catalogId, grupoId } = selecionarCatalogo(merchantId, await ler(base + '/catalogs'));
+  const catalogo = selecionarCatalogo(merchantId, await ler(base + '/catalogs'));
+  const { catalogId, grupoId } = catalogo;
   const origem = { merchantId, catalogId };
   const dados = await ler(chamadaDaListagemCategoriasCatalog(origem).caminho + '?includeItems=false');
   conferir(dados, merchantId, catalogId);
+  exigir(Array.isArray(dados), 'estrutura');
   const categorias = z.array(categoriaListada).parse(dados);
   exigir(categorias.length > 0, 'cobertura');
   exigir(categorias.length <= 398, 'limite');
@@ -252,12 +264,13 @@ export async function lerInventario(
     divergentes: new Set(), referencias: new Map(), contextosAmbiguos: new Set(),
   };
   let detalhes = 400 - 2 - categorias.length;
-  for (const c of categorias) {
+  for (const [posicao, c] of categorias.entries()) {
     const { id } = c;
     const resposta = await ler(base + '/categories/' + id + '/items');
     conferir(resposta, merchantId, catalogId, id);
     const lista = Array.isArray(resposta) ? { items: z.array(linha).parse(resposta), products: [] }
       : envelope.parse(resposta);
+    const registrar = detalhar?.({ catalogo, categoria: c, original: dados[posicao], listagem: resposta });
     const produtos = indexar(lista.products, lote);
     const originais = Array.isArray(resposta) ? resposta : (resposta as { items: unknown[] }).items;
     const originaisPorId = new Map<string, unknown>();
@@ -274,7 +287,7 @@ export async function lerInventario(
       exigir(!vistos.has(item.id), 'repeticao', 'items');
       originaisPorId.set(item.id, originais[n]);
       vistos.add(item.id);
-      if (!item.status || !item.produtoId || !(l.item ?? l).categoryId) {
+      if (registrar || !item.status || !item.produtoId || !(l.item ?? l).categoryId) {
         exigir(detalhes-- > 0, 'limite');
         const flat = await ler(base + '/items/' + item.id + '/flat');
         conferir(flat, merchantId, catalogId, id);
@@ -283,6 +296,7 @@ export async function lerInventario(
         const detalhe = linha.parse(flat);
         exigir((detalhe.item ?? detalhe).id === item.id && (detalhe.item ?? detalhe).categoryId === id, 'origem');
         item = projetar([l, detalhe], produtos, lote);
+        registrar?.item(originais[n], flat);
       }
       itens.push(itemProjetado.parse(item));
     }
@@ -294,6 +308,7 @@ export async function lerInventario(
       exigir(declarados.size === c.items.length && declarados.size === itens.length
         && itens.every(i => declarados.has(i.id)), 'cobertura');
     }
+    registrar?.concluir();
     saida.push({ id, nome: c.name, status: c.status, itens });
   }
   exigir(vistos.size > 0, 'cobertura');

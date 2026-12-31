@@ -475,7 +475,7 @@ export function FormDecisaoCatalog({ slug, pedido, loja }: { slug: string; pedid
             titulo={revogar ? `Revogar a autorização de consulta de ${loja}?`
               : importar ? `Importar categorias e produtos de ${loja}?` : `Autorizar uma consulta de ${loja}?`}
             detalhe={revogar ? 'A revogação impede o uso da autorização enquanto a consulta ainda não começou.'
-              : importar ? 'Uma importação manual em até 15 minutos. O ERP vai ler o catálogo padrão, categorias, itens e detalhes necessários (até 400 consultas) e guardar uma cópia para revisão. Não altera o iFood nem vincula fichas.'
+              : importar ? 'Uma importação manual em até 15 minutos. O ERP guardará o catálogo padrão, categorias, itens, complementos, preços, descrições e caminhos de imagem para revisão (até 400 consultas, sem repetição). Não altera o iFood nem vincula fichas.'
               : 'Permite listar os catálogos desta loja uma vez nos próximos 15 minutos. A consulta é manual e não altera o cardápio.'}
             confirmar={revogar ? 'Confirmar revogação' : importar ? 'Autorizar importação única' : 'Autorizar uma vez'}
             tipoConfirmar="submit"

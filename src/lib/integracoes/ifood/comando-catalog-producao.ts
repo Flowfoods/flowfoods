@@ -4,11 +4,12 @@ import { doParceiro } from '@/lib/erp/tenant';
 import { REFERENCIA_CATALOG } from '../core/campos';
 import { exigirConfiguracao, integracaoIfoodAtiva } from '../core/cofre';
 import { registrarRecusaCatalog, resolverAlvoCatalogProducao } from '../core/emissao-catalog-producao';
+import { gravarDetalheCatalog, inventarioAnterior } from '../core/detalhe-catalog';
 import { gravarInventario } from '../core/inventario-salvo';
 import { comPosseCatalogProducao, type PosseAnalytics } from '../core/posse-analytics';
 import { armazemEmMemoria } from './auth';
 import { consumirLeituraCatalog } from './autorizacao-catalog-producao';
-import { conferirCatalogProducao, importarCatalogProducao, type DependenciasCatalogProducao } from './leitura-catalog-producao';
+import { conferirCatalogProducao, importarCatalogDetalhado, importarCatalogProducao, type DependenciasCatalogProducao } from './leitura-catalog-producao';
 import { Limitador, LIMITES_POR_MINUTO } from './limitador';
 import { buscarOrigemCatalogProducao, type OrigemCatalog } from './origem-catalog-producao';
 import type { Transporte } from './transporte';
@@ -18,6 +19,7 @@ const opcoes = z.strictObject({ '--parceiro': id, '--autorizacao': id });
 type Argumentos = z.infer<typeof opcoes>;
 interface Dependencias {
   importarInventario?: boolean;
+  detalhado?: boolean;
   env: Readonly<Record<string, string | undefined>>;
   transporte: Transporte;
   signal?: AbortSignal;
@@ -73,6 +75,12 @@ async function executarComPosse(args: Argumentos, d: Dependencias, posse: PosseA
     },
   };
   const entrada = { ...destino, autorizacaoId };
+  if (d.detalhado) {
+    dependencias.anterior = origem => inventarioAnterior(doParceiro(parceiroId, banco, { somenteLeitura: true }), origem);
+    // Este ciclo não muda o grant interno, inclusive na recusa do provedor.
+    return importarCatalogDetalhado(entrada, dependencias, async (origem, id, dados, recibos) =>
+      await vigente() && await gravarDetalheCatalog(origem, id, dados, recibos, banco));
+  }
   const resultado = d.importarInventario
     ? await importarCatalogProducao(entrada, dependencias, async (origem, idAutorizacao, dados) =>
         await vigente() && await gravarInventario(origem, idAutorizacao, dados, banco))
@@ -87,7 +95,7 @@ async function executarComPosse(args: Argumentos, d: Dependencias, posse: PosseA
 
 /** Uma execução avulsa no worker. Nunca emite, procura a próxima ou reabre uma autorização. */
 export async function executarComandoCatalogProducao(args: readonly string[], d: Dependencias) {
-  if (args.length !== 4) return recusa('parametros-invalidos');
+  if ((d.detalhado && !d.importarInventario) || args.length !== 4) return recusa('parametros-invalidos');
   const lidos = opcoes.safeParse({ [args[0]]: args[1], [args[2]]: args[3] });
   if (!lidos.success) return recusa('parametros-invalidos');
   const url = d.env.DATABASE_URL;

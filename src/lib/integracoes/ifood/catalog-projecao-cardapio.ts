@@ -19,13 +19,18 @@ const origem = z.strictObject({
   parceiroId: segmento, lojaId: segmento, marcaId: segmento.nullable(), moduloId: segmento,
   merchantId: uuid, catalogId: segmento, groupId: segmento.nullable(),
 });
-const dinheiro = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER / 100);
+const dinheiro = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER / 100)
+  .refine(v => Math.round(v * 100) / 100 === v);
+const preco = z.looseObject({ value: dinheiro.nullish(), originalValue: dinheiro.nullish() })
+  .refine(p => p.originalValue == null || (p.value != null && p.originalValue > p.value));
+const codigo = z.union([texto, z.literal('')]).nullish();
 const comercial = z.looseObject({
-  price: z.looseObject({ value: dinheiro, originalValue: dinheiro.nullish() }).nullish(),
-  externalCode: texto.nullish(), status: statusCatalog.optional(),
+  price: preco.nullish(),
+  externalCode: codigo, status: statusCatalog.optional(),
 });
 const modificador = comercial.extend({
   catalogContext: z.enum(['DEFAULT', 'WHITELABEL', 'INDOOR']), itemContextId: uuid.optional(), optionContextId: uuid.optional(),
+  parentOptionId: uuid.nullish(),
 });
 const venda = comercial.extend({
   id: uuid, productId: uuid, name: texto.nullish(), status: statusCatalog,
@@ -33,8 +38,9 @@ const venda = comercial.extend({
 });
 const referencia = z.looseObject({ id: uuid, min: z.int().nonnegative().optional(), max: z.int().nonnegative().optional() });
 const produto = z.looseObject({
-  id: uuid, name: texto, description: z.string().max(4000).nullish(),
-  imagePath: z.string().min(1).max(2048).nullish(), externalCode: texto.nullish(),
+  // Ausência de nome só é tolerada na evidência de uma pendência isolada.
+  id: uuid, name: texto.nullish(), description: z.string().max(4000).nullish(),
+  imagePath: z.string().max(2048).nullish(), externalCode: codigo,
   optionGroups: z.array(referencia).max(500).nullish(),
 });
 const grupo = referencia.extend({
@@ -63,6 +69,9 @@ const captura = z.strictObject({
       items: z.array(identidadeItem.extend({ id: uuid, item: identidadeItem.optional() })).max(2000).nullish(),
     }),
     detalhes: z.array(detalhe).max(2000),
+    divergencia: z.strictObject({
+      itemId: uuid, productId: uuid, products: z.tuple([produto, produto]),
+    }).optional(),
   })).max(398),
 });
 
@@ -87,11 +96,12 @@ function indexar<T extends { id: string }>(lista: T[]) {
 
 function dadosDaVenda(v: Venda, p: Produto, contexto?: Modificador) {
   // O preço de outro contexto não comprova o preço original desta ocorrência.
-  const preco = contexto?.price ?? v.price;
+  exigir(p.name);
+  const preco = contexto?.price === undefined ? v.price : contexto.price;
   return {
     produtoId: p.id, nome: v.name ?? p.name, nomeProduto: p.name,
-    descricao: p.description ?? null, imagem: p.imagePath ?? null,
-    codigoExterno: contexto?.externalCode ?? v.externalCode ?? null,
+    descricao: p.description?.trim() ? p.description : null, imagem: p.imagePath?.trim() ? p.imagePath : null,
+    codigoExterno: (contexto?.externalCode ?? v.externalCode) || null,
     statusBase: v.status, status: contexto?.status ?? v.status,
     preco: preco?.value ?? null, original: preco?.originalValue ?? null,
   };
@@ -167,7 +177,12 @@ function projetar(dados: z.infer<typeof captura>) {
   const donos = new Map<string, string>();
   // Orçamento do leitor em memória, antes de multiplicar referências por contexto.
   let restantes = 50_000;
-  return dados.categorias.flatMap(({ categoria, detalhes }) => {
+  // A evidência não é uma oferta. Mesmo após a releitura, nenhuma identidade
+  // de produto de outro item ou complemento pode aproveitar o ID em disputa.
+  const isoladas = dados.categorias.flatMap(c => c.divergencia ? [c.divergencia] : []);
+  exigir(isoladas.length <= 1);
+  const disputado = isoladas.length ? chave(isoladas[0].productId) : null;
+  return dados.categorias.flatMap(({ categoria, detalhes, divergencia }) => {
     exigir(!categorias.has(categoria.id));
     categorias.add(categoria.id);
     conferirEscopo(categoria, dados.origem, categoria.id);
@@ -176,6 +191,13 @@ function projetar(dados: z.infer<typeof captura>) {
     // includeItems=false pode trazer uma lista vazia. Se houver itens, conferir por UUID, sem depender da ordem.
     const listadoPorId = categoria.items?.length ? indexar(categoria.items) : null;
     if (listadoPorId) exigir(categoria.items?.length === detalhes.length);
+    if (divergencia) {
+      conferirEscopo(divergencia, dados.origem, categoria.id);
+      const [a, b] = divergencia.products;
+      exigir(chave(a.id) === disputado && chave(b.id) === disputado);
+      exigir(!isDeepStrictEqual({ ...a, id: disputado }, { ...b, id: disputado }));
+      exigir(detalhes.some(d => chave(d.item.id) === chave(divergencia.itemId)));
+    }
     return detalhes.flatMap(d => {
       const { item } = d;
       conferirEscopo(d, dados.origem, categoria.id);
@@ -189,7 +211,21 @@ function projetar(dados: z.infer<typeof captura>) {
       }
       exigir(item.categoryId === categoria.id && !itens.has(chave(item.id)));
       itens.add(chave(item.id));
+      if (divergencia && chave(item.id) === chave(divergencia.itemId)) {
+        const [canal] = item.contextModifiers;
+        exigir(chave(item.productId) === disputado && item.name == null && item.contextModifiers.length === 1
+          && canal.catalogContext === 'DEFAULT' && !vendas.has(chave(canal.itemContextId)));
+        vendas.add(chave(canal.itemContextId));
+        // Não apagar relações comerciais válidas do grafo para resolver o conflito.
+        exigir(d.products.length === 1 && chave(d.products[0].id) === disputado && !d.options.length && !d.optionGroups.length);
+        exigir([...divergencia.products, ...d.products].every(p => !p.optionGroups?.length));
+        const visto = d.products[0];
+        exigir(divergencia.products.some(p => (['name', 'description', 'imagePath', 'externalCode'] as const)
+          .every(k => visto[k] == null || p[k] == null || visto[k] === p[k])));
+        return [];
+      }
       for (const p of d.products) {
+        exigir(chave(p.id) !== disputado);
         const id = chave(p.id);
         const normalizado = { ...p, id };
         exigir(!produtos.has(id) || isDeepStrictEqual(produtos.get(id), normalizado));
