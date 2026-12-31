@@ -170,7 +170,8 @@ export class CaixaDiariaSimulada {
     const log = entrada.historico;
     const repetido = log.find(e => e.tentativa === novo.tentativa && e.estado === novo.estado);
     if (repetido && repetido.estado !== 'NA_FILA') {
-      exigir(repetido.recibo === novo.recibo);
+      // Uma reentrega pode chegar após outro estado, mas não antes do próprio registro.
+      exigir(repetido.recibo === novo.recibo && Date.parse(novo.em) >= Date.parse(repetido.em));
       return;
     }
     const anterior = log[log.length - 1];

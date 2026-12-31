@@ -22,6 +22,8 @@ A simulação compara os instantes com precisão de milissegundos, da leitura ao
 
 A chave combina parceiro, pessoa, dia e loja ou consolidado. Alterar o conteúdo na mesma chave requer revisão. Um aceite tem um recibo exclusivo e não confirma entrega. Entrega e devolução dependem de evidência da mesma tentativa. Uma falha definitiva permite a tentativa seguinte. Timeout, devolução e resultado incerto não geram reenvio automático. O histórico registra a pessoa, o recorte, o horário, a tentativa e o estado.
 
+Uma repetição da mesma tentativa e estado conserva o primeiro registro. A fila aceita a mesma referência de recibo no mesmo instante, inclusive em outro fuso, ou mais tarde. Recusa uma data anterior ao primeiro registro daquele estado. Assim, repetir o aceite depois da entrega não altera a entrega nem a data do aceite.
+
 ## Dependências para uma futura operação
 
 O ERP deverá reservar a chave de forma transacional e conservar a fila e o histórico entre reinicializações. Uma fila em memória não atende a essa condição. A instalação, a licença, a capacidade de execução e a conta empresarial ainda precisam de confirmação. O candidato é um único agendador interno no n8n com entrega por SMTP empresarial com TLS ou pela API empresarial do Gmail. A autorização e a auditoria permanecem no ERP. O transportador precisará devolver recibos correlacionados e receber somente o conteúdo permitido ao destinatário. Ativação e testes com caixa real precisam de autorização específica.

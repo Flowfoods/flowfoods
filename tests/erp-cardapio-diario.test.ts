@@ -279,6 +279,28 @@ describe('Resumo diário de disponibilidade · simulação', () => {
     expect(() => caixa.registrar({ ...destino, parceiroId: 'rede-b' }, chave, aceito)).toThrow();
   });
 
+  it.each(['ACEITO', 'ENTREGUE', 'DEVOLVIDO', 'FALHA', 'TIMEOUT'] as const)(
+    'recusa repetição de %s anterior ao primeiro registro sem alterar o histórico', estado => {
+      const caixa = fila();
+      const { chave } = caixa.preparar(destino, resumo, agora);
+      const aceite = { estado: 'ACEITO' as const, tentativa: 1, recibo: 'ref-1', em: '2026-12-30T02:01:00Z' };
+      if (estado === 'ENTREGUE' || estado === 'DEVOLVIDO') caixa.registrar(destino, chave, aceite);
+      const evento = {
+        estado, tentativa: 1, em: '2026-12-30T02:02:00Z',
+        ...(['FALHA', 'TIMEOUT'].includes(estado) ? {} : { recibo: aceite.recibo }),
+      };
+      caixa.registrar(destino, chave, evento);
+      const antes = caixa.historico(destino, chave);
+      for (const em of ['2026-12-30T01:59:59.999Z', '2026-12-30T02:01:59.999Z']) {
+        expect(() => caixa.registrar(destino, chave, { ...evento, em })).toThrow();
+      }
+      caixa.registrar(destino, chave, { ...evento, em: '2026-12-29T23:02:00.000000-03:00' });
+      caixa.registrar(destino, chave, { ...evento, em: '2026-12-30T02:03:00Z' });
+      if (estado === 'ENTREGUE' || estado === 'DEVOLVIDO') caixa.registrar(destino, chave, aceite);
+      expect(caixa.historico(destino, chave)).toEqual(antes);
+    },
+  );
+
   it('só permite nova tentativa após falha definitiva, nunca após timeout ou devolução', () => {
     const caixa = fila();
     const { chave } = caixa.preparar(destino, resumo, agora);
