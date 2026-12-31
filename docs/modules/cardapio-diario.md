@@ -16,6 +16,8 @@ O botão da loja aponta para a consulta autenticada de itens pausados, com nova 
 
 O instante da primeira preparação fixa a referência para a prévia. O início e as entradas em pausa não podem ultrapassar a leitura ou, na falta dela, a referência. A previsão vencida aparece em laranja e fica fora dos retornos futuros. Repetir uma preparação idêntica devolve o recibo original.
 
+A simulação compara os instantes com precisão de milissegundos, da leitura ao registro dos recibos. Pode receber zeros adicionais, como em `.123000Z`. Recusa valores como `.123001Z` antes de comparar horários para evitar que um evento posterior ao corte pareça ter ocorrido no mesmo instante.
+
 ## Contrato de fila e recibos
 
 A chave combina parceiro, pessoa, dia e loja ou consolidado. Alterar o conteúdo na mesma chave requer revisão. Um aceite tem um recibo exclusivo e não confirma entrega. Entrega e devolução dependem de evidência da mesma tentativa. Uma falha definitiva permite a tentativa seguinte. Timeout, devolução e resultado incerto não geram reenvio automático. O histórico registra a pessoa, o recorte, o horário, a tentativa e o estado.

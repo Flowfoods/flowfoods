@@ -6,7 +6,11 @@ import { pode, type Alcance } from './permissoes';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const texto = z.string().trim().min(1).max(300);
-const instante = z.iso.datetime({ offset: true });
+// Date.parse descarta dígitos após os milissegundos. Só zeros preservam o instante do corte.
+const instante = z.iso.datetime({ offset: true }).refine(
+  valor => !/\.\d{3}0*[1-9]/.test(valor) && Number.isFinite(Date.parse(valor)),
+  'Informe um instante com precisão de milissegundos.',
+);
 const pausa = z.strictObject({
   ocorrenciaId: id, nome: texto, motivo: texto.nullable(), retorno: instante.nullable(),
   tipo: z.enum(['ITEM', 'COMPLEMENTO']).optional(), inicio: instante.nullable().optional(),

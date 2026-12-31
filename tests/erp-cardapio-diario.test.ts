@@ -113,6 +113,46 @@ describe('Resumo diário de disponibilidade · simulação', () => {
     ]) expect(() => fila().preparar(destino, { ...resumo, lojas: [{ ...loja, ...campos }] }, manha)).toThrow();
   });
 
+  it('recusa uma entrada posterior à leitura mesmo quando ambas caem no mesmo milissegundo', () => {
+    const observadoEm = '2026-12-30T00:00:00.123Z';
+    const historico = { ...transicoes, entradas: [{ ...evento, em: '2026-12-30T00:00:00.123999Z' }] };
+    const fonte = { ...resumo, lojas: [{ ...loja, observadoEm, historico }] };
+    expect(() => fila().preparar(destino, fonte, agora)).toThrow();
+  });
+
+  it('recusa frações de milissegundo na origem, no preparo e nos recibos sem alterar a fila', () => {
+    const impreciso = '2026-12-29T22:00:00.123000001-03:00';
+    const caixa = fila();
+    for (const campos of [
+      { observadoEm: impreciso },
+      { pausas: [{ ...pausa, inicio: impreciso }] },
+      { pausas: [{ ...pausa, retorno: impreciso }] },
+    ]) expect(() => caixa.preparar(destino, { ...resumo, lojas: [{ ...loja, ...campos }] }, agora)).toThrow();
+    expect(() => caixa.preparar(destino, resumo, impreciso)).toThrow();
+    const { chave } = caixa.preparar(destino, resumo, '2026-12-29T22:00:00.123-03:00');
+    const aceite = { estado: 'ACEITO' as const, tentativa: 1, recibo: 'teste-1', em: impreciso };
+    expect(() => caixa.registrar(destino, chave, aceite)).toThrow();
+    expect(caixa.historico(destino, chave)).toHaveLength(1);
+    caixa.registrar(destino, chave, { ...aceite, em: agora });
+    expect(caixa.historico(destino, chave)).toHaveLength(2);
+  });
+
+  it('preserva instantes exatos com zeros após os milissegundos em UTC e com deslocamento', () => {
+    const caixa = fila();
+    const em = '2026-12-29T21:00:00.123000-03:00';
+    const observadoEm = '2026-12-30T00:00:00.123000000Z';
+    const historico = { ...transicoes, entradas: [{ ...evento, em }] };
+    const fonte = { ...resumo, lojas: [{ ...loja, observadoEm, historico, pausas: [{
+      ...pausa, inicio: '2026-12-30T00:00:00.12Z', retorno: '2026-12-30T00:00:00.124000Z',
+    }] }] };
+    const previa = caixa.preparar(destino, fonte, em);
+    expect(previa.html).toContain('1 vez');
+    expect(previa.html).toContain('Retorno previsto em');
+    expect(caixa.preparar(destino, fonte, agora)).toEqual(previa);
+    caixa.registrar(destino, previa.chave, { estado: 'ACEITO', tentativa: 1, recibo: 'teste-1', em: observadoEm });
+    expect(caixa.historico(destino, previa.chave).map(e => e.em)).toEqual([em, observadoEm]);
+  });
+
   it('marca previsão vencida sem contar retorno futuro e conserva a primeira prévia', () => {
     const fonte = { ...resumo, lojas: [{ ...loja, pausas: [{ ...pausa, retorno: agora }] }] };
     const caixa = fila();
