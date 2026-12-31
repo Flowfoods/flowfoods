@@ -5,6 +5,7 @@ import { salvarVinculo } from '@/app/rodolfo/(painel)/integracoes/[slug]/catalog
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { carregarRevisao, confirmarVinculo } from '@/lib/erp/vinculos-inventario';
+import { lerGradeCardapio } from '@/lib/integracoes/core/grade-cardapio';
 import { gravarInventario, lerInventarioSalvo, temInventarioSalvo } from '@/lib/integracoes/core/inventario-salvo';
 import { decidirLeituraCatalog, prepararDecisaoCatalog } from '@/lib/integracoes/core/emissao-catalog-producao';
 import { executarComandoCatalogProducao } from '@/lib/integracoes/ifood/comando-catalog-producao';
@@ -13,7 +14,7 @@ import { identificarLeituraCatalog, consumirLeituraCatalog } from '@/lib/integra
 import type { Inventario } from '@/lib/integracoes/ifood/inventario-producao';
 import { buscarOrigemCatalogProducao } from '@/lib/integracoes/ifood/origem-catalog-producao';
 import { criarAppCatalog, criarLojaCatalog, criarVinculoCatalog, limparCenarioCatalog } from './ifood-catalog-producao-apoio';
-import { perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
+import { cadastrarInsumoDeTeste, perfilDoBanco, type PerfilDoBanco } from './erp-db-apoio';
 
 const url = process.env.ERP_DB_TESTE;
 const teste = vi.hoisted(() => ({ db: null as PrismaClient | null, sessao: vi.fn(), revalidar: vi.fn() }));
@@ -145,6 +146,75 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     await expect(cliente.vinculoInventarioCatalog.deleteMany({})).rejects.toThrow();
     await expect(cliente.vinculoInventarioCatalog.updateMany({ data: { autorNome: 'Alterado' } })).rejects.toThrow();
     expect(await cliente.ofertaCatalogFicha.count()).toBe(0);
+  });
+
+  it('a grade do parceiro só mostra a ficha vigente por oferta e não atribui CMV sem preço ou custo', async () => {
+    const { ctx, a, b, confirmar, captura, importar, cliente } = await cardapio();
+    const rede: ContextoDoParceiro = {
+      ...ctx, alcance: { ...ctx.alcance, nivel: 'REDE', permissoes: new Set(['integracao.ver', 'fichas.ver', 'precos.ver']) },
+    };
+    const vitrine = (await lerGradeCardapio(rede)).vitrines[0].chave;
+    async function fichasNaGrade() {
+      const { linhas } = await lerGradeCardapio(rede, vitrine);
+      expect(linhas).toHaveLength(5);
+      for (const linha of linhas) expect(linha.financeiro).toMatchObject({ preco: null, cmv: null });
+      return linhas.flatMap(linha => linha.ficha === null ? [] : [linha.ficha]);
+    }
+    expect(await fichasNaGrade()).toEqual([]);
+    // Mesmo produto externo em várias ofertas. Uma confirmação não vincula as demais.
+    expect((await confirmar()).ok).toBe(true);
+    const fichaA = { id: a.fichaId, nome: 'Ficha A', foto: null };
+    const fichaB = { id: b.fichaId, nome: 'Ficha B', foto: null };
+    expect(await fichasNaGrade()).toEqual([fichaA]);
+    expect((await confirmar({ chave: '1-0', produto: 1 })).ok).toBe(true);
+    expect(await fichasNaGrade()).toHaveLength(2);
+    expect((await confirmar({ versao: 1, produto: null })).ok).toBe(true);
+    expect(await fichasNaGrade()).toEqual([fichaB]);
+    const alterada = structuredClone(captura);
+    alterada.categorias[1].itens[0].produtoId = randomUUID();
+    await importar(alterada);
+    expect(await fichasNaGrade()).toEqual([]);
+    expect(await cliente.vinculoInventarioCatalog.count()).toBe(3);
+  });
+
+  it('mostra o CMV da ficha iFood só para quem vê preços, sem inventar preço da captura V1', async () => {
+    const { ctx, cliente, parceiroId, a, confirmar } = await cardapio();
+    expect((await confirmar()).ok).toBe(true);
+    const insumo = await cadastrarInsumoDeTeste(cliente, {
+      nome: 'Ingrediente sintético da grade', tipo: 'INGREDIENTE', unidade: 'KG', conteudo: '1', escala: 'base', preco: '4,20',
+    });
+    if (!insumo.ok) throw new Error('Insumo sintético da grade recusado.');
+    await cliente.fichaItem.create({ data: {
+      parceiroId, fichaId: a.fichaId, insumoId: insumo.id, quantidadeMilesimos: 1000,
+    } });
+    await cliente.produtoCanal.create({ data: {
+      parceiroId, produtoId: a.id, canal: 'IFOOD', ativo: true, precoManualCentavos: 1200,
+    } });
+
+    const rede: ContextoDoParceiro = {
+      ...ctx, alcance: { ...ctx.alcance, nivel: 'REDE', permissoes: new Set(['integracao.ver', 'fichas.ver', 'precos.ver']) },
+    };
+    const vitrine = (await lerGradeCardapio(rede)).vitrines[0].chave;
+    const grade = await lerGradeCardapio(rede, vitrine);
+    const oferta = grade.linhas.find(l => l.ficha?.id === a.fichaId);
+    // Uma porção custa R$ 4,20 para o preço manual de R$ 12,00 no canal iFood.
+    expect(oferta?.financeiro).toMatchObject({ cmv: '35,0%', preco: null });
+    const operador: ContextoDoParceiro = {
+      ...rede, alcance: { ...rede.alcance, permissoes: new Set(['integracao.ver', 'fichas.ver']) },
+    };
+    const restrita = await lerGradeCardapio(operador, vitrine);
+    expect(restrita.linhas.find(l => l.ficha?.id === a.fichaId)?.financeiro).toBeNull();
+    expect(JSON.stringify(restrita)).not.toContain('35,0%');
+
+    // A mesma ficha passou a ter dois produtos gerais com preços diferentes.
+    const segundo = await cliente.produtoVenda.create({ data: {
+      parceiroId, fichaId: a.fichaId, marcaId: null, nome: 'Segundo produto sintético da ficha A',
+    } });
+    await cliente.produtoCanal.create({ data: {
+      parceiroId, produtoId: segundo.id, canal: 'IFOOD', ativo: true, precoManualCentavos: 2100,
+    } });
+    const ambigua = await lerGradeCardapio(rede, vitrine);
+    expect(ambigua.linhas.find(l => l.ficha?.id === a.fichaId)?.financeiro).toMatchObject({ cmv: null, preco: null });
   });
 
   it('recusa escolha adulterada, oferta bloqueada, outro operador, parceiro, nível ou acesso sem escrita', async () => {
