@@ -15,7 +15,7 @@ export function linhasDaProjecao(
   if (fonte.versao === 1) return fonte.inventario.categorias.flatMap(c => c.itens.map(i => ({
     chave: chave(c.id, i.id, i.itemContextoId), nome: i.nome ?? i.nomeProduto ?? 'Item sem nome',
     categoria: c.nome, categoriaId: chave(c.id), descricao: null, grupo: null, principal: null,
-    contexto: i.itemContextoId ? 'Padrão' : 'Contexto não confirmado',
+    contexto: i.pendencia === 'CONTEXTO_AMBIGUO' ? 'Contexto ambíguo' : i.itemContextoId ? 'Padrão' : 'Contexto não confirmado',
     pausas: [...pausa(c.status, 'categoria'), ...pausa(i.status, 'item')],
     pendente: !!i.pendencia || !i.produtoId || !i.itemContextoId, ficha: null, financeiro: financeiro(null),
   })));
