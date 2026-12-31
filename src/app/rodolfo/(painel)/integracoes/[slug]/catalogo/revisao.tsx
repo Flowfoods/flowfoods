@@ -160,7 +160,7 @@ export function RevisaoCatalogo(dados: Props) {
         const estado = estados[chave];
         const { versao, vinculado, desatualizado, historico } = estado;
         const vigente = vinculoAtual(item, estado);
-        const podeEscolher = editavel && item.pendencia === null && produtos.length > 0;
+        const podeEscolher = editavel && !estado.geridoNaOferta && item.pendencia === null && produtos.length > 0;
         const podeRetirar = podeAlterar(dados, item, versao, null);
         const ativo = aberto?.chave === chave && aberto.versao === versao;
         const editar = podeEscolher && ativo && !aberto.retirar;
@@ -176,7 +176,7 @@ export function RevisaoCatalogo(dados: Props) {
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="min-w-0 font-semibold">{nome}</h3>
                 <Selo tom={item.disponivel ? 'neutro' : 'alerta'}>{item.disponivel ? 'Ativo no cadastro' : 'Item pausado'}</Selo>
-                <Selo tom={vigente ? 'ok' : 'alerta'}>{vigente ? 'Vinculado' : item.pendencia ? 'Bloqueado' : 'Para revisar'}</Selo>
+                <Selo tom={vigente ? 'ok' : 'alerta'}>{estado.geridoNaOferta ? 'Revisar no Cardápio integrado' : vigente ? 'Vinculado' : item.pendencia ? 'Bloqueado' : 'Para revisar'}</Selo>
               </div>
               <p className="text-suave">
                 {item.produto && item.produto !== nome && `Produto iFood · ${item.produto} · `}

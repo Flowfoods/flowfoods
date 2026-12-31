@@ -1,8 +1,9 @@
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cmvDaLista, obterTaxaDoIfood, precosDaLista, salvarTaxaDoIfood } from '@/lib/erp/canais';
+import { cmvDaLista, obterTaxaDoIfood, precosDaLista, salvarEmbalagens, salvarPrecos, salvarTaxaDoIfood } from '@/lib/erp/canais';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
-import { cadastrarFicha, listarFichas } from '@/lib/erp/fichas';
+import { cadastrarFicha, editarFicha, editarFichaUnificada, lerEdicaoDaFicha, listarFichas, obterFichaComCanais } from '@/lib/erp/fichas';
+import { lerImpressaoFinanceira, obterFichaParaImpressao } from '@/lib/erp/ficha-impressao';
 import { resumirSaude } from '@/lib/erp/saude-do-cardapio';
 import { decidirRascunho, precificarOferta } from '@/lib/erp/oferta-preco';
 import { ALCANCE_FLOWFOODS, resolverAlcance } from '@/lib/erp/permissoes';
@@ -140,5 +141,41 @@ describe.skipIf(!url)('C5 · decisões sintéticas de preço por oferta no ERP',
     const saude = resumirSaude([{ id: ambiguo, custoCompleto: true }], cmv);
     expect(saude.prontos).toBe(0);
     expect(saude.canais.every(x => x.ofertados === 0)).toBe(true);
+  });
+
+  it('protege detalhe, edição e impressão da ficha quando surge outro produto geral', async () => {
+    const c = await catalogo3c(db, parceiros), a = c.a;
+    const ficha = await cadastrarFicha(a, receita3c(c));
+    if (!ficha.ok) throw new Error('Erro de fixture.');
+    const id = ficha.id;
+    const ler = () => obterFichaComCanais(a, id, { verPrecos: true });
+    const antes = (await ler())!.canais!;
+    expect(await salvarPrecos(a, id, { impressao: antes.impressaoDosPrecos, custos: antes.impressaoDosCustos,
+      precos: { IFOOD: '18,90' } })).toMatchObject({ ok: true });
+    expect(await salvarEmbalagens(a, id, { impressao: antes.impressao,
+      linhas: [{ canal: 'IFOOD', insumoId: c.ids.caixa, quantidade: '1', unidade: 'un' }] })).toMatchObject({ ok: true });
+    const leitura = (await ler())!;
+    const unico = leitura.canais!;
+    expect(unico.cmv.find(x => x.canal === 'IFOOD')?.precoCentavos).toBe(1890);
+    expect(unico.embalagens).toHaveLength(1);
+    const papel = (await obterFichaParaImpressao(a, id))!;
+    expect(papel.materiais).toHaveLength(1);
+    expect((await lerImpressaoFinanceira(a, id, papel.versaoOperacional)).ok).toBe(true);
+    await a.produtoVenda.create({ data: { parceiroId: a.parceiroId, fichaId: id, nome: 'Segundo produto geral' } });
+    const inicial = await retrato3c(a);
+    expect((await ler())?.canais).toBeNull();
+    expect((await lerEdicaoDaFicha(a, id, { verPrecos: true }))?.materiais).toBeNull();
+    const revisao = (await obterFichaParaImpressao(a, id))!;
+    expect(revisao).toMatchObject({ materiaisAmbiguos: true, materiais: [] });
+    expect(revisao.versaoOperacional).not.toBe(papel.versaoOperacional);
+    expect((await lerImpressaoFinanceira(a, id, revisao.versaoOperacional)).ok).toBe(false);
+    const recusa = { ok: false, conflito: true, erros: { geral: expect.stringContaining('mais de um produto') } };
+    expect(await salvarPrecos(a, id, { impressao: unico.impressaoDosPrecos, custos: unico.impressaoDosCustos,
+      precos: { IFOOD: '20' } })).toMatchObject(recusa);
+    expect(await salvarEmbalagens(a, id, { impressao: unico.impressao, linhas: [] })).toMatchObject(recusa);
+    const dados = { ...receita3c(c, { nome: 'Nome alterado' }), versao: leitura.ficha.versao };
+    expect(await editarFicha(a, id, dados)).toMatchObject(recusa);
+    expect(await editarFichaUnificada(a, id, { ...dados, materiais: { versao: unico.impressao, linhas: [] } })).toMatchObject(recusa);
+    expect(await retrato3c(a)).toEqual(inicial);
   });
 });

@@ -6,13 +6,14 @@ import type { Margem, ProdutoMargem } from '@/lib/erp/cardapio-margem';
 import { formatarDinheiro } from '@/lib/erp/unidades';
 import { Dialogo } from '../../ui/Dialogo';
 import { ICONE_DE_ACAO } from './acao-quadrada';
+import { DESTAQUE_DA_MARGEM } from './farol';
 import { CAMPO } from '../../ui/campos';
 
 const moeda = (n: number | null) => n == null ? '—' : formatarDinheiro(n);
 const pct = (n: number | null) => n == null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + '%';
 const tom = (faixa: ProdutoMargem['faixa']) => ({
-  'Sem dados': 'border-linha-forte bg-forte', 'Na meta': 'border-cmv-verde bg-cmv-verde/10',
-  'Atenção': 'border-cmv-laranja bg-cmv-laranja/10', 'Crítico': 'border-cmv-vermelho bg-cmv-vermelho/10',
+  'Sem dados': 'border-linha-forte bg-forte', 'Na meta': DESTAQUE_DA_MARGEM.meta,
+  'Atenção': DESTAQUE_DA_MARGEM.atencao, 'Crítico': DESTAQUE_DA_MARGEM.critico,
 })[faixa];
 
 function variacao(valor: number | null, anterior: number | null, efeito: 'direto' | 'neutro' | 'custo') {
@@ -20,7 +21,7 @@ function variacao(valor: number | null, anterior: number | null, efeito: 'direto
   const delta = (valor - anterior) / anterior;
   const efeitoPositivo = efeito === 'custo' ? delta < 0 : delta > 0;
   const cor = !delta || efeito === 'neutro' ? 'text-suave' : efeitoPositivo ? 'text-ok' :
-    efeito === 'custo' ? 'text-sobre-cmv-laranja bg-cmv-laranja' : 'text-erro';
+    efeito === 'custo' ? DESTAQUE_DA_MARGEM.custo : 'text-erro';
   return <span className={cor}>{delta > 0 ? '↑' : delta < 0 ? '↓' : '→'} {pct(Math.abs(delta) * 100)} no período</span>;
 }
 
@@ -69,7 +70,7 @@ export function ContaMargem({ produto: p }: { produto: ProdutoMargem }) {
   return <div className="space-y-4 p-4 text-sm">
     <strong className={'inline-block rounded-lg border px-2 py-1 ' + tom(p.faixa)}>{p.nome} · {pct(p.margem)} · {p.faixa}</strong>
     <div className="grid grid-cols-2 gap-3">
-      <div className="rounded-xl border border-cmv-laranja p-3">Investimento da loja<strong className="block">{moeda(p.loja)}</strong>{pct(p.parteLoja)} do bruto · {pct(p.parteDescontoLoja)} dos descontos</div>
+      <div className={'rounded-xl border p-3 ' + DESTAQUE_DA_MARGEM.investimento}>Investimento da loja<strong className="block">{moeda(p.loja)}</strong>{pct(p.parteLoja)} do bruto · {pct(p.parteDescontoLoja)} dos descontos</div>
       <div className="rounded-xl border border-linha bg-forte p-3">Subsídio do iFood<strong className="block">{moeda(p.subsidio)}</strong>{pct(p.parteIfood)} do bruto · {pct(p.parteDescontoIfood)} dos descontos</div>
     </div>
     <h3 className="font-semibold">Conta da margem · {p.unidadesCom} unidades com promoção</h3>

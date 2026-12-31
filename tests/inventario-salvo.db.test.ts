@@ -211,6 +211,21 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
       fichaRevisao: revisao!.candidatas[0].fichaRevisao })).ok).toBe(true);
     expect(await ctx.cliente.ocorrenciaCatalogFicha.count()).toBe(3);
     expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
+    await ctx.cliente.produtoVenda.create({ data: { parceiroId: alvo.parceiroId, nome: 'Produto de teste', fichaId: ficha.id } });
+    const central = async () => {
+      const t = await carregarRevisao(ctx, moduloId);
+      const resultado = await confirmarVinculo(ctx, moduloId, { revisao: t!.revisao, versao: 0,
+        chave: '0-0', confirmado: true, produto: 0 });
+      return { estado: t!.estados['0-0'], ...resultado };
+    };
+    expect(await central()).toMatchObject({ estado: { geridoNaOferta: true }, ok: false });
+    expect(await ctx.cliente.vinculoInventarioCatalog.count()).toBe(0);
+    expect((await confirmar({ ...base, versao: 3, acao: 'REMOVER', motivo: 'Devolver à Central' })).ok).toBe(true);
+    expect((await central()).ok).toBe(true);
+    expect((await confirmar({ ...criar, versao: 4, nomeInterno: 'Outra ficha', motivo: 'Teste de duplicação' })).ok).toBe(false);
+    expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
+    expect(await ctx.cliente.ocorrenciaCatalogFicha.count()).toBe(4);
+    expect(await ctx.cliente.vinculoInventarioCatalog.count()).toBe(1);
     expect(transporte).toHaveBeenCalledTimes(total + 1);
   }, 30_000);
 

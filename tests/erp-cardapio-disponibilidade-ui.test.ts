@@ -31,6 +31,12 @@ describe('Disponibilidade de cadastro em modo de consulta', () => {
     expect(h).toContain('Simular reativação');
     expect(h).not.toContain('checked=""');
     expect(abrir()).not.toContain('Simular pausa');
+    const observada = renderToStaticMarkup(createElement(SimuladorDisponibilidade, {
+      op, linhas: [{ ...dados.linhas[0], pausas: ['item'] }], inicio: Date.parse(dados.observadoEm!),
+    }));
+    expect(observada).toContain('Retorno a confirmar');
+    expect(observada).toContain('Duração a confirmar');
+    expect(observada).not.toMatch(/0 min|0 inícios|Sem previsão|checked=""/);
   });
   it('mantém a vitrine ao consultar pausas e separa leitura vazia de restrições', () => {
     const h = abrir();

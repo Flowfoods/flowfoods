@@ -1,4 +1,4 @@
-import type { FonteDiaria } from './cardapio-diario';
+import type { FonteDiaria, RotasDoResumo } from './cardapio-diario';
 
 type Loja = FonteDiaria['lojas'][number];
 type Pausa = Loja['pausas'][number];
@@ -102,7 +102,7 @@ function indicador(rotulo: string, valor: number | string | null, tom: keyof typ
 
 /** Projeção da prévia. O chamador já validou lojas, pessoa e permissão. */
 export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], admin: boolean, referencia: number,
-  recorte?: { vitrine: string; slug: string | null }) {
+  recorte?: { vitrine: string; slug: string | null }, rotas?: RotasDoResumo) {
   if (recorte && (!/^[a-f0-9]{64}$/.test(recorte.vitrine) || (recorte.slug !== null && !/^[a-z0-9_-]+$/i.test(recorte.slug))))
     throw new Error('Confira a origem da prévia.');
   const fontes = new Map(dados.lojas.map(l => [l.lojaId, l]));
@@ -131,17 +131,29 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
   const destaque = zero
     ? '<div style="border:1px solid #d6ebd9;background:#edf6ec;padding:16px;color:#235c37;border-radius:11px"><strong style="font-size:17px">Parabéns! Nenhum item pausado.</strong><br>Leitura completa. Todos os itens consultados estão sem pausa.</div>'
     : `<div style="border-left:3px solid #9f6409;background:#f8f2e5;padding:13px 14px;color:#704813;border-radius:6px">${mensagem}</div>`;
+  const acaoLoja = zero ? 'Acompanhar no FlowFoods' : 'Revisar e desbloquear no FlowFoods';
+  const botao = (href: string, acao: string) =>
+    `<a style="display:block;padding:15px 12px;background:#bc382e;color:#fff;font-size:15px;font-weight:bold;border-radius:10px;text-decoration:none;text-align:center" href="${href}"${recorte ? ' target="_top"' : ''}>${acao} →</a>`;
+  function disponibilidade(vitrine: string, slug: string | null) {
+    if (!/^[a-f0-9]{64}$/.test(vitrine) || (slug !== null && !/^[a-z0-9_-]+$/i.test(slug))) throw new Error('Recorte inválido.');
+    return (slug ? '/rodolfo/erp/' + slug : '/erp') + '/fichas/disponibilidade?vitrine=' + vitrine + '&amp;estado=pausado';
+  }
   const secoes = autorizadas.map(id => {
     const l = fontes.get(id);
-    return l ? secao(l, referencia, admin, zero, !!recorte) : '<p>Uma loja está sem leitura. Conferência pendente.</p>';
+    if (!l) return '<p>Uma loja está sem leitura. Conferência pendente.</p>';
+    const conteudo = secao(l, referencia, admin, zero, !!recorte);
+    const vitrine = rotas?.vitrines.find(v => v.lojaId === id);
+    if (!vitrine || !rotas || !['COMPLETA', 'PARCIAL'].includes(l.cobertura)) return conteudo;
+    return conteudo + '<div style="margin-top:14px">' +
+      botao('https://erp.invalid' + disponibilidade(vitrine.chave, rotas.slug), acaoLoja) + '</div>';
   }).join('');
-  // O Barney ainda não dispõe da consulta filtrada do parceiro. Não trocar de perfil pelo link.
+  // Sem chave resolvida, preservar o destino histórico de cada perfil. Nunca trocar de perfil pelo link.
   const caminho = admin ? '/rodolfo/erp' : '/erp/integracoes/itens-pausados?loja=' + encodeURIComponent(autorizadas[0]);
   const href = recorte
-    ? (recorte.slug ? '/rodolfo/erp/' + recorte.slug : '/erp') + '/fichas/disponibilidade?vitrine=' + recorte.vitrine + '&amp;estado=pausado'
+    ? disponibilidade(recorte.vitrine, recorte.slug)
     : 'https://erp.invalid' + caminho;
-  const acao = admin ? 'Abrir rede no Barney' : zero ? 'Acompanhar no FlowFoods' : 'Revisar e desbloquear no FlowFoods';
-  const aviso = admin ? 'A revisão por loja é feita no ERP do parceiro.' : 'Por enquanto, o desbloqueio ainda é feito no iFood.';
+  const acao = admin ? 'Abrir rede no Barney' : acaoLoja;
+  const aviso = 'Por enquanto, o desbloqueio ainda é feito no iFood.';
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Disponibilidade · ${dia}</title><style>
 @media(max-width:560px){
@@ -150,6 +162,14 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
   .cartao{padding:8px 6px!important}.cartao strong{font-size:22px!important}
   .rotulo{font-size:12px!important;min-height:32px!important}
   .vezes{float:none!important;display:block;margin-bottom:4px}
+}
+@media(max-width:340px){
+  .cartao strong{font-size:16px!important;line-height:24px!important}
+}
+@media(max-width:280px){
+  .indicadores td{display:block!important;width:auto!important}
+  .cartao{display:flex;align-items:center;gap:10px}
+  .rotulo{min-height:0!important;margin-top:0!important}
 }</style></head>
 <body style="margin:0;background:#f0ede6;color:#252627;font:14px/1.45 Arial,sans-serif">
 <main class="resumo" style="max-width:678px;margin:24px auto;background:#fffcf9;border:1px solid #e3dacd;border-top:5px solid #bc382e;border-radius:14px;overflow:hidden;overflow-wrap:anywhere">
@@ -162,10 +182,10 @@ export function htmlDiario(dados: FonteDiaria, autorizadas: readonly string[], a
 <strong style="color:#915707;font-size:11px;letter-spacing:1.2px;text-transform:uppercase">Disponibilidade · Resumo diário</strong>
 <h1 class="chamada" style="margin:6px 0;font:normal 31px/1.2 Georgia,serif;letter-spacing:-.6px">${escopo}</h1>
 <p style="margin:0 0 13px;color:#61594e">${data}</p>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;margin-bottom:13px"><tr>${cards}</tr></table>
+<table class="indicadores" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;margin-bottom:13px"><tr>${cards}</tr></table>
 ${destaque}${secoes}
 <div style="margin-top:20px;text-align:center">
-<a style="display:block;padding:15px 12px;background:#bc382e;color:#fff;font-size:15px;font-weight:bold;border-radius:10px;text-decoration:none" href="${href}"${recorte ? ' target="_top"' : ''}>${acao} →</a>
+${rotas ? '' : botao(href, acao)}
 <p style="font-size:12px;color:#61594e;margin:10px 0 0">Acesso somente para consulta. ${aviso}</p></div></div>
 <footer class="corpo" style="border-top:1px solid #e3dacd;background:#f8f4eb;font-size:12px;color:#61594e;padding:16px 28px">
 FlowFoods · Resumo da última leitura do cardápio. ${recorte ? 'Dados da captura selecionada.' : 'Dados ilustrativos.'} Nenhum envio ou desbloqueio real. O acesso depende das permissões do usuário.</footer>

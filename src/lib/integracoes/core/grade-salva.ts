@@ -52,6 +52,13 @@ export async function projetarGradeSalva(
   const apurar = new Set(linhas.flatMap(l => financeiro && l.vinculoDaOferta && l.ficha ? [l.ficha.id] : []));
   atuais.forEach((v, i) => {
     const p = v?.produtoId && porProduto.get(v.produtoId);
+    if (v?.fichaId && linhas[i].vinculoDaOferta) {
+      // Não escolher um dos vínculos em caso de conflito histórico.
+      linhas[i].ficha = null;
+      linhas[i].vinculoDaOferta = false;
+      linhas[i].pendente = true;
+      return;
+    }
     if (!p || p.fichaId !== v?.fichaId) return;
     linhas[i].ficha = { id: p.fichaId, nome: p.ficha.nome, foto: p.ficha.fotoArquivo?.slice(0, 12) ?? null };
     // O cálculo compartilhado lê só o produto geral. Não extrapolar para marcas.

@@ -348,6 +348,11 @@ export function TelaDetalheFicha({
             </p>
           </Painel>
 
+          {verCustos && f.tipo === 'PRATO' && canais === null && (
+            <Aviso tom="alerta" titulo="Confira os produtos de venda desta ficha.">
+              Há mais de um produto geral vinculado. O preço, a embalagem e o CMV por canal ficam pendentes.
+            </Aviso>
+          )}
           {canais && (
             <EtapaPrecos referencia={`${f.id}:${feito ?? ''}`}>
             <PrecoEMargemPorCanal

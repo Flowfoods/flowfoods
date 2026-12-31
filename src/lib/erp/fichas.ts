@@ -32,7 +32,7 @@ import { checkVioladoDe, ehDeadlock, ehErroDeUnicidade } from './tenant';
 import { listarHistorico } from './historico';
 import { idsDeFichaPelaBusca } from './busca';
 import { resumirSaude } from './saude-do-cardapio';
-import { cmvDaLista, custoPorCanal, contextoMateriaisDaFicha, materiaisDaFicha, salvarEmbalagensNaTransacao, RecusaDoCanal } from './canais';
+import { cmvDaLista, custoPorCanal, contextoMateriaisDaFicha, materiaisDaFicha, salvarEmbalagensNaTransacao, RecusaDoCanal, PRODUTOS_GERAIS_AMBIGUOS } from './canais';
 import { filtrosFaixasCmvCanonicos, type FiltroDaFaixaDoCmv } from './cmv-faixas-campos';
 import { classificacaoDaLinha, ErroDeClassificacao, resolverClassificacao, SELECAO_DA_CLASSIFICACAO, travarClassificacao } from './ficha-secoes';
 import type { ClassificacaoDaFicha } from './ficha-secoes-campos';
@@ -585,7 +585,13 @@ export async function gravarFicha(tx: ClienteDoParceiro, g: Gravacao): Promise<{
     await gravarItens(tx, g.atual.id, d.itens);
   }
   // 1.9: o produto de venda da casa (sem marca) leva o nome da ficha — renomear a ficha leva o dele junto.
-  if (mudanca.campos.includes('nome')) await tx.produtoVenda.updateMany({ where: { fichaId: g.atual.id, marcaId: null }, data: { nome: d.nome } });
+  if (mudanca.campos.includes('nome')) {
+    const produtos = await tx.produtoVenda.findMany({ where: { fichaId: g.atual.id, marcaId: null }, select: { id: true }, take: 2 });
+    if (produtos.length > 1) throw new RecusaDaFicha({ ok: false, erros: { geral: PRODUTOS_GERAIS_AMBIGUOS }, conflito: true });
+    if (produtos.length) await tx.produtoVenda.updateMany({
+      where: { id: produtos[0].id, fichaId: g.atual.id, marcaId: null }, data: { nome: d.nome },
+    });
+  }
   await tx.historicoAlteracao.create({
     data: {
       parceiroId: tx.parceiroId,
@@ -827,6 +833,7 @@ async function gravarFichaUnificada(cliente: ClienteDoParceiro, id: string | nul
       if (entrada.materiais && lido.dados.tipo !== 'PRATO' && entrada.materiais.linhas.length) throw new RecusaDaFicha({ ok: false, erros: { materiais: 'Materiais de expedição são da ficha de prato. Volte a Prato ou retire as linhas explicitamente.' } });
       if (entrada.materiais) {
         const anteriores = await materiaisDaFicha(tx, id);
+        if (!anteriores) throw new RecusaDaFicha({ ok: false, erros: { geral: PRODUTOS_GERAIS_AMBIGUOS }, conflito: true });
         if (entrada.materiais.versao !== anteriores.versao) throw new RecusaDaFicha({ ok: false, erros: { geral: 'As embalagens mudaram. Recarregue a ficha antes de salvar; nada foi gravado.' }, conflito: true });
       }
       let nova: NovaFoto | null | 'manter' = foto.tipo === 'manter' ? 'manter' : null;
@@ -850,7 +857,7 @@ async function gravarFichaUnificada(cliente: ClienteDoParceiro, id: string | nul
       if (!final) throw new Error('Ficha ausente após gravação.');
       const materiais = await materiaisDaFicha(tx, r.id);
       return { ok: true as const, id: r.id, nome, mudou: [...new Set([...r.mudou, ...materiaisMudaram])], repetido: false as const,
-        versao: final.atualizadoEm.toISOString(), versaoMateriais: materiais.versao };
+        versao: final.atualizadoEm.toISOString(), versaoMateriais: materiais?.versao ?? '' };
     });
     if (resultado.ok && !resultado.repetido) await apagarFoto(cliente.parceiroId, arquivos.antiga);
     return resultado;

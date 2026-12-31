@@ -7,7 +7,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { custoPorCanal, materiaisDaFicha } from './canais';
+import { custoPorCanal, materiaisDaFicha, PRODUTOS_GERAIS_AMBIGUOS } from './canais';
 import type { CmvDoCanal } from './cmv-produto-campos';
 import { fichaNaTela, obterFicha } from './fichas';
 import { fichaNoPapel, type FichaNoPapel } from './ficha-papel';
@@ -30,11 +30,13 @@ function comVersaoOperacional(ficha: FichaNoPapel): FichaNoPapel {
     ficha.foto, ficha.passosPreparo, ficha.modoPreparo,
     ficha.itens.map(i => [i.id, i.nome, i.preparo, i.quantidadeMilesimos, i.unidade, i.fatorCorrecaoMilesimos]),
     ficha.materiais.map(m => [m.canal, m.nome, m.unidade, m.quantidadeMilesimos])];
+  if (ficha.materiaisAmbiguos) papel.push('materiais-ambiguos');
   return { ...ficha, versaoOperacional: createHash('sha256').update(JSON.stringify(papel)).digest('hex') };
 }
 
-async function materiaisNoPapel(tx: ClienteDoParceiro, id: string): Promise<MaterialDaFichaNoPapel[]> {
-  return (await materiaisDaFicha(tx, id)).lista.map(({ canal, nome, unidade, quantidadeMilesimos }) => ({ canal, nome, unidade, quantidadeMilesimos }));
+async function materiaisNoPapel(tx: ClienteDoParceiro, id: string): Promise<MaterialDaFichaNoPapel[] | null> {
+  const dados = await materiaisDaFicha(tx, id);
+  return dados?.lista.map(({ canal, nome, unidade, quantidadeMilesimos }) => ({ canal, nome, unidade, quantidadeMilesimos })) ?? null;
 }
 
 /** Leitor mínimo operacional: não lê custos, compras, preços, taxas, metas ou histórico. */
@@ -52,7 +54,8 @@ export async function obterFichaParaImpressao(cliente: ClienteDoParceiro, id: st
     if (!f) return null;
     const materiais = await materiaisNoPapel(tx, id);
     return comVersaoOperacional({ id: f.id, nome: f.nome, tipo: f.tipo, ativa: f.ativa, versao: f.atualizadoEm.toISOString(),
-      versaoOperacional: '', materiais, descricao: f.descricao, rendimentoMilesimos: f.rendimentoMilesimos,
+      versaoOperacional: '', materiais: materiais ?? [], ...(materiais === null && { materiaisAmbiguos: true }),
+      descricao: f.descricao, rendimentoMilesimos: f.rendimentoMilesimos,
       unidadeRendimento: f.unidadeRendimento, validades: validadesDaLinha(f), consumoImediato: f.consumoImediato,
       foto: f.fotoArquivo?.slice(0, 12) ?? null, passosPreparo: f.passosPreparo, modoPreparo: f.modoPreparo,
       verCustos: false, custo: null, itens: f.itens.map(i => ({ id: i.id, nome: i.subficha?.nome ?? i.insumo?.nome ?? '?',
@@ -75,7 +78,9 @@ export async function lerImpressaoFinanceira(cliente: ClienteDoParceiro, id: unk
   return cliente.transacao(async tx => {
     const ficha = await obterFicha(tx, id, { verPrecos: true });
     if (!ficha) return { ok: false as const, erro: 'Ficha não encontrada.' };
-    const papel = comVersaoOperacional(fichaNoPapel(fichaNaTela(ficha, true), await materiaisNoPapel(tx, id)));
+    const materiais = await materiaisNoPapel(tx, id);
+    if (!materiais) return { ok: false as const, erro: PRODUTOS_GERAIS_AMBIGUOS };
+    const papel = comVersaoOperacional(fichaNoPapel(fichaNaTela(ficha, true), materiais));
     if (papel.versaoOperacional !== versao) return { ok: false as const, erro: FICHA_MUDOU_NA_IMPRESSAO };
     const canais = (await custoPorCanal(tx, ficha))?.cmv ?? null;
     return { ok: true as const, ficha: papel, canais };

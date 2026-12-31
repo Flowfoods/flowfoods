@@ -25,7 +25,7 @@ import { useTemRascunhoAlterado } from '../cadastro/rascunho';
 import { CANAIS } from '@/lib/erp/canal-campos';
 import { parcelasEmTexto, porcentagemDoCmv, ROTULO_DO_RESULTADO, type CmvDoCanal } from '@/lib/erp/cmv-produto-campos';
 import { AVISO_DO_ARREDONDAMENTO, FarolDeCmv } from './farol';
-import { custoIncompleto, formatarFator, formatarRendimento, porUnidadeDeRendimento, quantidadeBruta, TIPOS_DE_FICHA } from '@/lib/erp/ficha-campos';
+import { custoIncompleto, formatarFator, formatarRendimento, motivoSemSubtotal, porUnidadeDeRendimento, quantidadeBruta, TIPOS_DE_FICHA } from '@/lib/erp/ficha-campos';
 import { formatarData, hojeNoRio } from '@/lib/erp/compra-campos';
 import { formatarDinheiro, formatarFracao, formatarPontosBase, formatarQuantidade } from '@/lib/erp/unidades';
 import { validadesEmTexto } from '@/lib/erp/validade';
@@ -260,6 +260,7 @@ export function DocumentoDaFicha({
   const rende = formatarRendimento(f.rendimentoMilesimos, f.unidadeRendimento, f.tipo);
   const validade = validadesEmTexto(f.validades);
   const gerencial = f.verCustos;
+  const semSubtotal = f.custo ? motivoSemSubtotal(f.custo) : null;
   // O fator saiu da tela da ficha: a coluna do bruto só aparece quando algum item antigo ainda tem fator diferente de 1.
   const temFator = f.itens.some((i) => i.fatorCorrecaoMilesimos !== 1000);
   return (
@@ -289,8 +290,10 @@ export function DocumentoDaFicha({
               <div className="space-y-1">
                 <h2 className={TITULO}>Custo {porUnidadeDeRendimento(f.unidadeRendimento, f.tipo)}</h2>
                 <p className="text-[14px] tabular-nums">
-                  <strong className="font-semibold">{formatarFracao(f.custo.porRendimento)}</strong>
-                  {custoIncompleto(f.custo) ? ` (incompleto: falta o custo de ${f.custo.faltaPreco.join(', ')})` : ''} · receita {formatarFracao(f.custo.total)}
+                  {semSubtotal ? <>— {semSubtotal}</> : <>
+                    <strong className="font-semibold">{formatarFracao(f.custo.porRendimento)}</strong>
+                    {custoIncompleto(f.custo) ? ` (incompleto: falta o custo de ${f.custo.faltaPreco.join(', ')})` : ''} · receita {formatarFracao(f.custo.total)}
+                  </>}
                 </p>
               </div>
             )}
@@ -327,7 +330,7 @@ export function DocumentoDaFicha({
                         : `${formatarQuantidade(quantidadeBruta(i.quantidadeMilesimos, i.fatorCorrecaoMilesimos), i.unidade)} (${formatarFator(i.fatorCorrecaoMilesimos)})`}
                     </td>
                   )}
-                  {gerencial && <td className={`${TD} text-right`}>{i.custo ? formatarFracao(i.custo) : 'não informado'}</td>}
+                  {gerencial && <td className={`${TD} text-right`}>{i.custo && !(i.preparo && !i.custo.num && f.custo && custoIncompleto(f.custo)) ? formatarFracao(i.custo) : 'não informado'}</td>}
                 </tr>
               ))}
             </tbody>
@@ -338,8 +341,8 @@ export function DocumentoDaFicha({
                     Custo da receita (rende {rende})
                   </th>
                   <td className={`${TD} text-right font-semibold tabular-nums`}>
-                    {formatarFracao(f.custo.total)}
-                    {custoIncompleto(f.custo) ? ' + ?' : ''}
+                    {semSubtotal ? '—' : formatarFracao(f.custo.total)}
+                    {!semSubtotal && custoIncompleto(f.custo) ? ' parcial' : ''}
                   </td>
                 </tr>
               </tfoot>
@@ -350,7 +353,9 @@ export function DocumentoDaFicha({
         {f.tipo === 'PRATO' && <section className={SECAO}>
           <h2 className={TITULO}>Embalagens por canal · por porção</h2>
           <p className="text-[12px] text-suave print:text-black">Loja usa somente a receita. Delivery próprio e iFood são alternativas; não some os dois canais.</p>
-          {(['DELIVERY_PROPRIO', 'IFOOD'] as const).map(canal => {
+          {f.materiaisAmbiguos ? <p className="text-[13px] font-semibold">
+            Embalagens pendentes. Confira os produtos de venda desta ficha antes de preparar a expedição.
+          </p> : (['DELIVERY_PROPRIO', 'IFOOD'] as const).map(canal => {
             const linhas = f.materiais.filter(m => m.canal === canal);
             return <div key={canal} className="break-inside-avoid space-y-1"><h3 className="text-[12px] font-semibold">{CANAIS[canal].rotulo}</h3>{linhas.length ? <ul className="space-y-1 text-[13px]">{linhas.map((m, n) => <li key={n}>{m.nome} · {formatarQuantidade(m.quantidadeMilesimos, m.unidade)} por porção</li>)}</ul> : <p className="text-[12px] text-suave print:text-black">Nenhuma embalagem vinculada.</p>}</div>;
           })}
@@ -405,8 +410,8 @@ export function DocumentoDaFicha({
                     ) : (
                       <>
                         <td className={`${TD} text-right`}>
-                          {formatarFracao(x.fisico.valor)}
-                          {x.fisico.completo ? '' : ' + ?'}
+                          {!x.fisico.completo && !x.fisico.valor.num ? '— Custo não informado' :
+                            formatarFracao(x.fisico.valor) + (x.fisico.completo ? '' : ' parcial')}
                         </td>
                         <td className={`${TD} text-right`}>{x.metaBp === null ? 'sem meta' : formatarPontosBase(x.metaBp)}</td>
                         <td className={`${TD} text-right`}>{x.precoCentavos === null ? 'não definido' : formatarDinheiro(x.precoCentavos)}</td>

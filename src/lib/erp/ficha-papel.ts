@@ -40,4 +40,4 @@ export function fichaNoPapel(f: FichaNaTela, materiais: MaterialDaFichaNoPapel[]
   };
 }
 
-export type FichaNoPapel = ReturnType<typeof fichaNoPapel>;
+export type FichaNoPapel = ReturnType<typeof fichaNoPapel> & { materiaisAmbiguos?: true };

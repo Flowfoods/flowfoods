@@ -327,10 +327,10 @@ describe('ERP 1.1 · menu e hub do parceiro só com o que o alcance libera', () 
     const h = hrefs(ALCANCE_FLOWFOODS, '/rodolfo/erp/valentins', TODOS_OS_MODULOS_COM_LIBERACAO);
     expect(h).toEqual([
       '/rodolfo/erp/valentins/fichas',
-      '/rodolfo/erp/valentins/fichas/canais',
       '/rodolfo/erp/valentins/fichas/integrado',
       '/rodolfo/erp/valentins/fichas/disponibilidade',
       '/rodolfo/erp/valentins/fichas/engenharia',
+      '/rodolfo/erp/valentins/fichas/canais',
       '/rodolfo/erp/valentins/compras',
       '/rodolfo/erp/valentins/compras/recebidas',
       '/rodolfo/erp/valentins/compras/orcamento',

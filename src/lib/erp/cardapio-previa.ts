@@ -22,5 +22,5 @@ export function previaDaVitrine(g: Grade, usuario: string, slug: string | null) 
         tipo: l.grupo ? 'COMPLEMENTO' : 'ITEM', retorno: null, semInformacao: true, transicoes: null,
       })) }],
   };
-  return { chave, nome, html: htmlDiario(dados, [vitrine], false, em, { vitrine, slug }) };
+  return { chave, nome, observadoEm: new Date(em).toISOString(), html: htmlDiario(dados, [vitrine], false, em, { vitrine, slug }) };
 }

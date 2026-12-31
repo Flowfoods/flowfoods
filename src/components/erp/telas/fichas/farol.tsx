@@ -36,6 +36,15 @@ const CLASSES_DA_COR: Record<CorDaFaixa, { selo: string; amostra: string }> = {
   vermelho: { selo: 'border-cmv-vermelho bg-cmv-vermelho text-sobre-cmv-vermelho', amostra: 'bg-cmv-vermelho' },
 };
 
+/** Variações de ênfase da margem, sem redefinir as cores fora do farol de Fichas. */
+export const DESTAQUE_DA_MARGEM = {
+  meta: 'border-cmv-verde bg-cmv-verde/10',
+  atencao: 'border-cmv-laranja bg-cmv-laranja/10',
+  critico: 'border-cmv-vermelho bg-cmv-vermelho/10',
+  custo: CLASSES_DA_COR.laranja.selo,
+  investimento: 'border-cmv-laranja',
+} as const;
+
 /** O selo de uma faixa com o texto de quem usa (o rótulo ou um estado mais preciso, como "Custo incompleto"). */
 export function SeloDoFarol({ faixa, children }: { faixa: ResultadoDoFarol['faixa']; children: ReactNode }) {
   const cor = APRESENTACAO_DA_FAIXA[faixa].cor;

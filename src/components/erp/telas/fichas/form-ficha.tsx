@@ -725,6 +725,9 @@ function FormFichaBase({
         <Painel titulo="Modo de preparo" subtitulo="Em etapas numeradas: uma ação por etapa">
           <EditorDePassos inicial={inicial.passos ?? []} textoAnterior={inicial.modoPreparo} erros={erros} idBase={idBase} aoMudar={saida.aoMudar} />
         </Painel>
+        {verCustos && materiais === null && tipo === 'PRATO' && <p role="status" className="text-sm text-suave">
+          Confira os produtos de venda desta ficha. As embalagens não podem ser alteradas enquanto houver mais de um produto geral.
+        </p>}
         {materiais && (tipo === 'PRATO' || linhasMateriais.length > 0) && <section id="ficha-materiais" className="space-y-4" aria-labelledby="titulo-embalagens">
           <div className="flex items-center gap-2"><h2 id="titulo-embalagens" className="font-display text-xl font-bold">Embalagens por canal</h2><PontoDeAjuda ponto="embalagens" /></div>
           <p className="text-sm text-suave">Quantidades por porção. Loja usa somente a receita; Delivery próprio e iFood são alternativas.</p>

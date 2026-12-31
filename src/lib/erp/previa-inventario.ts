@@ -40,7 +40,7 @@ export function podeAlterar(dados: DadosRevisao, item: Oferta, versao: number, p
   const estado = dados.estados[item.chave];
   if (!dados.editavel || !estado || estado.versao !== versao) return false;
   if (produto === null) return estado.desatualizado || estado.vinculado !== null;
-  return item.pendencia === null && Number.isInteger(produto) && produto >= 0
+  return !estado.geridoNaOferta && item.pendencia === null && Number.isInteger(produto) && produto >= 0
     && produto < dados.produtos.length && produto !== estado.vinculado;
 }
 

@@ -1,4 +1,6 @@
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -60,6 +62,27 @@ describe('C8 · ensaio durável do resumo diário', () => {
     expect(await readdir(pasta)).toHaveLength(2);
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it('retoma o envio após falha e confirma entrega em dois processos novos, com uma única mensagem local', async () => {
+    await iniciar();
+    const { chave, assunto, html } = (await agendar()).previas[0];
+    await abrir().registrar(loja, chave, falha);
+    const ambiente = Object.fromEntries(['TEMP', 'TMP', 'TMPDIR', 'PATH', 'SystemRoot', 'WINDIR']
+      .map(k => [k, process.env[k]]));
+    const processo = (acao: string) => promisify(execFile)(process.execPath, [
+      '--import', 'tsx', 'tests/fixtures/agenda-diaria-reinicio.ts', pasta, acao,
+    ], { windowsHide: true, timeout: 30000, env: { ...ambiente, NODE_ENV: 'test' } });
+    await processo('aceitar');
+    expect(await abrir().caixaDeTeste(loja)).toEqual([]);
+    await processo('entregar');
+    const caixa = await abrir().caixaDeTeste(loja);
+    expect(caixa).toEqual([{ chave, assunto, html, parceiroId: 'teste', pessoaId: 'gerente', lojas: ['loja-a'],
+      em: '2026-12-30T02:06:00Z', recibo: 'sintetico-2', tentativa: 2, remoto: false }]);
+    const historico = (await abrir().ler(loja)).previas[0].historico.map(e => e.estado);
+    expect(historico).toEqual(['NA_FILA', 'FALHA', 'ACEITO', 'ENTREGUE']);
+    await expect(abrir().caixaDeTeste({ ...loja, habilitado: false })).rejects.toThrow();
+    await expect(abrir().caixaDeTeste({ ...loja, pessoaId: 'outra' })).rejects.toThrow();
+  }, 70000);
 
   it('serializa falha, reenvio e entrega tardia sem perder a primeira prévia', async () => {
     await iniciar();

@@ -31,9 +31,15 @@ const loja = z.strictObject({
 });
 const resumo = z.strictObject({ parceiroId: id, nomeRede: texto.optional(), dia: z.iso.date(), lojas: z.array(loja) });
 export type FonteDiaria = z.infer<typeof resumo>;
+const rotas = z.strictObject({
+  slug: id.nullable(),
+  vitrines: z.array(z.strictObject({ lojaId: id, chave: z.string().regex(/^[a-f0-9]{64}$/) })).min(1),
+});
+export type RotasDoResumo = z.infer<typeof rotas>;
 const destino = z.object({
   parceiroId: id, pessoaId: id, papel: z.enum(['ADMIN', 'DONO', 'GERENTE']),
   ativo: z.literal(true), habilitado: z.literal(true), lojas: z.array(id).min(1),
+  rotas: rotas.optional(),
 });
 /** O servidor resolve vínculo e lojas autorizadas antes de cada operação. */
 export type DestinoDiario = {
@@ -44,18 +50,28 @@ export type DestinoDiario = {
   habilitado: boolean;
   alcance: Alcance;
   lojas: readonly string[];
+  /** Apenas chaves resolvidas pelo servidor para o próprio recorte autorizado. */
+  rotas?: RotasDoResumo;
 };
 
 function exigir(ok: unknown): asserts ok {
   if (!ok) throw new Error('Confira o acesso, a cobertura e o histórico do resumo diário.');
 }
 
-function autorizar(d: DestinoDiario) {
+export function autorizarDestinoDiario(d: DestinoDiario) {
   const r = destino.parse(d);
   exigir(new Set(r.lojas).size === r.lojas.length);
   if (r.papel === 'ADMIN') exigir(d.alcance.nivel === 'FLOWFOODS');
   else exigir(d.alcance.nivel !== 'FLOWFOODS' && r.lojas.length === 1);
   exigir(r.lojas.every(lojaId => pode(d.alcance, 'integracao.ver', { lojaId }) && pode(d.alcance, 'fichas.ver')));
+  if (r.rotas) {
+    const { vitrines, slug } = r.rotas;
+    exigir((r.papel === 'ADMIN') === (slug !== null));
+    exigir(vitrines.every(v => r.lojas.includes(v.lojaId)));
+    exigir(new Set(vitrines.map(v => v.chave)).size === vitrines.length);
+    exigir(new Set(vitrines.map(v => v.lojaId)).size === vitrines.length);
+    vitrines.sort((a, b) => porId(a.lojaId, b.lojaId) || porId(a.chave, b.chave));
+  }
   return { ...r, lojas: [...r.lojas].sort() };
 }
 
@@ -83,16 +99,20 @@ function validarHistorico(l: FonteDiaria['lojas'][number], dia: string, limite: 
   h.entradas = [...unicos.values()].sort((a, b) => porId(a.eventoId, b.eventoId));
 }
 
-function renderizar(d: ReturnType<typeof autorizar>, dados: FonteDiaria, referencia: number) {
+function renderizar(d: ReturnType<typeof autorizarDestinoDiario>, dados: FonteDiaria, referencia: number) {
   exigir(dados.dia <= brasilia.format(referencia));
   const fontes = new Map(dados.lojas.map(l => [l.lojaId, l]));
   exigir(dados.parceiroId === d.parceiroId && fontes.size === dados.lojas.length);
   for (const l of dados.lojas) {
     exigir(l.parceiroId === d.parceiroId && d.lojas.includes(l.lojaId));
+    if (d.rotas && ['COMPLETA', 'PARCIAL'].includes(l.cobertura)) {
+      exigir(d.rotas.vitrines.some(v => v.lojaId === l.lojaId));
+    }
     const limite = l.observadoEm ? Date.parse(l.observadoEm) : referencia;
     if (l.observadoEm) exigir(limite <= referencia && brasilia.format(limite) === dados.dia);
     validarHistorico(l, dados.dia, limite);
     for (const p of l.pausas) {
+      exigir(!p.semInformacao || !p.retorno);
       if (!p.inicio) continue;
       const inicio = Date.parse(p.inicio);
       exigir(inicio <= limite && brasilia.format(inicio) <= dados.dia);
@@ -103,7 +123,7 @@ function renderizar(d: ReturnType<typeof autorizar>, dados: FonteDiaria, referen
   }
   return {
     assunto: '[Simulação] Disponibilidade · ' + dados.dia.split('-').reverse().join('/'),
-    html: htmlDiario(dados, d.lojas, d.papel === 'ADMIN', referencia),
+    html: htmlDiario(dados, d.lojas, d.papel === 'ADMIN', referencia, undefined, d.rotas),
   };
 }
 
@@ -114,7 +134,7 @@ const evento = z.strictObject({
 type Evento = z.infer<typeof evento>;
 type Registro = Evento | { estado: 'NA_FILA'; tentativa: 0; em: string };
 type Entrada = {
-  destino: ReturnType<typeof autorizar>;
+  destino: ReturnType<typeof autorizarDestinoDiario>;
   fonte: z.infer<typeof resumo>;
   previa: { chave: string; html: string; assunto: string };
   historico: Registro[];
@@ -132,14 +152,14 @@ export class CaixaDiariaSimulada {
   private readonly entradas = new Map<string, Entrada>();
 
   private obter(destinatario: DestinoDiario, chave: string) {
-    const d = autorizar(destinatario);
+    const d = autorizarDestinoDiario(destinatario);
     const entrada = this.entradas.get(chave);
     exigir(entrada && isDeepStrictEqual(entrada.destino, d));
     return entrada;
   }
 
   preparar(destinatario: DestinoDiario, fonte: unknown, em: string) {
-    const d = autorizar(destinatario);
+    const d = autorizarDestinoDiario(destinatario);
     const dados = resumo.parse(fonte);
     // Ordenar a cópia validada. O ID também desempata pausas com a mesma frequência.
     dados.lojas.sort((a, b) => porId(a.lojaId, b.lojaId));

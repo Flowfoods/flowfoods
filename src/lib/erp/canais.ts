@@ -72,6 +72,11 @@ class Recusa extends Error {
 }
 export { Recusa as RecusaDoCanal };
 
+export const PRODUTOS_GERAIS_AMBIGUOS = 'Há mais de um produto de venda geral nesta ficha. Confira o vínculo antes de alterar o preço ou as embalagens.';
+function recusarAmbiguidade() {
+  return new Recusa({ ok: false, erros: { geral: PRODUTOS_GERAIS_AMBIGUOS }, conflito: true });
+}
+
 export const MENSAGEM_CONFLITO_DAS_EMBALAGENS =
   'Alguém mudou as embalagens desta ficha agora há pouco. Recarregue a página para ver a versão nova; nada foi gravado.';
 export const MENSAGEM_CONFLITO_DA_TAXA = 'Alguém mudou a taxa do iFood agora há pouco. Recarregue a página para ver a versão nova; nada foi gravado.';
@@ -82,13 +87,15 @@ const ID = /^[a-z0-9]{1,64}$/i;
 
 /** Embalagens gravadas do produto da ficha, na ordem da tela: canal, nome. */
 async function embalagensGravadas(tx: ClienteDoParceiro, fichaId: string) {
-  const produto = await tx.produtoVenda.findFirst({
-    where: { fichaId, marcaId: null },
+  const produtos = await tx.produtoVenda.findMany({
+    where: { fichaId, marcaId: null }, take: 2,
     select: {
       id: true,
       embalagens: { select: { canal: true, insumoId: true, quantidadeMilesimos: true, insumo: { select: { ...SELECAO_DO_INSUMO, tipo: true } } } },
     },
   });
+  if (produtos.length > 1) return null;
+  const [produto] = produtos;
   const lista = (produto?.embalagens ?? [])
     .filter((e) => ehCanalComEmbalagem(e.canal))
     .map((e) => ({
@@ -169,7 +176,9 @@ async function confirmarConfiguracao(tx: ClienteDoParceiro, tipo: 'taxa' | 'meta
  * os preços próprios gravados. `custo` = o custo da ficha (a cascata).
  */
 async function contaDosCanais(tx: ClienteDoParceiro, fichaId: string, custo: Pick<CustoDaFicha, 'porRendimento' | 'faltaPreco'>) {
-  const [{ produtoId, lista }, cfg] = await Promise.all([embalagensGravadas(tx, fichaId), configsDosCanais(tx)]);
+  const [atual, cfg] = await Promise.all([embalagensGravadas(tx, fichaId), configsDosCanais(tx)]);
+  if (!atual) return null;
+  const { produtoId, lista } = atual;
   const gravados = produtoId
     ? await tx.produtoCanal.findMany({ where: { produtoId }, select: { id: true, canal: true, precoManualCentavos: true, ativo: true } })
     : [];
@@ -201,12 +210,14 @@ async function contaDosCanais(tx: ClienteDoParceiro, fichaId: string, custo: Pic
 /**
  * O custo por canal da ficha de PRATO, em camadas, com o custo da ficha que a
  * tela já calculou (a cascata: não se lê duas vezes) — e, desde a 1.10, o
- * preço e a margem de cada canal. Pré-preparo não se vende: null.
+ * preço e a margem de cada canal. Pré-preparo ou produto ambíguo retorna null.
  */
 export async function custoPorCanal(cliente: ClienteDoParceiro, ficha: { id: string; tipo: string; custo: CustoDaFicha }) {
   if (ficha.tipo !== 'PRATO') return null;
   return cliente.transacao(async (tx) => {
-    const { produtoId, lista, cfg, gravados, entradas, precos, cmv } = await contaDosCanais(tx, ficha.id, ficha.custo);
+    const conta = await contaDosCanais(tx, ficha.id, ficha.custo);
+    if (!conta) return null;
+    const { produtoId, lista, cfg, gravados, entradas, precos, cmv } = conta;
     return {
       produtoId,
       impressao: impressaoDasEmbalagens(lista),
@@ -267,11 +278,13 @@ export type EmbalagemDoFormulario = Awaited<ReturnType<typeof embalagensParaEsco
 
 /** Leitura operacional deliberadamente sem preços, compras, custos ou configurações. */
 export async function materiaisDaFicha(tx: ClienteDoParceiro, fichaId: string | null) {
-  const produto = fichaId ? await tx.produtoVenda.findFirst({
-    where: { fichaId, marcaId: null },
+  const produtos = fichaId ? await tx.produtoVenda.findMany({
+    where: { fichaId, marcaId: null }, take: 2,
     select: { id: true, embalagens: { select: { canal: true, insumoId: true, quantidadeMilesimos: true,
       insumo: { select: { nome: true, unidade: true } } } } },
-  }) : null;
+  }) : [];
+  if (produtos.length > 1) return null;
+  const [produto] = produtos;
   const lista = (produto?.embalagens ?? []).filter(e => ehCanalComEmbalagem(e.canal)).map(e => ({
     canal: e.canal as CanalComEmbalagem, insumoId: e.insumoId, quantidadeMilesimos: e.quantidadeMilesimos,
     nome: e.insumo.nome, unidade: e.insumo.unidade as Unidade,
@@ -281,8 +294,9 @@ export async function materiaisDaFicha(tx: ClienteDoParceiro, fichaId: string | 
 }
 
 /** Só o formulário autorizado recebe opções com custo e configuração para a prévia canônica. */
-export async function contextoMateriaisDaFicha(tx: ClienteDoParceiro, fichaId: string | null): Promise<ContextoMateriaisDaFicha> {
+export async function contextoMateriaisDaFicha(tx: ClienteDoParceiro, fichaId: string | null): Promise<ContextoMateriaisDaFicha | null> {
   const atual = await materiaisDaFicha(tx, fichaId);
+  if (!atual) return null;
   const opcoes = await embalagensParaEscolher(tx, atual.lista.map(l => l.insumoId));
   const cfg = await configsDosCanais(tx);
   const canais = atual.produtoId ? await tx.produtoCanal.findMany({ where: { produtoId: atual.produtoId },
@@ -307,15 +321,18 @@ async function criarProdutoDaCasa(tx: ClienteDoParceiro, f: { id: string; nome: 
   return p.id;
 }
 
-/** A ficha de prato travada (`FOR NO KEY UPDATE`) para gravar embalagens ou preços; recusa com a frase. */
+/** A FK impede entrada concorrente de outro produto durante a gravação.
+ * Travar também os produtos existentes antes de conferir o vínculo geral. */
 async function pratoTravado(tx: ClienteDoParceiro, fichaId: string) {
   const [f] = await tx.sql<{ id: string; nome: string; tipo: string; ativa: boolean }>`
     SELECT "id", "nome", "tipo"::text AS "tipo", "ativa" FROM "FichaTecnica"
     WHERE "parceiroId" = ${tx.parceiroId} AND "id" = ${fichaId}
-    FOR NO KEY UPDATE`;
+    FOR UPDATE`;
   if (!f) throw new Recusa({ ok: false, erros: { geral: 'Ficha não encontrada.' }, naoEncontrado: true });
   if (f.tipo !== 'PRATO') throw new Recusa({ ok: false, erros: { geral: 'Pré-preparo não se vende: embalagem e preço por canal são da ficha de prato.' } });
   if (!f.ativa) throw new Recusa({ ok: false, erros: { geral: 'Ficha desativada: reative antes de editar.' } });
+  await tx.sql`SELECT id FROM "ProdutoVenda" WHERE "parceiroId" = ${tx.parceiroId} AND "fichaId" = ${fichaId}
+    ORDER BY id FOR UPDATE`;
   return f;
 }
 
@@ -347,6 +364,7 @@ export async function salvarEmbalagensNaTransacao(tx: ClienteDoParceiro, fichaId
   // A ficha travada: duas gravações das embalagens dela entram uma de cada vez (e a 2ª confere a impressão).
   const f = await pratoTravado(tx, fichaId);
   const atual = await embalagensGravadas(tx, f.id);
+  if (!atual) throw recusarAmbiguidade();
   if (typeof entrada.impressao !== 'string' || entrada.impressao !== impressaoDasEmbalagens(atual.lista)) {
     throw new Recusa({ ok: false, erros: { geral: MENSAGEM_CONFLITO_DAS_EMBALAGENS }, conflito: true });
   }
@@ -735,6 +753,7 @@ export async function salvarPrecos(
       // O custo de agora (depois da trava): a nota que entrou um instante antes já vale.
       const custo = (await custosEmCascata(tx, [f.id])).custo(f.id)!;
       const conta = await contaDosCanais(tx, f.id, custo);
+      if (!conta) throw recusarAmbiguidade();
       if (typeof entrada.impressao !== 'string' || entrada.impressao !== impressaoDosPrecos(conta.gravados)) {
         throw new Recusa({ ok: false, erros: { geral: MENSAGEM_CONFLITO_DOS_PRECOS }, conflito: true });
       }

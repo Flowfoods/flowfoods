@@ -14,7 +14,14 @@ type OptIn = { consentiu: true; retorno: number; fuso: 'America/Sao_Paulo' };
 type Recebimento = 'ACEITO' | 'SEM_PERMISSAO' | 'FALHA' | 'EXPIRADO' | 'ENTREGUE';
 type Prova = { avisoId: string; chave: string; ciclo: number; em: number; continuaPausado: boolean; livre: boolean };
 type Lote = { pedido: string; motivo: string; chaves: string[] };
+type Operacao = 'PAUSAR' | 'REATIVAR';
+type Resultado = { chave: string; destino: string; estado: 'APLICADO' | 'INALTERADO' | 'FALHA'; pausado: boolean };
+type Pedido = {
+  id: string; conteudo: string; em: number; usuario: string; motivo: string;
+  operacao: Operacao; retorno: number | null; resultados: Resultado[];
+};
 export type Acao =
+  | ({ tipo: 'LOTE'; operacao: Operacao; agendar: OptIn | null; falhas: string[] } & Lote)
   | ({ tipo: 'PAUSAR'; agendar: OptIn | null } & Lote)
   | ({ tipo: 'REATIVAR' } & Lote)
   | { tipo: 'OBSERVAR'; origem: Escopo; capturadaEm: number; linhas: LinhaGrade[] }
@@ -36,7 +43,7 @@ type Aviso = {
 type Evento = { chave: string; em: number; usuario: string; ciclo: number; tipo: 'PAUSAR' | 'REATIVAR' | 'REPROGRAMAR';
   motivo: string; destino: string; origem: 'OBSERVACAO' | 'SIMULACAO' | 'RETORNO'; retorno: number | null };
 export type Agenda = Escopo & { remoto: false; relogio: number;
-  pedidos: { id: string; conteudo: string }[]; itens: Item[]; avisos: Aviso[]; eventos: Evento[] };
+  pedidos: Pedido[]; itens: Item[]; avisos: Aviso[]; eventos: Evento[] };
 
 function exigir(valor: unknown): asserts valor {
   if (!valor) throw new Error('Revise o acesso, o horário e a seleção da simulação.');
@@ -94,6 +101,21 @@ function prazo(p: OptIn, agora: number) {
   return p.retorno;
 }
 
+/** O campo datetime-local não inclui fuso. Valida o calendário em Brasília, inclusive datas inexistentes. */
+export function instanteBrasilia(data: string) {
+  exigir(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(data));
+  const em = Date.parse(data + ':00-03:00');
+  exigir(instante(em));
+  const partes = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric',
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  exigir(partes.format(em).replace(' ', 'T') === data);
+  return em;
+}
+
+function entregaPontual(v: Aviso, retorno: number) {
+  return v.recibo === 'ENTREGUE' && v.criadoEm === retorno - avisoAntes && v.recebidoEm === v.criadoEm;
+}
+
 function transicao(a: Agenda, i: Item, usuario: string, pausa: boolean, motivo: string, retorno: number | null,
   origem: Evento['origem']) {
   const em = a.relogio;
@@ -125,8 +147,8 @@ function relogio(a: Agenda, op: Operador, provas: Prova[]) {
       // Nenhuma abertura do ERP, caixa preenchida ou aceite do provedor é prova de entrega.
       const respostas = provas.filter(p => p.chave === i.chave || p.avisoId === id);
       const p = respostas[0];
-      if (agora !== i.retorno || !aviso || (aviso.resposta !== 'CONFIRMAR'
-        && (aviso.recibo !== 'ENTREGUE' || aviso.criadoEm !== i.retorno - avisoAntes || aviso.recebidoEm !== aviso.criadoEm))
+      if (agora !== i.retorno || !aviso || aviso.resposta !== 'CONFIRMAR' || !entregaPontual(aviso, i.retorno)
+        || aviso.respondidoEm === undefined || aviso.respondidoEm < aviso.criadoEm || aviso.respondidoEm >= i.retorno
         || i.impedimentos.length || respostas.length !== 1 || p.chave !== i.chave || p.avisoId !== id || p.ciclo !== i.ciclo || p.em !== agora
         || p.continuaPausado !== true || p.livre !== true) {
         i.revisar = true;
@@ -179,27 +201,44 @@ export function simular(anterior: Agenda, op: Operador, agora: number, acao: Aca
       }
       break;
     }
+    case 'LOTE':
     case 'PAUSAR':
     case 'REATIVAR': {
       const motivo = acao.motivo.trim();
-      exigir(motivo && motivo.length <= 200 && acao.chaves.length && new Set(acao.chaves).size === acao.chaves.length);
+      exigir(motivo.replace(/[\p{C}\s]/gu, '') && motivo.length <= 200 && Array.isArray(acao.chaves)
+        && acao.chaves.length && new Set(acao.chaves).size === acao.chaves.length);
       exigir(acao.pedido.trim() && acao.pedido.length <= 128);
       const id = JSON.stringify([op.usuario, acao.pedido]);
-      const opt = acao.tipo === 'PAUSAR' ? acao.agendar : null;
-      const conteudo = JSON.stringify([acao.tipo, [...acao.chaves].sort(), motivo,
+      const opt = acao.tipo === 'REATIVAR' ? null : acao.agendar;
+      const operacao = acao.tipo === 'LOTE' ? acao.operacao : acao.tipo;
+      const falhas = acao.tipo === 'LOTE' ? acao.falhas : [];
+      exigir(operacao === 'PAUSAR' || (operacao === 'REATIVAR' && opt === null));
+      exigir(Array.isArray(falhas) && new Set(falhas).size === falhas.length
+        && falhas.every(chave => acao.chaves.includes(chave)));
+      const conteudo = JSON.stringify([acao.tipo, operacao, [...acao.chaves].sort(), [...falhas].sort(), motivo,
         opt === null ? null : [opt.retorno, opt.fuso, opt.consentiu]]);
       const anteriorComMesmoId = a.pedidos.find(p => p.id === id);
       if (anteriorComMesmoId) {
         exigir(anteriorComMesmoId.conteudo === conteudo);
         break;
       }
-      a.pedidos.push({ id, conteudo });
-      const retorno = acao.tipo === 'PAUSAR' && acao.agendar !== null ? prazo(acao.agendar, agora) : null;
-      for (const chave of acao.chaves) {
+      // Identidade, escopo e restrições invalidam o lote inteiro antes de qualquer
+      // transição. Só falhas explicitamente injetadas no ensaio podem ser parciais.
+      const retorno = opt === null ? null : prazo(opt, agora);
+      const pausar = operacao === 'PAUSAR';
+      const alvos = acao.chaves.map(chave => {
         const i = a.itens.find(x => x.chave === chave);
-        exigir(i && !i.impedimentos.length && (acao.tipo === 'PAUSAR' || i.pausado));
-        transicao(a, i, op.usuario, acao.tipo === 'PAUSAR', motivo, retorno, 'SIMULACAO');
-      }
+        exigir(i && !i.impedimentos.length && (acao.tipo !== 'REATIVAR' || i.pausado));
+        return i;
+      });
+      const resultados = alvos.map((i): Resultado => {
+        // Em lote, preservar um prazo já escolhido. Reprogramar é uma decisão separada.
+        const estado = acao.tipo === 'LOTE' && i.pausado === pausar ? 'INALTERADO'
+          : falhas.includes(i.chave) ? 'FALHA' : 'APLICADO';
+        if (estado === 'APLICADO') transicao(a, i, op.usuario, pausar, motivo, retorno, 'SIMULACAO');
+        return { chave: i.chave, destino: i.destino, estado, pausado: i.pausado };
+      });
+      a.pedidos.push({ id, conteudo, em: agora, usuario: op.usuario, motivo, operacao, retorno, resultados });
       break;
     }
     case 'RELOGIO':
@@ -214,12 +253,13 @@ export function simular(anterior: Agenda, op: Operador, agora: number, acao: Aca
       const i = a.itens.find(x => x.chave === v.chave);
       exigir(i?.pausado && !i.revisar && i.ciclo === v.ciclo && i.retorno !== null && agora < i.retorno);
       if (acao.tipo === 'RECIBO') {
+        exigir(['ACEITO', 'ENTREGUE', 'FALHA', 'EXPIRADO', 'SEM_PERMISSAO'].includes(acao.resultado));
         if (v.recibo === acao.resultado) break;
-        exigir(!v.recibo || (v.recibo === 'ACEITO' && acao.resultado === 'ENTREGUE'));
+        exigir(!v.resposta && (!v.recibo || v.recibo === 'ACEITO'));
         v.recibo = acao.resultado;
         v.recebidoEm = agora;
       } else {
-        exigir(!v.resposta);
+        exigir(!v.resposta && (acao.tipo !== 'CONFIRMAR' || entregaPontual(v, i.retorno)));
         v.resposta = acao.tipo;
         v.respondidoEm = agora;
         if (acao.tipo === 'CONFIRMAR') break;
