@@ -90,7 +90,26 @@ export async function executarCicloGrade(c: ContextoCiclo): Promise<DesfechoCicl
     const alvo = { ...c.origem, http: 200 };
     const plano = prepararGradeMerchantTest(alvo, original, corpo(proposta));
     const estado = (dados: unknown) => reconhecer(id, dados, original, proposta, negativa);
-    const conferir = async () => estado(await ler());
+    // O iFood pode servir a semana anterior logo após o 201. Cada tentativa passa
+    // pela mesma verificação de posse e prazo. Aguarde só a semana já reconhecida.
+    // O ciclo novo faz até 21 + 3 × 4 + 1 chamadas Merchant e 91 s de espera.
+    // Recuperações não repetem os dois primeiros PUT e têm orçamento próprio.
+    const aguardar = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+    const confirmar = async () => {
+      await aguardar(1_000);
+      return estado(await ler());
+    };
+    const reler = async (anterior: 'ORIGINAL' | 'PROPOSTA' | 'NEGATIVA', aceito: boolean) => {
+      let dados = await ler();
+      if (aceito) {
+        for (const ms of [2_000, 4_000, 8_000, 16_000]) {
+          if (estado(dados) !== anterior) break;
+          await aguardar(ms);
+          dados = await ler();
+        }
+      }
+      return dados;
+    };
     const aceitou = (r: Awaited<ReturnType<typeof c.chamar>>, esperado: string) => {
       try { return r.ok && r.http === 201 && estado(r.dados) === esperado; }
       catch { return false; }
@@ -98,6 +117,7 @@ export async function executarCicloGrade(c: ContextoCiclo): Promise<DesfechoCicl
 
     let motivo: string | null = null;
     let negativaIncerta = false;
+    let negativaAceita = false;
     if (!recuperacao) {
       // A cópia só é armada para uma alteração que está prestes a ser enviada.
       const fresco = await ler();
@@ -106,7 +126,7 @@ export async function executarCicloGrade(c: ContextoCiclo): Promise<DesfechoCicl
       await c.salvar(b);
       protegido = true;
       const r = await c.chamar('PUT', caminho, alteracao);
-      const apos = await conferir();
+      const apos = estado(await reler('ORIGINAL', r.ok && r.http === 201));
       if (apos === 'ORIGINAL') {
         // Um timeout ou êxito sem reflexo imediato pode esconder uma escrita tardia.
         return r.http !== null && [400, 403, 404, 422].includes(r.http) ? falha('grade-inconclusiva') : pendente;
@@ -116,16 +136,24 @@ export async function executarCicloGrade(c: ContextoCiclo): Promise<DesfechoCicl
       if (!aceitou(r, 'PROPOSTA')) motivo = 'grade-inconclusiva';
       if (!motivo && negativa) {
         const conflito = await c.chamar('PUT', caminho, corpo(negativa), true);
+        negativaAceita = conflito.ok && conflito.http === 201;
         negativaIncerta = conflito.http === null || conflito.http < 400 || conflito.http >= 500;
         if (conflito.http !== 400 || !conflito.sobreposicao) motivo = 'conflito-grade-inconclusivo';
       }
     }
 
-    const lida = await ler();
+    const lida = await reler('PROPOSTA', negativaAceita);
     const atual = estado(lida);
     if (negativaIncerta && atual !== 'NEGATIVA') return pendente;
-    if (atual === 'ORIGINAL') return recuperacao ? pronto : falha('grade-inconclusiva');
-    if (atual !== 'PROPOSTA' && atual !== 'NEGATIVA') return divergente;
+    if (atual === 'DIVERGENTE') return divergente;
+    // Após observar a proposta, um original reaparecendo antes do PUT de
+    // restauração pode ser uma resposta antiga. Preserve a cópia e a trava.
+    if (recuperacao) {
+      const segunda = await confirmar();
+      if (segunda === 'DIVERGENTE') return divergente;
+      if (segunda !== atual) return pendente;
+    }
+    if (atual === 'ORIGINAL') return recuperacao ? pronto : pendente;
     if (atual === 'NEGATIVA' && !recuperacao && !negativaIncerta) return divergente;
     if (atual === 'NEGATIVA') motivo = 'conflito-grade-inconclusivo';
     // O PUT não traz condição por versão. Só desfazer uma semana reconhecida inteira.
@@ -134,7 +162,10 @@ export async function executarCicloGrade(c: ContextoCiclo): Promise<DesfechoCicl
       ? corpo(original)
       : plano.prepararRestauracao(alvo, corpo(capturar(id, lida)));
     const retorno = await c.chamar('PUT', caminho, restauracao);
-    if (await conferir() !== 'ORIGINAL') return pendente;
+    const final = estado(await reler(atual, retorno.ok && retorno.http === 201));
+    if (final !== 'ORIGINAL') return final === 'DIVERGENTE' ? divergente : pendente;
+    const confirmado = await confirmar();
+    if (confirmado !== 'ORIGINAL') return confirmado === 'DIVERGENTE' ? divergente : pendente;
     if (!aceitou(retorno, 'ORIGINAL')) motivo = 'grade-inconclusiva';
     if (!await semPausas()) motivo = 'grade-inconclusiva';
     return motivo ? falha(motivo) : pronto;

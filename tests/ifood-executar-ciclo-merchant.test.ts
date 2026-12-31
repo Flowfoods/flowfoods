@@ -83,6 +83,141 @@ describe('Ciclos Merchant TEST sem transporte externo', () => {
     expect(tipos.passosCiclo.parse(r.passos)).toEqual(r.passos);
     expect(JSON.stringify(r)).not.toMatch(/ocult|token-sintetico|storeId|accessToken/);
   });
+  describe('Propagação dos horários após PUT', () => {
+    afterEach(() => vi.useRealTimers());
+
+    async function comRelogio<T>(iniciar: () => Promise<T>) {
+      const r = iniciar();
+      await vi.runAllTimersAsync();
+      return r;
+    }
+
+    function simularAtraso(atrasos: number[], aceitarConflito = false) {
+      vi.useFakeTimers();
+      const s = preparar('GRADE', true);
+      let anterior = structuredClone(s.grade);
+      let pendentes = 0;
+      let leituras = 0;
+      const transporte = async (p: PedidoHttp) => {
+        if (!p.url.endsWith('/opening-hours')) return s.transporte(p);
+        if (p.metodo === 'PUT') {
+          anterior = structuredClone(s.estado.grade);
+          const r = await s.transporte(p);
+          if (aceitarConflito && r.status === 400) {
+            s.estado.grade = JSON.parse(p.corpo!);
+            pendentes = atrasos.shift() ?? 0;
+            return respostaCiclo(201, s.estado.grade);
+          }
+          if (r.status === 201) pendentes = atrasos.shift() ?? 0;
+          return r;
+        }
+        if (pendentes > 0) {
+          leituras++;
+          pendentes--;
+          return respostaCiclo(200, anterior);
+        }
+        return s.transporte(p);
+      };
+      s.interceptor.enviar = transporte;
+      const executar = () => comRelogio(s.executar);
+      return { s, executar, transporte, atrasadas: () => leituras };
+    }
+
+    it('confirma 7 → 8 e 8 → 7 com atraso, preserva o 400 e nunca repete o PUT', async () => {
+      const { s, executar, atrasadas } = simularAtraso([2, 1]);
+      const t = Date.now();
+      const r = await executar();
+      expect(Date.now() - t).toBe(9_000);
+      expect(r.situacao).toBe('CONFERIDO');
+      expect(atrasadas()).toBe(3);
+      expect(s.estado.grade).toEqual(s.grade);
+      expect(s.escritas).toHaveLength(3);
+      expect(r.passos.filter(p => p.metodo === 'PUT').map(p => p.http)).toEqual([201, 400, 201]);
+      expect(r.passos.filter(p => p.rota === 'HORARIOS' && p.metodo === 'GET')
+        .map(p => p.quantidade)).toEqual([7, 7, 7, 7, 8, 8, 8, 7, 7]);
+    });
+
+    it.each([true, false])('mantém a cópia após 7 → 8 → 7 sem restauração, conflito %s', async conflito => {
+      vi.useFakeTimers();
+      const s = preparar('GRADE', conflito);
+      let leituras = 0;
+      s.interceptor.enviar = async p =>
+        p.metodo === 'GET' && p.url.endsWith('/opening-hours') && ++leituras === 4
+          ? respostaCiclo(200, s.grade) : s.transporte(p);
+      const r = await comRelogio(s.executar);
+      expect(r.situacao).toBe('RECUPERAR');
+      expect(r.passos.filter(p => p.rota === 'HORARIOS' && p.metodo === 'GET')
+        .map(p => p.quantidade)).toEqual([7, 7, 8, 7]);
+      expect(r.passos.filter(p => p.metodo === 'PUT').map(p => p.http)).toEqual(conflito ? [201, 400] : [201]);
+      expect(s.estado.grade.shifts).toHaveLength(8);
+      expect(s.salvo()).toMatchObject({ original: s.grade });
+
+      // A primeira leitura de recuperação também pode mostrar um original antigo.
+      leituras = 3;
+      const instavel = await comRelogio(s.recuperar);
+      expect(instavel.situacao).toBe('RECUPERAR');
+      expect(instavel.passos.filter(p => p.rota === 'HORARIOS').map(p => p.quantidade)).toEqual([7, 8]);
+      expect(s.escritas).toHaveLength(conflito ? 2 : 1);
+      s.interceptor.enviar = s.transporte;
+      const fim = await comRelogio(s.recuperar);
+      expect(fim.situacao).toBe('CONFERIDO');
+      expect(fim.passos.filter(p => p.rota === 'HORARIOS').map(p => [p.metodo, p.quantidade]))
+        .toEqual([['GET', 8], ['GET', 8], ['PUT', 7], ['GET', 7], ['GET', 7]]);
+      expect(s.estado.grade).toEqual(s.grade);
+    });
+
+    it('não libera a cópia se o segundo GET após restaurar voltar a mostrar a proposta', async () => {
+      const { s, executar, transporte } = simularAtraso([]);
+      let leituras = 0;
+      s.interceptor.enviar = async p => p.metodo === 'GET' && p.url.endsWith('/opening-hours')
+          && s.escritas.length === 3 && ++leituras === 2
+        ? respostaCiclo(200, JSON.parse(s.escritas[0].corpo!)) : transporte(p);
+      expect((await executar()).situacao).toBe('RECUPERAR');
+      expect(s.escritas).toHaveLength(3);
+      s.interceptor.enviar = s.transporte;
+      expect((await comRelogio(s.recuperar)).situacao).toBe('CONFERIDO');
+      expect(s.escritas).toHaveLength(3);
+    });
+
+    it('para ao primeiro turno de terceiro e não envia conflito nem restauração', async () => {
+      const { s, executar, transporte } = simularAtraso([1]);
+      s.interceptor.enviar = async p => {
+        const r = await transporte(p);
+        if (p.metodo === 'PUT') s.estado.grade.shifts[0].duration = 300;
+        return r;
+      };
+      const t = Date.now();
+      expect((await executar()).motivo).toBe('grade-divergente');
+      expect(Date.now() - t).toBe(2_000);
+      expect(s.escritas).toHaveLength(1);
+      expect(s.estado.grade.shifts[0].duration).toBe(300);
+    });
+
+    it.each([false, true])('preserva a recuperação com leitura persistente, restauração %s', async fim => {
+      const { s, executar, atrasadas } = simularAtraso(fim ? [0, 12] : [12]);
+      const t = Date.now();
+      const r = await executar();
+      expect(r.situacao).toBe('RECUPERAR');
+      expect(atrasadas()).toBe(5);
+      expect(Date.now() - t).toBe(30_000);
+      expect(s.escritas).toHaveLength(fim ? 3 : 1);
+      s.interceptor.enviar = s.transporte;
+      expect((await comRelogio(s.recuperar)).situacao).toBe('CONFERIDO');
+      expect(s.estado.grade).toEqual(s.grade);
+      expect(s.escritas).toHaveLength(fim ? 3 : 2);
+    });
+
+    it('limita três propagações lentas e não transforma conflito aceito em prova', async () => {
+      const { s, executar } = simularAtraso([4, 4, 4], true);
+      const t = Date.now();
+      const r = await executar();
+      expect(r.motivo).toBe('conflito-grade-inconclusivo');
+      expect(r.passos.length + 9).toBeLessThanOrEqual(35); // inclui nove páginas extras possíveis.
+      expect(Date.now() - t).toBe(91_000);
+      expect(s.estado.grade).toEqual(s.grade);
+      expect(s.escritas).toHaveLength(3);
+    });
+  });
   it('atributos gerados podem mudar, ordem também, preservando turnos habilitados', async () => {
     const s = preparar();
     s.interceptor.enviar = async p => {
