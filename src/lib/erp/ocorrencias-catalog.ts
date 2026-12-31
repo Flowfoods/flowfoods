@@ -1,4 +1,5 @@
-import { camposDaRevisao as campos } from './ocorrencia-grade';
+import { isDeepStrictEqual } from 'node:util';
+import { camposDaRevisao as campos, revisaoDasOfertas } from './ocorrencia-grade';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { comInventarioParaVinculo, consultarComInventario, type CapturaCatalog } from '@/lib/integracoes/core/inventario-salvo';
@@ -39,7 +40,10 @@ function projetar(ctx: ContextoDoParceiro, salvo: CapturaCatalog, moduloId: stri
   const origem = { parceiroId, lojaId, marcaId, moduloId, merchantId, catalogId: dados.catalogoId, groupId: dados.grupoId };
   const leitura = lerProjecaoCardapio(origem, fonte.envelope);
   exigir(leitura.versao === 2);
-  const revisao = hash([ctx.sessao.userId, salvo.origemSha256, autorizacaoId, origem, leitura.ofertas, fonte.foto?.sha256]);
+  if (salvo.envelope) exigir(isDeepStrictEqual(salvo.envelope, fonte.envelope));
+  const versaoDe = (autor: string, fotoHash?: string) =>
+    revisaoDasOfertas(autor, salvo.origemSha256, autorizacaoId, origem, leitura.ofertas, fotoHash);
+  const revisao = versaoDe(ctx.sessao.userId, fonte.foto?.sha256);
   const salvos = new Map(dados.categorias.flatMap(c => c.itens.map(i => [i.id, { categoria: c.id, item: i }] as const)));
   // A V1 só comprova o contexto padrão. Os demais continuam na revisão
   // completa, sem chave de decisão, inclusive quando têm opções próprias.
@@ -73,7 +77,7 @@ function projetar(ctx: ContextoDoParceiro, salvo: CapturaCatalog, moduloId: stri
       };
     });
   });
-  return { revisao, linhas, pendencias };
+  return { revisao, linhas, pendencias, versaoDe };
 }
 
 
@@ -168,7 +172,7 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
       exigir(copia);
     }
     return await comInventarioParaVinculo(ctx, moduloId, async (tx, salvo) => {
-      const { revisao, linhas } = projetar(ctx, salvo, moduloId, fonte);
+      const { revisao, linhas, versaoDe } = projetar(ctx, salvo, moduloId, fonte);
       const alvo = linhas.find(l => l.chave === p.chave);
       exigir(alvo && revisao === p.revisao);
       const { imagem, grupo, principal, ...registro } = alvo;
@@ -191,9 +195,30 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
       if (p.acao === 'MONTAGEM') exigir(alvo.opcaoId);
       if (copia) exigir(imagem === caminho && copia.fotoHash === fonte.foto?.sha256);
       const consumo = p.acao === 'VINCULAR' || p.acao === 'CRIAR' ? p : null;
+      // No revínculo, uma cópia validada só serve à mesma oferta e à mesma
+      // captura imutável. A referência comercial nunca substitui a foto da receita.
+      if (consumo && !copia && imagem && salvo.envelope && p.versao > 0) {
+        const guardada = await tx.ocorrenciaCatalogFicha.findFirst({
+          where: { moduloId, autorizacaoId: salvo.autorizacaoId, chave: p.chave,
+            produtoId: alvo.produtoId, produtoItemId: alvo.produtoItemId, fotoHash: { not: null } },
+          orderBy: { versao: 'desc' },
+          select: { autorId: true, revisao: true, foto: true, miniatura: true, fotoHash: true, fotoMime: true },
+        });
+        if (guardada) {
+          const { fotoHash, foto, fotoMime, miniatura } = guardada;
+          // Uma cópia antiga pode ter perdido metadados no tratamento. Sem
+          // igualdade verificável dos bytes, manter a foto pendente e o vínculo.
+          if (fotoHash && foto && fotoMime && miniatura && guardada.revisao === versaoDe(guardada.autorId, fotoHash)
+            && createHash('sha256').update(foto).digest('hex') === fotoHash
+            && (fotoMime === 'image/png' || fotoMime === 'image/jpeg' || fotoMime === 'image/webp')) {
+            copia = { fotoHash, fotoMime, foto: new Uint8Array(foto), miniatura: new Uint8Array(miniatura) };
+          }
+        }
+      }
       const ficha = consumo && await conferirFicha(tx, consumo, alvo.nome, alvo.descricao);
       await tx.ocorrenciaCatalogFicha.create({ data: {
-        ...registro, acao: p.acao, ...copia, versao: p.versao + 1, envio, revisao, autorId: ctx.sessao.userId,
+        ...registro, acao: p.acao, ...copia, versao: p.versao + 1, envio,
+        revisao: copia ? versaoDe(ctx.sessao.userId, copia.fotoHash) : revisao, autorId: ctx.sessao.userId,
         autorNome: ctx.sessao.autorNome, motivo: p.motivo ?? null,
         fichaId: ficha?.id ?? null, fichaNome: ficha?.nome ?? null, fichaRevisao: ficha ? hash(ficha) : null,
         porcaoMg: consumo?.porcaoMg ?? null, composicao: consumo?.composicao ?? null,

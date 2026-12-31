@@ -2,7 +2,7 @@
 
 import { useContext, useMemo, useRef, useState } from 'react';
 import {
-  CirclePause, Clock3, CookingPot, FileText, FileX2, GlassWater, Sandwich, ImageOff,
+  CirclePause, Clock3, CookingPot, FileText, FileX2, GlassWater, Sandwich,
   Layers, LayoutGrid, List, Puzzle, Utensils,
 } from 'lucide-react';
 import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
@@ -14,7 +14,7 @@ import { FecharFiltro } from '../../ui/limpar-filtro';
 import { Dialogo } from '../../ui/Dialogo';
 import { classeDeBotao } from '../../ui/estilos';
 import { APRESENTACAO_DA_FAIXA as faixas, corDoAnel, type CorDaFaixa } from './farol';
-import { urlDaFoto } from './miniatura';
+import { useFotoDaOferta } from './foto-da-oferta';
 import { VincularOferta, type ControlesDaGrade } from './vincular-oferta';
 import './grade-integrada.css';
 
@@ -28,18 +28,16 @@ type Oferta = { linha: LinhaGrade; base: string | null };
 const avisoCobertura = 'Esta captura inclui apenas itens. Os complementos não foram consultados.';
 
 
-function Foto({ linha: l, base }: Oferta) {
-  const [falha, setFalha] = useState(false);
-  const foto = l.ficha?.foto;
-  return <span className="gi-anel" style={{ borderColor: anel(cor(l)) }} title={farol(l)}>
-    <span className="gi-foto" data-pausada={!!l.pausas.length} data-chave={l.chave}>
-      {base && l.ficha && foto && !falha
-        // eslint-disable-next-line @next/next/no-img-element -- rota privada da ficha com verificação do parceiro.
-        ? <img src={urlDaFoto(base + '/fichas', l.ficha.id, foto)} loading="lazy" alt="" onError={() => setFalha(true)} />
-        : <ImageOff aria-label="Sem foto" />}
+function Foto({ linha: l, base, detalhe }: Oferta & { detalhe?: boolean }) {
+  const { imagem, aviso, pendente } = useFotoDaOferta(l, base);
+  return <>
+    <span className="gi-anel" style={{ borderColor: anel(cor(l)) }} title={farol(l)}>
+      <span className="gi-foto" data-pausada={!!l.pausas.length} data-chave={l.chave}>{imagem}</span>
+      {l.financeiro && <span className="sr-only">CMV da ficha no iFood · {farol(l)}</span>}
     </span>
-    {l.financeiro && <span className="sr-only">CMV da ficha no iFood · {farol(l)}</span>}
-  </span>;
+    {detalhe && aviso && <p className="text-sm text-suave">{aviso}{pendente &&
+      '. O iFood informou um caminho de imagem, mas não há cópia validada disponível nesta visualização.'}</p>}
+  </>;
 }
 
 const pausaPropria = (l: LinhaGrade) => l.pausas.includes(l.grupo ? 'opção' : 'item');
@@ -93,7 +91,7 @@ function FiltrosGrade({ dados, atual, aplicar }: {
 
 function Detalhe({ linha: l, base, revisao, salvar }: Oferta & ControlesDaGrade) {
   return <div className="gi-detalhe">
-    <Foto linha={l} base={base} />
+    <Foto linha={l} base={base} detalhe/>
     <h3>{l.nome}</h3>
     <p>{l.categoria} · {l.contexto}</p>
     {l.grupo && <p>{l.grupo} · Complemento de {l.principal}</p>}
@@ -110,8 +108,6 @@ function Detalhe({ linha: l, base, revisao, salvar }: Oferta & ControlesDaGrade)
     {l.ficha ? <><strong>Ficha técnica · {l.ficha.nome}</strong>
       {base && <a className={classeDeBotao('primario')} target="_blank" rel="noopener noreferrer"
         href={base + '/fichas/' + encodeURIComponent(l.ficha.id)}>Abrir ficha em nova aba</a>}</> : <strong>Sem ficha</strong>}
-    {l.fotoComercialPendente && <p className="text-sm text-suave">O iFood informou um caminho de imagem.
-      A cópia da foto comercial ainda não foi validada.{l.ficha?.foto && ' A foto exibida é da ficha.'}</p>}
     {salvar && <VincularOferta key={l.chave} linha={l} revisao={revisao} salvar={salvar}/>}
   </div>;
 }

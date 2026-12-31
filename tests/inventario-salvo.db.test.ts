@@ -1,4 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { JPG_LIMPO } from './erp-fotos-teste';
+import { registrarOcorrencia, revisarOcorrencias } from '@/lib/erp/ocorrencias-catalog';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { salvarVinculo } from '@/app/rodolfo/(painel)/integracoes/[slug]/catalogo/acoes';
@@ -187,15 +189,28 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     expect((await salvarNaGrade(ctx, 'loja-errada', r!.vitrine, criar)).ok).toBe(false);
     expect((await confirmar({ ...criar, porcaoMg: 0 })).ok).toBe(false);
     expect((await confirmar({ ...criar, nomeInterno: 'Outro nome' })).ok).toBe(false);
-    expect((await confirmar(criar)).ok).toBe(true);
-    expect((await confirmar(criar)).ok).toBe(true);
+    if (isolada) {
+      // Cópia que veio do lado autorizado do servidor, jamais do formulário.
+      const fonte = { autorizacaoId, envelope: salvo.envelope, hostDeFotos: 'foto.example.invalid',
+        foto: { bytes: JPG_LIMPO, url: 'https://foto.example.invalid/pasta/prato.jpg',
+          sha256: createHash('sha256').update(JPG_LIMPO).digest('hex') } };
+      const previa = await revisarOcorrencias(ctx, moduloId, fonte);
+      const pedido = { ...criar, revisao: previa!.revisao };
+      expect((await confirmar({ ...criar, foto: fonte.foto })).ok).toBe(false);
+      expect((await registrarOcorrencia(ctx, moduloId, fonte, pedido)).ok).toBe(true);
+      expect((await registrarOcorrencia(ctx, moduloId, fonte, pedido)).ok).toBe(true);
+    } else {
+      expect((await confirmar(criar)).ok).toBe(true);
+      expect((await confirmar(criar)).ok).toBe(true);
+    }
     expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
     const ficha = await ctx.cliente.fichaTecnica.findFirstOrThrow({ include: { itens: true } });
     expect(ficha).toMatchObject({ nome: 'Prato exemplo', descricao: 'Descrição comercial', itens: [] });
     expect(await ctx.cliente.produtoVenda.count()).toBe(0);
     const recarregada = await lerGradeCardapio(ctx);
     expect(recarregada.linhas[0].ficha?.id).toBe(ficha.id);
-    expect(recarregada.linhas[0].fotoComercialPendente).toBe(true);
+    expect(recarregada.linhas[0].fotoComercialPendente).toBe(!isolada);
+    if (isolada) expect(recarregada.linhas[0].miniaturaComercial).toMatch(/^data:image\/webp;base64,/);
     const leitura = await lerGradeCardapio({ ...ctx, podeEscrever: false });
     expect(leitura.linhas[0].ficha?.id).toBe(ficha.id);
     expect(await prepararVinculos({ ...ctx, podeEscrever: false }, undefined, leitura)).toBeNull();
@@ -210,6 +225,16 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     expect((await confirmar({ ...criar, acao: 'VINCULAR', versao: 2, fichaId: ficha.id,
       fichaRevisao: revisao!.candidatas[0].fichaRevisao })).ok).toBe(true);
     expect(await ctx.cliente.ocorrenciaCatalogFicha.count()).toBe(3);
+    const depois = (await lerGradeCardapio(ctx)).linhas[0];
+    expect(depois.fotoComercialPendente).toBe(!isolada);
+    expect(depois.miniaturaComercial).toBe(recarregada.linhas[0].miniaturaComercial);
+    if (isolada) {
+      const eventos = await ctx.cliente.ocorrenciaCatalogFicha.findMany({ orderBy: { versao: 'asc' }, select: { fotoHash: true } });
+      const sha = createHash('sha256').update(JPG_LIMPO).digest('hex');
+      expect(eventos.map(e => e.fotoHash)).toEqual([sha, null, sha]);
+      expect(ficha.fotoArquivo).toBeNull();
+      expect(JSON.stringify(depois)).not.toContain(Buffer.from(JPG_LIMPO).toString('base64'));
+    }
     expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
     await ctx.cliente.produtoVenda.create({ data: { parceiroId: alvo.parceiroId, nome: 'Produto de teste', fichaId: ficha.id } });
     const central = async () => {

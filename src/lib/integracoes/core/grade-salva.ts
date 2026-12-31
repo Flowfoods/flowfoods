@@ -42,7 +42,7 @@ export async function projetarGradeSalva(
     return !o.bloqueada && v?.assinatura === o.assinatura && v.produtoId ? v : null;
   });
   const ids = atuais.flatMap(v => v?.produtoId ? [v.produtoId] : []);
-  if (fonte.versao === 2) await aplicarOcorrenciasNaGrade(tx, salvo, moduloId, vitrine, linhas);
+  if (fonte.versao === 2) await aplicarOcorrenciasNaGrade(tx, salvo, moduloId, vitrine, linhas, fonte.ofertas);
   if (!ids.length && !linhas.some(l => financeiro && l.vinculoDaOferta)) return linhas;
   const produtos = await tx.produtoVenda.findMany({
     where: { ...criterioProdutoFichaIfood(salvo.marcaId), id: { in: ids } },
@@ -56,6 +56,10 @@ export async function projetarGradeSalva(
       // Não escolher um dos vínculos em caso de conflito histórico.
       linhas[i].ficha = null;
       linhas[i].vinculoDaOferta = false;
+      if (linhas[i].miniaturaComercial) {
+        delete linhas[i].miniaturaComercial;
+        linhas[i].fotoComercialPendente = true;
+      }
       linhas[i].pendente = true;
       return;
     }

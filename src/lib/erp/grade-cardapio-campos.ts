@@ -4,6 +4,8 @@ export type LinhaGrade = {
   chave: string; categoriaId: string; categoria: string; nome: string;
   grupo: string | null; principal: string | null; contexto: string;
   vinculoDaOferta?: boolean; fotoComercialPendente?: boolean;
+  /** Somente a miniatura WebP local e validada. Nunca o caminho externo ou a imagem original. */
+  miniaturaComercial?: string;
   duracao?: string; previsao?: string;
   pausas: string[]; pendente: boolean; descricao: string | null;
   ficha: { id: string; nome: string; foto: string | null } | null;

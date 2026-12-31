@@ -165,12 +165,17 @@ export function periodoAnterior(
   const b = anterior.filter(l => noRecorte(l, passado));
   const recusar = (aviso: string) => ({ ...calcularMatriz([], filtro, cortes), aviso });
   if (!a.length || !b.length) return recusar('Faltam dados para comparar os dois períodos.');
-  // A comparação é conservadora. Não preencher com zero nem prolongar
-  // o período anterior se faltar cobertura num dia do recorte.
-  const dias = new Set(b.map(l => l.dia));
-  const esperados = new Set(a.map(l => deslocar(l.dia)));
-  if (dias.size !== esperados.size || [...esperados].some(dia => !dias.has(dia))) {
-    return recusar('A cobertura de dias é diferente nos dois períodos.');
+  // Duas amostras podem ter a mesma lacuna. Conferir também o calendário
+  // solicitado, sem inventar vendas nos dias ausentes. Zero explícito vale.
+  const inicio = filtro.de ? dataDoDia(filtro.de) : inicioAtual;
+  const fim = filtro.ate ? dataDoDia(filtro.ate) : atual.reduce((max, l) => Math.max(max, dataDoDia(l.dia)), -Infinity);
+  const quantidadeDeDias = filtro.dia?.length
+    ? new Set(filtro.dia.filter(dia => (!filtro.de || dia >= filtro.de) && (!filtro.ate || dia <= filtro.ate))).size
+    : (fim - inicio) / 86_400_000 + 1;
+  const dias = new Set(b.filter(l => inteiro(l.unidades)).map(l => l.dia));
+  const esperados = new Set(a.filter(l => inteiro(l.unidades)).map(l => deslocar(l.dia)));
+  if (dias.size !== quantidadeDeDias || esperados.size !== quantidadeDeDias || [...esperados].some(dia => !dias.has(dia))) {
+    return recusar('Falta cobertura de dias para comparar os dois períodos.');
   }
   const escopos = (lista: LinhaEngenharia[], data: (dia: string) => string) => {
     const porItem = new Map<string, Set<string>>();

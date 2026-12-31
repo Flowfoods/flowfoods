@@ -101,6 +101,31 @@ describe('Engenharia de cardápio · demonstração isolada', () => {
     expect(() => periodoAnterior(linhas, [{ ...passado[0], rede: 'B' }], recorte, cortes)).toThrow();
     expect(() => matriz([{ ...linhas[0], dia: '2026-02-31' }])).toThrow();
   });
+
+  it('lacunas iguais nos dois períodos não comprovam vendas no dia ausente', () => {
+    const atual = ['2026-12-29', '2026-12-31'].map((dia, i) => ({ ...linhas[i], dia }));
+    const anterior = atual.map(l => ({ ...l, dia: l.dia.replace('-12-', '-10-') }));
+    for (const filtro of [{}, { de: '2026-12-29', ate: '2026-12-31' }, { dia: ['2026-12-29', '2026-12-30'] }]) {
+      expect(periodoAnterior(atual, anterior, filtro)).toEqual({
+        pontos: [], pendentes: [], total: null, aviso: expect.stringMatching(/cobertura/i),
+      });
+    }
+    // Selecionar expressamente dois dias avulsos dispensa o dia intermediário.
+    expect(periodoAnterior(atual, anterior, { dia: atual.map(l => l.dia) }).total).toBe(70);
+    const meio = { ...linhas[2], dia: '2026-12-30', unidades: 0 };
+    const antes = { ...meio, dia: '2026-10-30' };
+    expect(periodoAnterior([...atual, meio], [...anterior, antes], {}).total).toBe(70);
+    expect(periodoAnterior([...atual, { ...meio, unidades: null }], [...anterior, antes], {}).total).toBeNull();
+  });
+
+  it('não encurta os limites do período quando as duas amostras têm as mesmas datas faltantes', () => {
+    const anterior = linhas.map(l => ({ ...l, dia: '2026-12-22' }));
+    for (const filtro of [{ de: '2026-12-28' }, { ate: '2026-12-30' }, { de: '2026-12-28', ate: '2026-12-30' }]) {
+      expect(periodoAnterior(linhas, anterior, filtro)).toEqual({
+        pontos: [], pendentes: [], total: null, aviso: expect.stringMatching(/cobertura/i),
+      });
+    }
+  });
 });
 
 describe('Referências clássicas por população elegível', () => {
@@ -162,6 +187,9 @@ describe('Referências clássicas por população elegível', () => {
       expect(r.pontos).toEqual([]);
     }
     expect(periodoAnterior(atual, anterior, {}).total).toBe(80);
+    expect(periodoAnterior(atual, anterior, {
+      dia: ['2026-12-29', '2026-12-30', '2026-12-31'], de: '2026-12-30', ate: '2026-12-30',
+    }).total).toBe(40);
     const troca = linhas.map((l, i) => ({ ...l, dia: '2026-11-29', loja: linhas[3-i].loja }));
     expect(periodoAnterior(linhas, troca, {}).aviso).toBeTruthy();
     expect(periodoAnterior(linhas, troca, { itemId: ['a'] }).pontos).toEqual([]);
