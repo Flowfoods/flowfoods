@@ -21,7 +21,7 @@ const motivos = new Map([
   ['pausa-inconclusiva', 'A criação e a remoção da pausa não foram totalmente demonstradas.'],
   ['conflito-pausa-inconclusivo', 'A remoção foi conferida, mas o conflito de pausa não foi confirmado.'],
   ['pausa-pendente', 'Ainda falta confirmar a remoção da pausa do ensaio.'],
-  ['pausa-divergente', 'A pausa encontrada difere da registrada. Não remova pausas de terceiros.'],
+  ['pausa-divergente', 'O ERP não conseguiu confirmar se a pausa corresponde ao ensaio. Não remova pausas sem confirmar a origem.'],
   ['grade-insegura', 'Não foi possível garantir a restauração da grade. A alteração foi bloqueada.'],
   ['grade-divergente', 'Os turnos mudaram desde a última conferência. Não sobrescreva a grade atual.'],
   ['grade-pendente', 'Ainda falta conferir a restauração dos horários originais.'],
