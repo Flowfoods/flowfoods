@@ -9,6 +9,7 @@ import { caminhoDeVolta, voltaParaAHome } from './volta';
 /** Rotas sem retorno permanente no corpo; [lojaId] é um segmento, não um prefixo livre. */
 export const LISTAS_COM_VOLTAR = [
   '', '/insumos', '/insumos/categorias', '/fichas', '/fichas/canais',
+  '/fichas/integrado', '/fichas/disponibilidade', '/fichas/engenharia',
   '/compras', '/compras/fornecedores', '/compras/recebidas', '/compras/orcamento',
   '/compras/relatorios/insumo', '/compras/relatorios/periodo',
   '/compras/relatorios/comparar-fornecedores', '/compras/relatorios/comparar-periodos',

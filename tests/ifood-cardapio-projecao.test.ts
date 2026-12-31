@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { linhasDaProjecao } from '@/lib/integracoes/core/linhas-cardapio';
+import { recortarGrade, semFiltros } from '@/lib/erp/grade-cardapio-campos';
 import { ErroContratoCatalog } from '@/lib/integracoes/ifood/catalog-listagem';
 import { lerProjecaoCardapio } from '@/lib/integracoes/ifood/catalog-projecao-cardapio';
 
@@ -54,6 +56,40 @@ const antigo = {
     itemContextoId: null, status: 'UNAVAILABLE',
   }] }],
 };
+
+describe('Grade em leitura · venda por contexto', () => {
+  const projetar = (financeiro = true) => linhasDaProjecao(lerProjecaoCardapio(origem, exemplo()), 'vitrine', financeiro);
+  it('lista os 4 contextos e os 6 complementos com identidade própria e sem dados internos', () => {
+    const linhas = projetar();
+    expect(linhas).toHaveLength(10);
+    expect(new Set(linhas.map(l => l.chave)).size).toBe(10);
+    expect(linhas.filter(l => l.grupo)).toHaveLength(6);
+    expect(linhas.filter(l => l.grupo && l.financeiro?.preco === 0)).toHaveLength(2);
+    expect(linhas.filter(l => l.financeiro?.preco === null)).toHaveLength(6);
+    expect(linhas.filter(l => l.pausas.includes('item'))).toHaveLength(4);
+    expect(linhas.filter(l => l.pausas.includes('opção'))).toHaveLength(1);
+    expect(linhas.every(l => !l.ficha && l.financeiro?.cmv === null)).toBe(true);
+    expect(JSON.stringify(linhas)).not.toMatch(/pasta\/foto|00000000-|rede-a|marca-a|catalogo-A/);
+    expect(linhasDaProjecao(lerProjecaoCardapio(origem, exemplo()), 'outra', true)[0].chave).not.toBe(linhas[0].chave);
+  });
+  it('omite o bloco financeiro inteiro antes da serialização', () => {
+    const linhas = projetar(false);
+    expect(linhas.every(l => l.financeiro === null)).toBe(true);
+    expect(JSON.stringify(linhas)).not.toMatch(/preco|cmv|faixa|19\.9|24\.9|margem/i);
+  });
+  it('usa a mesma população nos dois modos, sem selecionar resultados', () => {
+    const linhas = projetar().map((l, i) => i === 0 ? { ...l, nome: 'Purê de batata' } : l);
+    const busca = recortarGrade(linhas, { ...semFiltros, busca: 'pure' });
+    expect(busca.linhas.map(l => l.nome)).toEqual(['Purê de batata']);
+    expect(busca.categorias[0].total).toBe(1);
+    const opcoes = recortarGrade(linhas, { ...semFiltros, tipo: 'opcao', estado: 'pausado' });
+    expect(opcoes.total).toBe(4);
+    expect(opcoes.linhas.every(l => l.grupo && l.pausas.length)).toBe(true);
+    expect(recortarGrade(linhas, { ...semFiltros, categoria: 'inexistente' }).linhas).toEqual([]);
+    expect(recortarGrade(linhas, { ...semFiltros, vinculo: 'com' }).linhas).toEqual([]);
+    expect(recortarGrade([], semFiltros)).toEqual({ linhas: [], total: 0, categorias: [] });
+  });
+});
 
 describe('Catalog V2 · projeção de leitura em memória', () => {
   it('mantém a captura anterior sem completar preço, produto ou opção', () => {
