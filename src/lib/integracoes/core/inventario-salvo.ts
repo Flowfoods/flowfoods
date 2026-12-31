@@ -1,3 +1,4 @@
+import { projetarGradeSalva } from './grade-salva';
 import type { PrismaClient } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { pode } from '@/lib/erp/permissoes';
@@ -95,16 +96,10 @@ async function lerCaptura(cliente: ClienteDoParceiro, origem: OrigemCatalog) {
 /** Leitura mínima do ERP. A consulta integral, a comparação com fichas e
  * as alterações de vínculo continuam exclusivas do nível 1. */
 export async function lerPausasDaCaptura(ctx: ContextoDoParceiro, moduloId: string, lojaId: string) {
-  const { alcance, cliente, parceiro } = ctx;
-  if (alcance.nivel === 'FLOWFOODS' || parceiro.status !== 'ATIVO' || parceiro.homologacaoDeIntegracao
-      || !lojaId || parceiro.id !== cliente.parceiroId || !pode(alcance, 'integracao.ver', { lojaId })
-      || !pode(alcance, 'fichas.ver', { lojaId })) return null;
-  const alvo = await resolverAlvoCatalogProducao(parceiro.id, moduloId);
-  if (!alvo || alvo.lojaId !== lojaId) return null;
-  // Revalida inclusive liberação da integração, app, parecer, marca e loja.
-  const origem = await buscarOrigemCatalogProducao(alvo);
-  if (!origem || origem.moduloId !== moduloId) return null;
-  const salvo = await lerCaptura(cliente, origem);
+  if (ctx.alcance.nivel === 'FLOWFOODS') return null;
+  const origem = await origemDeLeitura(ctx, moduloId, lojaId);
+  if (!origem) return null;
+  const salvo = await lerCaptura(ctx.cliente, origem);
   if (!salvo) return null;
 
   const resumo: ResumoPausas = { totalItens: 0, categorias: [], itens: [] };
@@ -159,4 +154,30 @@ export async function comInventarioParaVinculo<T>(
     const salvo = await lerCaptura(tx, origem);
     return salvo ? executar(tx, salvo) : null;
   });
+}
+
+async function origemDeLeitura(ctx: ContextoDoParceiro, moduloId: string, lojaId: string) {
+  const { alcance, cliente, parceiro } = ctx;
+  if (parceiro.status !== 'ATIVO' || parceiro.homologacaoDeIntegracao
+      || !lojaId || parceiro.id !== cliente.parceiroId || !pode(alcance, 'integracao.ver', { lojaId })
+      || !pode(alcance, 'fichas.ver', { lojaId })) return null;
+  const alvo = await resolverAlvoCatalogProducao(parceiro.id, moduloId);
+  if (!alvo || alvo.lojaId !== lojaId) return null;
+  // Revalida inclusive liberação da integração, app, parecer, marca e loja.
+  const origem = await buscarOrigemCatalogProducao(alvo);
+  if (!origem || origem.moduloId !== moduloId) return null;
+  return origem;
+}
+
+/** Apenas a projeção autorizada chega à rota. A captura administrativa continua privada. */
+export async function lerGradeDaCaptura(ctx: ContextoDoParceiro, moduloId: string, lojaId: string, vitrine: string) {
+  const origem = await origemDeLeitura(ctx, moduloId, lojaId);
+  if (!origem) return null;
+  return ctx.cliente.transacao(async tx => {
+    const salvo = await lerCaptura(tx, origem);
+    if (!salvo) return null;
+    const financeiro = pode(ctx.alcance, 'precos.ver', { lojaId });
+    const linhas = await projetarGradeSalva(tx, salvo, moduloId, vitrine, financeiro);
+    return { linhas, observadoEm: salvo.observadoEm.toISOString() };
+  }, { repetivel: true });
 }

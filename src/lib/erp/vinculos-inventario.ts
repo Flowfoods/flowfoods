@@ -1,3 +1,4 @@
+import { ofertaDoInventario as oferta } from './oferta-inventario';
 import { createHash } from 'node:crypto';
 import type { VinculoInventarioCatalog } from '@prisma/client';
 import { z } from 'zod';
@@ -38,19 +39,6 @@ async function candidatos(tx: ClienteDoParceiro, salvo: CapturaCatalog, modulo: 
   // versão para que uma confirmação não descarte os rascunhos das demais.
   const revisao = hash([autor, tx.parceiroId, modulo, salvo.origemSha256, salvo.autorizacaoId, salvo.dados, elegiveis]);
   return { elegiveis, revisao };
-}
-
-// Uma nova captura pode reordenar itens e manter a associação. Troca de origem,
-// produto, contexto, categoria ou descrição exige nova confirmação. Pausa não troca a receita.
-function oferta(salvo: CapturaCatalog, chave: string) {
-  const [i, j] = chave.split('-').map(Number);
-  const { catalogoId, grupoId, categorias } = salvo.dados;
-  const categoria = categorias[i];
-  const item = categoria?.itens[j];
-  if (!item) return null;
-  const assinatura = hash([salvo.origemSha256, catalogoId, grupoId, categoria.id, categoria.nome, item.id,
-    item.produtoId, item.itemContextoId, item.nome, item.nomeProduto, item.codigoExterno, item.pendencia]);
-  return { itemId: item.id, assinatura, bloqueada: !!item.pendencia || !item.produtoId };
 }
 
 export async function carregarRevisao(ctx: ContextoDoParceiro, modulo: string) {
