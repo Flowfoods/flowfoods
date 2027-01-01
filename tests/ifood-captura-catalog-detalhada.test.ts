@@ -282,6 +282,16 @@ describe('Divergência documental da V1 sem ocorrência comercial', () => {
     expect(validarCoberturaDetalhada(r.inventario, copia.captura, copia.ofertas)).toBe(false);
     expect(validarCoberturaDetalhada(r.inventario, copia.captura, copia.ofertas.slice(1), anterior)).toBe(false);
   });
+  it('distingue a segunda disputa e para antes de ler novo detalhe', async () => {
+    const { t, doces, caminho, executar } = comPendencia();
+    t.respostas.set(categorias, [doces, categoria]);
+    const produto = t.lista.products[0];
+    t.respostas.set(itens, { ...t.lista, products: [...t.lista.products, { ...produto, name: 'Outra versão' }] });
+    await expect(executar()).rejects.toMatchObject({ regra: 'contradicao',
+      diagnostico: { campo: 'products', conflito: 'segunda-divergencia' } });
+    expect(t.ler.mock.calls.flat()).toEqual([catalogos, categorias, caminho, flat(70), itens]);
+  });
+
   it.each(['sem referência', 'outro grupo', 'contexto', 'com nome', 'outra venda', 'opção', 'produto válido', 'categoria'])
   ('interrompe divergência não comprovada ou compartilhada · %s', async motivo => {
     const { t, lista, anterior, caminho, executar, pendente } = comPendencia();

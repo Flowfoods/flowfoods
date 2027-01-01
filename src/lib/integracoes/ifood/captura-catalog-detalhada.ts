@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { segmentoCatalog } from './catalog-listagem';
 import { lerProjecaoCardapio } from './catalog-projecao-cardapio';
-import { ErroInventario, esquemaInventario, lerInventario, type Inventario } from './inventario-producao';
+import { ErroInventario, esquemaInventario, exigirConcordancia, lerInventario, type Inventario } from './inventario-producao';
 
 const segmento = segmentoCatalog.pipe(z.string().max(128));
 const destino = z.object({
@@ -65,7 +65,7 @@ function compararComponentes(listagem: unknown, aoDivergir?: (id: string) => voi
     for (const entidade of informados) {
       const anterior = porId.get(entidade.id);
       if (anterior && !isDeepStrictEqual(anterior, entidade)) {
-        exigir(campo === 'products' && aoDivergir && !isolado);
+        exigirConcordancia(campo === 'products' && aoDivergir && !isolado, campo, 'componente-repetido');
         isolado = entidade.id;
         aoDivergir(isolado);
       }
@@ -108,12 +108,16 @@ function pendenciaAnterior(anterior: Inventario | null | undefined, catalogoId: 
 function isolar(anterior: Inventario | null | undefined, escopo: Projecao['captura']['origem'],
   categoriaId: string, listagem: unknown, productId: string): Divergencia {
   const pendente = pendenciaAnterior(anterior, escopo.catalogId, escopo.groupId, categoriaId);
-  exigir(pendente && anterior && !anterior.categorias.some(c => c.itens.some(i => i.produtoId === productId)));
+  exigirConcordancia(pendente && anterior, 'products', 'sem-pendencia-compativel');
+  exigirConcordancia(!anterior.categorias.some(c => c.itens.some(i => i.produtoId === productId)), 'products', 'produto-em-uso');
   const lista = componentes.extend({ items: z.array(z.looseObject({ id: uuid, productId: uuid })) }).parse(listagem);
   const copias = lista.products?.filter(p => p.id === productId);
   const vendas = lista.items.filter(i => i.productId === productId);
-  exigir(copias?.length === 2 && vendas.length === 1 && vendas[0].id === pendente.id && vendas[0].name == null);
-  exigir(!lista.options?.some(o => uuid.safeParse(o.productId).data === productId));
+  exigirConcordancia(copias?.length === 2, 'products', 'numero-de-copias');
+  exigirConcordancia(vendas.length === 1, 'items', 'numero-de-vendas');
+  exigirConcordancia(vendas[0].id === pendente.id, 'id', 'venda-pendente');
+  exigirConcordancia(vendas[0].name == null, 'name', 'venda-pendente');
+  exigirConcordancia(!lista.options?.some(o => uuid.safeParse(o.productId).data === productId), 'productId', 'produto-em-opcao');
   return { itemId: pendente.id, productId, products: copias };
 }
 
@@ -177,7 +181,8 @@ export async function capturarCatalogDetalhado(
     const escopo = { ...alvo, catalogId: catalogo.catalogId, groupId: catalogo.grupoId };
     const grupo: (typeof categorias)[number] = { categoria: original, detalhes: [] };
     const lote = compararComponentes(listagem, productId => {
-      exigir(!disputado && !usados.has(productId));
+      exigirConcordancia(!disputado, 'products', 'segunda-divergencia');
+      exigirConcordancia(!usados.has(productId), 'products', 'produto-em-uso');
       grupo.divergencia = isolar(baseline, escopo, categoria.id, listagem, productId);
       disputado = productId;
     });

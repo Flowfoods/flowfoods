@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
+import { conflitoDaListagem } from '@/lib/integracoes/ifood/inventario-producao';
 import { Limitador } from '@/lib/integracoes/ifood/limitador';
-import { conferirCatalogProducao, importarCatalogProducao, type DependenciasCatalogProducao } from '@/lib/integracoes/ifood/leitura-catalog-producao';
+import { conferirCatalogProducao, importarCatalogDetalhado, importarCatalogProducao, type DependenciasCatalogProducao } from '@/lib/integracoes/ifood/leitura-catalog-producao';
 import { FalhaDeRede, type PedidoHttp } from '@/lib/integracoes/ifood/transporte';
 
 const alvo = { parceiroId: 'rede', conexaoId: 'conexao', lojaId: 'unidade', marcaId: 'marca',
@@ -56,6 +57,85 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     expect(JSON.stringify(resultado)).not.toMatch(/reservado|sintetico|catalogo-ficticio|merchant-api|pratos|00000000|autorizacao/i);
     return resultado.recibo;
   }
+
+  // A coleta detalhada pode parar antes do primeiro /flat. O recibo precisa
+  // distinguir as causas sem expor nem reutilizar a resposta recusada.
+  const pendente = { id: outro, itemContextoId: id(3), produtoId: null, nome: null, nomeProduto: null,
+    codigoExterno: null, pendencia: 'PRODUTO_DIVERGENTE' as const, status: 'AVAILABLE' as const };
+  const anterior = { catalogoId: catalogo.catalogId, grupoId: null,
+    categorias: [{ id: categoria.id, nome: categoria.name, status: 'AVAILABLE' as const, itens: [pendente] }] };
+  const duplicado = [{ id: outro, name: 'Reservado A' }, { id: outro, name: 'Reservado B' }];
+  const canal = (mudar: object) => ({ contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: id(3),
+    externalCode: 'Código reservado', status: 'AVAILABLE', ...mudar }] });
+  const naLinha = (itemInterno: object) => ({ ...envelope, items: [{ ...item, name: 'Reservado',
+    externalCode: 'Código reservado', ...canal({}), item: itemInterno }] });
+
+  it.each([
+    { campo: 'options', conflito: 'componente-repetido', lista: { ...envelope, options: duplicado } },
+    { campo: 'optionGroups', conflito: 'componente-repetido', lista: { ...envelope, optionGroups: duplicado } },
+    { campo: 'products', conflito: 'sem-pendencia-compativel', lista: conflito, base: { ...anterior, grupoId: 'outro' } },
+    { campo: 'products', conflito: 'produto-em-uso', lista: conflito, base: { ...anterior,
+      categorias: [{ ...anterior.categorias[0], itens: [pendente, { ...pendente, id: id(4), itemContextoId: id(5),
+        pendencia: undefined, produtoId: outro }] }] } },
+    { campo: 'products', conflito: 'numero-de-copias', lista: { ...conflito, products: [...duplicado, duplicado[0]] } },
+    { campo: 'items', conflito: 'numero-de-vendas', lista: { ...conflito, items: [item, { ...item, id: id(5) }] } },
+    { campo: 'id', conflito: 'venda-pendente', lista: { ...conflito, items: [{ ...item, id: id(6) }] } },
+    { campo: 'name', conflito: 'venda-pendente', lista: { ...conflito, items: [{ ...item, name: 'Reservado' }] } },
+    { campo: 'productId', conflito: 'produto-em-opcao', lista: { ...conflito, options: [{ id: id(5), productId: outro }] } },
+    { campo: 'id', conflito: 'item', lista: naLinha({ id: id(5) }) },
+    { campo: 'itemId', conflito: 'item', lista: { ...envelope, items: [{ ...item, itemId: id(4) }] } },
+    { campo: 'productId', conflito: 'item', lista: naLinha({ productId: id(4) }) },
+    { campo: 'status', conflito: 'item', lista: naLinha({ status: 'UNAVAILABLE' }) },
+    { campo: 'externalCode', conflito: 'item', lista: naLinha({ externalCode: 'Outro reservado' }) },
+    { campo: 'name', conflito: 'item', lista: naLinha({ name: 'Outro reservado' }) },
+    { campo: 'itemContextId', conflito: 'canal', lista: naLinha(canal({ itemContextId: id(4) })) },
+    { campo: 'status', conflito: 'canal', lista: naLinha(canal({ status: 'UNAVAILABLE' })) },
+    { campo: 'externalCode', conflito: 'canal', lista: naLinha(canal({ externalCode: 'Outro reservado' })) },
+  ])('detalhado · separa $conflito por $campo sem gravar ou consultar de novo', async caso => {
+    const { d } = cenario();
+    const respostas = [resposta([catalogo]), resposta([categoria]), resposta(caso.lista)];
+    d.transporte.mockImplementation(async p => p.metodo === 'POST' ? acesso : respostas.shift()!);
+    const gravar = vi.fn(async () => true);
+    const resultado = await importarCatalogDetalhado(entrada, {
+      ...d, anterior: async () => 'base' in caso && caso.base ? caso.base : anterior,
+    }, gravar);
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST', 'GET', 'GET', 'GET']);
+    expect(gravar).not.toHaveBeenCalled();
+    expect(JSON.stringify(resultado)).not.toMatch(/reservado|sintetico|catalogo-ficticio|merchant-api|pratos|00000000|autorizacao/i);
+    expect(resultado).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'consulta',
+      versao: 2, etapa: 'itens', consultas: 3, http: 200, regra: 'contradicao', campo: caso.campo, conflito: caso.conflito,
+      recibos: Array.from({ length: 3 }, () => ({ http: 200, resposta: expect.stringMatching(/^[a-f0-9]{64}$/) })) } });
+  });
+
+  it('não confunde a contradição do detalhe com a da lista nem avança para outro item', async () => {
+    const { d } = cenario();
+    const respostas = [resposta([catalogo]), resposta([categoria]), resposta(envelope),
+      resposta({ item: { ...item, status: 'UNAVAILABLE' } })];
+    d.transporte.mockImplementation(async p => p.metodo === 'POST' ? acesso : respostas.shift()!);
+    const gravar = vi.fn(async () => true);
+    const resultado = await importarCatalogDetalhado(entrada, { ...d, anterior: async () => anterior }, gravar);
+    expect(resultado.recibo).toMatchObject({ estado: 'INCONCLUSIVA', etapa: 'detalhe', consultas: 4, regra: 'contradicao' });
+    expect(resultado.recibo).not.toHaveProperty('conflito');
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte).toHaveBeenCalledTimes(5);
+    expect(gravar).not.toHaveBeenCalled();
+  });
+
+  it('não aceita valores livres ou informação excedente no diagnóstico da listagem', () => {
+    const valido = { campo: 'name', conflito: 'item' };
+    expect(conflitoDaListagem.safeParse(valido).success).toBe(true);
+    for (const extra of [{ campo: outro }, { conflito: 'valor reservado' }, { merchantId: outro }]) {
+      expect(conflitoDaListagem.safeParse({ ...valido, ...extra }).success).toBe(false);
+    }
+  });
+
+  it('preserva o formato da consulta anterior sem diagnóstico de captura detalhada', async () => {
+    const recibo = await simular([resposta([catalogo]), resposta([categoria]), resposta(naLinha({ id: id(4) }))]);
+    expect(recibo).toMatchObject({ estado: 'INCONCLUSIVA', regra: 'contradicao' });
+    expect(recibo).not.toHaveProperty('campo');
+    expect(recibo).not.toHaveProperty('conflito');
+  });
 
   it('aceita catálogo sem grupo, mantém o recibo de sucesso e não lança GET adicional', async () => {
     const gravar = vi.fn(async () => true);
