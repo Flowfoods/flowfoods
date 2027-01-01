@@ -97,7 +97,7 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
     await abrirOferta();
     const aviso = page.getByText(/é necessária uma captura detalhada/);
     await expect(aviso).toBeVisible();
-    await expect(aviso).toBeInViewport();
+    await expect(aviso).toBeInViewport({ ratio: 1 });
     await expect(page.locator('.gi-detalhe .gi-anel')).toHaveCSS('width', '88px');
     await expect(botao('Criar ficha')).toHaveCount(0);
     await expect(botao('Vincular ficha')).toHaveCount(0);
