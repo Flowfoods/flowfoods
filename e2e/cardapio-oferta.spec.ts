@@ -147,6 +147,7 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
     await page.locator('[name="confirma"]').check();
     await botao('Confirmar no ERP').click();
     await expect(link).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'A imagem do iFood não foi copiada' })).toBeVisible();
     await abrir(page, rota);
     await abrirOferta();
     await expect(link).toHaveAttribute('href', base + '/' + ficha.id);

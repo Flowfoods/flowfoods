@@ -144,7 +144,7 @@ const campos = z.object({
   contextModifiers: z.array(contexto).nullish(),
 });
 const linha = campos.extend({ item: campos.optional(), products: z.array(produto).nullish() });
-const identidade = campos.pick({ id: true, itemId: true, categoryId: true });
+const identidade = campos.pick({ id: true, itemId: true });
 const itensDeclarados = z.array(identidade.extend({ item: identidade.optional() }));
 const envelope = z.strictObject({
   merchantId: uuid.optional(), catalogId: segmento.optional(), categoryId: segmento,
@@ -312,13 +312,14 @@ export async function lerInventario(
   // groupId de opção não representa o grupo do catálogo.
   if (detalhar) {
     for (const [posicao, categoria] of dados.entries()) {
+      // O conjunto admite várias categorias, mas cada ramo e suas extensões
+      // pertencem à categoria declarada. Recusar antes da primeira lista.
+      conferir(categoria, merchantId, catalogId, categorias[posicao].id);
       const grupo: unknown = categoria.groupId;
       exigirEscopo(grupo === undefined || mesmoSegmento(grupo, grupoId), 'groupId');
       if (categoria.items != null) {
         for (const declarado of itensDeclarados.parse(categoria.items)) {
-          const partes = declarado.item ? [declarado, declarado.item] : [declarado];
-          identificarVenda(partes);
-          exigirEscopo(partes.every(p => !p.categoryId || p.categoryId === categorias[posicao].id), 'categoryId');
+          identificarVenda(declarado.item ? [declarado, declarado.item] : [declarado]);
         }
       }
     }

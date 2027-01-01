@@ -211,6 +211,10 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     { etapa: 'categorias', campo: 'categoryId', fim: [[catalogo], [{ ...categoria, ...fotoExterna, categoryId: 'outra' }]] },
     { etapa: 'categorias', campo: 'categoryId', fim: [[catalogo], [{ ...categoria, ...fotoExterna,
       items: [{ id: outro, item: { categoryId: 'outra' } }] }]] },
+    ...[{}, fotoExterna].map(foto => ({
+      etapa: 'categorias', campo: 'categoryId', fim: [[catalogo], [{ ...categoria, ...foto,
+        extensao: { metadados: [{ categoryId: 'outra' }] } }]],
+    })),
     ...[
       { campo: 'merchantId', conflito: { merchantId: outro } },
       { campo: 'merchant', conflito: { merchant: { id: outro } } },
