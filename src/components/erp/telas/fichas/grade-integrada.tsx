@@ -29,9 +29,9 @@ const avisoCobertura = 'Esta captura inclui apenas itens. Os complementos não f
 
 
 function Foto({ linha: l, base, detalhe }: Oferta & { detalhe?: boolean }) {
-  const { imagem, aviso, pendente } = useFotoDaOferta(l, base);
+  const { imagem, aviso, pendente, semFoto } = useFotoDaOferta(l, base);
   return <>
-    <span className="gi-anel" style={{ borderColor: anel(cor(l)) }} title={farol(l)}>
+    <span className="gi-anel" data-sem-foto={semFoto} style={{ borderColor: anel(cor(l)) }} title={farol(l)}>
       <span className="gi-foto" data-pausada={!!l.pausas.length} data-chave={l.chave}>{imagem}</span>
       {l.financeiro && <span className="sr-only">CMV da ficha no iFood · {farol(l)}</span>}
     </span>

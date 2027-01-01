@@ -23,5 +23,5 @@ export function useFotoDaOferta(linha: LinhaGrade, base: string | null, compacta
       className={compacta ? 'h-11 w-11 shrink-0 rounded-[7px] border border-linha object-cover' : undefined}
       onError={() => registrar(anteriores => [...anteriores, src])}/>
     : <ImageOff size={compacta ? 16 : 24} aria-label="Sem foto"/>;
-  return { imagem, aviso, pendente };
+  return { imagem, aviso, pendente, semFoto: !src };
 }

@@ -53,8 +53,11 @@ describe('Foto da ocorrência na grade e em Disponibilidade', () => {
 
   it('permite miniatura do complemento sem ficha e mantém placeholder sem cópia', () => {
     const extra = { ...oferta, grupo: 'Extras', principal: 'Lanche', nome: 'Bacon', ficha: null };
-    for (const html of telas({ ...extra, miniaturaComercial: comercial })) expect(html).toContain(comercial);
+    const comImagem = telas({ ...extra, miniaturaComercial: comercial });
+    for (const html of comImagem) expect(html).toContain(comercial);
+    expect(comImagem[0]).toContain('data-sem-foto="false"');
     const [grade, disponibilidade] = telas({ ...extra, fotoComercialPendente: true });
+    expect(grade).toContain('data-sem-foto="true"');
     for (const html of [grade, disponibilidade]) {
       expect(html).toContain('Sem foto');
       expect(html).not.toContain('<img');
