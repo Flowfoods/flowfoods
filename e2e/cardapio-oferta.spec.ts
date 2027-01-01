@@ -78,7 +78,7 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
     // V1 deve continuar legível, sem liberar edição ou expor a referência recusada.
     const bloqueada = await simularCaptura(randomUUID());
     expect(bloqueada).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', etapa: 'itens', consultas: 3,
-      regra: 'origem', campo: 'imagePath', conflito: 'pasta-imagem' } });
+      regra: 'origem', campo: 'imagePath', conflito: 'pasta-imagem', posicaoImagem: 'produto', causaImagem: 'pasta-inicial' } });
     expect(chamadas).toHaveLength(4);
     expect(await cliente.detalheCatalogProducao.count()).toBe(0);
     const { slug } = await db.parceiroFlow.findUniqueOrThrow({ where: { id: parceiroId } });
@@ -158,6 +158,20 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
     await botao('Desvincular').click();
     await page.locator('[name="motivo"]').fill('Revisão de laboratório');
     await botao('Confirmar no ERP').click();
+    await expect(botao('Criar ficha')).toBeVisible();
+    await expect(botao('Desvincular')).toHaveCount(0);
+    // Nova captura em memória da mesma oferta. Uma remoção concluída não
+    // pode virar vínculo em revisão nem exigir que se remova duas vezes.
+    expect((await simularCaptura(alvo.merchantId)).codigo).toBe(0);
+    expect(await cliente.detalheCatalogProducao.count()).toBe(2);
+    expect(await cliente.ocorrenciaCatalogFicha.count()).toBe(2);
+    expect(await cliente.fichaTecnica.count()).toBe(1);
+    await abrir(page, rota);
+    await abrirOferta();
+    await botao('Vincular ficha').scrollIntoViewIfNeeded();
+    await captura('apos-desvinculo-nova-captura');
+    await expect(botao('Criar ficha')).toBeVisible();
+    await expect(botao('Desvincular')).toHaveCount(0);
     await botao('Vincular ficha').click();
     await page.getByRole('combobox', { name: 'Ficha técnica', exact: true }).selectOption(ficha.id);
     await botao('Cancelar').click();
@@ -179,7 +193,7 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
     expect(await cliente.fichaTecnica.count()).toBe(1);
     expect(await cliente.produtoVenda.count()).toBe(0);
     expect(await cliente.ocorrenciaCatalogFicha.count()).toBe(3);
-    expect(chamadas).toHaveLength(9);
+    expect(chamadas).toHaveLength(14);
     expect(externos).toEqual([]);
   } finally {
     await page.close();
