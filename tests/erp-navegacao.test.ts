@@ -854,7 +854,9 @@ describe('Cardápio · mesma área e guardas nos dois níveis', () => {
 
   it('preserva a entrada, a chave salva e os nomes anteriores na busca', () => {
     expect(nav.modulos[0]).toMatchObject({ nome: 'Cardápio', chave: 'cadastros', href: '/erp/fichas' });
-    expect(rotulos(DONO)).toEqual(['Fichas técnicas', 'Precificação', ...abasCardapio.map(([, nome]) => nome)]);
+    const ordem = ['Fichas técnicas', ...abasCardapio.map(([, nome]) => nome), 'Precificação'];
+    expect(rotulos(DONO)).toEqual(ordem);
+    expect(barney.modulos.find(m => m.chave === 'cadastros')?.grupos.flatMap(g => g.itens.map(i => i.rotulo))).toEqual(ordem);
     expect(itemAtivo(nav, '/erp/fichas')?.item.termos).toEqual(expect.arrayContaining(['Cadastros', 'Ficha Técnica']));
   });
 

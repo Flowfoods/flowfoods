@@ -1,6 +1,8 @@
 # Resumo diário de disponibilidade
 
-O contrato em `src/lib/erp/cardapio-diario.ts` só funciona em memória. Exercite-o com `npm test -- tests/erp-cardapio-diario.test.ts`. Os links em `erp.invalid` representam rotas autenticadas. Não há conexão com um provedor de e-mail, agendamento ou consulta a uma base real.
+Em Disponibilidade, a pessoa autenticada pode consultar a prévia da vitrine selecionada. O horário e os instantes das últimas 20 aberturas ficam no navegador, separados por pessoa e vitrine. O histórico local não armazena o conteúdo, nomes nem endereços. A prévia representa a captura existente e mantém a cobertura parcial. Não há envio, agendamento operacional ou consulta ao iFood.
+
+O contrato em `src/lib/erp/cardapio-diario.ts` alimenta o ensaio em `src/lib/erp/agenda-diaria-local.ts`. Rode `npm test -- tests/erp-cardapio-diario.test.ts tests/erp-agenda-diaria-local.test.ts tests/erp-cardapio-previa.test.ts` para verificar o contrato, a fila de teste e o histórico local.
 
 ## Origem e destinatário
 
@@ -12,13 +14,15 @@ O resumo usa a data civil de Brasília. A lista atual conta ocorrências da loja
 
 O histórico é opcional e separado da lista atual. Cada loja informa a cobertura e as entradas em pausa dos sete dias civis até o dia do resumo, inclusive. Uma reentrega idêntica conta uma vez. Eventos contraditórios, de outra loja ou fora da janela invalidam a prévia. A frequência agrupa pelo identificador da ocorrência dentro da loja e usa o nome mais recente. Sem histórico completo, a lista de frequência fica pendente. O campo legado de transições continua na conferência da origem e na ordenação da lista atual.
 
-O botão da loja aponta para a consulta autenticada de itens pausados, com nova verificação do acesso no ERP. O perfil administrativo recebe o consolidado e abre a entrada do Barney, onde ainda não há consulta filtrada equivalente. Ambos os destinos usam o domínio reservado da simulação, sem token ou comando. Um link direto para Disponibilidade depende de a tela preservar o filtro e validar a loja no servidor. Nenhuma alteração de disponibilidade é executada pelo e-mail.
+O botão da prévia no ERP abre Disponibilidade na vitrine selecionada com o filtro de pausados. O servidor valida as permissões novamente. No ensaio, as URLs usam o domínio reservado `erp.invalid`. Com as chaves por loja resolvidas no destino autorizado, há um botão por loja com leitura. Sem essas chaves, a simulação mantém os links de consulta de itens pausados para a loja e de entrada do Barney para o perfil administrativo. Nenhum botão envia comandos ao iFood.
 
 O instante da primeira preparação fixa a referência para a prévia. O início e as entradas em pausa não podem ultrapassar a leitura ou, na falta dela, a referência. A previsão vencida aparece em laranja e fica fora dos retornos futuros. Repetir uma preparação idêntica devolve o recibo original.
 
 A simulação compara os instantes com precisão de milissegundos, da leitura ao registro dos recibos. Pode receber zeros adicionais, como em `.123000Z`. Recusa valores como `.123001Z` antes de comparar horários para evitar que um evento posterior ao corte pareça ter ocorrido no mesmo instante.
 
 ## Contrato de fila e recibos
+
+A fila de ensaio opera somente com `NODE_ENV=test` e pasta temporária exclusiva. Cada operação revalida o destino e recompõe a fila pelos registros em disco. O teste retoma uma falha em um segundo processo e confirma a entrega em outro. A caixa de teste exibe apenas as entregas confirmadas no ensaio, sem transporte de e-mail nem conexão com um provedor. O relógio avança por instrução explícita do teste.
 
 A chave combina parceiro, pessoa, dia e loja ou consolidado. Alterar o conteúdo na mesma chave requer revisão. Um aceite tem um recibo exclusivo e não confirma entrega. Entrega e devolução dependem de evidência da mesma tentativa. Uma falha definitiva permite a tentativa seguinte. Timeout, devolução e resultado incerto não geram reenvio automático. O histórico registra a pessoa, o recorte, o horário, a tentativa e o estado.
 

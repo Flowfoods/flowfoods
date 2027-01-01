@@ -194,7 +194,8 @@ test('página montada de novo na mesma URL com um toque ainda a caminho: fica co
   const montou = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/erp/fichas' && r.request().headers()['rsc'] === '1',
   );
-  await page.getByRole('button', { name: /^Conta de / }).click();
+  // Ao rolar até Saúde, o menu fixo também oferece a conta. Use o botão original, identificado pelo cabeçalho.
+  await page.getByRole('banner', { name: 'Identidade do sistema', exact: true }).getByRole('button', { name: /^Conta de / }).click();
   await page.getByRole('button', { name: 'Escuro', exact: true }).click();
   await montou;
   await page.waitForTimeout(500);
@@ -212,9 +213,9 @@ test('página montada de novo na mesma URL com um toque ainda a caminho: fica co
   // Ir a uma ficha e voltar: o Next reaproveita a página montada com o cookie de antes do fechar (aberta), mas a Saúde
   // mostra o que estava na tela, sem pedir nada.
   await page.locator(`a[href="/erp/fichas/${dados().alfa.ficha.id}"]:visible`).first().click();
-  await expect(page).toHaveURL((url) => url.pathname === `/erp/fichas/${dados().alfa.ficha.id}`);
+  await page.waitForURL((url) => url.pathname === `/erp/fichas/${dados().alfa.ficha.id}`);
   await page.goBack();
-  await expect(page).toHaveURL((url) => url.pathname === '/erp/fichas');
+  await page.waitForURL((url) => url.pathname === '/erp/fichas');
   await expect(saudeDa(page)).not.toHaveAttribute('open');
   await page.waitForTimeout(500);
   expect(pedidos).toEqual([JSON.stringify({ aberta: true }), JSON.stringify({ aberta: false })]);
@@ -238,7 +239,7 @@ test('outra pessoa entra por outra aba: a próxima montagem desta aba mostra a S
   const montou = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/erp/fichas' && r.request().headers()['rsc'] === '1',
   );
-  await page.getByRole('button', { name: /^Conta de / }).click();
+  await page.getByRole('banner', { name: 'Identidade do sistema', exact: true }).getByRole('button', { name: /^Conta de / }).click();
   await page.getByRole('button', { name: 'Escuro', exact: true }).click();
   await montou;
   await expect(saudeDa(page)).not.toHaveAttribute('open');

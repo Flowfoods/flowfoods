@@ -81,13 +81,15 @@ describe('FT-FILTROS-UX: composição e permissões', () => {
     expect(lerFiltrosDeFicha(params)).toEqual({ ...todos, q: '', pagina: 1 });
   });
 
-  it('fechado mostra o botão primário Filtro sem contador e o resumo junto da lista, sem os seletores do diálogo', () => {
+  it('fechado mostra o botão contornado Filtro sem contador e o resumo junto da lista, sem os seletores do diálogo', () => {
     const h = barra();
     const botao = h.match(/<button\b[^>]*aria-controls="fichas-filtro"[^>]*>Filtro<\/button>/)?.[0] ?? '';
     expect(botao).toContain('type="button"');
     expect(botao).toContain('aria-haspopup="dialog"');
     expect(botao).toContain('aria-expanded="false"');
-    expect(botao).toContain('bg-acao ');
+    expect(botao).toContain('bg-painel ');
+    expect(botao).toContain('border-linha-forte');
+    expect(botao).not.toContain('bg-acao ');
     expect(h).toMatch(/<dialog\b(?![^>]*\bopen\b)[^>]*id="fichas-filtro"[^>]*><\/dialog>/);
     expect(h).not.toMatch(/fichas-filtros-painel|fichas-mais-filtros|fichas-gestao|filtros-subsecao|filtros-secao|<select\b|type="checkbox"|Nova seção|Aplicar filtros|Há alterações não aplicadas/);
     expect(h).toContain('Filtros aplicados (10)');

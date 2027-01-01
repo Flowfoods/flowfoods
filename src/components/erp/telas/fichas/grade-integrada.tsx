@@ -2,7 +2,7 @@
 
 import { useContext, useMemo, useRef, useState } from 'react';
 import {
-  CirclePause, Clock3, CookingPot, FileText, FileX2, GlassWater, Sandwich, ImageOff,
+  CirclePause, Clock3, CookingPot, FileText, FileX2, GlassWater, Sandwich,
   Layers, LayoutGrid, List, Puzzle, Utensils,
 } from 'lucide-react';
 import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
@@ -14,7 +14,8 @@ import { FecharFiltro } from '../../ui/limpar-filtro';
 import { Dialogo } from '../../ui/Dialogo';
 import { classeDeBotao } from '../../ui/estilos';
 import { APRESENTACAO_DA_FAIXA as faixas, corDoAnel, type CorDaFaixa } from './farol';
-import { urlDaFoto } from './miniatura';
+import { useFotoDaOferta } from './foto-da-oferta';
+import { VincularOferta, type ControlesDaGrade } from './vincular-oferta';
 import './grade-integrada.css';
 
 const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -27,18 +28,16 @@ type Oferta = { linha: LinhaGrade; base: string | null };
 const avisoCobertura = 'Esta captura inclui apenas itens. Os complementos não foram consultados.';
 
 
-function Foto({ linha: l, base }: Oferta) {
-  const [falha, setFalha] = useState(false);
-  const foto = l.ficha?.foto;
-  return <span className="gi-anel" style={{ borderColor: anel(cor(l)) }} title={farol(l)}>
-    <span className="gi-foto" data-pausada={!!l.pausas.length} data-chave={l.chave}>
-      {base && l.ficha && foto && !falha
-        // eslint-disable-next-line @next/next/no-img-element -- rota privada da ficha com verificação do parceiro.
-        ? <img src={urlDaFoto(base + '/fichas', l.ficha.id, foto)} loading="lazy" alt="" onError={() => setFalha(true)} />
-        : <ImageOff aria-label="Sem foto" />}
+function Foto({ linha: l, base, detalhe }: Oferta & { detalhe?: boolean }) {
+  const { imagem, aviso, pendente, semFoto } = useFotoDaOferta(l, base);
+  return <>
+    <span className="gi-anel" data-sem-foto={semFoto} style={{ borderColor: anel(cor(l)) }} title={farol(l)}>
+      <span className="gi-foto" data-pausada={!!l.pausas.length} data-chave={l.chave}>{imagem}</span>
+      {l.financeiro && <span className="sr-only">CMV da ficha no iFood · {farol(l)}</span>}
     </span>
-    {l.financeiro && <span className="sr-only">CMV da ficha no iFood · {farol(l)}</span>}
-  </span>;
+    {detalhe && aviso && <p className="text-sm text-suave">{aviso}{pendente &&
+      '. Não há cópia validada para exibição. Criar ou vincular uma ficha não baixa a foto do iFood.'}</p>}
+  </>;
 }
 
 const pausaPropria = (l: LinhaGrade) => l.pausas.includes(l.grupo ? 'opção' : 'item');
@@ -90,21 +89,46 @@ function FiltrosGrade({ dados, atual, aplicar }: {
   </form>;
 }
 
-function Detalhe({ linha: l, base }: Oferta) {
+type DadosDoDetalhe = Oferta & ControlesDaGrade & { cobertura: Grade['cobertura'] };
+
+function avisoDoVinculo({ linha, base, cobertura, revisao, salvar }: DadosDoDetalhe) {
+  if (!base) return null;
+  if (cobertura !== 'itensEComplementos') {
+    return 'Para criar ou vincular uma ficha pela oferta, é necessária uma captura detalhada do cardápio.';
+  }
+  if (linha.pendente) return 'A identificação do produto ou do contexto está pendente. O vínculo ainda não pode ser editado.';
+  if (linha.contexto !== 'Padrão') return 'Só é possível criar ou vincular fichas no contexto Padrão.';
+  if (!salvar || !revisao) {
+    if (base === '/erp') return 'Nesta tela, os vínculos com fichas estão disponíveis apenas para consulta.';
+    // A ausência da revisão, por si só, não distingue acesso de captura indisponível.
+    return 'Edição indisponível. É preciso ter uma captura válida e permissão para editar fichas e consultar preços.';
+  }
+  return null;
+}
+
+function Detalhe(props: DadosDoDetalhe) {
+  const { linha: l, base, revisao, salvar, cobertura } = props;
+  const aviso = avisoDoVinculo(props);
   return <div className="gi-detalhe">
-    <Foto linha={l} base={base} />
+    <Foto linha={l} base={base} detalhe/>
     <h3>{l.nome}</h3>
     <p>{l.categoria} · {l.contexto}</p>
     {l.grupo && <p>{l.grupo} · Complemento de {l.principal}</p>}
     {l.descricao && <p>{l.descricao}</p>}
     <Estado linha={l}/>
     {!!l.pausas.length && <p>Pausa observada em {l.pausas.join(' e ')}. {pausaPropria(l) && !l.duracao && 'Duração não confirmada.'}</p>}
-    {l.pendente && <p>Há pendências na identificação do produto ou do contexto.</p>}
-    {l.financeiro && <><strong>{preco(l)}</strong><p>CMV da ficha no iFood · {farol(l)}</p></>}
+    {l.pendente && (!base || cobertura !== 'itensEComplementos') && <p>Há pendências na identificação do produto ou do contexto.</p>}
+    {l.financeiro && <><strong>Preço iFood · {preco(l)}</strong>
+      {l.financeiro.precoOriginal != null && <p>Preço cheio · {moeda.format(l.financeiro.precoOriginal)}</p>}
+      <p>CMV ao preço observado no iFood · {l.financeiro.cmvOferta ?? '—'}</p>
+      <p>Preço interno · {l.financeiro.interno != null ? moeda.format(l.financeiro.interno) : '—'}</p>
+      <p>CMV teórico da ficha ao preço interno · {farol(l) || '—'}</p></>}
     <p>Promoção não verificada. O estado cadastral não confirma horários ou estoque.</p>
     {l.ficha ? <><strong>Ficha técnica · {l.ficha.nome}</strong>
       {base && <a className={classeDeBotao('primario')} target="_blank" rel="noopener noreferrer"
         href={base + '/fichas/' + encodeURIComponent(l.ficha.id)}>Abrir ficha em nova aba</a>}</> : <strong>Sem ficha</strong>}
+    {aviso ? <p className="text-sm text-suave">{aviso}</p>
+      : base && salvar && <VincularOferta key={l.chave} linha={l} revisao={revisao} salvar={salvar}/>}
   </div>;
 }
 
@@ -115,7 +139,7 @@ function iconeCategoria(nome: string) {
   return CookingPot;
 }
 
-export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }: {
+export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categoriaInicial = '' }: ControlesDaGrade & {
   dados: Grade; base: string | null; parceiro: string; categoriaInicial?: string;
 }) {
   const [escolha, aplicar] = useState({ ...semFiltros, categoria: categoriaInicial });
@@ -158,7 +182,8 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
     <PageHeader titulo="Cardápio integrado" icone="fichas" cor={COR.fichas}
       subtitulo={<span className="break-words">
         Empresa: {parceiro}{selecionada && selecionada.nome !== parceiro && ' · ' + selecionada.nome} · iFood
-        {' · '}{base ? 'Somente leitura' : 'Dados ilustrativos'}
+        {' · '}{base ? 'Somente leitura no iFood' : 'Dados ilustrativos'}
+        {dados.observadoEm && dados.totalVitrinesLoja && ' · Cobertura desta tela: 1 de ' + dados.totalVitrinesLoja + (dados.totalVitrinesLoja === 1 ? ' vitrine' : ' vitrines da loja')}
       </span>}>
       <div className="flex min-w-0 flex-wrap items-end gap-2 [&>button]:!min-h-11">
         {!!dados.linhas.length && <div className="min-w-0 max-w-xl flex-1 basis-52">
@@ -166,7 +191,7 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
           <input id="gi-busca" type="search" className={CAMPO + ' sm:!min-h-11'} placeholder="Nome do produto"
             aria-label={busca} value={f.busca} onChange={e => aplicar({ ...f, busca: e.target.value })}/>
         </div>}
-        {!!dados.vitrines.length && <BotaoFiltro id="gi-filtros">
+        {!!dados.vitrines.length && <BotaoFiltro id="gi-filtros" contornado>
           <FiltrosGrade dados={dados} atual={f} aplicar={aplicar}/>
         </BotaoFiltro>}
       </div>
@@ -229,7 +254,7 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
               </table></div>}
         </div>
       </div>
-      {financeiro && <footer className="gi-legenda"><strong>Anel da foto · CMV da ficha no iFood</strong>
+      {financeiro && <footer className="gi-legenda"><strong>Anel da foto · CMV da ficha ao preço interno</strong>
         {Object.entries(faixas).filter(([, v]) => v.cor).map(([k, v]) =>
           <span key={k}><i style={{ borderColor: anel(v.cor) }}/>{v.rotulo}</span>)}
         <span><i/>Sem faixa</span>
@@ -239,7 +264,7 @@ export function GradeIntegrada({ dados, base, parceiro, categoriaInicial = '' }:
     </>}
     <Dialogo aberto={!!atual} titulo="Detalhes da oferta" aoFechar={() => abrir(null)} voltarPara={origem}
       gaveta={aberto?.largo} lado="direita" sheet={!aberto?.largo} className="w-[min(30rem,calc(100vw-2rem))]">
-      {atual && <Detalhe base={base} linha={atual}/>}
+      {atual && <Detalhe key={atual.chave} base={base} linha={atual} cobertura={dados.cobertura} revisao={revisao} salvar={salvar}/>}
     </Dialogo>
   </section>;
 }

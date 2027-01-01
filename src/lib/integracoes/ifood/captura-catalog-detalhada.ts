@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel, conflitoDeVenda, imagemComparavel, mesmoSegmento, produtosPendentesDivergem, separarImagemOficial } from './catalog-comparacao';
+import { componenteComparavel, conflitoDeVenda, mesmoSegmento, produtosPendentesDivergem } from './catalog-comparacao';
 import { segmentoCatalog } from './catalog-listagem';
 import { lerProjecaoCardapio } from './catalog-projecao-cardapio';
 import { ErroInventario, esquemaInventario, exigirConcordancia, exigirEscopo, lerInventario, type Inventario } from './inventario-producao';
@@ -26,25 +26,6 @@ function conferirRecorte(v: unknown, alvo: z.infer<typeof destino>, nivel = 0) {
     exigirEscopo(r[k] === undefined || r[k] === alvo[k], k);
   }
   if (r.index != null) exigir(typeof r.index === 'number' && Number.isFinite(r.index), 'estrutura');
-  if (r.imagePath != null) {
-    const caminho = imagemComparavel(r.imagePath, alvo.merchantId);
-    // Caminhos comerciais não devem transportar tokens, consultas ou fragmentos.
-    if (typeof caminho !== 'string' || (caminho && !/^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$/.test(caminho))
-        || /(^|\/)\.{1,2}(\/|$)|\/\//.test(caminho)) {
-      // Uma URL canônica de outra loja não foi convertida em caminho relativo.
-      // Identificar a pasta apenas na recusa, mantendo o confronto literal.
-      const pasta = uuid.safeParse(separarImagemOficial(r.imagePath)?.pasta);
-      const conflito = pasta.success && pasta.data !== alvo.merchantId ? 'pasta-imagem' : 'formato-imagem';
-      throw new ErroInventario('origem', undefined, { campo: 'imagePath', conflito });
-    }
-    const partes = caminho.split('/');
-    for (const segmento of partes.length === 1 ? partes : partes.slice(0, -1)) {
-      const pasta = uuid.safeParse(segmento);
-      if (pasta.success && pasta.data !== alvo.merchantId) {
-        throw new ErroInventario('origem', undefined, { campo: 'imagePath', conflito: 'pasta-imagem' });
-      }
-    }
-  }
   for (const filho of Object.values(r)) {
     if (filho && typeof filho === 'object') conferirRecorte(filho, alvo, nivel + 1);
   }

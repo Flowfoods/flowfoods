@@ -69,7 +69,7 @@ export function cascataDeCusto(fichas: ReadonlyMap<string, FichaDaCascata>) {
     const f = fichas.get(id);
     if (!f) return null;
     emCurso.add(id);
-    const c = custoDaFicha(itens(f), f.rendimentoMilesimos);
+    const c = f.itens.length ? custoDaFicha(itens(f), f.rendimentoMilesimos) : semCusto('composição pendente');
     emCurso.delete(id);
     memo.set(id, c);
     return c;

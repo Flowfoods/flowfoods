@@ -7,6 +7,8 @@ import { BotaoFiltro } from '../../ui/filtro-popup';
 import { RodapeDoFiltro } from '../../ui/filtros';
 import { FormularioComAcao } from '@/components/erp/ui/formulario-com-acao';
 import { CANAIS, ORDEM_DOS_CANAIS } from '@/lib/erp/canal-campos';
+import { formatarData } from '@/lib/erp/compra-campos';
+import { periodoVendas, type PeriodoVendas } from '@/lib/erp/ficha-vendas';
 import { STATUS_DO_CMV } from '@/lib/erp/cmv-produto-campos';
 import { ESTADOS_DAS_FAIXAS_DO_CMV, FAIXAS_DO_CMV, valorDoFiltroDaFaixaDoCmv } from '@/lib/erp/cmv-faixas-campos';
 import { FILTROS_DE_FICHA_PADRAO, filtrosDaFichaPermitidos, queryDosFiltrosDeFicha, STATUS_DO_FILTRO_DE_CMV, TIPOS_DE_FICHA, valorDoFiltroDoCmv, type FiltrosDeFicha } from '@/lib/erp/ficha-campos';
@@ -43,15 +45,16 @@ function FiltroClassificacao({ nivel, valor, secaoId, semSecaoEscolhida = false,
   </div>;
 }
 
-type Props = { base: string; filtros: FiltrosDeFicha; verCustos?: boolean; classificacao?: ClassificacaoDosFiltros };
+type Props = { base: string; filtros: FiltrosDeFicha; verCustos?: boolean; classificacao?: ClassificacaoDosFiltros; periodoPadrao?: PeriodoVendas };
 
 /** O GET da busca repete cada par de canal e critério já aplicado e volta à página 1. */
 function criteriosDoPopup(filtros: FiltrosDeFicha) {
   return queryDosFiltrosDeFicha({ ...filtros, q: '', pagina: 1 });
 }
 
-export function FiltrosDasFichas({ base, filtros: f, verCustos = true, classificacao }: Props) {
+export function FiltrosDasFichas({ base, filtros: f, verCustos = true, classificacao, periodoPadrao }: Props) {
   const aplicados = filtrosDaFichaPermitidos(f, verCustos);
+  const periodo = aplicados.periodoVendas ?? periodoPadrao;
   const resumo = resumirFiltrosAplicados(base, aplicados, classificacao);
   const criterios = new URLSearchParams(criteriosDoPopup(aplicados));
 
@@ -65,9 +68,13 @@ export function FiltrosDasFichas({ base, filtros: f, verCustos = true, classific
         {Array.from(criterios, ([nome, valor]) => <input key={nome + ':' + valor} type="hidden" name={nome} value={valor} />)}
         <button type="submit" className={classeDeBotao('secundario', BOTAO_DO_FILTRO)}>Buscar</button>
       </FormularioComAcao>
-      <BotaoFiltro id="fichas-filtro">
+      <BotaoFiltro id="fichas-filtro" contornado>
         <FormularioDeFiltrosDaFicha base={base} filtros={aplicados} verCustos={verCustos} classificacao={classificacao} />
       </BotaoFiltro>
+      {verCustos && periodo && <p className="mb-1 text-[12px] text-suave sm:ml-auto">
+        <span className="block font-medium text-texto">Vendas iFood · {formatarData(periodo.de)} a {formatarData(periodo.ate)}</span>
+        Altere o período em Filtro.
+      </p>}
     </div>
     {resumo.length > 0 && <section aria-labelledby="fichas-aplicados-titulo" className="flex min-w-0 flex-wrap items-center gap-2">
       <h2 id="fichas-aplicados-titulo" className="text-[13px] font-semibold">Filtros aplicados ({resumo.length})</h2>
@@ -86,9 +93,13 @@ export function FormularioDeFiltrosDaFicha({ base, filtros: f, verCustos = true,
   const [secaoConsultada, setSecaoConsultada] = useState<RegistroDeClassificacao>();
   const [aviso, setAviso] = useState('');
   const [maisFiltros, setMaisFiltros] = useState(false);
+  const [de, definirDe] = useState(aplicados.periodoVendas?.de ?? '');
+  const [ate, definirAte] = useState(aplicados.periodoVendas?.ate ?? '');
   const situacao = useRef<HTMLSelectElement>(null);
   const { secao, subsecao, cmv, faixasCmv: faixas } = selecao;
-  const pendente = assinaturaDaSelecao(selecao) !== assinaturaDaSelecao(aplicados);
+  const periodo = periodoVendas(de, ate);
+  const pendente = assinaturaDaSelecao({ ...selecao, periodoVendas: periodo }) !== assinaturaDaSelecao(aplicados)
+    || (!!(de || ate) && !periodo);
   const avancados = cmv.length + faixas.length + Number(selecao.incompleto);
   const secaoId = secao && secao !== 'sem' ? secao : undefined;
   const secaoEscolhida = secaoConsultada?.registro.id === secao ? secaoConsultada : [...registros, ...(classificacao?.secoesIniciais.selecionados ?? []), ...(classificacao?.secoesIniciais.itens ?? [])].find(r => r.nivel === 'secao' && r.registro.id === secao);
@@ -102,6 +113,15 @@ export function FormularioDeFiltrosDaFicha({ base, filtros: f, verCustos = true,
   }
 
   function mudar(campos: Partial<FiltrosDeFicha>) { setSelecao(antes => ({ ...antes, ...campos })); }
+
+  function descartar() {
+    setSelecao({ ...aplicados, pagina: 1 });
+    definirDe(aplicados.periodoVendas?.de ?? '');
+    definirAte(aplicados.periodoVendas?.ate ?? '');
+    setSecaoConsultada(undefined);
+    setAviso('');
+    situacao.current?.focus();
+  }
 
   return <>
     <FormularioComAcao action={base} className="min-w-0 [&_[data-rodape-do-dialogo]>*]:!min-h-11">
@@ -135,9 +155,23 @@ export function FormularioDeFiltrosDaFicha({ base, filtros: f, verCustos = true,
           {cmv.length > 0 && <div className="space-y-1"><p className="text-[12px] font-semibold text-suave">Seleção de comparação com a meta</p><div className="flex flex-wrap items-center gap-2" aria-label="Comparações selecionadas">{cmv.map(par => <button key={valorDoFiltroDoCmv(par)} type="button" className={classeDeBotao('secundario', `${BOTAO_DO_FILTRO} max-w-full text-left text-[12px]`)} aria-label={`Tirar comparação ${CANAIS[par.canal].curto}: ${STATUS_DO_CMV[par.status].rotulo}`} onClick={() => mudar({ cmv: cmv.filter(v => valorDoFiltroDoCmv(v) !== valorDoFiltroDoCmv(par)) })}>{CANAIS[par.canal].curto} · {STATUS_DO_CMV[par.status].rotulo}<X size={14} aria-hidden className="shrink-0" /></button>)}<button type="button" className={classeDeBotao('fantasma', BOTAO_DO_FILTRO)} onClick={() => mudar({ cmv: [] })}>Limpar comparação</button></div></div>}
           {faixas.length > 0 && <div className="space-y-1"><p className="text-[12px] font-semibold text-suave">Seleção de faixa do farol</p><div className="flex flex-wrap items-center gap-2" aria-label="Faixas selecionadas">{faixas.map(par => <button key={valorDoFiltroDaFaixaDoCmv(par)} type="button" className={classeDeBotao('secundario', `${BOTAO_DO_FILTRO} max-w-full text-left text-[12px]`)} aria-label={`Tirar faixa ${CANAIS[par.canal].curto}: ${APRESENTACAO_DA_FAIXA[par.faixa].rotulo}`} onClick={() => mudar({ faixasCmv: faixas.filter(v => valorDoFiltroDaFaixaDoCmv(v) !== valorDoFiltroDaFaixaDoCmv(par)) })}>{CANAIS[par.canal].curto} · <AmostraDaFaixa faixa={par.faixa} />{APRESENTACAO_DA_FAIXA[par.faixa].rotulo}<X size={14} aria-hidden className="shrink-0" /></button>)}<button type="button" className={classeDeBotao('fantasma', BOTAO_DO_FILTRO)} onClick={() => mudar({ faixasCmv: [] })}>Limpar faixas</button></div></div>}
         </div>}
+        {verCustos && <fieldset className="min-w-0 space-y-2">
+          <legend className={ROTULO}>Vendas por item no iFood</legend>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className={ROTULO}>De<input className={CAMPO_DO_FILTRO} type="date" name="vendasDe" value={de} required={!!ate} max={ate || undefined} onChange={e => definirDe(e.target.value)} /></label>
+            <label className={ROTULO}>Até<input className={CAMPO_DO_FILTRO} type="date" name="vendasAte" value={ate} required={!!de} min={de || undefined} onChange={e => definirAte(e.target.value)} /></label>
+          </div>
+          <p className="text-[12px] text-suave">Sem datas, o período abrange os últimos 30 dias fechados. O preço da ficha e os faróis permanecem atuais.</p>
+          <label className={ROTULO}>Curva ABC
+            <select disabled aria-describedby="fichas-bloqueio-abc" className={CAMPO_DO_FILTRO}>
+              <option>Sem cobertura</option>
+            </select>
+          </label>
+          <p id="fichas-bloqueio-abc" className="text-[12px] text-suave">O filtro A, B ou C depende de vendas conciliadas por item e vitrine.</p>
+        </fieldset>}
         {pendente && <p role="status" className="text-sm font-medium text-texto">Há alterações não aplicadas. A lista continua usando os filtros aplicados.</p>}
         {aviso && <p role="status" className="text-sm text-suave">{aviso}</p>}
-        {pendente && <button type="button" className={classeDeBotao('fantasma', `${BOTAO_DO_FILTRO} w-full sm:w-auto`)} onClick={() => { setSelecao({ ...aplicados, pagina: 1 }); setSecaoConsultada(undefined); setAviso(''); situacao.current?.focus(); }}>Descartar alterações</button>}
+        {pendente && <button type="button" className={classeDeBotao('fantasma', `${BOTAO_DO_FILTRO} w-full sm:w-auto`)} onClick={descartar}>Descartar alterações</button>}
       </div>
       <RodapeDoFiltro limparHref={limparHref} />
     </FormularioComAcao>

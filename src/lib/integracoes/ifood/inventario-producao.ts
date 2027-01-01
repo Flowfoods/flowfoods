@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel, mesmoSegmento } from './catalog-comparacao';
+import { componenteComparavel, conflitoDeImagem, diagnosticoDeImagem, mesmoSegmento } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import {
   chamadaDaListagemCategoriasCatalog, conferirCatalogos, ErroContratoCatalog, segmentoCatalog,
@@ -55,14 +55,16 @@ export const conflitoDaListagem = z.strictObject({
 });
 type Conflito = z.infer<typeof conflitoDaListagem>;
 
-// Pares fechados para o recibo privado V2. O caminho e os identificadores
+// Códigos fechados para o recibo privado V2. O caminho e os identificadores
 // recebidos nunca fazem parte do diagnóstico.
 export const conflitoDeOrigem = z.union([
   z.strictObject({
     campo: z.enum(['parceiroId', 'lojaId', 'marcaId', 'moduloId', 'merchantId', 'merchant', 'catalogId', 'groupId', 'categoryId', 'itemId']),
     conflito: z.literal('escopo'),
   }),
+  // Recibos anteriores não informavam a posição nem a causa específica.
   z.strictObject({ campo: z.literal('imagePath'), conflito: z.enum(['formato-imagem', 'pasta-imagem']) }),
+  diagnosticoDeImagem,
 ]);
 type Origem = z.infer<typeof conflitoDeOrigem>;
 
@@ -103,6 +105,13 @@ function conferir(dados: unknown, merchantId: string, catalogId?: string, catego
   visitar(dados);
 }
 
+// Avaliar a foto da resposta inteira só após confirmar o escopo da rota
+// e antes de prosseguir para outro recurso. A leitura V1 não importa fotos.
+function conferirImagens(dados: unknown, merchantId: string, estrutura: 'lista' | 'linha' | 'outro' = 'outro') {
+  const diagnostico = conflitoDeImagem(dados, merchantId, estrutura);
+  if (diagnostico) throw new ErroInventario('origem', undefined, diagnostico);
+}
+
 // O grupo é usado em vendáveis. A listagem de categorias só depende do catálogo.
 function selecionarCatalogo(merchantId: string, resposta: unknown) {
   conferir(resposta, merchantId);
@@ -137,6 +146,8 @@ const campos = z.object({
   contextModifiers: z.array(contexto).nullish(),
 });
 const linha = campos.extend({ item: campos.optional(), products: z.array(produto).nullish() });
+const identidade = campos.pick({ id: true, itemId: true });
+const itensDeclarados = z.array(identidade.extend({ item: identidade.optional() }));
 const envelope = z.strictObject({
   merchantId: uuid.optional(), catalogId: segmento.optional(), categoryId: segmento,
   items: z.array(linha), products: z.array(produto).nullish(),
@@ -242,11 +253,16 @@ function canalPadrao(partes: Campos[], itemId: string, lote: Lote) {
   return padrao;
 }
 
-function projetar(linhas: Linha[], produtos: Map<string, Produto>, lote: Lote) {
-  const partes: Campos[] = linhas.flatMap(l => l.item ? [l, l.item] : [l]);
+function identificarVenda(partes: Campos[]) {
   const id = unico(partes.map(p => p.id), 'id', 'item');
   exigir(id, 'estrutura');
   exigirConcordancia(partes.every(p => !p.itemId || p.itemId === id), 'itemId', 'item');
+  return id;
+}
+
+function projetar(linhas: Linha[], produtos: Map<string, Produto>, lote: Lote) {
+  const partes: Campos[] = linhas.flatMap(l => l.item ? [l, l.item] : [l]);
+  const id = identificarVenda(partes);
   const padrao = canalPadrao(partes, id, lote);
   const referencia = unico(partes.map(p => p.productId), 'productId', 'item');
   if (referencia) lote.referencias.set(id, referencia);
@@ -281,7 +297,9 @@ export async function lerInventario(
 ): Promise<Inventario> {
   merchantId = uuid.parse(merchantId);
   const base = '/catalog/v2.0/merchants/' + merchantId;
-  const catalogo = selecionarCatalogo(merchantId, await ler(base + '/catalogs'));
+  const catalogos = await ler(base + '/catalogs');
+  const catalogo = selecionarCatalogo(merchantId, catalogos);
+  if (detalhar) conferirImagens(catalogos, merchantId);
   const { catalogId, grupoId } = catalogo;
   const origem = { merchantId, catalogId };
   const dados = await ler(chamadaDaListagemCategoriasCatalog(origem).caminho + '?includeItems=false');
@@ -295,10 +313,19 @@ export async function lerInventario(
   // Aplicar na etapa de categorias o mesmo recorte exigido na releitura V2.
   // groupId de opção não representa o grupo do catálogo.
   if (detalhar) {
-    for (const categoria of dados) {
+    for (const [posicao, categoria] of dados.entries()) {
+      // O conjunto admite várias categorias, mas cada ramo e suas extensões
+      // pertencem à categoria declarada. Recusar antes da primeira lista.
+      conferir(categoria, merchantId, catalogId, categorias[posicao].id);
       const grupo: unknown = categoria.groupId;
       exigirEscopo(grupo === undefined || mesmoSegmento(grupo, grupoId), 'groupId');
+      if (categoria.items != null) {
+        for (const declarado of itensDeclarados.parse(categoria.items)) {
+          identificarVenda(declarado.item ? [declarado, declarado.item] : [declarado]);
+        }
+      }
     }
+    conferirImagens(dados, merchantId);
   }
   const saida: Inventario['categorias'] = [];
   const vistos = new Set<string>();
@@ -313,6 +340,11 @@ export async function lerInventario(
     conferir(resposta, merchantId, catalogId, id);
     const lista = Array.isArray(resposta) ? { items: z.array(linha).parse(resposta), products: [] }
       : envelope.parse(resposta);
+    if (detalhar) {
+      // Considerar também as linhas posteriores, antes de solicitar o primeiro flat.
+      for (const l of lista.items) identificarVenda(l.item ? [l, l.item] : [l]);
+      conferirImagens(resposta, merchantId, Array.isArray(resposta) ? 'linha' : 'lista');
+    }
     const registrar = detalhar?.({ catalogo, categoria: c, original: dados[posicao], listagem: resposta });
     const produtos = indexar(lista.products, lote);
     const originais = Array.isArray(resposta) ? resposta : (resposta as { items: unknown[] }).items;
@@ -344,6 +376,10 @@ export async function lerInventario(
         const venda = detalhe.item ?? detalhe;
         exigirEscopo(venda.id === item.id, 'itemId');
         exigirEscopo(venda.categoryId === id, 'categoryId');
+        if (detalhar) {
+          exigirEscopo([detalhe.id, detalhe.itemId, venda.itemId].every(v => v === undefined || v === item.id), 'itemId');
+          conferirImagens(flat, merchantId, 'linha');
+        }
         item = projetar([l, detalhe], produtos, lote);
         registrar?.item(originais[n], flat);
       }

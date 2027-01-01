@@ -134,9 +134,14 @@ describe('taxa do iFood: pontos-base', () => {
     expect(pontosBaseParaCampo(2300)).toBe('23');
   });
 
-  it('formulário: comissão obrigatória, pagamento vazio = 0, cada uma até 100, as duas abaixo de 100', () => {
+  it.each([undefined, null, '', '  ', 0])('pagamento ausente ou fora do contrato (%s) não confirma uma taxa de 0%', pagamento => {
+    expect(lerTaxaDoCanal({ comissao: '12', pagamento })).toMatchObject({ ok: false, erros: { pagamento: expect.stringMatching(/0/) } });
+  });
+
+  it('formulário exige as duas taxas, aceita zero expresso e recusa soma a partir de 100%', () => {
     expect(lerTaxaDoCanal({ comissao: '23', pagamento: '3,2' })).toEqual({ ok: true, dados: { comissaoBp: 2300, pagamentoBp: 320 } });
-    expect(lerTaxaDoCanal({ comissao: '12', pagamento: '' })).toEqual({ ok: true, dados: { comissaoBp: 1200, pagamentoBp: 0 } });
+    expect(lerTaxaDoCanal({ comissao: '12', pagamento: '0' })).toEqual({ ok: true, dados: { comissaoBp: 1200, pagamentoBp: 0 } });
+    expect(contaDaTaxa({ comissaoBp: 1200, pagamentoBp: 0 })).toBe('12% de comissão + 0% de pagamento online = 12% do preço');
     expect(lerTaxaDoCanal({ comissao: '', pagamento: '3,2' })).toMatchObject({ ok: false, erros: { comissao: expect.any(String) } });
     expect(lerTaxaDoCanal({ comissao: 'vinte', pagamento: '' })).toMatchObject({ ok: false, erros: { comissao: expect.stringMatching(/inválida/) } });
     expect(lerTaxaDoCanal({ comissao: '101', pagamento: '' })).toMatchObject({ ok: false, erros: { comissao: expect.stringMatching(/0 a 100/) } });

@@ -7,6 +7,33 @@ import { iniciarAgenda, avisoAntes } from '@/lib/erp/cardapio-disponibilidade';
 import { abrirLaboratorio } from '@/lib/erp/agenda-cardapio-local';
 
 describe('Agenda do laboratório', () => {
+  it('recarrega o lote misto com o mesmo resultado por recurso e não repete o efeito da tentativa', async () => {
+    const pasta = await mkdtemp(join(tmpdir(), 'ff-agenda-'));
+    const op = { usuario: 'dono', parceiro: 'teste', loja: 'loja', vitrine: 'v', alcance: ALCANCE_FLOWFOODS };
+    const agora = Date.parse('2026-12-31T23:55:00-03:00');
+    const base = { nome: 'Lanche', grupo: null, principal: null, categoria: 'Pratos', categoriaId: 'c',
+      contexto: 'Padrão', ficha: null, financeiro: null, descricao: null, pausas: [], pendente: false };
+    const inicial = iniciarAgenda(op, [{ ...base, chave: 'p' }, { ...base, chave: 'o', grupo: 'Extras',
+      principal: 'Lanche', nome: 'Queijo' }, { ...base, chave: 'b', nome: 'Batata', pausas: ['item'] }], agora);
+    const lote = { tipo: 'LOTE' as const, pedido: 'reserva', operacao: 'PAUSAR' as const, motivo: 'Reposição',
+      chaves: ['p', 'o', 'b'], falhas: ['o'], agendar: null };
+    const abrir = () => abrirLaboratorio(pasta);
+    try {
+      await abrir().iniciar(inicial, op);
+      await abrir().aplicar(0, op, agora, lote);
+      const salvo = await abrir().ler(op);
+      expect(salvo.agenda.pedidos[0].resultados.map(r => r.estado)).toEqual(['APLICADO', 'FALHA', 'INALTERADO']);
+      expect(salvo.agenda.itens.map(i => i.pausado)).toEqual([true, false, true]);
+      expect(salvo.agenda.eventos).toHaveLength(1);
+      await abrir().aplicar(1, op, agora, lote);
+      expect((await abrir().ler(op)).agenda).toEqual(salvo.agenda);
+      await expect(abrir().aplicar(2, op, agora, { ...lote, falhas: [] })).rejects.toThrow();
+      expect((await abrir().ler(op)).versao).toBe(2);
+    } finally {
+      await rm(pasta, { recursive: true, force: true });
+    }
+  });
+
   it('retoma de disco, disputa apenas uma versão e não duplica caixa ou aviso', async () => {
     const pasta = await mkdtemp(join(tmpdir(), 'ff-agenda-'));
     const op = { usuario: 'u', parceiro: 'empresa', loja: 'loja', vitrine: 'v', alcance: ALCANCE_FLOWFOODS };

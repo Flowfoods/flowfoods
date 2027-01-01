@@ -228,6 +228,20 @@ describe('3B impressão financeira e operacional', () => {
     expect(h).toContain('35,0%'); expect(h).toContain('Atenção'); expect(h).toContain('Acima de 35% até 40%'); expect(h).toContain('acima da meta');
     expect(h).toContain('A faixa considera o CMV sem arredondar'); expect(h).toContain('print:text-black');
   });
+  it('papel com custo ausente mostra o motivo, e só imprime o subtotal quando há valor conhecido', () => {
+    const imprimir = (centavos: number) => {
+      const total = { num: BigInt(centavos), den: 1n };
+      const custo = { ...ficha.custo!, total, porRendimento: total, itens: centavos ? [total, null] : [],
+        faltaPreco: [centavos ? 'Pão' : 'composição pendente'] };
+      return render(DocumentoDaFicha, { ficha: { ...ficha, custo }, canais: [conta(centavos, {}, 'LOJA', true)],
+        contexto: 'Casa', base: '/erp/fichas', geradoEm: new Date('2026-11-06') });
+    };
+    const semCusto = imprimir(0);
+    expect(semCusto).toContain('Composição pendente');
+    expect(semCusto).toContain('Custo não informado');
+    expect(semCusto).not.toMatch(/R\$\s*0,00|\+ \?/);
+    expect(imprimir(150)).toMatch(/R\$\s*1,50 parcial/);
+  });
   it('papel operacional não renderiza farol nem configuração mesmo se houver contas no argumento', () => {
     const h = render(DocumentoDaFicha, { ficha: { ...ficha, verCustos: false, custo: null }, canais: [conta(3504)], contexto: 'Casa', base: '/erp/fichas', geradoEm: new Date('2026-11-06') });
     expect(h).not.toMatch(/35,0%|Acima de 35%|Atenção|CMV|R\$/);

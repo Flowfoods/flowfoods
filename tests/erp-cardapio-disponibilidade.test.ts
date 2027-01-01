@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { recortarGrade, semFiltros, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import {
-  iniciarAgenda, simular, ranking, avisoAntes, type Operador, type Acao, type Agenda,
+  iniciarAgenda, simular, ranking, avisoAntes, instanteBrasilia, type Operador, type Acao, type Agenda,
 } from '@/lib/erp/cardapio-disponibilidade';
 
 const ctx: Operador = { parceiro: 'a', loja: 'l1', vitrine: 'v1', usuario: 'dono', alcance: ALCANCE_FLOWFOODS };
@@ -26,6 +26,8 @@ const retorno = (a: Agenda, hora = prazo) => passo(a, hora, {
 });
 const receber = (a: Agenda, resultado: 'ENTREGUE' | 'ACEITO' | 'EXPIRADO' | 'FALHA' | 'SEM_PERMISSAO') =>
   passo(a, aviso, { tipo: 'RECIBO', id: a.avisos[0].id, resultado });
+const confirmarEntrega = (a: Agenda) =>
+  passo(receber(a, 'ENTREGUE'), aviso + minuto, { tipo: 'CONFIRMAR', id: a.avisos[0].id });
 
 describe('Disponibilidade em simulação sem transporte', () => {
   const bacon = ['Clássico', 'Duplo'].map((principal, i) => ({
@@ -43,8 +45,8 @@ describe('Disponibilidade em simulação sem transporte', () => {
       expect(v.notificacao.titulo).toContain(v.push.title);
       expect(v.push.title + v.push.body).not.toMatch(/Bacon|Clássico|Duplo|Extras|dono/);
     }
-    const b = passo(a, aviso, { tipo: 'CONFIRMAR', id: classico.id });
-    const c = passo(b, aviso, { tipo: 'MANTER', id: duplo.id });
+    const b = confirmarEntrega(a);
+    const c = passo(b, aviso + minuto, { tipo: 'MANTER', id: duplo.id });
     const d = passo(c, prazo, { ...relogio, provas: [{
       avisoId: classico.id, ciclo: classico.ciclo, chave: '0', em: prazo, continuaPausado: true, livre: true,
     }] });
@@ -122,13 +124,13 @@ describe('Disponibilidade em simulação sem transporte', () => {
     expect(() => passo(nova(), inicio, { ...pausar(), motivo: '  ' })).toThrow();
   });
 
-  it('avisa em T−10 no máximo uma vez e volta em T com evidência de entrega e reconciliação', () => {
+  it('avisa em T−10 uma vez e só volta em T com entrega, confirmação e reconciliação', () => {
     expect(passo(pendente(), aviso - 1, relogio).avisos).toHaveLength(0);
     const a = avisada();
     expect(a.avisos).toHaveLength(1);
     expect(a.avisos[0]).toMatchObject({ destinatario: 'dono', criadoEm: aviso, caixa: true });
     expect(passo(a, aviso, relogio)).toEqual(a);
-    const b = receber(a, 'ENTREGUE');
+    const b = confirmarEntrega(a);
     expect(retorno(b, prazo - 1).itens[0].pausado).toBe(true);
     const final = retorno(b);
     expect(final.itens[0].pausado).toBe(false);
@@ -138,13 +140,15 @@ describe('Disponibilidade em simulação sem transporte', () => {
   });
 
   it.each(['SEM_PERMISSAO','ACEITO','EXPIRADO','FALHA'] as const)('mantém pausa e revisão sem prova de entrega · %s', resultado => {
-    const a = retorno(receber(avisada(), resultado));
+    const semEntrega = receber(avisada(), resultado);
+    expect(() => passo(semEntrega, aviso, { tipo: 'CONFIRMAR', id: semEntrega.avisos[0].id })).toThrow();
+    const a = retorno(semEntrega);
     expect(a.itens[0]).toMatchObject({ pausado: true, revisar: true });
     expect(retorno(a)).toEqual(a);
   });
 
   it('estado incerto, impedimento, atraso, vínculo errado ou evidência vencida mantêm pausa', () => {
-    const a = receber(avisada(), 'ENTREGUE');
+    const a = confirmarEntrega(avisada());
     expect(passo(a, prazo, relogio).itens[0].revisar).toBe(true);
     for (const x of [{ livre: false }, { ciclo: 999 }, { em: prazo - 1 }, { continuaPausado: false }]) {
       const provas = [{ avisoId: a.avisos[0].id, chave: '0', ciclo: a.itens[0].ciclo, em: prazo, continuaPausado: true, livre: true, ...x }];
@@ -156,7 +160,7 @@ describe('Disponibilidade em simulação sem transporte', () => {
   });
 
   it('só o destinatário autorizado pode confirmar, adiar ou cancelar o retorno', () => {
-    const a = avisada(), id = a.avisos[0].id;
+    const a = receber(avisada(), 'ENTREGUE'), id = a.avisos[0].id;
     const confirmar = { tipo: 'CONFIRMAR' as const, id };
     expect(() => passo(a, aviso, confirmar, { ...ctx, usuario: 'outro' })).toThrow();
     const b = passo(a, aviso, confirmar);
@@ -198,7 +202,8 @@ describe('Disponibilidade em simulação sem transporte', () => {
   it('não transfere a prova de outra vitrine', () => {
     const op = { ...ctx, vitrine: 'v2' };
     const b = passo(passo(nova(op), inicio, pausar(), op), aviso, relogio, op);
-    const c = passo(b, aviso, { tipo: 'RECIBO', id: b.avisos[0].id, resultado: 'ENTREGUE' }, op);
+    const entregue = passo(b, aviso, { tipo: 'RECIBO', id: b.avisos[0].id, resultado: 'ENTREGUE' }, op);
+    const c = passo(entregue, aviso, { tipo: 'CONFIRMAR', id: b.avisos[0].id }, op);
     const provas = [{ avisoId: avisada().avisos[0].id, chave: '0', em: prazo,
       ciclo: c.itens[0].ciclo, continuaPausado: true, livre: true }];
     expect(passo(c, prazo, { ...relogio, provas }, op).itens[0].revisar).toBe(true);
@@ -222,16 +227,18 @@ describe('Disponibilidade em simulação sem transporte', () => {
   it('entrega tardia não autoriza retorno automático', () => {
     const a = passo(pendente(), prazo - 1, relogio);
     const b = passo(a, prazo - 1, { tipo: 'RECIBO', id: a.avisos[0].id, resultado: 'ENTREGUE' });
+    expect(() => passo(b, prazo - 1, { tipo: 'CONFIRMAR', id: a.avisos[0].id })).toThrow();
     expect(retorno(b).itens[0]).toMatchObject({ pausado: true, revisar: true });
   });
 
   it('aviso criado no horário também exige que a entrega preserve os dez minutos', () => {
     const a = avisada();
     const b = passo(a, prazo - 1, { tipo: 'RECIBO', id: a.avisos[0].id, resultado: 'ENTREGUE' });
+    expect(() => passo(b, prazo - 1, { tipo: 'CONFIRMAR', id: a.avisos[0].id })).toThrow();
     expect(retorno(b).itens[0].revisar).toBe(true);
   });
   it('não aceita provas contraditórias com o mesmo id de aviso', () => {
-    const a = receber(avisada(), 'ENTREGUE');
+    const a = confirmarEntrega(avisada());
     const provas = ['0', '3'].map(chave => ({ avisoId: a.avisos[0].id, chave, em: prazo,
       ciclo: a.itens[0].ciclo, continuaPausado: true, livre: true }));
     expect(passo(a, prazo, { ...relogio, provas }).itens[0].revisar).toBe(true);
@@ -247,5 +254,51 @@ describe('Disponibilidade em simulação sem transporte', () => {
   it('reordenação do opt-in conserva o mesmo recibo', () => {
     const a = pendente();
     expect(passo(a, inicio, { ...pausar(), agendar: { fuso: 'America/Sao_Paulo', retorno: prazo, consentiu: true } })).toEqual(a);
+  });
+
+  it('silêncio mantém a pausa mesmo com entrega e prova de leitura válidas', () => {
+    const a = avisada();
+    expect(() => passo(a, aviso, { tipo: 'CONFIRMAR', id: a.avisos[0].id })).toThrow();
+    expect(retorno(receber(a, 'ENTREGUE')).itens[0]).toMatchObject({ pausado: true, revisar: true });
+    const falhou = receber(receber(a, 'ACEITO'), 'FALHA');
+    expect(() => receber(falhou, 'ENTREGUE')).toThrow();
+    expect(retorno(falhou).itens[0]).toMatchObject({ pausado: true, revisar: true });
+  });
+
+  it('limita o lote aos alvos e registra falha, preservação de prazo e sucesso sem cascata', () => {
+    const a = pendente();
+    const lote = { ...pausar(['0', '1', '3'], null), tipo: 'LOTE' as const, operacao: 'PAUSAR' as const, falhas: ['1'] };
+    const b = passo(a, inicio + minuto, lote);
+    expect(b.pedidos.at(-1)?.resultados.map(r => r.estado)).toEqual(['INALTERADO', 'FALHA', 'APLICADO']);
+    expect(b.itens[0]).toEqual(a.itens[0]);
+    expect(b.itens[1]).toEqual(a.itens[1]);
+    expect(b.itens[2]).toEqual(a.itens[2]);
+    expect(b.itens[3]).toMatchObject({ pausado: true, retorno: null, frequencia: 1 });
+    expect(passo(b, b.relogio, { ...lote, chaves: ['1', '3', '0'] })).toEqual(b);
+    expect(() => passo(b, b.relogio, { ...lote, falhas: [] })).toThrow();
+    const c = passo(b, prazo, { ...lote, pedido: 'liberar', operacao: 'REATIVAR', falhas: ['0'] });
+    expect(c.pedidos.at(-1)?.resultados.map(r => r.estado)).toEqual(['FALHA', 'INALTERADO', 'APLICADO']);
+    expect(c.itens.map(i => i.pausado)).toEqual([true, false, false, false]);
+    expect(ranking(c, prazo).map(r => [r.chave, r.minutos])).toEqual([['0', 60], ['3', 59]]);
+    expect(c.eventos.map(e => [e.chave, e.tipo])).toEqual([['0', 'PAUSAR'], ['3', 'PAUSAR'], ['3', 'REATIVAR']]);
+  });
+
+  it('rejeita lote sem escopo inequívoco, com dependência, motivo vazio ou prazo impróprio', () => {
+    const lote = { ...pausar(['0', '3']), tipo: 'LOTE' as const, operacao: 'PAUSAR' as const, falhas: [] as string[] };
+    for (const pausas of [['grupo'], ['estoque'], ['item'], ['horário']]) {
+      const a = iniciarAgenda(ctx, amostra.map(l => l.grupo ? { ...l, pausas } : l), inicio);
+      expect(() => passo(a, inicio, lote)).toThrow();
+      expect(a.pedidos).toEqual([]);
+    }
+    for (const invalido of [{ chaves: [] }, { chaves: ['0', '0'] }, { chaves: ['0', 'fora'] }, { falhas: ['1'] },
+      { falhas: ['0', '0'] }, { motivo: '\u200b' }, { motivo: 'a'.repeat(201) }, { agendar: programar(inicio - 1) },
+      { operacao: 'REATIVAR' as const }]) expect(() => passo(nova(), inicio, { ...lote, ...invalido })).toThrow();
+  });
+
+  it('interpreta data em Brasília, conserva UTC na virada e recusa datas inexistentes', () => {
+    expect(instanteBrasilia('2026-12-31T23:52')).toBe(Date.parse('2027-01-01T02:52:00Z'));
+    for (const data of ['', '2026-02-29T12:00', '2026-12-30T24:00', '2026-12-31T17:00Z']) {
+      expect(() => instanteBrasilia(data)).toThrow();
+    }
   });
 });

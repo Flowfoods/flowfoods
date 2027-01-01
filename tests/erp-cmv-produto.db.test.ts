@@ -161,7 +161,7 @@ describe.skipIf(!URL_TESTE)('ERP N.2 · preço pela meta de CMV, cenário de ref
 
   it('com a taxa do iFood (20%), a meta do iFood grava; tela velha dá conflito; 0% e 100% são recusados; nada vira margem-alvo', async () => {
     const t = await obterTaxaDoIfood(a);
-    expect(await salvarTaxaDoIfood(a, { comissao: '20', pagamento: '', versao: t.versao }, 'Marina')).toMatchObject({ ok: true });
+    expect(await salvarTaxaDoIfood(a, { comissao: '20', pagamento: '0', versao: t.versao }, 'Marina')).toMatchObject({ ok: true });
     const o = await obterTaxaDoIfood(a);
     expect(await salvarMetasDeCmv(a, { versao: o.versaoDasMetas, metas: { LOJA: '0', DELIVERY_PROPRIO: '100', IFOOD: '30' } }, 'Marina')).toMatchObject({
       ok: false,

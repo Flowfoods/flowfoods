@@ -1,8 +1,19 @@
-import { createElement, type ComponentProps } from 'react';
+import { createElement, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { GradeIntegrada } from '@/components/erp/telas/fichas/grade-integrada';
 import type { Grade, LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
+import { VincularOferta, type ControlesDaGrade } from '@/components/erp/telas/fichas/vincular-oferta';
+
+// Abre o detalhe ou o formulário na renderização do servidor.
+// O diálogo, a foto, os controles e as mensagens são os componentes da tela.
+const estados = vi.hoisted(() => [] as unknown[]);
+vi.mock('react', async importar => {
+  const react = await importar<typeof import('react')>();
+  return { ...react, useState: (inicial: unknown) =>
+    react.useState(inicial === null && estados.length ? estados.shift() : inicial) };
+});
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 // Monta também o formulário que fica dentro do diálogo fechado na renderização inicial.
 vi.mock('@/components/erp/ui/Dialogo', async original => {
@@ -22,6 +33,77 @@ const grade: Grade = {
 };
 const abrir = (dados: Grade, base: string | null = '/erp') =>
   renderToStaticMarkup(createElement(GradeIntegrada, { base, dados, parceiro: base ? 'Exemplo' : 'Alfa Burger' }));
+
+describe('Vínculo no detalhe da oferta', () => {
+  const revisao = { revisao: 'r', vitrine: 'v',
+    candidatas: [{ id: 'f', nome: 'Ficha', fichaRevisao: 'f1', incompleta: false, composicao: null, porcaoMg: null }],
+    decisoes: [{ oferta: item.chave, chave: 'd', versao: 0, incompleta: false, revisar: false }] };
+  const edicao = { revisao, salvar: vi.fn() };
+
+  function renderizar(estado: unknown, componente: ReactNode) {
+    estados.push(estado);
+    try {
+      return renderToStaticMarkup(componente);
+    } finally {
+      estados.length = 0;
+    }
+  }
+
+  function detalhe(linha: LinhaGrade, controles: ControlesDaGrade = {}, cobertura: Grade['cobertura'] = 'itensEComplementos',
+    base: string | null = '/rodolfo/erp/exemplo') {
+    const dados = { ...grade, cobertura, linhas: [linha] };
+    const tela = renderizar({ id: linha.chave, largo: false },
+      createElement(GradeIntegrada, { base, dados, parceiro: 'Exemplo', ...controles }));
+    expect(tela).toContain('gi-detalhe');
+    return tela.split('gi-detalhe')[1];
+  }
+
+  it('explica a exigência de captura detalhada, preservando o acesso à ficha já existente', () => {
+    const html = detalhe({ ...item, ficha: { id: 'f', nome: 'Ficha', foto: null } }, {}, 'itens');
+    expect(html).toContain('captura detalhada');
+    expect(html).toContain('Abrir ficha em nova aba');
+    expect(html).not.toMatch(/Criar ficha|Vincular ficha|Desvincular|permissão/);
+  });
+
+  it('distingue consulta, condição de acesso, contexto e identidade sem atribuir uma causa desconhecida', () => {
+    expect(detalhe(item, {}, 'itensEComplementos', '/erp')).toContain('apenas para consulta');
+    expect(detalhe(item, { revisao: null })).toContain('permissão');
+    expect(detalhe(item, { revisao: null })).not.toMatch(/sem permissão|captura detalhada/i);
+    const fora = detalhe({ ...item, contexto: 'Salão' }, { ...edicao, revisao: { ...revisao, decisoes: [] } });
+    expect(fora).toContain('contexto Padrão');
+    expect(fora).not.toMatch(/Criar ficha|Vincular ficha|permissão/);
+    const pendente = detalhe({ ...item, pendente: true }, {});
+    expect(pendente.match(/identificação do produto/g)).toHaveLength(1);
+    expect(pendente).not.toMatch(/permissão|Criar ficha/);
+    const semDecisao = detalhe(item, { ...edicao, revisao: { ...revisao, decisoes: [] } });
+    expect(semDecisao).toContain('indisponível para esta oferta');
+    expect(semDecisao).not.toMatch(/permissão|Criar ficha/);
+    expect(detalhe(item, {}, 'itens', null)).not.toContain('captura detalhada');
+  });
+
+  it('explica a foto pendente uma só vez e mantém os controles de uma oferta editável', () => {
+    const html = detalhe({ ...item, fotoComercialPendente: true }, edicao);
+    expect(html.match(/Foto comercial pendente/g)).toHaveLength(1);
+    expect(html).toContain('não baixa a foto');
+    expect(html).toContain('Criar ficha');
+    expect(html).toContain('Vincular ficha');
+    expect(html).not.toMatch(/captura detalhada|apenas para consulta|permissão/);
+    expect(detalhe(item, edicao)).not.toMatch(/Foto comercial pendente|não baixa a foto/);
+  });
+
+  it('sinaliza o limite da descrição só na criação e conserva o texto inteiro da oferta', () => {
+    const longa = { ...item, descricao: 'a'.repeat(281) };
+    const formulario = (linha: LinhaGrade, modo: 'CRIAR' | 'VINCULAR') =>
+      renderizar(modo, createElement(VincularOferta, { linha, ...edicao }));
+    const html = formulario(longa, 'CRIAR');
+    expect(detalhe(longa, edicao)).toContain(longa.descricao);
+    expect(html.match(/280 caracteres/g)).toHaveLength(1);
+    expect(html).toContain('Confirmar no ERP');
+    expect(formulario({ ...item, descricao: 'a'.repeat(280) }, 'CRIAR')).not.toContain('280 caracteres');
+    expect(formulario(longa, 'VINCULAR')).not.toContain('280 caracteres');
+    expect(edicao.salvar).not.toHaveBeenCalled();
+  });
+});
 
 describe('Cobertura do cardápio integrado', () => {
   for (const base of ['/erp', '/rodolfo/erp/exemplo']) {

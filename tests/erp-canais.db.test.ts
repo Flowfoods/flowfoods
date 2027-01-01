@@ -183,7 +183,16 @@ describe.skipIf(!URL_TESTE)('ERP 1.9 · custo por canal (Postgres real)', { time
     expect(await a.canalConfig.count()).toBe(0);
 
     atual.ctx = ctxDe(a, A, 'DONO', 'Marina');
+    taxaForm.delete('pagamento');
+    expect(await fichasDaSessao.acaoSalvarTaxaDoIfood(null, taxaForm)).toMatchObject({ ok: false, erros: { pagamento: expect.any(String) } });
+    expect(await a.canalConfig.count()).toBe(0);
+    taxaForm.set('pagamento', '3,2');
     expect(await fichasDaSessao.acaoSalvarTaxaDoIfood(null, taxaForm)).toMatchObject({ ok: true, confirmacao: { versao: (await obterTaxaDoIfood(a)).versao, campos: { comissao: '23', pagamento: '3,2' } } });
+    const antes = await obterTaxaDoIfood(a);
+    taxaForm.set('versao', antes.versao);
+    taxaForm.set('pagamento', ' ');
+    expect(await fichasDaSessao.acaoSalvarTaxaDoIfood(null, taxaForm)).toMatchObject({ ok: false, erros: { pagamento: expect.any(String) } });
+    expect(await obterTaxaDoIfood(a)).toEqual(antes);
     expect(await obterTaxaDoIfood(a)).toMatchObject({ taxa: { comissaoBp: 2300, pagamentoBp: 320 } });
   });
 
@@ -261,7 +270,7 @@ describe.skipIf(!URL_TESTE)('ERP 1.9 · custo por canal (Postgres real)', { time
     });
     // B ainda não configurou: o iFood de B está incompleto, mesmo com A configurada.
     expect((await camadas(b, ids.burgerB)).canais[2]).toMatchObject({ incompleto: true, taxa: { tipo: 'naoConfigurada' } });
-    expect(await salvarTaxaDoIfood(b, { comissao: '12', pagamento: '', versao: '' }, 'Bia')).toMatchObject({ ok: true });
+    expect(await salvarTaxaDoIfood(b, { comissao: '12', pagamento: '0', versao: '' }, 'Bia')).toMatchObject({ ok: true });
     expect((await obterTaxaDoIfood(b)).taxa).toEqual({ comissaoBp: 1200, pagamentoBp: 0 });
     expect((await obterTaxaDoIfood(a)).taxa).toEqual({ comissaoBp: 2300, pagamentoBp: 320 });
     // O banco também: a FK composta recusa embalagem de B no produto de A.
@@ -303,8 +312,8 @@ describe.skipIf(!URL_TESTE)('ERP 1.9 · custo por canal (Postgres real)', { time
     const cc = doParceiro(C.id, db);
     try {
       const [p, s] = await Promise.all([
-        salvarTaxaDoIfood(cc, { comissao: '23', pagamento: '', versao: '' }, 'X'),
-        salvarTaxaDoIfood(cc, { comissao: '12', pagamento: '', versao: '' }, 'Y'),
+        salvarTaxaDoIfood(cc, { comissao: '23', pagamento: '0', versao: '' }, 'X'),
+        salvarTaxaDoIfood(cc, { comissao: '12', pagamento: '0', versao: '' }, 'Y'),
       ]);
       expect([p, s].filter((r) => r.ok)).toHaveLength(1);
       expect([p, s].find((r) => !r.ok)).toMatchObject({ conflito: true });

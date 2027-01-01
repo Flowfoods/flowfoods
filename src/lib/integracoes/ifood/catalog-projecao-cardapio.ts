@@ -5,7 +5,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel, conflitoDeVenda, idComparavel, imagemComparavel, mesmoSegmento, produtosPendentesDivergem } from './catalog-comparacao';
+import { componenteComparavel, conflitoDeImagem, conflitoDeVenda, idComparavel, imagemComparavel, mesmoSegmento, produtosPendentesDivergem } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import { ErroContratoCatalog, segmentoCatalog } from './catalog-listagem';
 import { exigirCompleto } from './catalog-test-inventario';
@@ -295,5 +295,6 @@ export function lerProjecaoCardapio(esperada: unknown, entrada: unknown) {
   }
   const atual = captura.safeParse(entrada);
   exigir(atual.success && isDeepStrictEqual(atual.data.origem, alvo.data));
+  exigir(!conflitoDeImagem(entrada, alvo.data.merchantId));
   return { versao: 2 as const, captura: atual.data, ofertas: projetar(atual.data) };
 }

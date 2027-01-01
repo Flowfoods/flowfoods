@@ -13,6 +13,7 @@ export type EstadoDaOferta = {
   versao: number;
   vinculado: number | null;
   desatualizado: boolean;
+  geridoNaOferta?: boolean;
   historico: { autor: string; quando: string; produto: string | null; ficha: string | null }[];
 };
 
@@ -41,6 +42,17 @@ async function candidatos(tx: ClienteDoParceiro, salvo: CapturaCatalog, modulo: 
   return { elegiveis, revisao };
 }
 
+// Decisões do item principal são exclusivas entre a Central e a grade.
+// A versão mais recente é por ocorrência. Uma opção tem identidade própria.
+async function geridosNaGrade(tx: ClienteDoParceiro, moduloId: string, itemId?: string) {
+  const atuais = await tx.ocorrenciaCatalogFicha.findMany({
+    where: { moduloId, contexto: 'DEFAULT', opcaoId: null, ...(itemId && { itemId }) },
+    distinct: ['chave'], orderBy: [{ chave: 'asc' }, { versao: 'desc' }],
+    select: { itemId: true, fichaId: true },
+  });
+  return new Set(atuais.filter(d => d.fichaId).map(d => d.itemId));
+}
+
 export async function carregarRevisao(ctx: ContextoDoParceiro, modulo: string) {
   return consultarComInventario(ctx, modulo, async (tx, salvo) => {
     const { elegiveis, revisao } = await candidatos(tx, salvo, modulo, ctx.sessao.userId);
@@ -57,6 +69,7 @@ export async function carregarRevisao(ctx: ContextoDoParceiro, modulo: string) {
       lista.push(evento);
       porItem.set(evento.itemId, lista);
     }
+    const geridos = await geridosNaGrade(tx, modulo);
     const estados: Record<string, EstadoDaOferta> = {};
     for (const { chave } of previa.itens) {
       const atual = oferta(salvo, chave)!;
@@ -65,6 +78,7 @@ export async function carregarRevisao(ctx: ContextoDoParceiro, modulo: string) {
       const indice = !atual.bloqueada && ultimo?.produtoId && ultimo.assinatura === atual.assinatura
         ? elegiveis.findIndex(p => p.id === ultimo.produtoId && p.fichaId === ultimo.fichaId) : -1;
       estados[chave] = {
+        ...(geridos.has(atual.itemId) && { geridoNaOferta: true }),
         versao: ultimo?.versao ?? 0, vinculado: indice < 0 ? null : indice,
         desatualizado: !!ultimo?.produtoId && indice < 0,
         historico: lista.map(e => ({
@@ -94,6 +108,9 @@ export async function confirmarVinculo(ctx: ContextoDoParceiro, moduloId: string
       const selecionado = produto === null ? null : opcoes.elegiveis[produto];
       if (selecionado === undefined) return recusar();
       const { itemId, assinatura } = alvo;
+      if (selecionado && (await geridosNaGrade(tx, moduloId, itemId)).has(itemId)) {
+        return { ok: false, mensagem: 'A oferta já tem uma ficha no Cardápio integrado. Revise o vínculo lá.' };
+      }
       const ultimo = await tx.vinculoInventarioCatalog.findFirst({
         where: { moduloId, itemId }, orderBy: { versao: 'desc' },
       });

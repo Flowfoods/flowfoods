@@ -15,6 +15,12 @@ export async function lerGradeCardapio(ctx: ContextoDoParceiro, filtro?: unknown
   const modulo = modulos[indice];
   const selecionada = vitrines[indice].chave;
   const leitura = await lerGradeDaCaptura(ctx, modulo.id, modulo.conexao.lojaId, selecionada);
-  // A captura salva é V1. A projeção com complementos ainda é exclusiva da demonstração.
-  return { ...vazio, selecionada, ...leitura, cobertura: leitura ? 'itens' : null };
+  if (!leitura) return { ...vazio, selecionada };
+  const total = await ctx.cliente.integracaoConexao.findMany({
+    where: { provedor: 'IFOOD', ambiente: 'PRODUCAO', estado: 'ATIVA',
+      lojaId: modulo.conexao.lojaId, loja: { ativa: true }, OR: [{ marcaId: null }, { marca: { ativa: true } }] },
+    select: { idExterno: true }, distinct: ['idExterno'],
+  });
+  return { ...vazio, selecionada, linhas: leitura.linhas, observadoEm: leitura.observadoEm,
+    totalVitrinesLoja: total.length || undefined, cobertura: leitura.comDetalhes ? 'itensEComplementos' : 'itens' };
 }

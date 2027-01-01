@@ -19,6 +19,7 @@
  */
 
 import { z } from 'zod';
+import { periodoVendas, type PeriodoVendas } from './ficha-vendas';
 import { filtrosFaixasCmvCanonicos, lerFiltroDaFaixaDoCmv, valorDoFiltroDaFaixaDoCmv, type FiltroDaFaixaDoCmv } from './cmv-faixas-campos';
 import { marcado, nomeObrigatorio, primeiroErroPorCampo, um, type Erros, type Leitura, type Retrato } from './insumo-campos';
 import {
@@ -447,6 +448,13 @@ export interface CustoDaFicha {
 
 export const custoIncompleto = (c: Pick<CustoDaFicha, 'faltaPreco'>) => c.faltaPreco.length > 0;
 
+/** O acumulador começa em zero, mesmo sem composição ou com todos os preços ausentes. */
+export function motivoSemSubtotal(c: CustoDaFicha): string | null {
+  if (c.total.num !== 0n) return null;
+  if (c.itens.length === 0 || c.faltaPreco.includes('composição pendente')) return 'Composição pendente';
+  return custoIncompleto(c) ? 'Custo não informado' : null;
+}
+
 /**
  * Custo de referência do insumo: o da última compra lançada (1.5, decisão 65)
  * ou, sem compra, o preço cadastrado da embalagem padrão (1.1). É a única
@@ -499,6 +507,8 @@ const citar = (nomes: readonly string[]) =>
  * Incompleto: diz que é parcial e o que falta, inclusive dentro do pré-preparo.
  */
 export function contaDaFicha(c: CustoDaFicha, rendimentoMilesimos: number, unidade: Unidade, tipo: TipoFicha): string {
+  const motivo = motivoSemSubtotal(c);
+  if (motivo) return motivo;
   const conta = `${formatarFracao(c.total)} ÷ ${formatarRendimento(rendimentoMilesimos, unidade, tipo)} = ${formatarFracao(c.porRendimento)} ${porUnidadeDeRendimento(unidade, tipo)}`;
   if (!custoIncompleto(c)) return conta;
   const partes: string[] = [];
@@ -569,6 +579,8 @@ export function retratoDaFicha(
 export type SituacaoDaFicha = 'ativas' | 'desativadas' | 'todas';
 
 export interface FiltrosDeFicha {
+  /** Só para vendas conciliadas. O custo e o preço da ficha são os atuais. */
+  periodoVendas?: PeriodoVendas;
   q: string;
   tipo: TipoFicha | null;
   situacao: SituacaoDaFicha;
@@ -607,7 +619,10 @@ export const FICHAS_POR_PAGINA = 50;
 export const FILTROS_DE_FICHA_PADRAO: FiltrosDeFicha = { q: '', tipo: null, situacao: 'ativas', incompleto: false, cmv: [], faixasCmv: [], secao: null, subsecao: null, pagina: 1 };
 
 export function filtrosDaFichaPermitidos(f: FiltrosDeFicha, verPrecos: boolean): FiltrosDeFicha {
-  return verPrecos ? f : { ...f, incompleto: false, cmv: [], faixasCmv: [] };
+  if (verPrecos) return f;
+  const permitidos = { ...f, incompleto: false, cmv: [], faixasCmv: [] };
+  delete permitidos.periodoVendas;
+  return permitidos;
 }
 
 export function filtrosCmvCanonicos(valores: readonly FiltroDoCmv[]): FiltroDoCmv[] {
@@ -622,7 +637,9 @@ export function lerFiltrosDeFicha(sp: Record<string, string | string[] | undefin
   const id = (s: string | undefined) => !s ? null : s === 'sem' || idDeClassificacaoValido(s) ? s : '!invalido';
   const secao = id(v('secao'));
   const pagina = Number(v('pagina'));
+  const periodo = periodoVendas(v('vendasDe'), v('vendasAte'));
   return {
+    ...(periodo ? { periodoVendas: periodo } : {}),
     q: (v('q') ?? '').trim().slice(0, 80),
     tipo: um(v('tipo'), Object.keys(TIPOS_DE_FICHA) as TipoFicha[]),
     situacao: um(v('situacao'), ['ativas', 'desativadas', 'todas'] as const) ?? 'ativas',
@@ -643,6 +660,10 @@ export function queryDosFiltrosDeFicha(f: FiltrosDeFicha): string {
   if (f.incompleto) p.set('custo', 'incompleto');
   for (const par of filtrosCmvCanonicos(f.cmv)) p.append('cmv', valorDoFiltroDoCmv(par));
   for (const par of filtrosFaixasCmvCanonicos(f.faixasCmv ?? [])) p.append('faixaCmv', valorDoFiltroDaFaixaDoCmv(par));
+  if (f.periodoVendas) {
+    p.set('vendasDe', f.periodoVendas.de);
+    p.set('vendasAte', f.periodoVendas.ate);
+  }
   if (f.secao) p.set('secao', f.secao);
   if (f.secao && f.secao !== 'sem' && f.subsecao) p.set('subsecao', f.subsecao);
   if (f.pagina > 1) p.set('pagina', String(f.pagina));

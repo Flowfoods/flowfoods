@@ -43,7 +43,7 @@ function conferirPares(page: Page) {
 test.describe('Dono · filtros da lista de fichas', () => {
   test.use({ storageState: sessaoDe('dono') });
 
-  test('um botão vermelho abre os controles. Escape fecha uma camada por vez e descarta o rascunho', async ({ page }) => {
+  test('um botão contornado abre os controles. Escape fecha uma camada por vez e descarta o rascunho', async ({ page }) => {
     await abrir(page, lista);
     const antes = page.url();
     await expect(busca(page)).toBeVisible();
@@ -52,15 +52,19 @@ test.describe('Dono · filtros da lista de fichas', () => {
     await expect(page.getByRole('button', { name: /^(Mais filtros|Nova seção|Nova subseção|Aplicar filtros)/ })).toHaveCount(0);
     await expect(filtro(page)).toHaveCount(1);
     await expect(filtro(page)).toHaveAttribute('aria-expanded', 'false');
-    const vermelho = await page.evaluate(() => {
+    const painel = await page.evaluate(() => {
       const amostra = document.createElement('span');
-      amostra.className = 'bg-acao';
+      amostra.className = 'bg-painel border border-linha-forte';
       document.querySelector('.ff-app')!.appendChild(amostra);
-      const cor = getComputedStyle(amostra).backgroundColor;
+      const estilo = getComputedStyle(amostra);
+      const cor = { fundo: estilo.backgroundColor, contorno: estilo.borderColor };
       amostra.remove();
       return cor;
     });
-    await expect(filtro(page)).toHaveCSS('background-color', vermelho);
+    await expect(filtro(page)).toHaveCSS('background-color', painel.fundo);
+    await expect(filtro(page)).toHaveCSS('border-color', painel.contorno);
+    await expect(filtro(page)).toHaveCSS('border-top-width', '1px');
+    await expect(filtro(page).locator('svg')).toHaveCount(0);
     const p = await abrirFiltros(page);
     await expect(p.getByRole('searchbox')).toHaveCount(0);
     await expect(p.getByRole('button', { name: 'Buscar', exact: true })).toHaveCount(0);
@@ -92,6 +96,43 @@ test.describe('Dono · filtros da lista de fichas', () => {
     await abrirFiltros(page);
     await expect(p.getByLabel('Tipo', { exact: true })).toHaveValue('');
     await expect(limpar(p)).toHaveCount(0);
+  });
+
+  test('o período permanece após nova leitura e a curva aguarda vendas por item', async ({ page }) => {
+    await abrir(page, lista);
+    const indicadores = page.getByRole('region', { name: 'Indicadores das fichas' });
+    for (const nome of ['CMV Teórico · iFood', 'Distribuição dos faróis', 'Saúde das fichas', 'Vendas no período', 'Curva ABC · faturamento']) {
+      await expect(indicadores.getByText(nome, { exact: true })).toBeVisible();
+    }
+    await expect(indicadores).toContainText('C10');
+    await expect(indicadores).not.toContainText('R$');
+    await filtro(page).press('Enter');
+    const p = janela(page);
+    const de = p.getByLabel('De', { exact: true });
+    const ate = p.getByLabel('Até', { exact: true });
+    await expect(p.getByRole('combobox', { name: 'Curva ABC' })).toBeDisabled();
+    await de.fill('2026-12-15');
+    await ate.fill('2026-12-01');
+    await aplicar(p).click();
+    await expect(p).toBeVisible();
+    await ate.fill('2026-12-30');
+    await aplicar(p).click();
+    await page.waitForURL(u => u.searchParams.get('vendasDe') === '2026-12-15' && u.searchParams.get('vendasAte') === '2026-12-30');
+    await page.reload();
+    await expect(page.getByText('Vendas iFood · 15/12/2026 a 30/12/2026')).toBeVisible();
+    await indicadores.getByRole('link', { name: /Saúde das fichas/ }).click();
+    await page.waitForURL(u => u.searchParams.get('tipo') === 'PRATO' && u.searchParams.get('vendasAte') === '2026-12-30');
+    await abrirFiltros(page);
+    await expect(de).toHaveValue('2026-12-15');
+    await expect(ate).toHaveValue('2026-12-30');
+    await de.fill('2026-12-01');
+    await ate.fill('');
+    const descartar = p.getByRole('button', { name: 'Descartar alterações', exact: true });
+    await descartar.click();
+    await expect(de).toHaveValue('2026-12-15');
+    await expect(ate).toHaveValue('2026-12-30');
+    await expect(descartar).toHaveCount(0);
+    await expect(p.getByLabel('Situação', { exact: true })).toBeFocused();
   });
 
   test('o GET conserva pares de meta e faixa na busca, ignora alterações descartadas e limpa sem perder o nome', async ({ page }) => {
@@ -180,8 +221,9 @@ test.describe('Perfil próprio · só consulta fichas', () => {
   test.use({ storageState: sessaoDe('proprio') });
 
   test('um link antigo não libera custos, CMV ou gestão e a busca não reenvia critérios restritos', async ({ page }) => {
-    await abrir(page, lista + '?tipo=PRATO&custo=incompleto&cmv=LOJA-acima&faixaCmv=DELIVERY_PROPRIO-critico');
-    const restritos = page.locator('[name="custo"], [name="cmv"], [name="faixaCmv"]');
+    await abrir(page, lista + '?tipo=PRATO&custo=incompleto&cmv=LOJA-acima&faixaCmv=DELIVERY_PROPRIO-critico&vendasDe=2026-12-01&vendasAte=2026-12-30');
+    const restritos = page.locator('[name="custo"], [name="cmv"], [name="faixaCmv"], [name="vendasDe"], [name="vendasAte"]');
+    await expect(page.getByRole('region', { name: 'Indicadores das fichas' })).toHaveCount(0);
     await expect(restritos).toHaveCount(0);
     await expect(page.getByRole('link', { name: /^Remover (Meta:|Faixa:|Só custo)/ })).toHaveCount(0);
     const p = await abrirFiltros(page);
@@ -197,6 +239,6 @@ test.describe('Perfil próprio · só consulta fichas', () => {
     await page.waitForURL(u => u.searchParams.get('q') === nome);
     const query = new URL(page.url()).searchParams;
     expect(query.get('tipo')).toBe('PRATO');
-    for (const chave of ['custo', 'cmv', 'faixaCmv']) expect(query.has(chave), chave).toBe(false);
+    for (const chave of ['custo', 'cmv', 'faixaCmv', 'vendasDe', 'vendasAte']) expect(query.has(chave), chave).toBe(false);
   });
 });

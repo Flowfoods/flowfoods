@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { camposDaRevisao as campos, revisaoDasOfertas } from './ocorrencia-grade';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { comInventarioParaVinculo, consultarComInventario, type CapturaCatalog } from '@/lib/integracoes/core/inventario-salvo';
@@ -8,8 +10,7 @@ import type { ContextoDoParceiro } from './contexto-base';
 import { pode } from './permissoes';
 import { checkVioladoDe, ehDeadlock, ehErroDeUnicidade, ErroDeTenant, type ClienteDoParceiro } from './tenant';
 
-/** Entrada interna de laboratório, nunca serializada para o cliente. Sem
- * leitor remoto ou action de produção. A origem esperada vem do banco. */
+/** Entrada interna, nunca serializada para o cliente. A origem esperada vem do banco. */
 type Fonte = { autorizacaoId: string; envelope: unknown; foto?: CopiaComercial; hostDeFotos?: string };
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const texto = z.string().trim().min(1).max(250).regex(/^[^\p{Cc}]+$/u);
@@ -39,7 +40,10 @@ function projetar(ctx: ContextoDoParceiro, salvo: CapturaCatalog, moduloId: stri
   const origem = { parceiroId, lojaId, marcaId, moduloId, merchantId, catalogId: dados.catalogoId, groupId: dados.grupoId };
   const leitura = lerProjecaoCardapio(origem, fonte.envelope);
   exigir(leitura.versao === 2);
-  const revisao = hash([ctx.sessao.userId, salvo.origemSha256, autorizacaoId, origem, leitura.ofertas, fonte.foto?.sha256]);
+  if (salvo.envelope) exigir(isDeepStrictEqual(salvo.envelope, fonte.envelope));
+  const versaoDe = (autor: string, fotoHash?: string) =>
+    revisaoDasOfertas(autor, salvo.origemSha256, autorizacaoId, origem, leitura.ofertas, fotoHash);
+  const revisao = versaoDe(ctx.sessao.userId, fonte.foto?.sha256);
   const salvos = new Map(dados.categorias.flatMap(c => c.itens.map(i => [i.id, { categoria: c.id, item: i }] as const)));
   // A V1 só comprova o contexto padrão. Os demais continuam na revisão
   // completa, sem chave de decisão, inclusive quando têm opções próprias.
@@ -73,15 +77,10 @@ function projetar(ctx: ContextoDoParceiro, salvo: CapturaCatalog, moduloId: stri
       };
     });
   });
-  return { revisao, linhas, pendencias };
+  return { revisao, linhas, pendencias, versaoDe };
 }
 
-const campos = {
-  id: true, nome: true, atualizadoEm: true, rendimentoMilesimos: true, unidadeRendimento: true,
-  itens: { orderBy: { id: 'asc' as const }, select: {
-    insumoId: true, subfichaId: true, quantidadeMilesimos: true, fatorCorrecaoMilesimos: true,
-  } },
-} as const;
+
 const elegivel = { ativa: true, tipo: 'PRATO' as const };
 
 function conflito(e: unknown) {
@@ -120,7 +119,7 @@ export async function revisarOcorrencias(ctx: ContextoDoParceiro, moduloId: stri
           principal: l.principal, grupo: l.grupo, grupoId: l.grupoId, opcaoId: l.opcaoId, opcaoContextoId: l.opcaoContextoId,
           chave: l.chave, nome: l.nome, preco: l.preco, complemento: !!l.opcaoId, versao: d?.versao ?? 0,
           montagem: !!vigente && d.acao === 'MONTAGEM', fichaId: vigente && f ? f.id : null,
-          incompleta: !!vigente && !!f?.incompleta, revisar: !!d && !vigente,
+          incompleta: !!vigente && !!f?.incompleta, revisar: !!d && d.acao !== 'REMOVER' && !vigente,
         };
       }) };
     });
@@ -136,6 +135,7 @@ async function conferirFicha(tx: ClienteDoParceiro, p: Extract<z.infer<typeof es
   if (p.acao === 'CRIAR') {
     const interno = p.nomeInterno ?? nome;
     exigir(interno.length <= 120 && interno.trim() === interno && (interno === nome || p.motivo));
+    exigir(!await tx.fichaTecnica.findFirst({ where: { nome: { equals: interno, mode: 'insensitive' } }, select: { id: true } }));
     // Rascunho sem linhas de receita. Nenhum preço, insumo ou custo é inferido.
     return tx.fichaTecnica.create({ data: {
       parceiroId, nome: interno, descricao: descricao && descricao.length <= 280 ? descricao : null, tipo: 'PRATO',
@@ -157,32 +157,82 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
   if (!parsed.success) return recusar;
   const p = parsed.data;
   try {
+    // Decodificar e redimensionar fora da trava de escrita. A autorização,
+    // a revisão da oferta e a origem da imagem são reconferidas ao gravar.
+    let copia: Awaited<ReturnType<typeof fotoComercial>> | undefined;
+    let origemFoto: { caminho: string; merchantId: string } | null = null;
+    if (fonte.foto && p.acao !== 'REMOVER') {
+      origemFoto = await consultarComInventario(ctx, moduloId, async (_, salvo) => {
+        const { revisao, linhas } = projetar(ctx, salvo, moduloId, fonte);
+        exigir(revisao === p.revisao);
+        const caminho = linhas.find(l => l.chave === p.chave)?.imagem;
+        return caminho ? { caminho, merchantId: salvo.merchantId } : null;
+      });
+      exigir(origemFoto);
+      copia = await fotoComercial(origemFoto.caminho, fonte.hostDeFotos, fonte.foto, origemFoto.merchantId);
+      exigir(copia);
+    }
     return await comInventarioParaVinculo(ctx, moduloId, async (tx, salvo) => {
-      const { revisao, linhas } = projetar(ctx, salvo, moduloId, fonte);
+      const { revisao, linhas, versaoDe } = projetar(ctx, salvo, moduloId, fonte);
       const alvo = linhas.find(l => l.chave === p.chave);
       exigir(alvo && revisao === p.revisao);
       const { imagem, grupo, principal, ...registro } = alvo;
       exigir(!alvo.opcaoId || (grupo && principal));
+      if (!alvo.opcaoId) {
+        const legado = await tx.vinculoInventarioCatalog.findFirst({
+          where: { moduloId, itemId: alvo.itemId }, orderBy: { versao: 'desc' }, select: { fichaId: true },
+        });
+        exigir(!legado?.fichaId);
+      }
       const anterior = await tx.ocorrenciaCatalogFicha.findFirst({
         where: { moduloId, chave: p.chave }, orderBy: { versao: 'desc' },
-        select: { envio: true, versao: true, acao: true },
+        select: { envio: true, versao: true, acao: true, fotoHash: true },
+      });
+      const consumo = p.acao === 'VINCULAR' || p.acao === 'CRIAR' ? p : null;
+      const sucesso = (mensagem: string, fotoHash?: string | null) => ({
+        ok: true, mensagem: consumo && imagem && !fotoHash
+          ? mensagem + ' Foto comercial pendente. A imagem do iFood não foi copiada.'
+          : mensagem,
       });
       const envio = hash([ctx.sessao.userId, p]);
-      if (anterior?.envio === envio && anterior.versao === p.versao + 1) return { ok: true, mensagem: 'Decisão já registrada.' };
+      if (anterior?.envio === envio && anterior.versao === p.versao + 1) {
+        return sucesso('Decisão já registrada.', anterior.fotoHash);
+      }
       exigir((anterior?.versao ?? 0) === p.versao);
+      if (p.acao === 'CRIAR') exigir(!anterior || anterior.acao === 'REMOVER');
       if (p.acao === 'REMOVER') exigir(anterior && anterior.acao !== 'REMOVER');
       if (p.acao === 'MONTAGEM') exigir(alvo.opcaoId);
-      const copia = fonte.foto && p.acao !== 'REMOVER' ? await fotoComercial(imagem, fonte.hostDeFotos, fonte.foto) : undefined;
-      exigir(copia !== null);
-      const consumo = p.acao === 'VINCULAR' || p.acao === 'CRIAR' ? p : null;
+      if (copia) exigir(origemFoto && origemFoto.merchantId === salvo.merchantId
+        && imagem === origemFoto.caminho && copia.fotoHash === fonte.foto?.sha256);
+      // No revínculo, uma cópia validada só serve à mesma oferta e à mesma
+      // captura imutável. A referência comercial nunca substitui a foto da receita.
+      if (consumo && !copia && imagem && salvo.envelope && p.versao > 0) {
+        const guardada = await tx.ocorrenciaCatalogFicha.findFirst({
+          where: { moduloId, autorizacaoId: salvo.autorizacaoId, chave: p.chave,
+            produtoId: alvo.produtoId, produtoItemId: alvo.produtoItemId, fotoHash: { not: null } },
+          orderBy: { versao: 'desc' },
+          select: { autorId: true, revisao: true, foto: true, miniatura: true, fotoHash: true, fotoMime: true },
+        });
+        if (guardada) {
+          const { fotoHash, foto, fotoMime, miniatura } = guardada;
+          // Uma cópia antiga pode ter perdido metadados no tratamento. Sem
+          // igualdade verificável dos bytes, manter a foto pendente e o vínculo.
+          if (fotoHash && foto && fotoMime && miniatura && guardada.revisao === versaoDe(guardada.autorId, fotoHash)
+            && createHash('sha256').update(foto).digest('hex') === fotoHash
+            && (fotoMime === 'image/png' || fotoMime === 'image/jpeg' || fotoMime === 'image/webp')) {
+            copia = { fotoHash, fotoMime, foto: new Uint8Array(foto), miniatura: new Uint8Array(miniatura) };
+          }
+        }
+      }
       const ficha = consumo && await conferirFicha(tx, consumo, alvo.nome, alvo.descricao);
       await tx.ocorrenciaCatalogFicha.create({ data: {
-        ...registro, acao: p.acao, ...copia, versao: p.versao + 1, envio, revisao, autorId: ctx.sessao.userId,
+        ...registro, acao: p.acao, ...copia, versao: p.versao + 1, envio,
+        revisao: copia ? versaoDe(ctx.sessao.userId, copia.fotoHash) : revisao, autorId: ctx.sessao.userId,
         autorNome: ctx.sessao.autorNome, motivo: p.motivo ?? null,
         fichaId: ficha?.id ?? null, fichaNome: ficha?.nome ?? null, fichaRevisao: ficha ? hash(ficha) : null,
         porcaoMg: consumo?.porcaoMg ?? null, composicao: consumo?.composicao ?? null,
       } });
-      return { ok: true, mensagem: 'Decisão registrada no ERP.' };
+      return sucesso('Decisão registrada no ERP.', copia?.fotoHash);
     }) ?? recusar;
   } catch (e) {
     if (!conflito(e)) throw e;

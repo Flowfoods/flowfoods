@@ -41,6 +41,29 @@ describe('Resumo diário de disponibilidade · simulação', () => {
     expect(fila().preparar(admin, completo, agora).html).toContain('Duração não confirmada');
   });
 
+  it('usa o destino autorizado de cada loja, sem alterar a identidade do perfil', () => {
+    const a = { lojaId: 'loja-a', chave: 'a'.repeat(64) };
+    const b = { lojaId: 'loja-b', chave: 'b'.repeat(64) };
+    const rede = { ...admin, rotas: { slug: 'rede-a', vitrines: [a, b] } };
+    const html = fila().preparar(rede, completo, agora).html;
+    for (const vitrine of [a, b]) {
+      expect(html).toContain('/rodolfo/erp/rede-a/fichas/disponibilidade?vitrine=' + vitrine.chave + '&amp;estado=pausado');
+    }
+    expect(html.match(/Revisar e desbloquear no FlowFoods/g)).toHaveLength(2);
+    expect(html).toContain('Por enquanto, o desbloqueio ainda é feito no iFood.');
+    const parcial = fila().preparar(rede, resumo, agora).html;
+    expect(parcial).toContain('1 de 2');
+    expect(parcial).not.toContain(b.chave);
+    const individual = { ...destino, rotas: { slug: null, vitrines: [a] } };
+    expect(fila().preparar(individual, resumo, agora).html).toContain('https://erp.invalid/erp/fichas/disponibilidade?vitrine=' + a.chave);
+    for (const rotas of [
+      { slug: 'outro', vitrines: [a] }, { slug: null, vitrines: [b] },
+      { slug: null, vitrines: [a, a] }, { slug: null, vitrines: [{ ...a, chave: '../outra' }] },
+    ]) expect(() => fila().preparar({ ...destino, rotas }, resumo, agora)).toThrow();
+    expect(() => fila().preparar({ ...rede, rotas: { ...rede.rotas, vitrines: [a] } }, completo, agora)).toThrow();
+    expect(() => fila().preparar(admin, { ...resumo, lojas: [{ ...loja, pausas: [{ ...pausa, semInformacao: true }] }] }, agora)).toThrow();
+  });
+
   it('explicita a cobertura consolidada e não converte lacunas em zero', () => {
     const html = fila().preparar(admin, resumo, agora).html;
     expect(html).toContain('Rede · 2 lojas');

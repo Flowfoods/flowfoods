@@ -14,7 +14,7 @@ import { HistoricoRecolhivel } from '../historico/historico-recolhivel';
 import Link from 'next/link';
 import { Printer } from 'lucide-react';
 import type { FichaNaTela } from '@/lib/erp/fichas';
-import { contaDaFicha, custoIncompleto, formatarFator, formatarRendimento, porUnidadeDeRendimento, quantidadeBruta, TIPOS_DE_FICHA } from '@/lib/erp/ficha-campos';
+import { contaDaFicha, custoIncompleto, formatarFator, formatarRendimento, motivoSemSubtotal, porUnidadeDeRendimento, quantidadeBruta, TIPOS_DE_FICHA } from '@/lib/erp/ficha-campos';
 import { COR } from '@/lib/erp/modulos';
 import { formatarFracao, formatarQuantidade, UNIDADES } from '@/lib/erp/unidades';
 import { PageHeader } from '../../ui/cabecalho';
@@ -98,6 +98,7 @@ export function TelaDetalheFicha({
   const rende = formatarRendimento(f.rendimentoMilesimos, f.unidadeRendimento, f.tipo);
   const por = porUnidadeDeRendimento(f.unidadeRendimento, f.tipo);
   const incompleto = f.custo ? custoIncompleto(f.custo) : false;
+  const semSubtotal = f.custo ? motivoSemSubtotal(f.custo) : null;
   const verCustos = f.verCustos;
   // O fator saiu da tela da ficha: só se fala de bruto quando algum item antigo ainda tem fator diferente de 1.
   const temFator = f.itens.some((i) => i.fatorCorrecaoMilesimos !== 1000);
@@ -188,7 +189,7 @@ export function TelaDetalheFicha({
                     <h2 className="text-[13px] font-semibold text-suave">Custo {por}</h2>
                     <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
                       <span className={`font-display text-[32px] font-bold leading-none tabular-nums ${incompleto ? 'text-atencao' : ''}`}>
-                        {formatarFracao(f.custo.porRendimento)}
+                        {semSubtotal ? '—' : formatarFracao(f.custo.porRendimento)}
                       </span>
                       {incompleto && <Selo tom="alerta">Custo incompleto</Selo>}
                     </div>
@@ -280,7 +281,7 @@ export function TelaDetalheFicha({
                         {p && (
                           <details className="group mt-1.5">
                             <summary className="cursor-pointer list-none text-[12px] text-suave underline-offset-4 hover:underline [&::-webkit-details-marker]:hidden">
-                              {p.custo ? (
+                              {p.custo && motivoSemSubtotal(p.custo) ? <>— {motivoSemSubtotal(p.custo)}</> : p.custo ? (
                                 <>
                                   De onde vem: {formatarFracao(p.custo.porRendimento)} por {UNIDADES[p.unidadeRendimento].sigla} ({formatarFracao(p.custo.total)} ÷{' '}
                                   {formatarQuantidade(p.rendimentoMilesimos, p.unidadeRendimento)})
@@ -298,7 +299,7 @@ export function TelaDetalheFicha({
                                     {x.fatorCorrecaoMilesimos !== 1000 ? ` (fator ${formatarFator(x.fatorCorrecaoMilesimos)})` : ''}
                                     {x.preparo ? ' · pré-preparo' : ''}
                                   </span>
-                                  {verCustos && <span className="tabular-nums">{x.custo ? formatarFracao(x.custo) : 'custo não informado'}</span>}
+                                  {verCustos && <span className="tabular-nums">{x.custo && !(x.preparo && x.custo.num === 0n && p.custo && custoIncompleto(p.custo)) ? formatarFracao(x.custo) : 'custo não informado'}</span>}
                                 </li>
                               ))}
                             </ul>
@@ -311,7 +312,7 @@ export function TelaDetalheFicha({
                       </td>
                       {verCustos && (
                         <td className="whitespace-nowrap py-2.5 pl-3 pr-4 text-right sm:pr-5">
-                          {i.custo ? <span className="text-texto">{formatarFracao(i.custo)}</span> : <Selo tom="alerta">Custo não informado</Selo>}
+                          {i.custo && !(p?.custo && motivoSemSubtotal(p.custo)) ? <span className="text-texto">{formatarFracao(i.custo)}</span> : <Selo tom="alerta">Custo não informado</Selo>}
                           {p?.custo && custoIncompleto(p.custo) && (
                             <span className="mt-1 block">
                               <Selo tom="alerta">Incompleto</Selo>
@@ -331,8 +332,8 @@ export function TelaDetalheFicha({
                   </th>
                   <td className="hidden sm:table-cell" />
                   <td className="whitespace-nowrap py-2 pl-3 pr-4 text-right font-semibold tabular-nums sm:pr-5">
-                    {formatarFracao(f.custo.total)}
-                    {incompleto && <span className="font-normal text-suave"> + custo não informado</span>}
+                    {semSubtotal ? '—' : formatarFracao(f.custo.total)}
+                    {!semSubtotal && incompleto && <span className="font-normal text-suave"> parcial</span>}
                   </td>
                 </tr>
               </tfoot>
@@ -347,6 +348,11 @@ export function TelaDetalheFicha({
             </p>
           </Painel>
 
+          {verCustos && f.tipo === 'PRATO' && canais === null && (
+            <Aviso tom="alerta" titulo="Confira os produtos de venda desta ficha.">
+              Há mais de um produto geral vinculado. O preço, a embalagem e o CMV por canal ficam pendentes.
+            </Aviso>
+          )}
           {canais && (
             <EtapaPrecos referencia={`${f.id}:${feito ?? ''}`}>
             <PrecoEMargemPorCanal
@@ -410,7 +416,7 @@ export function TelaDetalheFicha({
                       ) : (
                         <strong className="font-semibold">{f.insumoProduzido.nome}</strong>
                       )}
-                      {f.custo ? `, a ${formatarFracao(f.custo.porRendimento)} por ${UNIDADES[f.unidadeRendimento].sigla}` : ''}.
+                      {f.custo && !semSubtotal ? `, a ${formatarFracao(f.custo.porRendimento)} por ${UNIDADES[f.unidadeRendimento].sigla}` : ''}.
                     </>
                   ) : (
                     'Vira insumo na próxima vez que a ficha for salva.'

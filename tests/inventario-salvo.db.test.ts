@@ -1,9 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { JPG_LIMPO } from './erp-fotos-teste';
+import { registrarOcorrencia, revisarOcorrencias } from '@/lib/erp/ocorrencias-catalog';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { salvarVinculo } from '@/app/rodolfo/(painel)/integracoes/[slug]/catalogo/acoes';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
+import { prepararVinculos, salvarNaGrade } from '@/lib/erp/oferta-ficha-integrada';
 import { carregarRevisao, confirmarVinculo } from '@/lib/erp/vinculos-inventario';
 import { lerGradeCardapio } from '@/lib/integracoes/core/grade-cardapio';
 import { gravarInventario, lerInventarioSalvo, temInventarioSalvo } from '@/lib/integracoes/core/inventario-salvo';
@@ -172,6 +175,86 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     expect(await (await cenario()).ctx.cliente.detalheCatalogProducao.count()).toBe(0);
     await expect(ctx.cliente.detalheCatalogProducao.deleteMany({})).rejects.toThrow();
     expect((await lerInventarioSalvo(ctx, moduloId))?.dados.categorias[0].itens[0].id).toBe(item.id);
+    const grade = await lerGradeCardapio(ctx);
+    expect(grade.cobertura).toBe('itensEComplementos');
+    if (isolada) expect(grade.linhas[1]).toMatchObject({
+      pendente: true, nome: 'Item sem nome', ficha: null, financeiro: { preco: null },
+    });
+    expect(grade.linhas[0]).toMatchObject({ descricao: 'Descrição comercial', financeiro: { preco: 21.9, precoOriginal: 26.9 } });
+    expect(await prepararVinculos({ ...ctx, podeEscrever: false }, undefined, grade)).toBeNull();
+    const r = await prepararVinculos(ctx, undefined, grade);
+    expect(r?.decisoes).toHaveLength(1);
+    const linhaSelecionada = r!.decisoes[0];
+    expect(linhaSelecionada.oferta).toBe(grade.linhas[0].chave);
+    const base = { revisao: r!.revisao, chave: linhaSelecionada.chave, versao: 0 };
+    const criar = { ...base, acao: 'CRIAR', porcaoMg: 120000, composicao: 'Massa sintética', equivalenciaConferida: true };
+    const confirmar = (pedido: object) => salvarNaGrade(ctx, undefined, r!.vitrine, pedido);
+    expect((await salvarNaGrade(ctx, 'loja-errada', r!.vitrine, criar)).ok).toBe(false);
+    expect((await confirmar({ ...criar, porcaoMg: 0 })).ok).toBe(false);
+    expect((await confirmar({ ...criar, nomeInterno: 'Outro nome' })).ok).toBe(false);
+    if (isolada) {
+      // Cópia que veio do lado autorizado do servidor, jamais do formulário.
+      const fonte = { autorizacaoId, envelope: salvo.envelope, hostDeFotos: 'foto.example.invalid',
+        foto: { bytes: JPG_LIMPO, url: 'https://foto.example.invalid/pasta/prato.jpg',
+          sha256: createHash('sha256').update(JPG_LIMPO).digest('hex') } };
+      const previa = await revisarOcorrencias(ctx, moduloId, fonte);
+      const pedido = { ...criar, revisao: previa!.revisao };
+      expect((await confirmar({ ...criar, foto: fonte.foto })).ok).toBe(false);
+      expect((await registrarOcorrencia(ctx, moduloId, fonte, pedido)).ok).toBe(true);
+      expect((await registrarOcorrencia(ctx, moduloId, fonte, pedido)).ok).toBe(true);
+    } else {
+      expect((await confirmar(criar)).ok).toBe(true);
+      expect((await confirmar(criar)).ok).toBe(true);
+    }
+    expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
+    const ficha = await ctx.cliente.fichaTecnica.findFirstOrThrow({ include: { itens: true } });
+    expect(ficha).toMatchObject({ nome: 'Prato exemplo', descricao: 'Descrição comercial', itens: [] });
+    expect(await ctx.cliente.produtoVenda.count()).toBe(0);
+    const recarregada = await lerGradeCardapio(ctx);
+    expect(recarregada.linhas[0].ficha?.id).toBe(ficha.id);
+    expect(recarregada.linhas[0].fotoComercialPendente).toBe(!isolada);
+    if (isolada) expect(recarregada.linhas[0].miniaturaComercial).toMatch(/^data:image\/webp;base64,/);
+    const leitura = await lerGradeCardapio({ ...ctx, podeEscrever: false });
+    expect(leitura.linhas[0].ficha?.id).toBe(ficha.id);
+    expect(await prepararVinculos({ ...ctx, podeEscrever: false }, undefined, leitura)).toBeNull();
+    const proxima = await prepararVinculos(ctx, undefined, recarregada);
+    expect(recarregada.linhas[0].ficha?.id).toBe(ficha.id);
+    expect(proxima?.decisoes[0]).toMatchObject({ versao: 1, incompleta: true });
+    expect((await confirmar({ ...base, versao: 1, acao: 'REMOVER', motivo: 'Revisão de exemplo' })).ok).toBe(true);
+    const desvinculada = await lerGradeCardapio(ctx);
+    const revisao = await prepararVinculos(ctx, undefined, desvinculada);
+    expect(desvinculada.linhas[0].ficha).toBeNull();
+    expect((await confirmar({ ...criar, versao: 2 })).ok).toBe(false);
+    expect((await confirmar({ ...criar, acao: 'VINCULAR', versao: 2, fichaId: ficha.id,
+      fichaRevisao: revisao!.candidatas[0].fichaRevisao })).ok).toBe(true);
+    expect(await ctx.cliente.ocorrenciaCatalogFicha.count()).toBe(3);
+    const depois = (await lerGradeCardapio(ctx)).linhas[0];
+    expect(depois.fotoComercialPendente).toBe(!isolada);
+    expect(depois.miniaturaComercial).toBe(recarregada.linhas[0].miniaturaComercial);
+    if (isolada) {
+      const eventos = await ctx.cliente.ocorrenciaCatalogFicha.findMany({ orderBy: { versao: 'asc' }, select: { fotoHash: true } });
+      const sha = createHash('sha256').update(JPG_LIMPO).digest('hex');
+      expect(eventos.map(e => e.fotoHash)).toEqual([sha, null, sha]);
+      expect(ficha.fotoArquivo).toBeNull();
+      expect(JSON.stringify(depois)).not.toContain(Buffer.from(JPG_LIMPO).toString('base64'));
+    }
+    expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
+    await ctx.cliente.produtoVenda.create({ data: { parceiroId: alvo.parceiroId, nome: 'Produto de teste', fichaId: ficha.id } });
+    const central = async () => {
+      const t = await carregarRevisao(ctx, moduloId);
+      const resultado = await confirmarVinculo(ctx, moduloId, { revisao: t!.revisao, versao: 0,
+        chave: '0-0', confirmado: true, produto: 0 });
+      return { estado: t!.estados['0-0'], ...resultado };
+    };
+    expect(await central()).toMatchObject({ estado: { geridoNaOferta: true }, ok: false });
+    expect(await ctx.cliente.vinculoInventarioCatalog.count()).toBe(0);
+    expect((await confirmar({ ...base, versao: 3, acao: 'REMOVER', motivo: 'Devolver à Central' })).ok).toBe(true);
+    expect((await central()).ok).toBe(true);
+    expect((await confirmar({ ...criar, versao: 4, nomeInterno: 'Outra ficha', motivo: 'Teste de duplicação' })).ok).toBe(false);
+    expect(await ctx.cliente.fichaTecnica.count()).toBe(1);
+    expect(await ctx.cliente.ocorrenciaCatalogFicha.count()).toBe(4);
+    expect(await ctx.cliente.vinculoInventarioCatalog.count()).toBe(1);
+    expect(transporte).toHaveBeenCalledTimes(total + 1);
   }, 30_000);
 
   it('quatro vínculos resistem à ordem da V2 e identidade alterada não substitui o snapshot', async () => {

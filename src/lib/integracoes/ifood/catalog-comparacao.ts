@@ -32,6 +32,71 @@ export function imagemComparavel(valor: unknown, merchantId: string) {
   return imagem && mesmoSegmento(imagem.pasta, merchantId) ? imagem.caminho : valor;
 }
 
+// O diagnóstico só descreve a posição estrutural e a primeira causa de
+// recusa. Um UUID de pasta não comprova o titular da imagem nem do catálogo.
+const posicaoImagem = z.enum(['produto', 'extensao', 'outro']);
+export const diagnosticoDeImagem = z.union([
+  z.strictObject({
+    campo: z.literal('imagePath'), posicaoImagem, conflito: z.literal('pasta-imagem'),
+    causaImagem: z.enum(['pasta-inicial', 'pasta-intermediaria']),
+  }),
+  z.strictObject({
+    campo: z.literal('imagePath'), posicaoImagem, conflito: z.literal('formato-imagem'),
+    causaImagem: z.enum(['uuid-isolado', 'formato', 'caminho']),
+  }),
+]);
+
+function conflitoDaReferencia(valor: unknown, merchantId: string) {
+  const oficial = separarImagemOficial(valor);
+  const caminho = oficial?.caminho ?? valor;
+  if (typeof caminho !== 'string' || caminho.length > 2048
+    || (oficial && !uuid.safeParse(oficial.pasta).success)) return 'formato';
+  if ((caminho && !/^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$/.test(caminho))
+    || /(^|\/)\.{1,2}(\/|$)|\/\//.test(caminho)) return 'caminho';
+  const partes = caminho.split('/');
+  const divergente = (p: string) => uuid.safeParse(p).success && !mesmoSegmento(p, merchantId);
+  if (partes.length === 1) return divergente(caminho) ? 'uuid-isolado' : null;
+  const indice = partes.slice(0, -1).findIndex(divergente);
+  if (indice >= 0) return indice === 0 ? 'pasta-inicial' : 'pasta-intermediaria';
+  return null;
+}
+
+type NoImagem = 'lista' | 'linha' | z.infer<typeof posicaoImagem>;
+
+// Só a lista e as linhas já analisadas pelo esquema de inventário têm
+// products[] validado. Um campo com esse nome numa extensão não o simula.
+function filhoImagem(no: NoImagem, chave: string, valor: object): NoImagem {
+  // ProductDto só declara imagePath no próprio produto. Nem peso nem
+  // relações de grupos de opções possuem um campo de imagem no contrato.
+  if (no === 'extensao' || no === 'produto') return 'extensao';
+  if (Array.isArray(valor)) {
+    if ((no === 'lista' || no === 'linha') && chave === 'products') return 'produto';
+    if (no === 'lista' && chave === 'items') return 'linha';
+    if (['items', 'options', 'optionGroups', 'contextModifiers'].includes(chave)) return 'outro';
+  }
+  return chave === 'item' ? 'outro' : 'extensao';
+}
+
+// O leitor já limitou a profundidade. A classificação nunca seleciona ou
+// descarta ramos: inclusive na releitura, qualquer referência pode bloquear.
+export function conflitoDeImagem(dados: unknown, merchantId: string, no: NoImagem = 'outro'): z.infer<typeof diagnosticoDeImagem> | null {
+  if (!dados || typeof dados !== 'object') return null;
+  if (objeto(dados) && dados.imagePath != null) {
+    const causaImagem = conflitoDaReferencia(dados.imagePath, merchantId);
+    const posicaoImagem = no === 'produto' || no === 'extensao' ? no : 'outro';
+    if (causaImagem === 'pasta-inicial' || causaImagem === 'pasta-intermediaria') {
+      return { campo: 'imagePath', conflito: 'pasta-imagem', posicaoImagem, causaImagem };
+    }
+    if (causaImagem) return { campo: 'imagePath', conflito: 'formato-imagem', posicaoImagem, causaImagem };
+  }
+  for (const [chave, valor] of Object.entries(dados)) {
+    if (!valor || typeof valor !== 'object') continue;
+    const conflito = conflitoDeImagem(valor, merchantId, Array.isArray(dados) ? no : filhoImagem(no, chave, valor));
+    if (conflito) return conflito;
+  }
+  return null;
+}
+
 type Colecao = 'products' | 'optionGroups' | 'options';
 
 // A pendência só pode envolver um produto sem relações. Estes são os

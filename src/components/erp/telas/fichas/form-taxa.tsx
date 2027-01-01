@@ -9,8 +9,8 @@ import { FormularioComAcao } from '@/components/erp/ui/formulario-com-acao';
  */
 
 import Link from 'next/link';
-import { taxaACadaDezReais } from '@/lib/erp/canal-campos';
-import { formatarPontosBase, lerPontosBase } from '@/lib/erp/unidades';
+import { lerTaxaDoCanal, taxaACadaDezReais, taxaTotalBp } from '@/lib/erp/canal-campos';
+import { formatarPontosBase } from '@/lib/erp/unidades';
 import { BotaoEnviar } from '../../ui/botoes';
 import { AJUDA, CAMPO, Erro, ROTULO } from '../../ui/campos';
 import { classeDeBotao } from '../../ui/estilos';
@@ -40,9 +40,8 @@ export function FormTaxaDoIfood({
   const f = useConfiguracaoConfirmada(acao, versao, inicial);
   const { comissao, pagamento } = f.campos;
   const erros = f.erro?.erros ?? {};
-  const c = lerPontosBase(comissao || '');
-  const p = pagamento.trim() ? lerPontosBase(pagamento) : 0;
-  const total = c !== null && p !== null && comissao.trim() ? c + p : null;
+  const previa = lerTaxaDoCanal({ comissao, pagamento });
+  const total = previa.ok ? taxaTotalBp(previa.dados) : null;
   const campo = (id: 'comissao' | 'pagamento', rotulo: string, valor: string, aoMudar: (v: string) => void, ajuda: string) => (
     <div>
       <label htmlFor={`taxa-${id}`} className={ROTULO}>
@@ -54,6 +53,7 @@ export function FormTaxaDoIfood({
             id={`taxa-${id}`}
             name={id}
             inputMode="decimal"
+            required
             autoComplete="off"
             value={valor}
             onChange={(e) => aoMudar(e.target.value)}
@@ -77,16 +77,16 @@ export function FormTaxaDoIfood({
       {f.estado?.ok && !f.alterado && <p role="status" className="text-sm text-ok">{f.estado.mensagem}</p>}
       <fieldset disabled={!!bloqueio || f.pendente} className="grid gap-4 sm:grid-cols-2">
         {campo('comissao', 'Comissão do plano', comissao, v => f.mudar('comissao', v), 'O que o iFood fica de cada pedido pelo plano contratado.')}
-        {campo('pagamento', 'Pagamento online', pagamento, v => f.mudar('pagamento', v), 'Taxa sobre o pedido pago pelo app. Vazio = 0.')}
+        {campo('pagamento', 'Pagamento online', pagamento, v => f.mudar('pagamento', v), 'Taxa sobre o pedido pago pelo app. Se não houver cobrança, digite 0.')}
       </fieldset>
       <p className="rounded-[10px] border border-linha px-4 py-3 text-[13px] tabular-nums text-texto" aria-live="polite">
-        {total !== null && total < 10_000 ? (
+        {total !== null ? (
           <>
             <strong className="font-semibold">{formatarPontosBase(total)} do preço</strong> vão para o iFood: a cada R$ 10,00 de venda,{' '}
             {taxaACadaDezReais(total)}.
           </>
         ) : (
-          <span className="text-suave">Digite a comissão (e o pagamento online, se houver) para ver a conta.</span>
+          <span className="text-suave">Confira a comissão e o pagamento online para calcular a taxa total.</span>
         )}
       </p>
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">

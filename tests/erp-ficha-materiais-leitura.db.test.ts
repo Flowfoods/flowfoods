@@ -87,15 +87,15 @@ describe.skipIf(!URL_TESTE)('3C · DTO de edição e papel com materiais da mesm
   for (const modo of ['edição', 'operacional', 'financeira'] as const) it(`${modo}: escrita concorrente entre receita e materiais não mistura versões da leitura`, async () => {
     const c = await nova(), antes = (await obterFichaParaImpressao(c.a, c.r.id))!; let mudou = false;
     const durante = observarTransacao3c(c.a, tx => ({ ...tx, produtoVenda: new Proxy({ ...tx.produtoVenda }, { get(alvo, prop, receptor) {
-      if (prop !== 'findFirst') return Reflect.get(alvo, prop, receptor);
-      return async (...args: Parameters<typeof alvo.findFirst>) => {
+      if (prop !== 'findMany') return Reflect.get(alvo, prop, receptor);
+      return async (...args: Parameters<typeof alvo.findMany>) => {
         if (!mudou) {
           mudou = true;
           const r = await editarFichaUnificada(c.a, c.r.id, { ...receita3c(c, { descricao: 'Outra versão', itens: [{ insumoId: c.ids.ingrediente, quantidade: '20', unidade: 'un' }] }), versao: c.r.versao,
             materiais: { versao: c.r.versaoMateriais, linhas: c.linhas.map(l => ({ ...l, quantidade: '2' })) } }, { tipo: 'manter' }, 'Outra pessoa');
           expect(r).toMatchObject({ ok: true });
         }
-        return alvo.findFirst(...args);
+        return alvo.findMany(...args);
       };
     } }) }));
     consultas.length = 0;

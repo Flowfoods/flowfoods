@@ -78,6 +78,9 @@
 .gi-tabela thead { background: var(--gi-prata) }
 .gi-tabela button { text-align: left; min-width: 180px }
 .gi-tabela .gi-anel { flex: none; width: 52px; border-width: 3px }
+.gi-card .gi-anel[data-sem-foto=true] { width: min(70%, 104px); border-width: 4px }
+.gi-detalhe .gi-anel[data-sem-foto=true] { width: min(100%, 88px); border-width: 4px }
+.gi-tabela .gi-anel[data-sem-foto=true] { width: 40px }
 .gi-tabela .gi-estados { align-items: flex-start }
 .gi-tabela .gi-selo { display: inline-flex }
 @container grade (width > 940px) and (width <= 1320px) {

@@ -302,13 +302,6 @@ function areasConstruidas(base: string, nivel1: boolean): DefinicaoDeArea[] {
               permissao: 'fichas.ver',
             },
             {
-              href: `${base}/fichas/canais`,
-              rotulo: 'Precificação',
-              icone: 'canais',
-              subtitulo: 'Loja, delivery e iFood: o que entra no custo de cada um',
-              permissao: 'precos.ver',
-            },
-            {
               href: `${base}/fichas/integrado`,
               rotulo: 'Cardápio integrado',
               icone: 'categorias',
@@ -334,6 +327,14 @@ function areasConstruidas(base: string, nivel1: boolean): DefinicaoDeArea[] {
               permissao: 'integracao.ver',
               tambem: ['fichas.ver', 'precos.ver'],
               modulo: 'integracao',
+            },
+            // Novas telas do Cardápio entram acima. Precificação fecha o menu nos dois níveis.
+            {
+              href: `${base}/fichas/canais`,
+              rotulo: 'Precificação',
+              icone: 'canais',
+              subtitulo: 'Loja, delivery e iFood: o que entra no custo de cada um',
+              permissao: 'precos.ver',
             },
           ],
         },

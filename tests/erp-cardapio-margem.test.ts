@@ -1,0 +1,167 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { calcularMargem, compararMargem, type FonteMargem, type VendaMargem } from '@/lib/erp/cardapio-margem';
+import { calcularMatriz, cortesClassicos, periodoAnterior, type LinhaEngenharia } from '@/lib/erp/cardapio-engenharia';
+import { ContaMargem, DemonstracaoMargem } from '@/components/erp/telas/fichas/margem';
+import { CadastroEngenharia, recortarFichasEngenharia } from '@/components/erp/telas/fichas/engenharia-cadastro';
+import Parceiro from '@/app/erp/fichas/engenharia/page';
+import Suporte from '@/app/rodolfo/(painel)/erp/[slug]/fichas/engenharia/page';
+
+const acesso = vi.hoisted(() => ({
+  negado: '', liberado: true, lerVisao: vi.fn(async () => ({ visao: { tipo: 'rede' } })),
+}));
+vi.mock('@/lib/erp/contexto', () => {
+  const obter = async () => ({ cliente: {}, parceiro: { nome: 'Rede', slug: 'teste' } });
+  const verificar = (_: unknown, permissao: string) => {
+    if (acesso.negado === permissao) throw new Error('Negado ' + permissao);
+  };
+  return { exigirParceiroDaSessao: obter, exigirParceiro: obter, exigirPermissaoNaPagina: verificar,
+    exigirPermissao: verificar, visaoDaRequisicao: acesso.lerVisao };
+});
+vi.mock('@/lib/erp/liberacao', () => ({ moduloLiberado: async () => acesso.liberado }));
+vi.mock('@/components/erp/telas/fichas/engenharia-pagina', () => ({ PaginaEngenharia: vi.fn() }));
+
+describe('C7 e V5 · proteção das duas rotas', () => {
+  const props = { params: Promise.resolve({ slug: 'teste' }), searchParams: Promise.resolve({ analise: 'margem' }) };
+  it.each(['fichas.ver', 'integracao.ver', 'precos.ver'])('impede consulta sem %s', async negado => {
+    acesso.lerVisao.mockClear();
+    acesso.negado = negado;
+    await expect(Parceiro(props)).rejects.toThrow('Negado ' + negado);
+    await expect(Suporte(props)).rejects.toThrow('Negado ' + negado);
+    expect(acesso.lerVisao).not.toHaveBeenCalled();
+  });
+  it('preserva bloqueio por módulo e navegação do parceiro e suporte quando liberados', async () => {
+    acesso.negado = '';
+    acesso.liberado = false;
+    acesso.lerVisao.mockClear();
+    await expect(Parceiro(props)).rejects.toThrow('NEXT_REDIRECT');
+    expect(acesso.lerVisao).not.toHaveBeenCalled();
+    acesso.liberado = true;
+    expect((await Parceiro(props)).props).toMatchObject({ base: '/erp/fichas', consulta: { analise: 'margem' } });
+    expect((await Suporte(props)).props).toMatchObject({ base: '/rodolfo/erp/teste/fichas', consulta: { analise: 'margem' } });
+  });
+});
+
+const periodo = { de: '2026-12-01', ate: '2026-12-30' };
+const escopo = { parceiroId: 'teste', vitrines: ['A', 'B'], periodo };
+const meta = { metaBp: 3200, atencaoBp: 3000, dependenciaBp: 6000 };
+const item: VendaMargem = {
+  nome: 'Produto A', produtoId: 'a', pedido: 'p', linha: 'a', dia: periodo.de, vitrine: 'A', situacao: 'CONCLUIDA',
+  unidades: 3, bruto: 12000, loja: 1200, subsidio: 600, custo: 4500, taxas: 2700, taxasSemPromocao: 3000,
+  campanha: { id: '1', nome: 'Campanha de laboratório' }, versaoFicha: 'v1',
+};
+const outra = { ...item, vitrine: 'B', campanha: { id: '2', nome: 'Fim de semana' }, loja: 1800, subsidio: 300, taxas: 2550 };
+const sem = { ...item, linha: 'b', campanha: null, loja: 0, subsidio: 0, taxas: 3000 };
+const fonte: FonteMargem = {
+  ...escopo, origem: 'IFOOD_ORDER_EVENTS_FINANCIAL', cobertura: 'COMPLETA', conciliada: true, cupomCarrinho: 120, entrega: 450,
+  vendas: [item, outra, sem, { ...item, linha: 'c', situacao: 'CANCELADA' }],
+};
+const resultado = () => calcularMargem(escopo, fonte, meta)!;
+
+describe('V5 · mercadoria conciliada de laboratório', () => {
+  it('reconcilia as parcelas sem duplicar o desconto ou abater subsídio, cupom geral ou frete', () => {
+    const r = resultado();
+    expect(r).toMatchObject({ receita: 33000, receitaCom: 21000, receitaSem: 12000, unidades: 9, unidadesCom: 6, unidadesSem: 3,
+      bruto: 24000, loja: 3000, subsidio: 900, parteLoja: 12.5, parteIfood: 3.75, custo: 9000, taxas: 5250,
+      contribuicao: 6750, referencia: 9000, extras: 2, faixa: 'Na meta', cupomCarrinho: 120, entrega: 450 });
+    expect(r.participacaoCom).toBeCloseTo(63.63636);
+    expect(r.dependencia).toBeCloseTo(66.66667);
+    expect(r.altaDependencia).toBe(true);
+    expect(r.parteDescontoLoja).toBeCloseTo(76.92308);
+    expect(r.parteDescontoIfood).toBeCloseTo(23.07692);
+    expect(r.margem).toBeCloseTo(32.142857);
+    expect(r.cmvAntes).toBe(37.5);
+    expect(r.cmvDepois).toBeCloseTo(42.857);
+    expect(r.produtos[0].campanhas.map(c => [c.contribuicao, c.faixa])).toEqual([[3600, 'Na meta'], [3150, 'Atenção']]);
+    expect(r.produtos[0].campanhas[1].extras).toBe(2);
+  });
+  it.each([null, { ...fonte, conciliada: false }, { ...fonte, cobertura: 'PARCIAL' as const },
+    { ...fonte, vitrines: ['A'] }, { ...fonte, parceiroId: 'outra' }, { ...fonte, vendas: [item, item] },
+    { ...fonte, vendas: [{ ...item, dia: '2026-12-31' }] }, { ...fonte, vendas: [{ ...item, subsidio: null }] },
+    { ...fonte, vendas: [{ ...item, bruto: 100 }] }, { ...fonte, vendas: [{ ...item, campanha: null }] },
+  ])('não aceita origem incompleta, identidade duplicada ou parcelas sem atribuição %#', f => {
+    expect(calcularMargem(escopo, f, meta)).toBeNull();
+  });
+  it.each([{ taxas: null }, { custo: null }, { versaoFicha: null }])('mantém receita e suspende margem sem base %#', campo => {
+    expect(calcularMargem(escopo, { ...fonte, vendas: [{ ...item, ...campo }] }, meta))
+      .toMatchObject({ receita: 10800, contribuicao: null, margem: null, extras: null, faixa: 'Sem dados' });
+  });
+  it.each([8100, 9000])('não inventa equilíbrio com margem não positiva, custo %i', custo => {
+    expect(calcularMargem(escopo, { ...fonte, vendas: [{ ...item, custo }] }, meta))
+      .toMatchObject({ extras: null, faixa: 'Crítico' });
+  });
+  it('separa ausência, venda sem promoção e período completo sem vendas', () => {
+    expect(calcularMargem(escopo, { ...fonte, vendas: [sem] }, meta)).toMatchObject({
+      receita: 12000, receitaCom: 0, margem: null, extras: null, dependencia: 0,
+    });
+    expect(calcularMargem(escopo, { ...fonte, vendas: [] }, meta)).toMatchObject({
+      unidades: 0, receita: 0, dependencia: null, margem: null, participacaoSem: null,
+    });
+    expect(calcularMargem(escopo, fonte, null)?.faixa).toBe('Sem dados');
+    expect(() => calcularMargem(escopo, fonte, { metaBp: 3000, atencaoBp: 3000 })).toThrow();
+  });
+  it('exige mesma duração e recorte sem sobreposição', () => {
+    const anterior = { ...fonte, periodo: { de: '2026-11-01', ate: '2026-11-30' }, vendas: [{ ...item, dia: '2026-11-02' }] };
+    expect(compararMargem(escopo, anterior, meta)?.receita).toBe(10800);
+    expect(compararMargem(escopo, fonte, meta)).toBeNull();
+    expect(compararMargem(escopo, { ...anterior, vitrines: ['B'] }, meta)).toBeNull();
+    expect(compararMargem(escopo, { ...anterior, periodo: { ...anterior.periodo, de: '2026-11-02' } }, meta)).toBeNull();
+  });
+  it('mantém a conta por produto coerente com cartões e campanhas', () => {
+    const atual = resultado();
+    const cards = renderToStaticMarkup(createElement(DemonstracaoMargem, { atual, anterior: null }));
+    const detalhe = renderToStaticMarkup(createElement(ContaMargem, { produto: atual.produtos[0] }));
+    for (const s of ['67,50', '32,1%', '30,00', '9,00', 'Na meta']) {
+      expect(cards).toContain(s);
+      expect(detalhe).toContain(s);
+    }
+    expect(cards).toContain('Alta dependência');
+    expect(detalhe).toContain('8 unidades promocionais, 2 a mais');
+    expect(detalhe).toContain('Fim de semana');
+    expect(detalhe).toContain('Campanha de laboratório');
+  });
+});
+
+describe('C7 · cadastro da rede e simulação desacoplada', () => {
+  const ficha = { id: 'f1', nome: 'Pão', foto: null, preco: 'R$ 4,00', custo: 'R$ 1,20', cmv: '30,0%',
+    faixa: 'confortavel' as const, setor: { id: '1', nome: 'Alimentos' }, subsetor: { id: '2', nome: 'Assados' } };
+  const fichas = [ficha, { ...ficha, id: 'f2', nome: 'Suco', setor: null, subsetor: null, cmv: null, faixa: 'semDados' as const }];
+  it.each([true, false])('não cria classificação, faturamento ou margem na rota sem C10, margem = %s', margem => {
+    const html = renderToStaticMarkup(createElement(CadastroEngenharia, { base: '/erp/fichas', fichas, margem,
+      empresa: 'Loja de teste', recorte: 'Rede', periodo, parcial: false }));
+    expect(html).toContain('Aguardando dados do iFood');
+    expect(html).toContain('C10');
+    expect(html).toContain('30,0%');
+    expect(html).toContain('href="/erp/fichas/f1"');
+    expect(html).toContain('Abrir ficha de Pão');
+    expect(html).toContain('>Filtro</button>');
+    expect(html).not.toMatch(/Dados ilustrativos|R\$\s?0,00|NaN|Infinity|eng-bolha/);
+    if (margem) expect(html.match(/Aguardando dados do iFood/g)).toHaveLength(7);
+    else expect(html.match(/aria-label="Entender /g)).toHaveLength(4);
+  });
+  it('filtra por termo, setor, subsetor e CMV da ficha', () => {
+    const filtro = { periodo, setor: '1', subsetor: '2', faixa: 'confortavel' };
+    expect(recortarFichasEngenharia(fichas, 'pao', filtro)).toEqual([ficha]);
+    expect(recortarFichasEngenharia(fichas, 'Suco', filtro)).toEqual([]);
+    expect(recortarFichasEngenharia(fichas, '', { ...filtro, faixa: 'semDados' })).toEqual([]);
+  });
+  it('ajusta a participação média sem mover a régua por item, ignora cancelamentos e isola custo incompleto', () => {
+    const linhas: LinhaEngenharia[] = [[40, 1200], [30, 700], [20, 1600], [10, 500]].map(([unidades, contribuicao], i) => ({
+      id: String(i), itemId: String(i), nome: 'Produto ' + i, rede: 'Rede', vitrine: i % 2 ? 'A' : 'B', loja: 'L',
+      setor: i < 2 ? 'Bebidas' : 'Pratos', subsetor: 'Dia', turno: 'Almoço', dia: periodo.de, canal: 'IFOOD',
+      versaoFicha: 'v1', unidades, preco: contribuicao + 500, custo: 400, taxa: 100, farol: null, base: 'REALIZADA',
+    }));
+    const vendas: LinhaEngenharia[] = [...linhas, { ...linhas[1], id: 'x', situacao: 'CANCELADA' },
+      { ...linhas[0], id: 'y', itemId: 'y', fichaIncompleta: true }];
+    const filtro = { popularidadeBp: 9000, itemId: ['0'] };
+    const m = calcularMatriz(vendas, filtro);
+    expect(m.total).toBe(100);
+    expect(m.pendentes.map(p => p.itemId)).toEqual(['y']);
+    expect(m.pontos.map(p => p.grupo)).toEqual(['Estrelas', 'Cavalos de batalha', 'Quebra-cabeças', 'Abacaxis']);
+    expect(cortesClassicos(m.pontos, filtro.popularidadeBp)).toEqual({ mixBp: 2250, contribuicao: 1060 });
+    expect(calcularMatriz(vendas, { setor: ['Bebidas'], vitrine: ['B'] }).total).toBe(40);
+    expect(periodoAnterior(vendas, vendas.map(l => ({ ...l, dia: '2026-11-01' })), filtro).total).toBe(100);
+    expect(() => calcularMatriz(vendas, { popularidadeBp: -1 })).toThrow();
+  });
+});

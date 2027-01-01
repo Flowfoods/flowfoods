@@ -1,4 +1,5 @@
 import { CANAIS } from '@/lib/erp/canal-campos';
+import { formatarData } from '@/lib/erp/compra-campos';
 import { STATUS_DO_CMV } from '@/lib/erp/cmv-produto-campos';
 import { valorDoFiltroDaFaixaDoCmv } from '@/lib/erp/cmv-faixas-campos';
 import { lerFiltrosDeFicha, queryDosFiltrosDeFicha, TIPOS_DE_FICHA, valorDoFiltroDoCmv, type FiltrosDeFicha } from '@/lib/erp/ficha-campos';
@@ -29,6 +30,7 @@ export function resumirFiltrosAplicados(base: string, f: FiltrosDeFicha, classif
     return `${item.registro.nome}${arquivada ? ' (arquivada)' : ''}`;
   };
   if (f.q) adicionar('q', `Busca: “${f.q}”`, { q: '' });
+  if (f.periodoVendas) adicionar('periodoVendas', `Vendas de ${formatarData(f.periodoVendas.de)} a ${formatarData(f.periodoVendas.ate)}`, { periodoVendas: undefined });
   if (f.secao) adicionar('secao', f.secao === 'sem' ? 'Sem seção' : `Seção: ${nome('secao', f.secao)}`, { secao: null, subsecao: null });
   if (f.subsecao) adicionar('subsecao', f.subsecao === 'sem' ? 'Sem subseção' : `Subseção: ${nome('subsecao', f.subsecao)}`, { subsecao: null });
   if (f.tipo) adicionar('tipo', `Tipo: ${TIPOS_DE_FICHA[f.tipo]}`, { tipo: null });

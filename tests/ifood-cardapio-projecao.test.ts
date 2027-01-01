@@ -58,6 +58,32 @@ const antigo = {
 };
 
 describe('Grade em leitura · venda por contexto', () => {
+  it.each([
+    id(2) + '/privada.jpg', 'outra/' + id(2) + '/privada.jpg',
+    'https://static-images.ifood.com.br/pratos/' + id(2) + '/privada.jpg',
+    'https://imagens.invalid/privada.jpg', 'pasta/privada.jpg?senha=teste', '../privada.jpg',
+  ])('recusa referência incompatível também ao reler a captura V2 (%#)', imagePath => {
+    for (const local of ['produto', 'complemento', 'extensão']) {
+      const envelope = exemplo();
+      const detalhe = envelope.categorias[0].detalhes[0];
+      if (local === 'extensão') Object.assign(detalhe, { adicional: [{ imagePath }] });
+      else Object.assign(detalhe.products[local === 'produto' ? 0 : 1], { imagePath });
+      expect(() => lerProjecaoCardapio(origem, envelope)).toThrow(ErroContratoCatalog);
+    }
+  });
+
+  it('mantém o caminho original e o preço comercial ao reler a foto da loja', () => {
+    const envelope = exemplo();
+    const imagePath = 'https://static-images.ifood.com.br/pratos/' + origem.merchantId + '/Prato.JPG';
+    Object.assign(envelope.categorias[0].detalhes[0].products[0], { imagePath });
+    const copia = structuredClone(envelope);
+    const leitura = lerProjecaoCardapio(origem, envelope);
+    expect(envelope).toEqual(copia);
+    expect(leitura).toMatchObject({ versao: 2, ofertas: expect.arrayContaining([
+      expect.objectContaining({ imagem: imagePath, preco: 19.9, original: 24.9, contexto: 'DEFAULT' }),
+    ]) });
+  });
+
   const projetar = (financeiro = true) => linhasDaProjecao(lerProjecaoCardapio(origem, exemplo()), 'vitrine', financeiro);
   it('lista os 4 contextos e os 6 complementos com identidade própria e sem dados internos', () => {
     const linhas = projetar();

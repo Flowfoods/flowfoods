@@ -15,7 +15,8 @@ import { acaoBuscarClassificacao, acaoGerirClassificacao } from './actions';
 import { Aviso } from '@/components/erp/ui/superficies';
 import { AvisoDaListaDeFichas } from '@/components/erp/telas/fichas/aviso-da-lista';
 import { PainelDeSaude } from '@/components/erp/telas/fichas/saude';
-import { saudeDoCardapio } from '@/lib/erp/saude-do-cardapio';
+import { ultimosTrintaDiasFechados } from '@/lib/erp/ficha-vendas';
+import { ResultadosDasFichas } from '@/components/erp/telas/fichas/resultados';
 import { COOKIE_SAUDE, chaveDaPessoaNaSaude, saudeAbertaPara } from '@/lib/erp/saude-preferencia';
 import { cookies } from 'next/headers';
 
@@ -33,13 +34,13 @@ export default async function ParceiroFichasPage(
   exigirPermissao(ctx, 'fichas.ver');
   const base = `/rodolfo/erp/${ctx.parceiro.slug}/fichas`;
   const [pagina, { visao }, lojasComOfertas] = await Promise.all([
-    listarFichas(ctx.cliente, lerFiltrosDeFicha(searchParams), { verPrecos: true }), visaoDaRequisicao(ctx),
+    listarFichas(ctx.cliente, lerFiltrosDeFicha(searchParams), { verPrecos: true, comSaude: true }), visaoDaRequisicao(ctx),
     ctx.parceiro.homologacaoDeIntegracao ? listarLojasOfertasFicha(ctx.cliente, ctx.alcance) : [],
   ]);
   const filtros = pagina.filtros;
   const de = queryDosFiltrosDeFicha(filtros);
   const classificacao = await carregarClassificacaoDosFiltros(acaoBuscarClassificacao.bind(null, ctx.parceiro.slug), filtros.secao, filtros.subsecao);
-  const saude = !temFiltroDeFicha(filtros) && pagina.pagina === 1 ? await saudeDoCardapio(ctx.cliente) : null;
+  const saude = !temFiltroDeFicha(filtros) && pagina.pagina === 1 ? pagina.saude : null;
   // Decisão 548: a Saúde chega aberta ou fechada como ESTA pessoa a deixou neste aparelho (cookie lido no servidor).
   const pessoa = `barney:${ctx.sessao.userId}`;
   const saudeAberta = saude ? saudeAbertaPara((await cookies()).get(COOKIE_SAUDE)?.value, pessoa) : false;
@@ -53,10 +54,12 @@ export default async function ParceiroFichasPage(
         de={de}
         temCatalogoIfood={lojasComOfertas.length > 0}
       >
-        <FiltrosDasFichas key={de} base={base} filtros={filtros} classificacao={{ ...classificacao, gerir: ctx.bloqueio ? undefined : acaoGerirClassificacao.bind(null, ctx.parceiro.slug) }} />
+        <FiltrosDasFichas key={de} base={base} filtros={filtros} periodoPadrao={ultimosTrintaDiasFechados()}
+          classificacao={{ ...classificacao, gerir: ctx.bloqueio ? undefined : acaoGerirClassificacao.bind(null, ctx.parceiro.slug) }} />
       </CabecalhoDasFichas>
       <AvisoDaListaDeFichas cliente={ctx.cliente} base={base} filtros={filtros} feito={searchParams.feito} referencia={searchParams.ref} />
       {pagina.avisoFiltro && <Aviso tom="alerta" titulo={pagina.avisoFiltro} />}
+      <ResultadosDasFichas base={base} filtros={filtros} saude={pagina.saude ?? null} />
       {saude && (
         <PainelDeSaude
           saude={saude}

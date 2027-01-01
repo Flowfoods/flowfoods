@@ -62,6 +62,7 @@ function Filtros({ linhas, referencia, selecao, aplicar }: {
       const filtro: Recorte = { de: String(f.get('de')), ate: String(f.get('ate')) };
       if (filtro.de && filtro.ate && filtro.de > filtro.ate) return setErro('Confira as datas do período.');
       for (const c of dimensoes) filtro[c] = f.getAll(c).map(String);
+      if (!personalizar) filtro.popularidadeBp = Math.round(Number(f.get('popularidade')) * 100);
       confirmar({ filtro, cortes: personalizar ? {
         mixBp: Math.round(Number(f.get('mix')) * 100),
         contribuicao: Math.round(Number(f.get('margem')) * 100),
@@ -72,7 +73,9 @@ function Filtros({ linhas, referencia, selecao, aplicar }: {
         <input type="checkbox" className={MARCAR} checked={personalizar} onChange={e => alterar(e.target.checked)}/>
         Personalizar cortes
       </label>
-      <p className="text-sm text-suave">No método clássico, a referência é 70% da participação média dos produtos elegíveis e a contribuição média ponderada pelas unidades vendidas.</p>
+      <p className="text-sm text-suave">O método clássico usa 70% da participação média como ponto de partida. A contribuição média é ponderada pelas unidades vendidas.</p>
+      {!personalizar && <label>Popularidade mínima (% da média)<input className={campo} name="popularidade" type="number"
+        min={0} max={100} step="0.01" required defaultValue={paraCampo(selecao.filtro.popularidadeBp ?? 7000)} /></label>}
       {personalizar && <p className="text-sm text-suave">Ao aplicar, valem os números digitados, com até duas casas decimais. Isso pode mudar o quadrante de produtos no limite.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <label>Mix mínimo (%)<input className={campo} name="mix" type="number" required min={0} max={100} step="0.01" disabled={!personalizar} defaultValue={valores ? paraCampo(valores.mixBp) : ''} /></label>
@@ -344,15 +347,17 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
   </>;
   const { filtro, cortes: alternativos } = recorte ?? { filtro: {} as Recorte, cortes: dados.cortes };
   const { pontos, pendentes, total } = calcularMatriz(dados.atual, filtro, alternativos);
-  const cortes = alternativos ?? cortesClassicos(pontos);
+  const cortes = alternativos ?? cortesClassicos(pontos, filtro.popularidadeBp);
   const metodo = alternativos ? 'Cortes personalizados' : 'Método clássico';
   const anterior = periodoAnterior(dados.atual, dados.anterior, filtro, alternativos);
   const visiveis = pontos.filter(p => (!filtro.itemId?.length || filtro.itemId.includes(p.itemId))
     && (!termo || normalizar(p.nome).includes(termo)));
   const aberto = guia === null && (largo || tocou) ? visiveis.find(p => p.itemId === id) : undefined;
   const previos = new Map(anterior.pontos.map(p => [p.itemId, p]));
-  const semVendas = pendentes.filter(p => p.motivo === 'Sem vendas no período').length;
-  const faltantes = pendentes.length - semVendas;
+  const excluidos = pendentes.filter(p => (!filtro.itemId?.length || filtro.itemId.includes(p.itemId))
+    && (!termo || normalizar(p.nome).includes(termo)));
+  const semVendas = excluidos.filter(p => p.motivo === 'Sem vendas no período').length;
+  const faltantes = excluidos.length - semVendas;
   const parcial = dados.coberturaAnterior === 'PARCIAL';
   const motivo = parcial ? 'Cobertura incompleta no período anterior.' : anterior.aviso ?? (!anterior.total ? 'Faltam vendas elegíveis no período anterior.'
     : !visiveis.some(p => previos.has(p.itemId)) ? 'Não há produtos com dados válidos nos dois períodos.' : null);
@@ -404,7 +409,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
           </div>
           <button type="submit" className={classeDeBotao('secundario', 'min-h-11 !whitespace-normal sm:!min-h-11')}>Buscar</button>
         </form>
-        <BotaoFiltro id={dialogoId}>
+        <BotaoFiltro id={dialogoId} contornado>
           <Filtros linhas={dados.atual} referencia={cortes} selecao={{ filtro, cortes: alternativos }} aplicar={s => {
             setRecorte(s); setId(null); setTocou(false); setFicha(false); setGuia(null);
             if (!Object.keys(s.filtro).length) { setBusca(''); setTermo(''); }
@@ -418,18 +423,8 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       </div>
     </PageHeader>
     {motivo && <div id={motivoId} className="mb-3"><Aviso titulo="Comparação indisponível">{motivo}</Aviso></div>}
-    <div className="eng-categorias">{grupos.map((grupo, i) => {
-      const Icone = icones[i];
-      const n = pontos.filter(p => p.grupo === grupo).length;
-      const quantidade = total === null ? 'Pendente' : n + (n === 1 ? ' item' : ' itens');
-      return <button type="button" key={grupo} data-quadrante={i} aria-haspopup="dialog"
-        aria-label={'Entender ' + grupo + ' · ' + quantidade + ' · ' + orientacao[i].acao}
-        aria-expanded={guia === i} aria-controls={guia === i ? guiaId : undefined}
-        onClick={e => { origemGuia.current = e.currentTarget; setTocou(false); setGuia(i); }}>
-        <Icone aria-hidden/><span><strong>{grupo}</strong><small>{orientacao[i].acao}</small></span>
-        <b>{total === null ? '—' : n}</b><Info aria-hidden/>
-      </button>;
-    })}</div>
+    <Cartoes pontos={pontos} total={total} guia={guia} guiaId={guiaId}
+      abrir={(i, botao) => { origemGuia.current = botao; setTocou(false); setGuia(i); }}/>
     {(!largo || !visiveis.length) && ajuda}
     {!visiveis.length || !cortes ? <Aviso titulo={total === 0 ? 'Nenhuma venda no período' : pontos.length
       ? 'Nenhum produto encontrado.' : 'Sem produtos elegíveis neste recorte.'} /> :
@@ -440,10 +435,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
           {largo && ajuda && <aside>{ajuda}</aside>}
           {largo && aberto && <aside ref={painel} tabIndex={-1} aria-label={'Detalhe de ' + aberto.nome}>{detalhes}</aside>}
         </div>
-        <div className="eng-legenda"><strong>Farol CMV</strong>
-          {[...FAIXAS_DO_CMV, ...pontos.some(p => !APRESENTACAO_DA_FAIXA[p.faixa].cor) ? ['semDados' as const] : []].map(f =>
-            <span key={f} style={anel(APRESENTACAO_DA_FAIXA[f].cor)}><i />{APRESENTACAO_DA_FAIXA[f].rotulo}</span>)}
-        </div>
+        <Legenda pontos={pontos} />
       </div>}
     <div className="eng-base">
       <button type="button" aria-expanded={pendencias} aria-controls={pendentesId} onClick={() => setPendencias(!pendencias)}>
@@ -453,7 +445,7 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       <p role="status">{total === null ? 'Cobertura pendente' : total + ' unidades elegíveis'} · Lista · {visiveis.length} de {pontos.length} produtos</p>
     </div>
     <div id={pendentesId} hidden={!pendencias} className="eng-pendencias">
-      {pendentes.length ? pendentes.map(p => <p key={p.itemId}>{p.nome} · {p.motivo}</p>) : total === null ? 'Cobertura pendente neste recorte.' : 'Todos os produtos têm dados suficientes.'}
+      {excluidos.length ? excluidos.map(p => <p key={p.itemId}>{p.nome} · {p.motivo}</p>) : total === null ? 'Cobertura pendente neste recorte.' : 'Nenhuma pendência na seleção.'}
     </div>
     {!!visiveis.length && <div className="eng-tabela">
       <table aria-label="Indicadores dos produtos">
@@ -480,4 +472,58 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
       {aberto && (ficha ? <FichaIlustrativa ponto={aberto} antes={antes} /> : detalhes)}
     </Dialogo>
   </div>;
+}
+
+function Cartoes({ pontos, total, guia, guiaId, abrir }: {
+  pontos: Ponto[]; total: number | null; guia: number | null; guiaId: string;
+  abrir: (i: number, botao: HTMLButtonElement) => void;
+}) {
+  return <div className="eng-categorias">{grupos.map((grupo, i) => {
+      const Icone = icones[i];
+      const n = pontos.filter(p => p.grupo === grupo).length;
+      const quantidade = total === null ? 'Pendente' : n + (n === 1 ? ' item' : ' itens');
+      return <button type="button" key={grupo} data-quadrante={i} aria-haspopup="dialog"
+        aria-label={'Entender ' + grupo + ' · ' + quantidade + ' · ' + orientacao[i].acao}
+        aria-expanded={guia === i} aria-controls={guia === i ? guiaId : undefined}
+        onClick={e => abrir(i, e.currentTarget)}>
+        <Icone aria-hidden/><span><strong>{grupo}</strong><small>{orientacao[i].acao}</small></span>
+        <b>{total === null ? '—' : n}</b><Info aria-hidden/>
+      </button>;
+    })}</div>;
+}
+
+function Legenda({ pontos }: { pontos: Ponto[] }) {
+  const semDados = !pontos.length || pontos.some(p => !APRESENTACAO_DA_FAIXA[p.faixa].cor);
+  return <div className="eng-legenda"><strong>Farol CMV</strong>
+    {[...FAIXAS_DO_CMV, ...(semDados ? ['semDados' as const] : [])].map(f =>
+      <span key={f} style={anel(APRESENTACAO_DA_FAIXA[f].cor)}><i />{APRESENTACAO_DA_FAIXA[f].rotulo}</span>)}
+  </div>;
+}
+
+export function MatrizEmEspera() {
+  const [guia, setGuia] = useState<number | null>(null);
+  const origem = useRef<HTMLButtonElement>(null);
+  const painel = useId();
+  return <>
+    <Cartoes pontos={[]} total={null} guia={guia} guiaId={painel} abrir={(i, botao) => {
+      origem.current = botao;
+      setGuia(i);
+    }}/>
+    {guia !== null && <Orientacao ativo={guia} cortes={null} largo={false} origem={origem} painel={painel}
+      voltar={() => setGuia(null)}/>}
+    <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="eng-painel">
+        <div className="grid min-h-56 place-content-center rounded-xl border border-dashed border-linha-forte p-5 text-center text-sm text-suave">
+          <strong className="text-base text-texto">Aguardando dados do iFood</strong>
+          <p>Sem vendas por item, a popularidade e a contribuição por unidade ficam pendentes.</p>
+        </div>
+        <Legenda pontos={[]}/>
+      </div>
+      <aside className="eng-guia">
+        <h2>Como funciona a análise</h2>
+        <p className="text-sm">Os quadrantes comparam a participação nas unidades vendidas e a contribuição média por unidade, descontados o custo físico e as taxas.</p>
+        <p className="mt-3 text-sm text-suave">Os cortes usam 70% da participação média e a contribuição ponderada pelas unidades. O farol de CMV da ficha é independente.</p>
+      </aside>
+    </div>
+  </>;
 }
