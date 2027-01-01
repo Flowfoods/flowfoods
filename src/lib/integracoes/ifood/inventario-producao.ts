@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel } from './catalog-comparacao';
+import { componenteComparavel, mesmoSegmento } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import {
   chamadaDaListagemCategoriasCatalog, conferirCatalogos, ErroContratoCatalog, segmentoCatalog,
@@ -50,12 +50,24 @@ export const conflitoDaListagem = z.strictObject({
     'productId', 'name', 'status', 'externalCode', 'price', 'value', 'originalValue', 'index', 'description',
     'min', 'max', 'type', 'optionGroupType', 'optionContextId', 'parentOptionId', 'imagePath', 'optionIds']),
   conflito: z.enum(['item', 'canal', 'produto', 'componente-repetido', 'sem-pendencia-compativel',
-    'produto-em-uso', 'segunda-divergencia', 'numero-de-copias', 'numero-de-vendas', 'venda-pendente', 'produto-em-opcao', 'lista-detalhe']),
+    'produto-em-uso', 'segunda-divergencia', 'numero-de-copias', 'numero-de-vendas', 'venda-pendente', 'produto-em-opcao',
+    'divergencia-nao-persistivel', 'lista-detalhe']),
 });
 type Conflito = z.infer<typeof conflitoDaListagem>;
 
+// Pares fechados para o recibo privado V2. O caminho e os identificadores
+// recebidos nunca fazem parte do diagnóstico.
+export const conflitoDeOrigem = z.union([
+  z.strictObject({
+    campo: z.enum(['parceiroId', 'lojaId', 'marcaId', 'moduloId', 'merchantId', 'merchant', 'catalogId', 'groupId', 'categoryId', 'itemId']),
+    conflito: z.literal('escopo'),
+  }),
+  z.strictObject({ campo: z.literal('imagePath'), conflito: z.enum(['formato-imagem', 'pasta-imagem']) }),
+]);
+type Origem = z.infer<typeof conflitoDeOrigem>;
+
 export class ErroInventario extends ErroContratoCatalog {
-  constructor(public readonly regra: Regra, public readonly campo?: Campo, public readonly diagnostico?: Conflito) {
+  constructor(public readonly regra: Regra, public readonly campo?: Campo, public readonly diagnostico?: Conflito | Origem) {
     super('ESQUEMA', 'Inventário de catálogo não confirmado.');
     this.name = 'ErroInventario';
   }
@@ -63,6 +75,10 @@ export class ErroInventario extends ErroContratoCatalog {
 
 function exigir(ok: unknown, regra: Regra, campo?: Campo): asserts ok {
   if (!ok) throw new ErroInventario(regra, campo);
+}
+
+export function exigirEscopo(ok: unknown, campo: Exclude<Origem['campo'], 'imagePath'>): asserts ok {
+  if (!ok) throw new ErroInventario('origem', undefined, { campo, conflito: 'escopo' });
 }
 
 export function exigirConcordancia(ok: unknown, campo: Conflito['campo'], conflito: Conflito['conflito']): asserts ok {
@@ -77,10 +93,10 @@ function conferir(dados: unknown, merchantId: string, catalogId?: string, catego
   function visitar(v: unknown) {
     if (!v || typeof v !== 'object') return;
     const r = v as Record<string, unknown>;
-    if (r.merchantId !== undefined) exigir(uuid.parse(r.merchantId) === merchantId, 'origem');
-    if (r.merchant !== undefined) exigir(z.object({ id: uuid }).parse(r.merchant).id === merchantId, 'origem');
-    if (catalogId && r.catalogId !== undefined) exigir(segmento.parse(r.catalogId) === catalogId, 'origem');
-    if (categoryId && r.categoryId !== undefined) exigir(segmento.parse(r.categoryId) === categoryId, 'origem');
+    if (r.merchantId !== undefined) exigirEscopo(uuid.parse(r.merchantId) === merchantId, 'merchantId');
+    if (r.merchant !== undefined) exigirEscopo(z.object({ id: uuid }).parse(r.merchant).id === merchantId, 'merchant');
+    if (catalogId && r.catalogId !== undefined) exigirEscopo(segmento.parse(r.catalogId) === catalogId, 'catalogId');
+    if (categoryId && r.categoryId !== undefined) exigirEscopo(segmento.parse(r.categoryId) === categoryId, 'categoryId');
     exigir(!r.errorType && !r.error_type && !r.failed, 'estrutura');
     for (const parte of Object.values(r)) visitar(parte);
   }
@@ -275,7 +291,15 @@ export async function lerInventario(
   exigir(categorias.length > 0, 'cobertura');
   exigir(categorias.length <= 398, 'limite');
   exigir(unicos(categorias.map(c => c.id)), 'repeticao');
-  exigir(categorias.every(c => !c.categoryId || c.categoryId === c.id), 'origem');
+  exigirEscopo(categorias.every(c => !c.categoryId || c.categoryId === c.id), 'categoryId');
+  // Aplicar na etapa de categorias o mesmo recorte exigido na releitura V2.
+  // groupId de opção não representa o grupo do catálogo.
+  if (detalhar) {
+    for (const categoria of dados) {
+      const grupo: unknown = categoria.groupId;
+      exigirEscopo(grupo === undefined || mesmoSegmento(grupo, grupoId), 'groupId');
+    }
+  }
   const saida: Inventario['categorias'] = [];
   const vistos = new Set<string>();
   const lote: Lote = {
@@ -314,9 +338,12 @@ export async function lerInventario(
         const flat = await ler(base + '/items/' + item.id + '/flat');
         conferir(flat, merchantId, catalogId, id);
         const raiz = z.record(z.string(), z.unknown()).parse(flat);
+        if (detalhar) exigirEscopo(raiz.groupId === undefined || mesmoSegmento(raiz.groupId, grupoId), 'groupId');
         exigir(raiz.items === undefined && raiz.data === undefined && raiz.results === undefined, 'estrutura');
         const detalhe = linha.parse(flat);
-        exigir((detalhe.item ?? detalhe).id === item.id && (detalhe.item ?? detalhe).categoryId === id, 'origem');
+        const venda = detalhe.item ?? detalhe;
+        exigirEscopo(venda.id === item.id, 'itemId');
+        exigirEscopo(venda.categoryId === id, 'categoryId');
         item = projetar([l, detalhe], produtos, lote);
         registrar?.item(originais[n], flat);
       }
