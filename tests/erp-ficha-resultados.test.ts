@@ -92,6 +92,14 @@ describe('C1 · receita reconciliada da ficha e classificação acumulada', () =
     const vazia = apurarVendasPorFicha(recorte, { ...fonte, itens: [] });
     expect(vazia).toMatchObject({ unidades: 0, receitaCentavos: 0 });
     expect(render(vazia)).toContain('Sem faturamento para classificar');
+    const semReceita = render(vazia);
+    expect(semReceita).toContain('Sem faturamento para calcular o CMV');
+    expect(semReceita.split('Curva ABC · faturamento')[1]).not.toContain('Aguardando dados');
+    const semClasse = renderToStaticMarkup(createElement(DadosDaFicha, {
+      preco: 0, venda: vendas.porFicha.get('d'),
+    }));
+    expect(semClasse).toContain('Sem classificação');
+    expect(semClasse).not.toContain('Aguardando dados');
   });
 });
 

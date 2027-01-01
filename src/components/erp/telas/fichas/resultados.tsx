@@ -11,10 +11,12 @@ import { AmostraDaFaixa, APRESENTACAO_DA_FAIXA } from './farol';
 const inteiro = (n: number) => n.toLocaleString('pt-BR');
 const percentual = (n: number, total: number) => porcentagemDoCmv({ num: 10000n * BigInt(n), den: BigInt(total) });
 const cores = { A: 'bg-ok', B: 'bg-atencao', C: 'bg-suave' };
-const pendente = <span className="text-suave">
+const semValor = (motivo: string) => <span className="text-suave">
   <span aria-hidden="true">—</span>
-  <span className="sr-only">Aguardando dados</span>
+  <span className="sr-only">{motivo}</span>
 </span>;
+const pendente = semValor('Aguardando dados');
+const semClasse = semValor('Sem classificação');
 
 function Curva({ vendas }: { vendas: ResultadoVendas | null }) {
   if (!vendas) return <p>O filtro A/B/C depende da cobertura de vendas por item.</p>;
@@ -48,8 +50,10 @@ export function ResultadosDasFichas({ saude, base, filtros, vendas = null }: {
     {!vendas && <p>Vendas, CMV ponderado e curva ABC aguardam pedidos e dados financeiros do iFood conciliados por item e vitrine (C10).</p>}
     <p>Saúde e faróis dos pratos ativos em todas as páginas · Custos e preços atuais da ficha interna.</p>
     <div className="grid min-w-0 grid-cols-2 gap-2 tabular-nums sm:grid-cols-3 xl:grid-cols-5 [&>*]:gap-1.5 [&>*]:!px-3 [&>*:last-child]:col-span-2 xl:[&>*:last-child]:col-span-1 [&_.truncate]:whitespace-normal [&_.truncate]:[overflow-wrap:anywhere]">
-      <Metrica rotulo="CMV Teórico · iFood" valor={vendas && vendas.custoCentavos !== null && vendas.receitaCentavos > 0
-        ? percentual(vendas.custoCentavos, vendas.receitaCentavos) : pendente}>
+      <Metrica rotulo="CMV Teórico · iFood" valor={vendas?.receitaCentavos === 0
+        ? semValor('Sem faturamento para calcular o CMV')
+        : vendas && vendas.custoCentavos !== null && vendas.receitaCentavos > 0
+          ? percentual(vendas.custoCentavos, vendas.receitaCentavos) : pendente}>
         <p className="font-medium text-texto">Meta {ifood?.metaBp != null ? formatarPontosBase(ifood.metaBp) : pendente}</p>
         <p>Custo físico vendido ÷ receita do período. Taxas à parte.</p>
       </Metrica>
@@ -80,7 +84,8 @@ export function ResultadosDasFichas({ saude, base, filtros, vendas = null }: {
         <p className="font-semibold text-texto">{vendas ? formatarDinheiro(vendas.receitaCentavos) : pendente}</p>
         <p>Unidades e valor vendido no iFood.</p>
       </Metrica>
-      <Metrica rotulo="Curva ABC · faturamento" valor={vendas?.receitaCentavos ? <span className="sr-only">Receita por classe</span> : pendente}>
+      <Metrica rotulo="Curva ABC · faturamento" valor={!vendas ? pendente
+        : vendas.receitaCentavos ? <span className="sr-only">Receita por classe</span> : semClasse}>
         <Curva vendas={vendas} />
       </Metrica>
     </div>
@@ -99,7 +104,7 @@ export function DadosDaFicha({ preco, venda, celulas = false }: {
     ['Preço interno iFood', preco === null ? pendente : formatarDinheiro(preco)],
     ['Unidades', venda ? inteiro(venda.unidades) : pendente],
     ['Valor vendido', venda ? formatarDinheiro(venda.receitaCentavos) : pendente],
-    ['ABC', venda?.classe ?? pendente],
+    ['ABC', venda ? venda.classe ?? semClasse : pendente],
   ] as const;
   if (celulas) return <>{campos.map(([nome, valor]) => <td key={nome} className="hidden whitespace-nowrap px-2 text-right text-[13px] xl:table-cell">{valor}</td>)}</>;
   return <dl className="grid min-w-0 grid-cols-2 gap-2 text-[12px] sm:grid-cols-4">
