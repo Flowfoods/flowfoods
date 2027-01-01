@@ -250,7 +250,7 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvarV
       const detalhado = salvarV2 ? await capturarCatalogDetalhado({
         parceiroId: destino.parceiroId, lojaId: destino.lojaId, marcaId: destino.marcaId,
         merchantId: destino.merchantId, moduloId: cadastro.moduloId,
-      }, consultar, observar, anterior) : null;
+      }, consultar, observar, anterior, () => { etapa = 'itens'; }) : null;
       const inventario = detalhado ? detalhado.inventario : await lerInventario(destino.merchantId, consultar, observar);
       const itens = inventario.categorias.flatMap(c => c.itens);
       if (!itens.length) return falha('sem-itens');

@@ -176,7 +176,7 @@ export function validarCoberturaDetalhada(inventario: Inventario, envelope: Proj
  */
 export async function capturarCatalogDetalhado(
   origem: z.input<typeof destino>, ler: (caminho: string) => Promise<unknown>,
-  observar?: Parameters<typeof lerInventario>[2], anterior?: Inventario | null,
+  observar?: Parameters<typeof lerInventario>[2], anterior?: Inventario | null, iniciarItem?: () => void,
 ) {
   const alvo = destino.parse(origem);
   const visitadas = new Set<string>();
@@ -238,7 +238,7 @@ export async function capturarCatalogDetalhado(
       lote.item(detalhe);
       grupo.detalhes.push(detalhe);
     }
-    return { item: adicionar, concluir: lote.concluir };
+    return { iniciarItem, item: adicionar, concluir: lote.concluir };
   });
   const escopo = { ...alvo, catalogId: inventario.catalogoId, groupId: inventario.grupoId };
   const completa = lerProjecaoCardapio(escopo, { versao: 2, origem: escopo, categorias });

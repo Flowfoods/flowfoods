@@ -256,7 +256,7 @@ type Detalhar = (entrada: {
   categoria: z.infer<typeof categoriaListada>;
   original: unknown;
   listagem: unknown;
-}) => { item(listado: unknown, detalhe: unknown): void; concluir(): void };
+}) => { iniciarItem?(): void; item(listado: unknown, detalhe: unknown): void; concluir(): void };
 
 /** A autorização, o prazo e o transporte pertencem ao chamador. Cada rota é lida uma única vez. */
 export async function lerInventario(
@@ -295,6 +295,9 @@ export async function lerInventario(
     const originaisPorId = new Map<string, unknown>();
     const itens: Inventario['categorias'][number]['itens'] = [];
     for (const [n, l] of lista.items.entries()) {
+      // A próxima linha pertence à listagem, mesmo quando o último GET
+      // buscou o detalhe do item anterior.
+      registrar?.iniciarItem?.();
       let item = projetar([l], produtos, lote);
       if (originaisPorId.has(item.id)) {
         // Comparar a linha inteira antes de descartar preço, composição e
