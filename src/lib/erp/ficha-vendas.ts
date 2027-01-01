@@ -11,6 +11,17 @@ export function periodoVendas(de?: string, ate?: string): PeriodoVendas | undefi
   return inicio && fim && inicio <= fim ? { de: inicio, ate: fim } : undefined;
 }
 
+// O formulário aceita datas brasileiras. A apuração compara as datas originais
+// como texto e só admite o formato ISO já normalizado em toda a fonte.
+export function periodoDeApuracaoValido({ de, ate }: PeriodoVendas) {
+  const normalizado = periodoVendas(de, ate);
+  return !!normalizado && normalizado.de === de && normalizado.ate === ate;
+}
+
+export function diaNoPeriodoDeVendas(dia: string, periodo: PeriodoVendas) {
+  return lerData(dia) === dia && dia >= periodo.de && dia <= periodo.ate;
+}
+
 export function ultimosTrintaDiasFechados(agora = new Date()): PeriodoVendas {
   const hoje = hojeNoRio(agora);
   return { de: somarDias(hoje, -30), ate: somarDias(hoje, -1) };
@@ -69,7 +80,7 @@ export function apurarVendasPorFicha(recorte: Recorte, fonte: VendasPorFicha | n
   if (!fonte || fonte.origem !== 'IFOOD_ORDER_EVENTS_FINANCIAL' || !fonte.conciliada || !fonte.coberturaCompleta
     || !parceiroId || parceiroId !== fonte.parceiroId || !vitrines.size || vitrines.has('') || vitrines.size !== recorte.vitrines.length
     || fonte.vitrines.length !== vitrines.size || new Set(fonte.vitrines).size !== vitrines.size || fonte.vitrines.some(v => !vitrines.has(v))
-    || !periodoVendas(periodo.de, periodo.ate) || periodo.de !== fonte.periodo.de || periodo.ate !== fonte.periodo.ate) return null;
+    || !periodoDeApuracaoValido(periodo) || periodo.de !== fonte.periodo.de || periodo.ate !== fonte.periodo.ate) return null;
 
   const porFicha = new Map<string, ResultadoFicha>();
   const vistos = new Set<string>();
@@ -79,7 +90,7 @@ export function apurarVendasPorFicha(recorte: Recorte, fonte: VendasPorFicha | n
   for (const v of fonte.itens) {
     const chave = JSON.stringify([v.vitrineId, v.pedidoId, v.linhaId]);
     if (vistos.has(chave) || !v.pedidoId || !v.linhaId || !vitrines.has(v.vitrineId)
-      || lerData(v.dia) !== v.dia || v.dia < periodo.de || v.dia > periodo.ate) return null;
+      || !diaNoPeriodoDeVendas(v.dia, periodo)) return null;
     vistos.add(chave);
     if (v.situacao === 'CANCELADA') continue;
     if (v.situacao !== 'CONCLUIDA' || !v.fichaId || !inteiro(v.unidades) || !v.unidades || !inteiro(v.receitaCentavos)) return null;

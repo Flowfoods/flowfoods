@@ -9,7 +9,7 @@ import { ICONE_DE_ACAO } from './acao-quadrada';
 import { DESTAQUE_DA_MARGEM } from './farol';
 import { CAMPO } from '../../ui/campos';
 
-const moeda = (n: number | null) => n == null ? '—' : formatarDinheiro(n);
+const moeda = (n: number | null) => n == null ? '—' : formatarDinheiro(n === 0 ? 0 : n);
 const pct = (n: number | null) => n == null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + '%';
 const tom = (faixa: ProdutoMargem['faixa']) => ({
   'Sem dados': 'border-linha-forte bg-forte', 'Na meta': DESTAQUE_DA_MARGEM.meta,
@@ -79,8 +79,11 @@ export function ContaMargem({ produto: p }: { produto: ProdutoMargem }) {
       ['Contribuição final', p.contribuicao]] as const).map(([nome, n]) =>
       <div className="flex justify-between gap-2 border-b border-linha py-1" key={nome}><dt>{nome}</dt><dd>{moeda(n)}</dd></div>)}</dl>
     <p>O subsídio do iFood já compõe a receita reconhecida. Dependência de promoção de {pct(p.dependencia)} das unidades.</p>
-    <p className="rounded-xl bg-forte p-3">{p.extras == null ? 'Equilíbrio indisponível sem contribuição positiva e base de comparação.'
-      : 'Para igualar ' + moeda(p.referencia) + ' de contribuição sem promoção, seriam necessárias ' + (p.unidadesCom + p.extras) + ' unidades promocionais, ' + p.extras + ' a mais.'}</p>
+    <p className="rounded-xl bg-forte p-3">{p.minimo == null ? 'Equilíbrio indisponível sem contribuição positiva e base de comparação.'
+      : 'Mantida a contribuição média por unidade em promoção, o mínimo para atingir os ' + moeda(p.referencia)
+        + ' de contribuição sem promoção é de ' + p.minimo
+        + (p.minimo === 1 ? ' unidade promocional' : ' unidades promocionais')
+        + (p.extras ? ', ' + p.extras + ' a mais.' : '. Nenhuma unidade adicional é necessária.')}</p>
     <h3 className="font-semibold">Campanha por campanha</h3>
     {p.campanhas.map(c => <section key={c.id} className="rounded-xl border border-linha p-3">
       <h4 className="font-semibold">{c.nome}</h4><p>{c.unidades} unidades · Bruto {moeda(c.bruto)}</p>
