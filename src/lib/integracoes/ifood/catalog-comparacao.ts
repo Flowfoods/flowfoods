@@ -14,18 +14,33 @@ export function mesmoSegmento(a: unknown, b: string | null) {
   return a === b || (typeof a === 'string' && b !== null && idComparavel(a) === idComparavel(b));
 }
 
-// Mesmo contrato do GET flat comprovado em catalog-test-item. Não resolver
-// URL nem fazer download. Não aceitar outro host, pasta, query ou extensão.
-export function imagemComparavel(valor: unknown, merchantId: string) {
+// Só separa os componentes da URL canônica. A pasta ainda precisa ser
+// conferida com o merchant, sem resolver URL nem fazer download.
+export function separarImagemOficial(valor: unknown) {
   const prefixo = 'https://static-images.ifood.com.br/pratos/';
-  if (typeof valor !== 'string' || !valor.startsWith(prefixo)) return valor;
+  if (typeof valor !== 'string' || !valor.startsWith(prefixo)) return null;
   const caminho = valor.slice(prefixo.length);
   const partes = caminho.split('/');
-  return partes.length === 2 && partes[0] === merchantId
-    && /^[a-z0-9][a-z0-9_-]*\.(?:jpe?g|png)$/i.test(partes[1]) ? caminho : valor;
+  if (partes.length !== 2 || !/^[a-z0-9][a-z0-9_-]*\.(?:jpe?g|png)$/i.test(partes[1])) return null;
+  return { pasta: partes[0], caminho };
+}
+
+export function imagemComparavel(valor: unknown, merchantId: string) {
+  const imagem = separarImagemOficial(valor);
+  // A caixa de um UUID não muda o titular. Já a chave do arquivo é literal,
+  // inclusive a pasta. Não reescrever a referência devolvida pelo provedor.
+  return imagem && mesmoSegmento(imagem.pasta, merchantId) ? imagem.caminho : valor;
 }
 
 type Colecao = 'products' | 'optionGroups' | 'options';
+
+// A pendência só pode envolver um produto sem relações. Estes são os
+// atributos comerciais que sobrevivem à gravação e são conferidos no flat.
+// Campos de extensão ou duas grafias da mesma foto não provam divergência.
+export function produtosPendentesDivergem(a: Record<string, unknown>, b: Record<string, unknown>, merchantId: string) {
+  return (['name', 'description', 'externalCode'] as const).some(k => (a[k] ?? null) !== (b[k] ?? null))
+    || imagemComparavel(a.imagePath ?? null, merchantId) !== imagemComparavel(b.imagePath ?? null, merchantId);
+}
 
 function normalizarIds(obj: Record<string, unknown>, campos: string[]) {
   const copia = { ...obj };
@@ -82,7 +97,10 @@ function conflitoDeCampos(lista: Record<string, unknown>, detalhe: Record<string
     if (lista[k] != null && lista[k] !== detalhe[k]) return k;
   }
   for (const k of ['productId', 'itemContextId', 'optionContextId', 'parentOptionId'] as const) {
-    if (lista[k] != null && uuid.parse(lista[k]).toLowerCase() !== uuid.parse(detalhe[k]).toLowerCase()) return k;
+    if (lista[k] != null) {
+      const outro = uuid.safeParse(detalhe[k]);
+      if (!outro.success || uuid.parse(lista[k]).toLowerCase() !== outro.data.toLowerCase()) return k;
+    }
   }
   if (lista.imagePath != null && imagemComparavel(lista.imagePath, merchantId) !== imagemComparavel(detalhe.imagePath, merchantId)) {
     return 'imagePath';
@@ -91,9 +109,10 @@ function conflitoDeCampos(lista: Record<string, unknown>, detalhe: Record<string
   if (lista.price === null && detalhe.price !== null) return 'price';
   if (lista.price != null) {
     const preco = registro.parse(lista.price);
-    const outro = registro.parse(detalhe.price);
+    const outro = registro.safeParse(detalhe.price);
+    if (!outro.success) return 'price';
     for (const k of ['value', 'originalValue'] as const) {
-      if (preco[k] !== undefined && preco[k] !== outro[k]) return k;
+      if (preco[k] !== undefined && preco[k] !== outro.data[k]) return k;
     }
   }
   if (lista.optionIds != null) {

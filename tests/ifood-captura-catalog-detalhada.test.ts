@@ -245,6 +245,41 @@ function comPendencia() {
 }
 
 describe('Divergência documental da V1 sem ocorrência comercial', () => {
+  it('mantém a pendência ao reler a mesma imagem declarada como caminho e URL oficial', async () => {
+    const { lista, detalhe, executar, anterior } = comPendencia();
+    const imagePath = origem.merchantId + '/Foto_A.jpg';
+    for (const p of lista.products) Object.assign(p, { imagePath });
+    Object.assign(detalhe.products[0], { imagePath: 'https://static-images.ifood.com.br/pratos/' + imagePath });
+    const r = await executar();
+    const copia = lerProjecaoCardapio(r.envelope.origem, JSON.parse(JSON.stringify(r.envelope)));
+    if (copia.versao !== 2) throw Error('Esperada V2');
+    expect(copia.ofertas.some(o => o.itemId === id(70))).toBe(false);
+    expect(validarCoberturaDetalhada(r.inventario, copia.captura, copia.ofertas, anterior)).toBe(true);
+  });
+
+  it.each([true, false])('recusa divergência apenas em extensão descartada, foto equivalente = %s', async comFoto => {
+    const { lista, caminho, t, executar } = comPendencia();
+    Object.assign(lista.products[0], { name: 'Igual', serving: 'SERVES_1' });
+    Object.assign(lista.products[1], { name: 'Igual', serving: 'NOT_APPLICABLE' });
+    if (comFoto) {
+      const imagePath = origem.merchantId + '/Foto_A.jpg';
+      Object.assign(lista.products[0], { imagePath });
+      Object.assign(lista.products[1], { imagePath: 'https://static-images.ifood.com.br/pratos/' + imagePath });
+    }
+    await expect(executar()).rejects.toMatchObject({ regra: 'contradicao',
+      diagnostico: { campo: 'products', conflito: 'divergencia-nao-persistivel' } });
+    expect(t.ler.mock.calls.flat()).toEqual([catalogos, categorias, caminho]);
+  });
+
+  it('não aceita na releitura divergência sustentada só por duas grafias da foto', async () => {
+    const { envelope } = await comPendencia().executar();
+    const [a, b] = envelope.categorias[0].divergencia!.products;
+    a.imagePath = origem.merchantId + '/Foto_A.jpg';
+    b.imagePath = 'https://static-images.ifood.com.br/pratos/' + a.imagePath;
+    b.name = a.name;
+    expect(() => lerProjecaoCardapio(envelope.origem, envelope)).toThrow();
+  });
+
   it('preserva 130 vendas e uma única pendência sem nome em 20 categorias e 153 caminhos', async () => {
     const { t, doces, lista, anterior, executar } = comPendencia();
     const grupos = Array.from({ length: 19 }, (_, i) => ({
