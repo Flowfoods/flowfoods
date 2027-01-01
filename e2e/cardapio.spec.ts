@@ -8,6 +8,11 @@ test.describe('Cardápio · navegação do dono', () => {
     await fecharAjudaQuandoAbrir(page);
     await abrir(page, '/erp/fichas');
     await expect(page.getByRole('heading', { name: 'Fichas técnicas', exact: true, level: 1 })).toBeVisible();
+    const indicadores = page.getByRole('region', { name: 'Indicadores das fichas' });
+    await expect(indicadores).toBeVisible();
+    const leitura = await indicadores.ariaSnapshot();
+    expect(leitura).toContain('Aguardando dados');
+    expect(leitura).not.toContain('—');
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await page.evaluate(() => document.fonts.ready.then(() => undefined));

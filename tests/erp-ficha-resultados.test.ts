@@ -74,6 +74,16 @@ describe('C1 · receita reconciliada da ficha e classificação acumulada', () =
     for (const mudanca of recusas) expect(apurarVendasPorFicha(recorte, { ...fonte, ...mudanca })).toBeNull();
   });
 
+  it('expõe o texto da pendência sem depender de aria-label em um elemento genérico', () => {
+    const linha = renderToStaticMarkup(createElement(DadosDaFicha, { preco: null }));
+    for (const html of [render(null), linha]) {
+      expect(html).not.toContain('aria-label="Aguardando dados"');
+      expect(html).toContain('<span class="sr-only">Aguardando dados</span>');
+      expect(html.match(/aria-hidden="true">—<\/span>/g)?.length).toBe(html.split('—').length - 1);
+    }
+    expect(linha.match(/Aguardando dados/g)).toHaveLength(4);
+  });
+
   it('mantém receita sem CMV quando falta custo histórico. Distingue ausência de venda zero confirmada', () => {
     expect(apurarVendasPorFicha(recorte, null)).toBeNull();
     const semCustos = apurarVendasPorFicha(recorte, { ...fonte, itens: [item('a', 800, null)] });

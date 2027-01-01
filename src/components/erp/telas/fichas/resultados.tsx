@@ -11,7 +11,10 @@ import { AmostraDaFaixa, APRESENTACAO_DA_FAIXA } from './farol';
 const inteiro = (n: number) => n.toLocaleString('pt-BR');
 const percentual = (n: number, total: number) => porcentagemDoCmv({ num: 10000n * BigInt(n), den: BigInt(total) });
 const cores = { A: 'bg-ok', B: 'bg-atencao', C: 'bg-suave' };
-const pendente = <span className="text-suave" aria-label="Aguardando dados">—</span>;
+const pendente = <span className="text-suave">
+  <span aria-hidden="true">—</span>
+  <span className="sr-only">Aguardando dados</span>
+</span>;
 
 function Curva({ vendas }: { vendas: ResultadoVendas | null }) {
   if (!vendas) return <p>O filtro A/B/C depende da cobertura de vendas por item.</p>;
@@ -47,7 +50,7 @@ export function ResultadosDasFichas({ saude, base, filtros, vendas = null }: {
     <div className="grid min-w-0 grid-cols-2 gap-2 tabular-nums sm:grid-cols-3 xl:grid-cols-5 [&>*]:gap-1.5 [&>*]:!px-3 [&>*:last-child]:col-span-2 xl:[&>*:last-child]:col-span-1 [&_.truncate]:whitespace-normal [&_.truncate]:[overflow-wrap:anywhere]">
       <Metrica rotulo="CMV Teórico · iFood" valor={vendas && vendas.custoCentavos !== null && vendas.receitaCentavos > 0
         ? percentual(vendas.custoCentavos, vendas.receitaCentavos) : pendente}>
-        <p className="font-medium text-texto">Meta {ifood?.metaBp != null ? formatarPontosBase(ifood.metaBp) : '—'}</p>
+        <p className="font-medium text-texto">Meta {ifood?.metaBp != null ? formatarPontosBase(ifood.metaBp) : pendente}</p>
         <p>Custo físico vendido ÷ receita do período. Taxas à parte.</p>
       </Metrica>
       <Metrica rotulo="Distribuição dos faróis" valor={calculadas === undefined || ofertados === undefined ? pendente :
