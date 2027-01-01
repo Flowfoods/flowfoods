@@ -4,6 +4,7 @@ import { ErroContratoCatalog } from './catalog-listagem';
 // Uma leitura pode listar várias lojas e catálogos. A gestão exige destino único.
 export function conferirRespostaCatalogTeste(
   dados: unknown, destino?: { merchantId: string; catalogId: string },
+  corresponde: (valor: unknown, esperado: string) => boolean = (a, b) => a === b,
 ) {
   function recusar(): never {
     throw new ErroContratoCatalog('ESQUEMA', 'Não foi possível confirmar a resposta do catálogo TEST.');
@@ -16,8 +17,8 @@ export function conferirRespostaCatalogTeste(
       return;
     }
     const r = valor as Record<string, unknown>;
-    if (destino && ((r.merchantId !== undefined && r.merchantId !== destino.merchantId) ||
-        (r.catalogId !== undefined && r.catalogId !== destino.catalogId))) recusar();
+    if (destino && ((r.merchantId !== undefined && !corresponde(r.merchantId, destino.merchantId)) ||
+        (r.catalogId !== undefined && !corresponde(r.catalogId, destino.catalogId)))) recusar();
     if (r.error || r.errorCode || r.error_code || r.failure || r.errorMessage ||
         (r.success !== undefined && r.success !== true) || (r.ok !== undefined && r.ok !== true) ||
         (r.errors != null && (!Array.isArray(r.errors) || r.errors.length > 0)) ||

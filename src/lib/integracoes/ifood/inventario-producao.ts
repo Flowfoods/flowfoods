@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { componenteComparavel } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import {
   chamadaDaListagemCategoriasCatalog, conferirCatalogos, ErroContratoCatalog, segmentoCatalog,
@@ -42,8 +43,19 @@ type Regra = 'origem' | 'contexto' | 'cobertura' | 'contradicao' | 'repeticao' |
 type Campo = 'products' | 'items' | 'itemContextId';
 type Observar = (campo: Campo | 'produtoDivergente') => void;
 
+// Códigos internos fechados. Não incorporar o nome do canal, a chave recebida,
+// IDs ou qualquer valor da loja no diagnóstico da listagem.
+export const conflitoDaListagem = z.strictObject({
+  campo: z.enum(['products', 'optionGroups', 'options', 'items', 'id', 'itemId', 'itemContextId',
+    'productId', 'name', 'status', 'externalCode', 'price', 'value', 'originalValue', 'index', 'description',
+    'min', 'max', 'type', 'optionGroupType', 'optionContextId', 'parentOptionId', 'imagePath', 'optionIds']),
+  conflito: z.enum(['item', 'canal', 'produto', 'componente-repetido', 'sem-pendencia-compativel',
+    'produto-em-uso', 'segunda-divergencia', 'numero-de-copias', 'numero-de-vendas', 'venda-pendente', 'produto-em-opcao', 'lista-detalhe']),
+});
+type Conflito = z.infer<typeof conflitoDaListagem>;
+
 export class ErroInventario extends ErroContratoCatalog {
-  constructor(public readonly regra: Regra, public readonly campo?: Campo) {
+  constructor(public readonly regra: Regra, public readonly campo?: Campo, public readonly diagnostico?: Conflito) {
     super('ESQUEMA', 'Inventário de catálogo não confirmado.');
     this.name = 'ErroInventario';
   }
@@ -51,6 +63,10 @@ export class ErroInventario extends ErroContratoCatalog {
 
 function exigir(ok: unknown, regra: Regra, campo?: Campo): asserts ok {
   if (!ok) throw new ErroInventario(regra, campo);
+}
+
+export function exigirConcordancia(ok: unknown, campo: Conflito['campo'], conflito: Conflito['conflito']): asserts ok {
+  if (!ok) throw new ErroInventario('contradicao', undefined, { campo, conflito });
 }
 
 // Conferir a resposta antes de remover os campos fora da projeção, inclusive em
@@ -116,16 +132,16 @@ type Produto = z.infer<typeof produto>;
 
 // Só combinar campos observados de uma mesma identidade. Nunca escolher o
 // primeiro registro nem completar o produto com o nome de uma opção.
-function unico<T>(valores: (T | null | undefined)[]) {
+function unico<T>(valores: (T | null | undefined)[], campo: Conflito['campo'], origem: 'item' | 'canal' | 'produto') {
   const validos = new Set(valores.filter((v): v is T => v != null));
-  exigir(validos.size <= 1, 'contradicao');
+  exigirConcordancia(validos.size <= 1, campo, origem);
   return [...validos][0] ?? null;
 }
 
 // Conferir divergências antes de descartar um texto impróprio. Um código de
 // canal inválido não autoriza atribuir ao canal um código diferente da raiz.
-function unicoTexto(valores: (string | null | undefined)[]) {
-  return unico(valores.map(v => v == null ? null : texto.safeParse(v).data ?? v));
+function unicoTexto(valores: (string | null | undefined)[], campo: 'name' | 'externalCode', origem: 'item' | 'canal' | 'produto') {
+  return unico(valores.map(v => v == null ? null : texto.safeParse(v).data ?? v), campo, origem);
 }
 
 const textoOpcional = (valor: string | null) => texto.safeParse(valor).data ?? null;
@@ -134,6 +150,7 @@ const textoOpcional = (valor: string | null) => texto.safeParse(valor).data ?? n
 // para atribuir um produto que faltou na categoria ou no detalhe de uma venda.
 type Lote = {
   observar: Observar;
+  lojaDetalhada?: string;
   donos: Map<string, string>;
   declaracoes: Map<string, Map<string, unknown>>;
   divergentes: Set<string>;
@@ -143,9 +160,11 @@ type Lote = {
 
 function indexar(produtos: Produto[] | null | undefined, lote: Lote) {
   const indice = new Map<string, Produto>();
+  const comparar = (p: Produto) => lote.lojaDetalhada ? componenteComparavel('products', p, lote.lojaDetalhada) : p;
   for (const p of produtos ?? []) {
+    const equivalente = comparar(p);
     const declarados = lote.declaracoes.get(p.id) ?? new Map<string, unknown>();
-    for (const [campo, valor] of Object.entries(p)) {
+    for (const [campo, valor] of Object.entries(equivalente)) {
       if (valor == null) continue;
       if (!declarados.has(campo)) declarados.set(campo, valor);
       else if (!isDeepStrictEqual(declarados.get(campo), valor)) lote.divergentes.add(p.id);
@@ -154,7 +173,7 @@ function indexar(produtos: Produto[] | null | undefined, lote: Lote) {
     const anterior = indice.get(p.id);
     if (!anterior) indice.set(p.id, p);
     else {
-      if (!isDeepStrictEqual(anterior, p)) lote.divergentes.add(p.id);
+      if (!isDeepStrictEqual(comparar(anterior), equivalente)) lote.divergentes.add(p.id);
       lote.observar('products');
     }
   }
@@ -172,9 +191,9 @@ function canalPadrao(partes: Campos[], itemId: string, lote: Lote) {
   const canais = [...new Set(modificadores.map(c => c.catalogContext))].map(canal => {
     const registros = modificadores.filter(c => c.catalogContext === canal);
     return {
-      canal, id: unico(registros.map(c => c.itemContextId)),
-      status: unico(registros.map(c => c.status)),
-      codigo: unicoTexto(registros.map(c => c.externalCode)),
+      canal, id: unico(registros.map(c => c.itemContextId), 'itemContextId', 'canal'),
+      status: unico(registros.map(c => c.status), 'status', 'canal'),
+      codigo: unicoTexto(registros.map(c => c.externalCode), 'externalCode', 'canal'),
     };
   });
   const padrao = canais.find(c => c.canal === 'DEFAULT');
@@ -209,21 +228,21 @@ function canalPadrao(partes: Campos[], itemId: string, lote: Lote) {
 
 function projetar(linhas: Linha[], produtos: Map<string, Produto>, lote: Lote) {
   const partes: Campos[] = linhas.flatMap(l => l.item ? [l, l.item] : [l]);
-  const id = unico(partes.map(p => p.id));
+  const id = unico(partes.map(p => p.id), 'id', 'item');
   exigir(id, 'estrutura');
-  exigir(partes.every(p => !p.itemId || p.itemId === id), 'contradicao');
+  exigirConcordancia(partes.every(p => !p.itemId || p.itemId === id), 'itemId', 'item');
   const padrao = canalPadrao(partes, id, lote);
-  const referencia = unico(partes.map(p => p.productId));
+  const referencia = unico(partes.map(p => p.productId), 'productId', 'item');
   if (referencia) lote.referencias.set(id, referencia);
   const indices = [produtos, ...linhas.map(l => indexar(l.products, lote))];
   const principal = referencia ? indices.flatMap(m => m.get(referencia) ?? []) : [];
-  const status = unico(partes.map(p => p.status));
-  const codigoBase = unicoTexto(partes.map(p => p.externalCode));
+  const status = unico(partes.map(p => p.status), 'status', 'item');
+  const codigoBase = unicoTexto(partes.map(p => p.externalCode), 'externalCode', 'item');
   return {
-    id, nome: textoOpcional(unicoTexto(partes.map(p => p.name))),
+    id, nome: textoOpcional(unicoTexto(partes.map(p => p.name), 'name', 'item')),
     produtoId: principal.length ? referencia : null,
     nomeProduto: referencia && lote.divergentes.has(referencia)
-      ? null : textoOpcional(unicoTexto(principal.map(p => p.name))),
+      ? null : textoOpcional(unicoTexto(principal.map(p => p.name), 'name', 'produto')),
     codigoExterno: textoOpcional(padrao?.codigo ?? codigoBase),
     itemContextoId: padrao?.id ?? null,
     status: padrao?.status ?? status,
@@ -237,7 +256,7 @@ type Detalhar = (entrada: {
   categoria: z.infer<typeof categoriaListada>;
   original: unknown;
   listagem: unknown;
-}) => { item(listado: unknown, detalhe: unknown): void; concluir(): void };
+}) => { iniciarItem?(): void; item(listado: unknown, detalhe: unknown): void; concluir(): void };
 
 /** A autorização, o prazo e o transporte pertencem ao chamador. Cada rota é lida uma única vez. */
 export async function lerInventario(
@@ -260,7 +279,7 @@ export async function lerInventario(
   const saida: Inventario['categorias'] = [];
   const vistos = new Set<string>();
   const lote: Lote = {
-    observar, donos: new Map(), declaracoes: new Map(),
+    observar, lojaDetalhada: detalhar ? merchantId : undefined, donos: new Map(), declaracoes: new Map(),
     divergentes: new Set(), referencias: new Map(), contextosAmbiguos: new Set(),
   };
   let detalhes = 400 - 2 - categorias.length;
@@ -276,6 +295,9 @@ export async function lerInventario(
     const originaisPorId = new Map<string, unknown>();
     const itens: Inventario['categorias'][number]['itens'] = [];
     for (const [n, l] of lista.items.entries()) {
+      // A próxima linha pertence à listagem, mesmo quando o último GET
+      // buscou o detalhe do item anterior.
+      registrar?.iniciarItem?.();
       let item = projetar([l], produtos, lote);
       if (originaisPorId.has(item.id)) {
         // Comparar a linha inteira antes de descartar preço, composição e
