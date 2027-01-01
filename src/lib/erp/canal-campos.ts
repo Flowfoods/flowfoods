@@ -89,25 +89,26 @@ export function taxaSobrePreco(precoCentavos: number, bp: number): Fracao {
 export const taxaACadaDezReais = (bp: number) => formatarFracao(taxaSobrePreco(1000, bp));
 
 /**
- * Formulário da taxa do iFood → pontos-base. Comissão obrigatória (o plano do
- * iFood sempre tem); pagamento online vazio = 0. Cada uma de 0 a 100 %; as
- * duas juntas abaixo de 100 % (com 100 % nenhum preço cobre o custo).
+ * A comissão e o pagamento online precisam de valores explícitos, inclusive 0.
+ * A soma deve ficar abaixo de 100% para que o preço possa cobrir o custo.
  */
 export function lerTaxaDoCanal(entrada: { comissao?: unknown; pagamento?: unknown }): Leitura<TaxaDoCanal> {
   const erros: Erros = {};
-  const ler = (v: unknown, campo: 'comissao' | 'pagamento', obrigatorio: boolean): number | null => {
+  const ler = (v: unknown, campo: 'comissao' | 'pagamento'): number | null => {
     const t = typeof v === 'string' ? v.trim() : '';
     if (!t) {
-      if (obrigatorio) erros[campo] = 'Diga a comissão do seu plano no iFood, em %. Ex.: 23 ou 12,5.';
-      return obrigatorio ? null : 0;
+      erros[campo] = campo === 'comissao'
+        ? 'Informe a comissão do plano em %. Se não houver cobrança, digite 0.'
+        : 'Informe a taxa de pagamento online em %. Se não houver cobrança, digite 0.';
+      return null;
     }
     const bp = lerPontosBase(t);
     if (bp === null) erros[campo] = 'Porcentagem inválida. Ex.: 23 ou 3,2 (até 2 casas).';
     else if (bp > 10_000) erros[campo] = 'Porcentagem vai de 0 a 100.';
     return bp === null || bp > 10_000 ? null : bp;
   };
-  const comissaoBp = ler(entrada.comissao, 'comissao', true);
-  const pagamentoBp = ler(entrada.pagamento, 'pagamento', false);
+  const comissaoBp = ler(entrada.comissao, 'comissao');
+  const pagamentoBp = ler(entrada.pagamento, 'pagamento');
   if (comissaoBp !== null && pagamentoBp !== null && comissaoBp + pagamentoBp >= 10_000) {
     erros.geral = `Comissão + pagamento dão ${formatarPontosBase(comissaoBp + pagamentoBp)} do preço: com 100% ou mais, nenhum preço cobre o custo. Confira os números.`;
   }
@@ -118,7 +119,7 @@ export function lerTaxaDoCanal(entrada: { comissao?: unknown; pagamento?: unknow
 /** "23% de comissão + 3,2% de pagamento online = 26,2% do preço". */
 export function contaDaTaxa(t: TaxaDoCanal): string {
   const total = formatarPontosBase(taxaTotalBp(t));
-  if (t.pagamentoBp === 0) return `${formatarPontosBase(t.comissaoBp)} de comissão = ${total} do preço`;
+  // A leitura mostra as duas parcelas, inclusive uma taxa registrada de 0%.
   return `${formatarPontosBase(t.comissaoBp)} de comissão + ${formatarPontosBase(t.pagamentoBp)} de pagamento online = ${total} do preço`;
 }
 

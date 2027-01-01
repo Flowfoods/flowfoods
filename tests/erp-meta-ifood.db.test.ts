@@ -70,7 +70,7 @@ describe.skipIf(!URL_TESTE)('Meta iFood antes da taxa (Postgres local)', { timeo
     expect((await conta()).cmv[2].resultado).toMatchObject({ tipo: 'ok', valor: { num: 1200n, den: 1n } });
     expect(await salvarTaxaDoIfood(a, { versao: zero.versao, comissao: '0', pagamento: '0' })).toMatchObject({ ok: true, mudou: [] });
     expect(await a.historicoAlteracao.count()).toBe(antesDoZero + 1);
-    expect(await salvarTaxaDoIfood(a, { versao: zero.versao, comissao: '20', pagamento: '' })).toMatchObject({ ok: true });
+    expect(await salvarTaxaDoIfood(a, { versao: zero.versao, comissao: '20', pagamento: '0' })).toMatchObject({ ok: true });
     const comTaxa = (await conta()).cmv[2];
     expect(comTaxa.sugerido).toMatchObject({ tipo: 'ok', centavos: 1000 });
     if (comTaxa.resultado.tipo !== 'ok') throw new Error('Resultado deveria fechar');
@@ -88,19 +88,19 @@ describe.skipIf(!URL_TESTE)('Meta iFood antes da taxa (Postgres local)', { timeo
     const inicial = await obterTaxaDoIfood(a);
     const pedidos = await Promise.all([
       salvarMetasDeCmv(a, { versao: inicial.versaoDasMetas, metas: { IFOOD: '30' } }, 'Meta'),
-      salvarTaxaDoIfood(a, { versao: inicial.versao, comissao: '0', pagamento: '' }, 'Taxa'),
+      salvarTaxaDoIfood(a, { versao: inicial.versao, comissao: '0', pagamento: '0' }, 'Taxa'),
     ]);
     expect(pedidos.filter(r => r.ok)).toHaveLength(1);
     expect(pedidos.find(r => !r.ok)).toMatchObject({ conflito: true });
     expect(await a.canalConfig.count()).toBe(1);
     const primeiro = await obterTaxaDoIfood(a);
     if (!pedidos[0].ok) expect(await configurarMeta(a, '30')).toMatchObject({ ok: true });
-    else expect(await salvarTaxaDoIfood(a, { versao: primeiro.versao, comissao: '0', pagamento: '' })).toMatchObject({ ok: true });
+    else expect(await salvarTaxaDoIfood(a, { versao: primeiro.versao, comissao: '0', pagamento: '0' })).toMatchObject({ ok: true });
     const atual = await obterTaxaDoIfood(a);
     expect(atual).toMatchObject({ metas: { IFOOD: 3000 }, taxa: { comissaoBp: 0, pagamentoBp: 0 } });
     const concorrentes = await Promise.all([
       salvarMetasDeCmv(a, { versao: atual.versaoDasMetas, metas: { IFOOD: '35' } }),
-      salvarTaxaDoIfood(a, { versao: atual.versao, comissao: '20', pagamento: '' }),
+      salvarTaxaDoIfood(a, { versao: atual.versao, comissao: '20', pagamento: '0' }),
     ]);
     expect(concorrentes.filter(r => r.ok)).toHaveLength(1);
     expect(concorrentes.find(r => !r.ok)).toMatchObject({ conflito: true });

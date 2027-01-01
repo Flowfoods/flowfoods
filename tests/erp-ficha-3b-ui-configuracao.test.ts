@@ -60,6 +60,19 @@ function montar(caso: typeof casos[number], acao: AcaoConfiguracao) {
   };
 }
 
+it('a prévia exige ambas as taxas e distingue o zero digitado do campo vazio', () => {
+  const taxa = casos.find(c => c.nome === 'taxa')!;
+  const h = montar({ ...taxa, campo: 'pagamento' }, vi.fn<AcaoConfiguracao>());
+  const previa = () => elementos(h.arvore()).find(e => e.props['aria-live'] === 'polite')!;
+  const total = () => elementos(previa()).find(e => e.type === 'strong')?.props.children;
+  expect(total()).toEqual(['28,2%', ' do preço']);
+  h.mudar('');
+  expect(total()).toBeUndefined();
+  expect(elementos(previa()).find(e => e.type === 'span')?.props.children).toContain('pagamento online');
+  h.mudar('0');
+  expect(total()).toEqual(['25%', ' do preço']);
+});
+
 describe.each(casos)('3B: origem e confirmação do formulário $nome', caso => {
   it('revalidação externa conserva texto e versão, mesmo antes da primeira edição', () => {
     const h = montar(caso, vi.fn<AcaoConfiguracao>());

@@ -229,7 +229,7 @@ export function TelaCanaisDeVenda({
                 versao={versao}
                 inicial={{
                   comissao: taxa ? pontosBaseParaCampo(taxa.comissaoBp) : '',
-                  pagamento: taxa && taxa.pagamentoBp ? pontosBaseParaCampo(taxa.pagamentoBp) : '',
+                  pagamento: taxa ? pontosBaseParaCampo(taxa.pagamentoBp) : '',
                 }}
                 bloqueio={bloqueio}
                 variante="secundario"
