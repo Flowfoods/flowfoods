@@ -202,6 +202,58 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     expect(recibo).not.toHaveProperty('conflito');
   });
 
+  // Uma referência de foto nunca pode encobrir, no mesmo retorno, o desvio
+  // do recurso consultado. A resposta deve ser examinada antes do GET seguinte.
+  const fotoExterna = { imagePath: outro + '/reservada.jpg' };
+  it.each([
+    { etapa: 'catalogos', campo: 'merchantId', fim: [[{ ...catalogo, ...fotoExterna, merchantId: outro }]] },
+    { etapa: 'categorias', campo: 'groupId', fim: [[catalogo], [{ ...categoria, ...fotoExterna, groupId: 'outro' }]] },
+    { etapa: 'categorias', campo: 'categoryId', fim: [[catalogo], [{ ...categoria, ...fotoExterna, categoryId: 'outra' }]] },
+    { etapa: 'categorias', campo: 'categoryId', fim: [[catalogo], [{ ...categoria, ...fotoExterna,
+      items: [{ id: outro, item: { categoryId: 'outra' } }] }]] },
+    ...[
+      { campo: 'merchantId', conflito: { merchantId: outro } },
+      { campo: 'merchant', conflito: { merchant: { id: outro } } },
+      { campo: 'lojaId', conflito: { lojaId: 'outra' } },
+      { campo: 'catalogId', conflito: { catalogId: 'outro' } },
+      { campo: 'categoryId', conflito: { categoryId: 'outra' } },
+    ].flatMap(({ campo, conflito }) => [
+      { ...envelope, products: [{ ...envelope.products[0], ...fotoExterna }], options: [{ extensao: conflito }] },
+      { ...envelope, products: [{ ...envelope.products[0], extensao: conflito }], options: [fotoExterna] },
+    ].map(lista => ({ etapa: 'itens', campo, fim: [[catalogo], [categoria], lista] }))),
+    { etapa: 'detalhe', campo: 'itemId', fim: [[catalogo], [categoria], envelope, { ...fotoExterna, item: { ...item, id: id(9) } }] },
+    ...[{ id: id(8), item }, { itemId: id(8), item }, { item: { ...item, itemId: id(8) } }].map(flat => ({
+      etapa: 'detalhe', campo: 'itemId', fim: [[catalogo], [categoria], envelope, { ...fotoExterna, ...flat }],
+    })),
+    { etapa: 'detalhe', campo: 'groupId', fim: [[catalogo], [categoria], envelope, { ...fotoExterna, item, groupId: 'outro' }] },
+  ])('prioriza escopo sobre imagem em $etapa ($campo, %#)', async ({ etapa, campo, fim }) => {
+    const { d } = cenario();
+    const respostas = fim.map(v => resposta(v));
+    d.transporte.mockImplementation(async p => p.metodo === 'POST' ? acesso : respostas.shift()!);
+    const gravar = vi.fn(async () => true);
+    const resultado = await importarCatalogDetalhado(entrada, { ...d, anterior: async () => anterior }, gravar);
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST', ...fim.map(() => 'GET')]);
+    expect(gravar).not.toHaveBeenCalled();
+    expect(JSON.stringify(resultado)).not.toMatch(/reservada|00000000|sintetico|pratos|merchant-api/);
+    expect(resultado.recibo).toMatchObject({ estado: 'INCONCLUSIVA', versao: 2, etapa, consultas: fim.length,
+      regra: 'origem', campo, conflito: 'escopo' });
+  });
+
+  it.each([{ campo: 'id', item: { id: id(8) } }, { campo: 'itemId', item: { itemId: id(8) } }])(
+    'identifica a contradição de $campo na segunda linha antes da foto e de outro GET', async caso => {
+      const { d } = cenario();
+      const lista = { ...envelope, items: [{ ...item, ...fotoExterna }, { ...item, id: id(7), item: caso.item }] };
+      const respostas = [resposta([catalogo]), resposta([categoria]), resposta(lista)];
+      d.transporte.mockImplementation(async p => p.metodo === 'POST' ? acesso : respostas.shift()!);
+      const gravar = vi.fn(async () => true);
+      const resultado = await importarCatalogDetalhado(entrada, { ...d, anterior: async () => anterior }, gravar);
+      expect(d.transporte).toHaveBeenCalledTimes(4);
+      expect(gravar).not.toHaveBeenCalled();
+      expect(resultado.recibo).toMatchObject({ estado: 'INCONCLUSIVA', etapa: 'itens', consultas: 3,
+        regra: 'contradicao', campo: caso.campo, conflito: 'item' });
+    });
+
   it('não aceita valores, propriedades excedentes ou pares incompatíveis no diagnóstico de origem', () => {
     const valido = { campo: 'imagePath', conflito: 'formato-imagem' };
     expect(conflitoDeOrigem.safeParse(valido).success).toBe(true);
