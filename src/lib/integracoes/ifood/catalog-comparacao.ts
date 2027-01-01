@@ -32,6 +32,37 @@ export function imagemComparavel(valor: unknown, merchantId: string) {
   return imagem && mesmoSegmento(imagem.pasta, merchantId) ? imagem.caminho : valor;
 }
 
+// Um UUID de pasta divergente impede usar a imagem. Ele não identifica
+// o titular do catálogo. Não consultar o endereço nem alterar a chave.
+function conflitoDaReferencia(valor: unknown, merchantId: string) {
+  const oficial = separarImagemOficial(valor);
+  const caminho = oficial?.caminho ?? valor;
+  if (typeof caminho !== 'string' || caminho.length > 2048
+    || (caminho && !/^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$/.test(caminho))
+    || /(^|\/)\.{1,2}(\/|$)|\/\//.test(caminho)) return 'formato-imagem';
+  if (oficial && !uuid.safeParse(oficial.pasta).success) return 'formato-imagem';
+  const partes = caminho.split('/');
+  const pastas = partes.length === 1 ? partes : partes.slice(0, -1);
+  if (pastas.some(p => uuid.safeParse(p).success && !mesmoSegmento(p, merchantId))) return 'pasta-imagem';
+  return null;
+}
+
+// Nas duas entradas o limite de profundidade já foi conferido pelo leitor.
+// Inspecionar também campos que serão descartados pela projeção.
+export function conflitoDeImagem(dados: unknown, merchantId: string): 'pasta-imagem' | 'formato-imagem' | null {
+  if (!dados || typeof dados !== 'object') return null;
+  if (objeto(dados) && dados.imagePath != null) {
+    const conflito = conflitoDaReferencia(dados.imagePath, merchantId);
+    if (conflito) return conflito;
+  }
+  for (const valor of Object.values(dados)) {
+    if (!valor || typeof valor !== 'object') continue;
+    const conflito = conflitoDeImagem(valor, merchantId);
+    if (conflito) return conflito;
+  }
+  return null;
+}
+
 type Colecao = 'products' | 'optionGroups' | 'options';
 
 // A pendência só pode envolver um produto sem relações. Estes são os
