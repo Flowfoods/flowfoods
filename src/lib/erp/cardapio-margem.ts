@@ -1,4 +1,4 @@
-import { periodoVendas, type PeriodoVendas } from './ficha-vendas';
+import { diaNoPeriodoDeVendas, periodoDeApuracaoValido, type PeriodoVendas } from './ficha-vendas';
 
 /** Valores totais em centavos, antes do desconto do item. O subsídio já
  * está incluído na receita de mercadoria. Carrinho e entrega não são itens. */
@@ -53,11 +53,12 @@ function resumir(linhas: Verificada[], meta: MetaMargem | null) {
   const custo = apurar('custo'), taxas = apurar('taxas'), taxasSem = apurar('taxasSemPromocao');
   const contribuicao = custo == null || taxas == null ? null : somar(receitaCom - custo, -taxas);
   const referencia = custo == null || taxasSem == null ? null : somar(bruto - custo, -taxasSem);
-  let extras: number | null = null;
+  let minimo: number | null = null;
   if (referencia !== null && referencia >= 0 && contribuicao !== null && contribuicao > 0) {
     const necessario = (BigInt(referencia) * BigInt(unidadesCom) + BigInt(contribuicao) - 1n) / BigInt(contribuicao);
-    if (necessario <= BigInt(Number.MAX_SAFE_INTEGER)) extras = Math.max(0, Number(necessario) - unidadesCom);
+    if (necessario <= BigInt(Number.MAX_SAFE_INTEGER)) minimo = Number(necessario);
   }
+  const extras = minimo === null ? null : Math.max(0, minimo - unidadesCom);
   return {
     unidades, unidadesCom, unidadesSem, dependencia: percentual(unidadesCom, unidades),
     altaDependencia: meta?.dependenciaBp == null || !unidades ? null :
@@ -65,7 +66,7 @@ function resumir(linhas: Verificada[], meta: MetaMargem | null) {
     parteDescontoLoja: percentual(loja, loja + subsidio), parteDescontoIfood: percentual(subsidio, loja + subsidio),
     receita, receitaCom, receitaSem, participacaoCom: percentual(receitaCom, receita), participacaoSem: percentual(receitaSem, receita),
     bruto, loja, subsidio, parteLoja: percentual(loja, bruto), parteIfood: percentual(subsidio, bruto),
-    custo, taxas, contribuicao, referencia, extras, faixa: faixa(contribuicao, receitaCom, meta),
+    custo, taxas, contribuicao, referencia, minimo, extras, faixa: faixa(contribuicao, receitaCom, meta),
     margem: contribuicao == null ? null : percentual(contribuicao, receitaCom),
     cmvAntes: custo == null ? null : percentual(custo, bruto), cmvDepois: custo == null ? null : percentual(custo, receitaCom),
   };
@@ -91,14 +92,14 @@ export function calcularMargem(escopo: EscopoMargem, fonte: FonteMargem | null, 
   if (!fonte || fonte.origem !== 'IFOOD_ORDER_EVENTS_FINANCIAL' || !fonte.conciliada || fonte.cobertura !== 'COMPLETA'
     || !parceiroId || fonte.parceiroId !== parceiroId || !vitrines.size || vitrines.has('') || vitrines.size !== escopo.vitrines.length
     || fonte.vitrines.length !== vitrines.size || new Set(fonte.vitrines).size !== vitrines.size || fonte.vitrines.some(v => !vitrines.has(v))
-    || !periodoVendas(periodo.de, periodo.ate) || periodo.de !== fonte.periodo.de || periodo.ate !== fonte.periodo.ate
+    || !periodoDeApuracaoValido(periodo) || periodo.de !== fonte.periodo.de || periodo.ate !== fonte.periodo.ate
     || [fonte.cupomCarrinho, fonte.entrega].some(n => n != null && !valor(n))) return null;
   const linhas: Verificada[] = [];
   const vistos = new Set<string>();
   for (const l of fonte.vendas) {
     const chave = JSON.stringify([l.vitrine, l.pedido, l.linha]);
     if (!l.pedido.trim() || !l.linha.trim() || !vitrines.has(l.vitrine) || vistos.has(chave)
-      || !periodoVendas(l.dia, l.dia) || l.dia < periodo.de || l.dia > periodo.ate) return null;
+      || !diaNoPeriodoDeVendas(l.dia, periodo)) return null;
     vistos.add(chave);
     if (l.situacao === 'CANCELADA') continue;
     if (l.situacao !== 'CONCLUIDA' || !valida(l)) return null;
@@ -115,7 +116,8 @@ export type Margem = NonNullable<ReturnType<typeof calcularMargem>>;
 export type ProdutoMargem = Margem['produtos'][number];
 
 export function compararMargem(escopo: EscopoMargem, anterior: FonteMargem | null, meta: MetaMargem | null) {
-  if (!anterior || anterior.periodo.ate >= escopo.periodo.de || !periodoVendas(escopo.periodo.de, escopo.periodo.ate)) return null;
+  if (!anterior || !periodoDeApuracaoValido(escopo.periodo) || !periodoDeApuracaoValido(anterior.periodo)
+    || anterior.periodo.ate >= escopo.periodo.de) return null;
   const dias = (p: PeriodoVendas) => Date.parse(p.ate) - Date.parse(p.de);
   if (dias(anterior.periodo) !== dias(escopo.periodo)) return null;
   return calcularMargem({ ...escopo, periodo: anterior.periodo }, anterior, meta);

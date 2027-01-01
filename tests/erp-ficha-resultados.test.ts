@@ -40,6 +40,15 @@ const render = (resultado: typeof vendas | null) => renderToStaticMarkup(createE
 }));
 
 describe('C1 · receita reconciliada da ficha e classificação acumulada', () => {
+  it('normaliza as datas no filtro e exige período ISO na apuração da curva', () => {
+    const br = { de: '01/12/2026', ate: '30/12/2026' };
+    expect(lerFiltrosDeFicha({ vendasDe: br.de, vendasAte: br.ate }).periodoVendas).toEqual(periodo);
+    const itens = [item('a', 5000, 1000, { dia: '2026-11-15' })];
+    expect(apurarVendasPorFicha({ ...recorte, periodo: br }, { ...fonte, periodo: br, itens })).toBeNull();
+    expect(apurarVendasPorFicha(recorte, { ...fonte, itens })).toBeNull();
+    expect(apurarVendasPorFicha({ ...recorte, periodo: br }, { ...fonte, periodo: br, itens: [] })).toBeNull();
+  });
+
   it('une duas vitrines, exclui cancelamentos e não recalcula a curva ao filtrar a tabela', () => {
     expect(vendas).toMatchObject({ unidades: 6, receitaCentavos: 10000, custoCentavos: 3000 });
     expect(vendas.porFicha.get('a')).toEqual({ unidades: 3, receitaCentavos: 8000, classe: 'A' });

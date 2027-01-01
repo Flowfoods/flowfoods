@@ -60,6 +60,49 @@ const fonte: FonteMargem = {
 const resultado = () => calcularMargem(escopo, fonte, meta)!;
 
 describe('V5 · mercadoria conciliada de laboratório', () => {
+  it('não mistura meses com limites ou dias fora do formato ISO', () => {
+    const br = { de: '01/12/2026', ate: '30/12/2026' };
+    const venda = { ...item, dia: '2026-11-15' };
+    expect(calcularMargem({ ...escopo, periodo: br }, { ...fonte, periodo: br, vendas: [venda] }, meta)).toBeNull();
+    for (const dia of ['15/12/2026', '2026-12-15 ', '2026-11-30', '2026-12-31', '2026-12-00']) {
+      expect(calcularMargem(escopo, { ...fonte, vendas: [{ ...item, dia }] }, meta)).toBeNull();
+    }
+    for (const dia of [periodo.de, periodo.ate]) {
+      expect(calcularMargem(escopo, { ...fonte, vendas: [{ ...item, dia }] }, meta)?.unidades).toBe(3);
+    }
+  });
+
+  it('recusa períodos de comparação não canônicos mesmo com a mesma duração', () => {
+    const antes = { de: '2026-11-01', ate: '2026-11-30' };
+    const anterior = { ...fonte, periodo: antes, vendas: [] };
+    const comEspaco = { ...antes, ate: antes.ate + ' ' };
+    expect(compararMargem(escopo, { ...anterior, periodo: comEspaco }, meta)).toBeNull();
+    const atual = { ...periodo, ate: periodo.ate + ' ' };
+    expect(compararMargem({ ...escopo, periodo: atual }, anterior, meta)).toBeNull();
+  });
+
+  it.each([[3500, 2], [3000, 3], [1000, 4], [6000, 0], [5000, 1]])(
+    'mostra o mínimo real quando a referência já foi atingida, com taxas sem promoção de %i',
+    (taxasSemPromocao, minimo) => {
+      const venda = { ...item, unidades: 4, bruto: 10000, loja: 0, subsidio: 1000, custo: 4000, taxas: 1000, taxasSemPromocao };
+      const produto = calcularMargem(escopo, { ...fonte, vendas: [venda] }, meta)!.produtos[0];
+      expect(produto).toMatchObject({ contribuicao: 5000, minimo, extras: 0 });
+      const detalhe = renderToStaticMarkup(createElement(ContaMargem, { produto }));
+      expect(detalhe).toContain(minimo === 1 ? '1 unidade promocional' : minimo + ' unidades promocionais');
+      expect(detalhe).toContain('Nenhuma unidade adicional');
+    },
+  );
+
+  it('mostra deduções zeradas sem sinal negativo e preserva o sinal das demais', () => {
+    const venda = { ...item, loja: 0, custo: 0, taxas: 0 };
+    const produto = calcularMargem(escopo, { ...fonte, vendas: [outra] }, meta)!.produtos[0];
+    expect(renderToStaticMarkup(createElement(ContaMargem, { produto }))).toMatch(/-R\$\s*18,00/);
+    const semDeducoes = calcularMargem(escopo, { ...fonte, vendas: [venda] }, meta)!.produtos[0];
+    const detalhe = renderToStaticMarkup(createElement(ContaMargem, { produto: semDeducoes }));
+    expect(detalhe).not.toMatch(/-R\$\s*0,00/);
+    expect(detalhe.match(/<dd>R\$\s*0,00<\/dd>/g)).toHaveLength(3);
+  });
+
   it('reconcilia as parcelas sem duplicar o desconto ou abater subsídio, cupom geral ou frete', () => {
     const r = resultado();
     expect(r).toMatchObject({ receita: 33000, receitaCom: 21000, receitaSem: 12000, unidades: 9, unidadesCom: 6, unidadesSem: 3,
@@ -89,7 +132,7 @@ describe('V5 · mercadoria conciliada de laboratório', () => {
   });
   it.each([8100, 9000])('não inventa equilíbrio com margem não positiva, custo %i', custo => {
     expect(calcularMargem(escopo, { ...fonte, vendas: [{ ...item, custo }] }, meta))
-      .toMatchObject({ extras: null, faixa: 'Crítico' });
+      .toMatchObject({ minimo: null, extras: null, faixa: 'Crítico' });
   });
   it('separa ausência, venda sem promoção e período completo sem vendas', () => {
     expect(calcularMargem(escopo, { ...fonte, vendas: [sem] }, meta)).toMatchObject({
@@ -117,6 +160,7 @@ describe('V5 · mercadoria conciliada de laboratório', () => {
       expect(detalhe).toContain(s);
     }
     expect(cards).toContain('Alta dependência');
+    expect(detalhe).toContain('Mantida a contribuição média por unidade em promoção');
     expect(detalhe).toContain('8 unidades promocionais, 2 a mais');
     expect(detalhe).toContain('Fim de semana');
     expect(detalhe).toContain('Campanha de laboratório');
