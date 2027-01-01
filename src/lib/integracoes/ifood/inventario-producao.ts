@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { componenteComparavel } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import {
   chamadaDaListagemCategoriasCatalog, conferirCatalogos, ErroContratoCatalog, segmentoCatalog,
@@ -46,9 +47,10 @@ type Observar = (campo: Campo | 'produtoDivergente') => void;
 // IDs ou qualquer valor da loja no diagnóstico da listagem.
 export const conflitoDaListagem = z.strictObject({
   campo: z.enum(['products', 'optionGroups', 'options', 'items', 'id', 'itemId', 'itemContextId',
-    'productId', 'name', 'status', 'externalCode']),
+    'productId', 'name', 'status', 'externalCode', 'price', 'value', 'originalValue', 'index', 'description',
+    'min', 'max', 'type', 'optionGroupType', 'optionContextId', 'parentOptionId', 'imagePath', 'optionIds']),
   conflito: z.enum(['item', 'canal', 'produto', 'componente-repetido', 'sem-pendencia-compativel',
-    'produto-em-uso', 'segunda-divergencia', 'numero-de-copias', 'numero-de-vendas', 'venda-pendente', 'produto-em-opcao']),
+    'produto-em-uso', 'segunda-divergencia', 'numero-de-copias', 'numero-de-vendas', 'venda-pendente', 'produto-em-opcao', 'lista-detalhe']),
 });
 type Conflito = z.infer<typeof conflitoDaListagem>;
 
@@ -148,6 +150,7 @@ const textoOpcional = (valor: string | null) => texto.safeParse(valor).data ?? n
 // para atribuir um produto que faltou na categoria ou no detalhe de uma venda.
 type Lote = {
   observar: Observar;
+  lojaDetalhada?: string;
   donos: Map<string, string>;
   declaracoes: Map<string, Map<string, unknown>>;
   divergentes: Set<string>;
@@ -157,9 +160,11 @@ type Lote = {
 
 function indexar(produtos: Produto[] | null | undefined, lote: Lote) {
   const indice = new Map<string, Produto>();
+  const comparar = (p: Produto) => lote.lojaDetalhada ? componenteComparavel('products', p, lote.lojaDetalhada) : p;
   for (const p of produtos ?? []) {
+    const equivalente = comparar(p);
     const declarados = lote.declaracoes.get(p.id) ?? new Map<string, unknown>();
-    for (const [campo, valor] of Object.entries(p)) {
+    for (const [campo, valor] of Object.entries(equivalente)) {
       if (valor == null) continue;
       if (!declarados.has(campo)) declarados.set(campo, valor);
       else if (!isDeepStrictEqual(declarados.get(campo), valor)) lote.divergentes.add(p.id);
@@ -168,7 +173,7 @@ function indexar(produtos: Produto[] | null | undefined, lote: Lote) {
     const anterior = indice.get(p.id);
     if (!anterior) indice.set(p.id, p);
     else {
-      if (!isDeepStrictEqual(anterior, p)) lote.divergentes.add(p.id);
+      if (!isDeepStrictEqual(comparar(anterior), equivalente)) lote.divergentes.add(p.id);
       lote.observar('products');
     }
   }
@@ -274,7 +279,7 @@ export async function lerInventario(
   const saida: Inventario['categorias'] = [];
   const vistos = new Set<string>();
   const lote: Lote = {
-    observar, donos: new Map(), declaracoes: new Map(),
+    observar, lojaDetalhada: detalhar ? merchantId : undefined, donos: new Map(), declaracoes: new Map(),
     divergentes: new Set(), referencias: new Map(), contextosAmbiguos: new Set(),
   };
   let detalhes = 400 - 2 - categorias.length;

@@ -96,7 +96,7 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
   it.each(['sucesso','negada','paginada','divergente','isolada'])('detalhado · %s, um consumo e nenhuma repetição', async modo => {
     const { ctx, alvo, moduloId, autorizacaoId: primeira, consumir, origem } = await cenario();
     const status = 'AVAILABLE' as const;
-    const categoria = { id: 'pratos', name: 'Pratos sintéticos', status, itemsCount: 1 };
+    const categoria = { id: 'pratos', name: 'Pratos sintéticos', status, itemsCount: 1, index: 7 };
     const item = { id: randomUUID(), productId: randomUUID(), type: 'DEFAULT', categoryId: 'pratos', status,
       price: { value: 21.9, originalValue: 26.9 },
       contextModifiers: [{ catalogContext: 'DEFAULT', itemContextId: randomUUID() }] };
@@ -160,6 +160,9 @@ describe.skipIf(!url)('Inventário de produção com dados sintéticos no Postgr
     if (!valido) return;
     const salvo = await ctx.cliente.detalheCatalogProducao.findFirstOrThrow({});
     expect(salvo.recibos).toHaveLength(total);
+    expect(salvo.envelope).toMatchObject({ categorias: expect.arrayContaining([
+      expect.objectContaining({ categoria: expect.objectContaining({ index: 7 }) }),
+    ]) });
     if (isolada) {
       expect(salvo.envelope).toMatchObject({ categorias: [{}, { divergencia: { products: divergentes } }] });
       expect((await lerInventarioSalvo(ctx, moduloId))?.dados.categorias[1]).toEqual(antes.categorias[1]);

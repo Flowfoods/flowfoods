@@ -104,7 +104,8 @@ const campoPublico = z.enum([
 function falhaDeInventario(erro: unknown, etapaDetalhada?: string) {
   if (erro instanceof ErroInventario) {
     const regra = z.enum(['origem', 'contexto', 'cobertura', 'contradicao', 'repeticao', 'limite', 'estrutura']);
-    if (etapaDetalhada === 'itens' && erro.regra === 'contradicao') {
+    if (erro.regra === 'contradicao' && (etapaDetalhada === 'itens'
+        || (etapaDetalhada === 'detalhe' && erro.diagnostico?.conflito === 'lista-detalhe'))) {
       const diagnostico = conflitoDaListagem.safeParse(erro.diagnostico);
       if (diagnostico.success) return { regra: erro.regra, ...diagnostico.data };
     }

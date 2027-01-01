@@ -1,0 +1,121 @@
+import { z } from 'zod';
+
+const uuid = z.guid();
+const objeto = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+// Somente UUIDs admitem variação de caixa. Códigos, nomes e identificadores
+// opacos continuam literais, assim como as chaves e os dados não mapeados.
+export function idComparavel(id: string) {
+  return uuid.safeParse(id).success ? id.toLowerCase() : id;
+}
+
+export function mesmoSegmento(a: unknown, b: string | null) {
+  return a === b || (typeof a === 'string' && b !== null && idComparavel(a) === idComparavel(b));
+}
+
+// Mesmo contrato do GET flat comprovado em catalog-test-item. Não resolver
+// URL nem fazer download. Não aceitar outro host, pasta, query ou extensão.
+export function imagemComparavel(valor: unknown, merchantId: string) {
+  const prefixo = 'https://static-images.ifood.com.br/pratos/';
+  if (typeof valor !== 'string' || !valor.startsWith(prefixo)) return valor;
+  const caminho = valor.slice(prefixo.length);
+  const partes = caminho.split('/');
+  return partes.length === 2 && partes[0] === merchantId
+    && /^[a-z0-9][a-z0-9_-]*\.(?:jpe?g|png)$/i.test(partes[1]) ? caminho : valor;
+}
+
+type Colecao = 'products' | 'optionGroups' | 'options';
+
+function normalizarIds(obj: Record<string, unknown>, campos: string[]) {
+  const copia = { ...obj };
+  for (const k of campos) {
+    const valor = obj[k];
+    if (typeof valor === 'string') copia[k] = idComparavel(valor);
+  }
+  return copia;
+}
+
+function ordenarPor(lista: unknown[], campo: 'id' | 'catalogContext') {
+  const chaves = new Set<string>();
+  const entradas = [];
+  for (const v of lista) {
+    if (!objeto(v)) return lista;
+    const o = campo === 'id' ? normalizarIds(v, ['id'])
+      : normalizarIds(v, ['itemContextId', 'optionContextId', 'parentOptionId']);
+    const chave = o[campo];
+    if (typeof chave !== 'string' || !chave || chaves.has(chave)
+        || (campo === 'id' && !uuid.safeParse(chave).success)) return lista;
+    chaves.add(chave);
+    entradas.push({ chave, o });
+  }
+  return entradas.sort((a, b) => a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : 0).map(e => e.o);
+}
+
+/** Cópia transitória para comparação de componentes do mesmo tipo. O flat
+ * original é a evidência. Nunca mesclar declarações, remover uma repetição,
+ * completar dados ou trocar nulo por ausente. Manter os índices de exibição. */
+export function componenteComparavel<T extends { id: string }>(tipo: Colecao, v: T, merchantId: string) {
+  const o = normalizarIds(v, tipo === 'options' ? ['id', 'productId'] : ['id']);
+  if (tipo === 'products') {
+    if (typeof o.imagePath === 'string') o.imagePath = imagemComparavel(o.imagePath, merchantId);
+    if (Array.isArray(o.optionGroups)) o.optionGroups = ordenarPor(o.optionGroups, 'id');
+  }
+  if (tipo === 'optionGroups' && Array.isArray(o.optionIds) && o.optionIds.every(x => uuid.safeParse(x).success)) {
+    const ids = o.optionIds.map(idComparavel);
+    if (new Set(ids).size === ids.length) o.optionIds = ids.sort();
+  }
+  if (tipo === 'options' && Array.isArray(o.contextModifiers)) {
+    o.contextModifiers = ordenarPor(o.contextModifiers, 'catalogContext');
+  }
+  return o;
+}
+
+// Campos da mesma venda, seja ela declarada pela categoria, pela listagem
+// de itens ou no detalhe. O retorno identifica a regra, nunca o valor.
+const registro = z.record(z.string(), z.unknown());
+const modificadores = z.array(z.looseObject({ catalogContext: z.string() })).nullish();
+const ids = z.array(uuid.toLowerCase());
+
+function conflitoDeCampos(lista: Record<string, unknown>, detalhe: Record<string, unknown>, merchantId: string) {
+  for (const k of ['status', 'externalCode', 'name', 'description', 'min', 'max', 'type', 'optionGroupType', 'index'] as const) {
+    if (lista[k] != null && lista[k] !== detalhe[k]) return k;
+  }
+  for (const k of ['productId', 'itemContextId', 'optionContextId', 'parentOptionId'] as const) {
+    if (lista[k] != null && uuid.parse(lista[k]).toLowerCase() !== uuid.parse(detalhe[k]).toLowerCase()) return k;
+  }
+  if (lista.imagePath != null && imagemComparavel(lista.imagePath, merchantId) !== imagemComparavel(detalhe.imagePath, merchantId)) {
+    return 'imagePath';
+  }
+  // O modificador com preço nulo não pode ser substituído por herança da raiz.
+  if (lista.price === null && detalhe.price !== null) return 'price';
+  if (lista.price != null) {
+    const preco = registro.parse(lista.price);
+    const outro = registro.parse(detalhe.price);
+    for (const k of ['value', 'originalValue'] as const) {
+      if (preco[k] !== undefined && preco[k] !== outro[k]) return k;
+    }
+  }
+  if (lista.optionIds != null) {
+    const a = ids.parse(lista.optionIds).sort();
+    const b = ids.parse(detalhe.optionIds).sort();
+    if (a.length !== b.length || a.some((v, i) => v !== b[i])) return 'optionIds';
+  }
+  return null;
+}
+
+export function conflitoDeVenda(lista: Record<string, unknown>, detalhe: Record<string, unknown>, merchantId: string) {
+  const campo = conflitoDeCampos(lista, detalhe, merchantId);
+  if (campo) return campo;
+  const canais = modificadores.parse(lista.contextModifiers) ?? [];
+  if (!canais.length) return null;
+  const porCanal = new Map(modificadores.parse(detalhe.contextModifiers)?.map(c => [c.catalogContext, c]));
+  if (new Set(canais.map(c => c.catalogContext)).size !== canais.length) return 'contextModifiers';
+  for (const canal of canais) {
+    const outro = porCanal.get(canal.catalogContext);
+    if (!outro) return 'contextModifiers';
+    const conflito = conflitoDeCampos(canal, outro, merchantId);
+    if (conflito) return conflito;
+  }
+  return null;
+}
