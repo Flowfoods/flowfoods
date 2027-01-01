@@ -152,6 +152,12 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     ...[42, 'foto.png?chave=reservada', '../foto.png', 'pasta//foto.png', 'https://outro.invalid/foto.png'].map(imagePath =>
       ({ campo: 'imagePath', conflito: 'formato-imagem', dado: { imagePath } })),
     { campo: 'imagePath', conflito: 'pasta-imagem', dado: { imagePath: outro + '/foto.png' } },
+    { campo: 'imagePath', conflito: 'pasta-imagem',
+      dado: { imagePath: 'https://static-images.ifood.com.br/pratos/' + outro + '/foto.png' } },
+    ...['foto.png?chave=reservada', 'foto.svg', 'sub/foto.png'].map(nome => ({
+      campo: 'imagePath', conflito: 'formato-imagem',
+      dado: { imagePath: 'https://static-images.ifood.com.br/pratos/' + outro + '/' + nome },
+    })),
   ])('identifica a origem recusada em campo aninhado sem guardar a resposta ($campo, $conflito, %#)', async caso => {
     const { d } = cenario();
     const lista = { ...envelope, products: [{ ...envelope.products[0], extensaoPrivada: [caso.dado] }] };

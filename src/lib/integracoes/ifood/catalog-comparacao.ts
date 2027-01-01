@@ -14,15 +14,20 @@ export function mesmoSegmento(a: unknown, b: string | null) {
   return a === b || (typeof a === 'string' && b !== null && idComparavel(a) === idComparavel(b));
 }
 
-// Mesmo contrato do GET flat comprovado em catalog-test-item. Não resolver
-// URL nem fazer download. Não aceitar outro host, pasta, query ou extensão.
-export function imagemComparavel(valor: unknown, merchantId: string) {
+// Só separa os componentes da URL canônica. A pasta ainda precisa ser
+// conferida com o merchant, sem resolver URL nem fazer download.
+export function separarImagemOficial(valor: unknown) {
   const prefixo = 'https://static-images.ifood.com.br/pratos/';
-  if (typeof valor !== 'string' || !valor.startsWith(prefixo)) return valor;
+  if (typeof valor !== 'string' || !valor.startsWith(prefixo)) return null;
   const caminho = valor.slice(prefixo.length);
   const partes = caminho.split('/');
-  return partes.length === 2 && partes[0] === merchantId
-    && /^[a-z0-9][a-z0-9_-]*\.(?:jpe?g|png)$/i.test(partes[1]) ? caminho : valor;
+  if (partes.length !== 2 || !/^[a-z0-9][a-z0-9_-]*\.(?:jpe?g|png)$/i.test(partes[1])) return null;
+  return { pasta: partes[0], caminho };
+}
+
+export function imagemComparavel(valor: unknown, merchantId: string) {
+  const imagem = separarImagemOficial(valor);
+  return imagem && imagem.pasta === merchantId ? imagem.caminho : valor;
 }
 
 type Colecao = 'products' | 'optionGroups' | 'options';
