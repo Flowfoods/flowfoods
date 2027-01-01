@@ -73,6 +73,9 @@ describe('Recibo de inventário sem detalhes da loja', () => {
   it.each([
     { campo: 'options', conflito: 'componente-repetido', lista: { ...envelope, options: duplicado } },
     { campo: 'optionGroups', conflito: 'componente-repetido', lista: { ...envelope, optionGroups: duplicado } },
+    { campo: 'products', conflito: 'componente-repetido', lista: { ...conflito, products: [
+      ...duplicado, ...duplicado.map(produto => ({ ...produto, id: id(7) })),
+    ] } },
     { campo: 'products', conflito: 'sem-pendencia-compativel', lista: conflito, base: { ...anterior, grupoId: 'outro' } },
     { campo: 'products', conflito: 'produto-em-uso', lista: conflito, base: { ...anterior,
       categorias: [{ ...anterior.categorias[0], itens: [pendente, { ...pendente, id: id(4), itemContextoId: id(5),
@@ -106,6 +109,25 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     expect(resultado).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', motivo: 'consulta',
       versao: 2, etapa: 'itens', consultas: 3, http: 200, regra: 'contradicao', campo: caso.campo, conflito: caso.conflito,
       recibos: Array.from({ length: 3 }, () => ({ http: 200, resposta: expect.stringMatching(/^[a-f0-9]{64}$/) })) } });
+  });
+
+  it('atribui à lista a divergência no segundo item mesmo após consultar o primeiro detalhe', async () => {
+    const { d } = cenario();
+    const primeiro = { ...item, type: 'DEFAULT', ...canal({}) };
+    const segundo = { ...item, id: id(6), productId: id(7), name: 'Reservado A', item: { name: 'Reservado B' } };
+    const lista = { ...envelope, items: [primeiro, segundo] };
+    const detalhe = { item: primeiro, products: envelope.products, options: [], optionGroups: [] };
+    const respostas = [resposta([catalogo]), resposta([categoria]), resposta(lista), resposta(detalhe)];
+    d.transporte.mockImplementation(async p => p.metodo === 'POST' ? acesso : respostas.shift()!);
+    const gravar = vi.fn(async () => true);
+    const resultado = await importarCatalogDetalhado(entrada, { ...d, anterior: async () => anterior }, gravar);
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte).toHaveBeenCalledTimes(5);
+    expect(d.transporte.mock.calls.at(-1)?.[0].url).toContain('/items/' + outro + '/flat');
+    expect(gravar).not.toHaveBeenCalled();
+    expect(resultado.recibo).toMatchObject({ estado: 'INCONCLUSIVA', etapa: 'itens', consultas: 4,
+      regra: 'contradicao', campo: 'name', conflito: 'item' });
+    expect(JSON.stringify(resultado)).not.toMatch(/reservado|sintetico|catalogo-ficticio|merchant-api|pratos|00000000/i);
   });
 
   it('não confunde a contradição do detalhe com a da lista nem avança para outro item', async () => {
