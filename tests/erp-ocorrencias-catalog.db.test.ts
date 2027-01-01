@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
+import { tipoPelosBytes } from '@/lib/erp/foto';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { revisarOcorrencias, registrarOcorrencia } from '@/lib/erp/ocorrencias-catalog';
 import { gravarInventario } from '@/lib/integracoes/core/inventario-salvo';
@@ -199,6 +200,54 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
     expect(versoes.every(v => v.miniatura?.length && v.foto?.length && v.fichaId === fichaId)).toBe(true);
     expect(await loja.cliente.fichaTecnica.findFirstOrThrow()).toEqual(ficha);
     expect(await loja.cliente.produtoCanal.count()).toBe(0);
+  });
+
+  it('vincula a cópia do iFood por URL ou caminho da própria vitrine e preserva a receita e a foto manual', async () => {
+    const loja = await criarLojaCatalog(db, parceiros);
+    const { cliente, parceiroId } = loja;
+    const a = await vitrine(loja), b = await vitrine(loja);
+    const insumo = await cliente.insumo.create({ data: {
+      parceiroId, nome: 'Hambúrguer', unidade: 'KG', conteudoMilesimos: 1000, precoEmbalagemCentavos: 3500,
+    } });
+    const ficha = await cliente.fichaTecnica.create({ data: {
+      parceiroId, nome: 'Sanduíche', tipo: 'PRATO', rendimentoMilesimos: 1000, unidadeRendimento: 'UN',
+      descricao: 'Receita da cozinha', fotoArquivo: 'a'.repeat(32) + '.jpg', fotoMime: 'image/jpeg', fotoBytes: JPG_LIMPO.length,
+    } });
+    await cliente.fichaItem.create({ data: {
+      parceiroId, fichaId: ficha.id, insumoId: insumo.id, quantidadeMilesimos: 200,
+    } });
+    const relerFicha = () => cliente.fichaTecnica.findFirstOrThrow({ where: { id: ficha.id }, include: { itens: true } });
+    const antes = await relerFicha();
+    const hostDeFotos = 'static-images.ifood.com.br';
+    const sha256 = createHash('sha256').update(PNG_LIMPO).digest('hex');
+    for (const [vitrineAtual, outra, absoluta] of [[a, b, true], [b, a, false]] as const) {
+      const { ctx, moduloId, fonte } = vitrineAtual;
+      const salvar = async (pasta: string) => {
+        const caminho = pasta + '/Lanche-1.png';
+        const url = 'https://' + hostDeFotos + '/pratos/' + caminho;
+        const copia = { ...structuredClone(fonte), hostDeFotos, foto: { url, bytes: PNG_LIMPO, sha256 } };
+        Object.assign(copia.envelope.categorias[0].detalhes[0].products[0], { imagePath: absoluta ? url : caminho });
+        const previa = await revisarOcorrencias(ctx, moduloId, copia);
+        if (!previa) throw new Error('Revisão sintética indisponível');
+        return registrarOcorrencia(ctx, moduloId, copia, {
+          acao: 'VINCULAR', chave: previa.linhas[0].chave, versao: 0, revisao: previa.revisao,
+          fichaId: ficha.id, fichaRevisao: previa.candidatas[0].fichaRevisao,
+          composicao: 'Hambúrguer', porcaoMg: 200000, equivalenciaConferida: true,
+        });
+      };
+      // A URL da cópia e o caminho declarado coincidem até no caso indevido.
+      expect((await salvar(outra.fonte.envelope.origem.merchantId)).ok).toBe(false);
+      expect(await cliente.ocorrenciaCatalogFicha.count({ where: { moduloId } })).toBe(0);
+      const { merchantId } = fonte.envelope.origem;
+      expect((await salvar(merchantId)).ok).toBe(true);
+      const evento = await cliente.ocorrenciaCatalogFicha.findFirstOrThrow({ where: { moduloId } });
+      expect(evento).toMatchObject({ merchantId, fichaId: ficha.id, versao: 1, fotoMime: 'image/png', fotoHash: sha256 });
+      expect(evento.foto).toEqual(PNG_LIMPO);
+      expect(evento.miniatura && tipoPelosBytes(evento.miniatura)).toBe('webp');
+      expect(await relerFicha()).toEqual(antes);
+    }
+    expect(await cliente.fichaTecnica.count()).toBe(1);
+    expect(await cliente.ocorrenciaCatalogFicha.count()).toBe(2);
   });
 
   it('exige justificativa para nomes diferentes e mantém a escolha auditável e imutável', async () => {

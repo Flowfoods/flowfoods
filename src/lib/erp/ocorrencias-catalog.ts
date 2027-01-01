@@ -160,15 +160,16 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
     // Decodificar e redimensionar fora da trava de escrita. A autorização,
     // a revisão da oferta e a origem da imagem são reconferidas ao gravar.
     let copia: Awaited<ReturnType<typeof fotoComercial>> | undefined;
-    let caminho: string | null = null;
+    let origemFoto: { caminho: string; merchantId: string } | null = null;
     if (fonte.foto && p.acao !== 'REMOVER') {
-      caminho = await consultarComInventario(ctx, moduloId, async (_, salvo) => {
+      origemFoto = await consultarComInventario(ctx, moduloId, async (_, salvo) => {
         const { revisao, linhas } = projetar(ctx, salvo, moduloId, fonte);
         exigir(revisao === p.revisao);
-        return linhas.find(l => l.chave === p.chave)?.imagem ?? null;
+        const caminho = linhas.find(l => l.chave === p.chave)?.imagem;
+        return caminho ? { caminho, merchantId: salvo.merchantId } : null;
       });
-      exigir(caminho);
-      copia = await fotoComercial(caminho, fonte.hostDeFotos, fonte.foto);
+      exigir(origemFoto);
+      copia = await fotoComercial(origemFoto.caminho, fonte.hostDeFotos, fonte.foto, origemFoto.merchantId);
       exigir(copia);
     }
     return await comInventarioParaVinculo(ctx, moduloId, async (tx, salvo) => {
@@ -193,7 +194,8 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
       if (p.acao === 'CRIAR') exigir(!anterior || anterior.acao === 'REMOVER');
       if (p.acao === 'REMOVER') exigir(anterior && anterior.acao !== 'REMOVER');
       if (p.acao === 'MONTAGEM') exigir(alvo.opcaoId);
-      if (copia) exigir(imagem === caminho && copia.fotoHash === fonte.foto?.sha256);
+      if (copia) exigir(origemFoto && origemFoto.merchantId === salvo.merchantId
+        && imagem === origemFoto.caminho && copia.fotoHash === fonte.foto?.sha256);
       const consumo = p.acao === 'VINCULAR' || p.acao === 'CRIAR' ? p : null;
       // No revínculo, uma cópia validada só serve à mesma oferta e à mesma
       // captura imutável. A referência comercial nunca substitui a foto da receita.
