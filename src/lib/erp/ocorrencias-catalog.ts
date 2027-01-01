@@ -119,7 +119,7 @@ export async function revisarOcorrencias(ctx: ContextoDoParceiro, moduloId: stri
           principal: l.principal, grupo: l.grupo, grupoId: l.grupoId, opcaoId: l.opcaoId, opcaoContextoId: l.opcaoContextoId,
           chave: l.chave, nome: l.nome, preco: l.preco, complemento: !!l.opcaoId, versao: d?.versao ?? 0,
           montagem: !!vigente && d.acao === 'MONTAGEM', fichaId: vigente && f ? f.id : null,
-          incompleta: !!vigente && !!f?.incompleta, revisar: !!d && !vigente,
+          incompleta: !!vigente && !!f?.incompleta, revisar: !!d && d.acao !== 'REMOVER' && !vigente,
         };
       }) };
     });

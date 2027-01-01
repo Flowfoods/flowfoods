@@ -92,9 +92,7 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
     return { ctx, fonte, tela, consultar, confirmar, escolher, moduloId, detalhe, origem, autorizar };
   }
 
-  it('avisa na grade sobre foto comercial pendente ao criar, vincular e reenviar sem bytes da imagem', async () => {
-    const loja = await criarLojaCatalog(db, parceiros);
-    const { ctx, fonte, detalhe, origem, autorizar } = await vitrine(loja);
+  async function capturar({ fonte, detalhe, origem, autorizar }: Awaited<ReturnType<typeof vitrine>>) {
     const { categoria } = fonte.envelope.categorias[0];
     const { item, products } = detalhe;
     const respostas = [
@@ -111,6 +109,56 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
       return resposta;
     });
     expect(await gravarDetalheCatalog(origem, autorizacaoId, dados, recibos, db)).toBe(true);
+    return autorizacaoId;
+  }
+
+  it('mantém a oferta desvinculada após nova captura sem perder a versão ou exigir outra remoção', async () => {
+    const loja = await criarLojaCatalog(db, parceiros);
+    const v = await vitrine(loja);
+    const { ctx } = v;
+    const primeira = await capturar(v);
+    const grade = await lerGradeCardapio(ctx);
+    const revisao = await prepararVinculos(ctx, undefined, grade);
+    const oferta = grade.linhas[0].chave;
+    const decisao = revisao?.decisoes.find(d => d.oferta === oferta);
+    if (!revisao || !decisao) throw new Error('Oferta sintética indisponível');
+    const { chave } = decisao;
+    const salvar = (pedido: object) => salvarNaGrade(ctx, undefined, revisao.vitrine, { chave, revisao: revisao.revisao, ...pedido });
+    const receita = { ...criar, composicao: 'Pão e hambúrguer', porcaoMg: 200000 };
+    expect((await salvar({ ...receita, versao: 0 })).ok).toBe(true);
+    const remover = { acao: 'REMOVER', motivo: 'Separar receitas' };
+    expect((await salvar({ ...remover, versao: 1 })).ok).toBe(true);
+    const complemento = revisao.decisoes.find(d => d.oferta !== oferta);
+    if (!complemento) throw new Error('Complemento sintético indisponível');
+    expect((await salvar({ ...criar, chave: complemento.chave, versao: 0 })).ok).toBe(true);
+
+    const segunda = await capturar(v);
+    expect(segunda).not.toBe(primeira);
+    const atual = await lerGradeCardapio(ctx);
+    const nova = await prepararVinculos(ctx, undefined, atual);
+    if (!nova) throw new Error('Revisão sintética indisponível');
+    expect(atual.linhas.find(l => l.chave === oferta)?.ficha).toBeNull();
+    expect(nova.decisoes.find(d => d.oferta === oferta)).toMatchObject({ chave, versao: 2, revisar: false });
+    expect(nova.decisoes.find(d => d.oferta === complemento.oferta)).toMatchObject({ versao: 1, revisar: true });
+    expect((await salvar({ ...remover, versao: 2, revisao: nova.revisao })).ok).toBe(false);
+    const pedido = { ...receita, nomeInterno: 'Sanduíche novo', motivo: 'Outra receita', versao: 2 };
+    expect((await salvar(pedido)).ok).toBe(false);
+    expect((await salvar({ ...pedido, revisao: nova.revisao })).ok).toBe(true);
+    expect((await lerGradeCardapio(ctx)).linhas.find(l => l.chave === oferta)?.ficha?.nome).toBe('Sanduíche novo');
+    expect(await ctx.cliente.ocorrenciaCatalogFicha.findMany({
+      where: { chave }, orderBy: { versao: 'asc' }, select: { versao: true, acao: true, autorizacaoId: true },
+    })).toEqual([
+      { versao: 1, acao: 'CRIAR', autorizacaoId: primeira },
+      { versao: 2, acao: 'REMOVER', autorizacaoId: primeira },
+      { versao: 3, acao: 'CRIAR', autorizacaoId: segunda },
+    ]);
+  }, 30_000);
+
+  it('avisa na grade sobre foto comercial pendente ao criar, vincular e reenviar sem bytes da imagem', async () => {
+    const loja = await criarLojaCatalog(db, parceiros);
+    const v = await vitrine(loja);
+    const { ctx } = v;
+    await capturar(v);
     const aviso = ' Foto comercial pendente. A imagem do iFood não foi copiada.';
     for (const acao of ['CRIAR', 'VINCULAR'] as const) {
       const grade = await lerGradeCardapio(ctx);
