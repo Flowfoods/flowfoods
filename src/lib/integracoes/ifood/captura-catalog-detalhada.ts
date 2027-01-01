@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel, conflitoDeVenda, imagemComparavel, mesmoSegmento, separarImagemOficial } from './catalog-comparacao';
+import { componenteComparavel, conflitoDeVenda, imagemComparavel, mesmoSegmento, produtosPendentesDivergem, separarImagemOficial } from './catalog-comparacao';
 import { segmentoCatalog } from './catalog-listagem';
 import { lerProjecaoCardapio } from './catalog-projecao-cardapio';
 import { ErroInventario, esquemaInventario, exigirConcordancia, exigirEscopo, lerInventario, type Inventario } from './inventario-producao';
@@ -37,9 +37,12 @@ function conferirRecorte(v: unknown, alvo: z.infer<typeof destino>, nivel = 0) {
       const conflito = pasta.success && pasta.data !== alvo.merchantId ? 'pasta-imagem' : 'formato-imagem';
       throw new ErroInventario('origem', undefined, { campo: 'imagePath', conflito });
     }
-    const pasta = uuid.safeParse(caminho.split('/')[0]);
-    if (pasta.success && pasta.data !== alvo.merchantId) {
-      throw new ErroInventario('origem', undefined, { campo: 'imagePath', conflito: 'pasta-imagem' });
+    const partes = caminho.split('/');
+    for (const segmento of partes.length === 1 ? partes : partes.slice(0, -1)) {
+      const pasta = uuid.safeParse(segmento);
+      if (pasta.success && pasta.data !== alvo.merchantId) {
+        throw new ErroInventario('origem', undefined, { campo: 'imagePath', conflito: 'pasta-imagem' });
+      }
     }
   }
   for (const filho of Object.values(r)) {
@@ -137,6 +140,8 @@ function isolar(anterior: Inventario | null | undefined, escopo: Projecao['captu
   exigirConcordancia(vendas[0].id === pendente.id, 'id', 'venda-pendente');
   exigirConcordancia(vendas[0].name == null, 'name', 'venda-pendente');
   exigirConcordancia(!lista.options?.some(o => uuid.safeParse(o.productId).data === productId), 'productId', 'produto-em-opcao');
+  exigirConcordancia(produtosPendentesDivergem(copias[0], copias[1], escopo.merchantId),
+    'products', 'divergencia-nao-persistivel');
   return { itemId: pendente.id, productId, products: copias };
 }
 

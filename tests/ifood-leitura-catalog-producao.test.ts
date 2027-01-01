@@ -149,6 +149,7 @@ describe('Recibo de inventário sem detalhes da loja', () => {
       ({ campo, conflito: 'escopo', dado: { [campo]: 'outro-reservado' } })),
     { campo: 'merchantId', conflito: 'escopo', dado: { merchantId: outro } },
     { campo: 'merchant', conflito: 'escopo', dado: { merchant: { id: outro } } },
+    { campo: 'imagePath', conflito: 'pasta-imagem', dado: { imagePath: 'pasta/' + outro + '/foto.png' } },
     ...[42, 'foto.png?chave=reservada', '../foto.png', 'pasta//foto.png', 'https://outro.invalid/foto.png'].map(imagePath =>
       ({ campo: 'imagePath', conflito: 'formato-imagem', dado: { imagePath } })),
     { campo: 'imagePath', conflito: 'pasta-imagem', dado: { imagePath: outro + '/foto.png' } },
@@ -177,6 +178,8 @@ describe('Recibo de inventário sem detalhes da loja', () => {
   it.each([
     { etapa: 'catalogos', campo: 'merchantId', fim: [[{ ...catalogo, merchantId: outro }]] },
     { etapa: 'categorias', campo: 'categoryId', fim: [[catalogo], [{ ...categoria, categoryId: 'outra' }]] },
+    { etapa: 'categorias', campo: 'groupId', fim: [[catalogo], [{ ...categoria, groupId: 'outro-grupo' }]] },
+    { etapa: 'detalhe', campo: 'groupId', fim: [[catalogo], [categoria], envelope, { item, groupId: 'outro-grupo' }] },
     { etapa: 'detalhe', campo: 'itemId', fim: [[catalogo], [categoria], envelope, { item: { ...item, id: id(9) } }] },
     { etapa: 'detalhe', campo: 'categoryId', fim: [[catalogo], [categoria], envelope, { item: { ...item, categoryId: undefined } }] },
   ])('mantém a etapa da recusa de origem em $etapa para $campo', async ({ etapa, campo, fim }) => {

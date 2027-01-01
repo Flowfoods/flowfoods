@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel } from './catalog-comparacao';
+import { componenteComparavel, mesmoSegmento } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import {
   chamadaDaListagemCategoriasCatalog, conferirCatalogos, ErroContratoCatalog, segmentoCatalog,
@@ -50,7 +50,8 @@ export const conflitoDaListagem = z.strictObject({
     'productId', 'name', 'status', 'externalCode', 'price', 'value', 'originalValue', 'index', 'description',
     'min', 'max', 'type', 'optionGroupType', 'optionContextId', 'parentOptionId', 'imagePath', 'optionIds']),
   conflito: z.enum(['item', 'canal', 'produto', 'componente-repetido', 'sem-pendencia-compativel',
-    'produto-em-uso', 'segunda-divergencia', 'numero-de-copias', 'numero-de-vendas', 'venda-pendente', 'produto-em-opcao', 'lista-detalhe']),
+    'produto-em-uso', 'segunda-divergencia', 'numero-de-copias', 'numero-de-vendas', 'venda-pendente', 'produto-em-opcao',
+    'divergencia-nao-persistivel', 'lista-detalhe']),
 });
 type Conflito = z.infer<typeof conflitoDaListagem>;
 
@@ -58,7 +59,7 @@ type Conflito = z.infer<typeof conflitoDaListagem>;
 // recebidos nunca fazem parte do diagnóstico.
 export const conflitoDeOrigem = z.union([
   z.strictObject({
-    campo: z.enum(['parceiroId', 'lojaId', 'marcaId', 'moduloId', 'merchantId', 'merchant', 'catalogId', 'categoryId', 'itemId']),
+    campo: z.enum(['parceiroId', 'lojaId', 'marcaId', 'moduloId', 'merchantId', 'merchant', 'catalogId', 'groupId', 'categoryId', 'itemId']),
     conflito: z.literal('escopo'),
   }),
   z.strictObject({ campo: z.literal('imagePath'), conflito: z.enum(['formato-imagem', 'pasta-imagem']) }),
@@ -291,6 +292,14 @@ export async function lerInventario(
   exigir(categorias.length <= 398, 'limite');
   exigir(unicos(categorias.map(c => c.id)), 'repeticao');
   exigirEscopo(categorias.every(c => !c.categoryId || c.categoryId === c.id), 'categoryId');
+  // Aplicar na etapa de categorias o mesmo recorte exigido na releitura V2.
+  // groupId de opção não representa o grupo do catálogo.
+  if (detalhar) {
+    for (const categoria of dados) {
+      const grupo: unknown = categoria.groupId;
+      exigirEscopo(grupo === undefined || mesmoSegmento(grupo, grupoId), 'groupId');
+    }
+  }
   const saida: Inventario['categorias'] = [];
   const vistos = new Set<string>();
   const lote: Lote = {
@@ -329,6 +338,7 @@ export async function lerInventario(
         const flat = await ler(base + '/items/' + item.id + '/flat');
         conferir(flat, merchantId, catalogId, id);
         const raiz = z.record(z.string(), z.unknown()).parse(flat);
+        if (detalhar) exigirEscopo(raiz.groupId === undefined || mesmoSegmento(raiz.groupId, grupoId), 'groupId');
         exigir(raiz.items === undefined && raiz.data === undefined && raiz.results === undefined, 'estrutura');
         const detalhe = linha.parse(flat);
         const venda = detalhe.item ?? detalhe;

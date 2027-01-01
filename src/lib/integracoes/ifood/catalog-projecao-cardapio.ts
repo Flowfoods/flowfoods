@@ -5,7 +5,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel, conflitoDeVenda, idComparavel, mesmoSegmento } from './catalog-comparacao';
+import { componenteComparavel, conflitoDeVenda, idComparavel, imagemComparavel, mesmoSegmento, produtosPendentesDivergem } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import { ErroContratoCatalog, segmentoCatalog } from './catalog-listagem';
 import { exigirCompleto } from './catalog-test-inventario';
@@ -197,7 +197,7 @@ function projetar(dados: z.infer<typeof captura>) {
       conferirEscopo(divergencia, dados.origem, categoria.id);
       const [a, b] = divergencia.products;
       exigir(chave(a.id) === disputado && chave(b.id) === disputado);
-      exigir(!isDeepStrictEqual({ ...a, id: disputado }, { ...b, id: disputado }));
+      exigir(produtosPendentesDivergem(a, b, dados.origem.merchantId));
       exigir(detalhes.some(d => chave(d.item.id) === chave(divergencia.itemId)));
     }
     return detalhes.flatMap(d => {
@@ -226,8 +226,10 @@ function projetar(dados: z.infer<typeof captura>) {
         exigir(d.products.length === 1 && chave(d.products[0].id) === disputado && !d.options.length && !d.optionGroups.length);
         exigir([...divergencia.products, ...d.products].every(p => !p.optionGroups?.length));
         const visto = d.products[0];
-        exigir(divergencia.products.some(p => (['name', 'description', 'imagePath', 'externalCode'] as const)
-          .every(k => visto[k] == null || p[k] == null || visto[k] === p[k])));
+        const imagem = (p: Produto) => imagemComparavel(p.imagePath, dados.origem.merchantId);
+        exigir(divergencia.products.some(p => (['name', 'description', 'externalCode'] as const)
+          .every(k => visto[k] == null || p[k] == null || visto[k] === p[k])
+          && (visto.imagePath == null || p.imagePath == null || imagem(visto) === imagem(p))));
         return [];
       }
       for (const p of d.products) {

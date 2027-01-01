@@ -128,6 +128,52 @@ describe('C2 · equivalência por identidade na lista de categoria e nos detalhe
     expect(ofertas[0].imagem).toBe(noFlat ? fotos + caminho : caminho);
   });
 
+  it.each([true, false])('preserva o UUID e o arquivo literais da própria loja, URL no flat = %s', async noFlat => {
+    const t = cenario();
+    const original = origem.merchantId.toUpperCase() + '/Prato_A-1.JpEg';
+    t.lista.products[0].imagePath = (noFlat ? '' : fotos) + original;
+    for (const flat of t.flats) flat.products[0].imagePath = (noFlat ? fotos : '') + original;
+    const ofertas = await t.confirmar();
+    expect(ofertas.every(o => o.imagem === t.flats[0].products[0].imagePath)).toBe(true);
+  });
+
+  it('não equipara duas chaves de arquivo diferentes só por conterem o mesmo UUID', async () => {
+    const t = cenario();
+    t.lista.products[0].imagePath = fotos + origem.merchantId.toUpperCase() + '/principal.png';
+    await expect(t.capturar()).rejects.toMatchObject({
+      regra: 'contradicao', diagnostico: { campo: 'imagePath', conflito: 'lista-detalhe' },
+    });
+    expect(t.chamadas).toHaveLength(4);
+  });
+
+  it('interrompe no grupo divergente da categoria antes de pedir os itens', async () => {
+    const t = cenario();
+    Object.assign(t.declaracao, { groupId: 'Cardapio-C' });
+    await expect(t.capturar()).rejects.toMatchObject({ regra: 'origem' });
+    expect(t.chamadas).toHaveLength(2);
+  });
+
+  it.each(['price', 'optionContextId'])('identifica %s ausente no detalhe sem expor a lista', async campo => {
+    const t = cenario();
+    if (campo === 'price') Object.assign(t.flats[0].item, { price: null });
+    else Reflect.deleteProperty(t.flats[0].options[0].contextModifiers[0], campo);
+    await expect(t.capturar()).rejects.toMatchObject({
+      regra: 'contradicao', diagnostico: { campo, conflito: 'lista-detalhe' },
+    });
+    expect(t.chamadas).toHaveLength(4);
+  });
+
+  it.each([
+    fotos + id(999).toUpperCase() + '/Prato_A-1.JpEg',
+    fotos.toUpperCase() + caminho, fotos + origem.merchantId + '/pasta/foto.png',
+    fotos + origem.merchantId + '/%2e%2e/foto.png', fotos + origem.merchantId + '/arquivo.png?x=valor',
+  ])('não flexibiliza a origem em extensões descartadas · %#', async imagePath => {
+    const t = cenario();
+    Object.assign(t.lista.options[0], { dados: [{ imagePath }] });
+    await expect(t.capturar()).rejects.toMatchObject({ regra: 'origem' });
+    expect(t.chamadas).toHaveLength(3);
+  });
+
   it('confere os limites declarados no grupo da lista contra os vínculos do flat', async () => {
     const t = cenario();
     Object.assign(t.lista.optionGroups[0], { min: 0, max: 2 });
