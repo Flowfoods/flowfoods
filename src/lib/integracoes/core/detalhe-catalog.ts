@@ -22,7 +22,7 @@ const permitidos = new Set([
   'versao','origem','parceiroId','lojaId','marcaId','moduloId','merchantId','catalogId','groupId',
   'categorias','categoria','divergencia','detalhes','id','itemsCount','itemCount','item','items','itemId','categoryId',
   'status','name','type','description','imagePath','externalCode','productId','products','optionGroups',
-  'options','optionIds','optionGroupType','min','max','price','value','originalValue','contextModifiers',
+  'options','optionIds','optionGroupType','min','max','index','price','value','originalValue','contextModifiers',
   'catalogContext','itemContextId','optionContextId','parentOptionId',
 ]);
 

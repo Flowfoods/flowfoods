@@ -9,7 +9,7 @@ import { statusCatalog } from './catalog-item';
 import { chamadaDaListagemCatalog, conferirCatalogos, ErroContratoCatalog } from './catalog-listagem';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { criarClienteIfood } from './http';
-import { ErroInventario, lerInventario, type Inventario } from './inventario-producao';
+import { conflitoDaListagem, ErroInventario, lerInventario, type Inventario } from './inventario-producao';
 import type { Limitador } from './limitador';
 import type { Transporte } from './transporte';
 
@@ -101,9 +101,14 @@ const campoPublico = z.enum([
   'itemsCount', 'contextModifiers', 'catalogContext', 'itemContextId', 'externalCode', 'categorias', 'itens',
   'nome', 'nomeProduto', 'codigoExterno', 'produtoId', 'itemContextoId', 'catalogoId', 'grupoId',
 ]);
-function falhaDeInventario(erro: unknown) {
+function falhaDeInventario(erro: unknown, etapaDetalhada?: string) {
   if (erro instanceof ErroInventario) {
     const regra = z.enum(['origem', 'contexto', 'cobertura', 'contradicao', 'repeticao', 'limite', 'estrutura']);
+    if (erro.regra === 'contradicao' && (etapaDetalhada === 'itens'
+        || (etapaDetalhada === 'detalhe' && erro.diagnostico?.conflito === 'lista-detalhe'))) {
+      const diagnostico = conflitoDaListagem.safeParse(erro.diagnostico);
+      if (diagnostico.success) return { regra: erro.regra, ...diagnostico.data };
+    }
     const campo = campoPublico.safeParse(erro.campo).data;
     return { regra: regra.safeParse(erro.regra).data ?? 'estrutura', ...(campo && { campo }) };
   }
@@ -245,7 +250,7 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvarV
       const detalhado = salvarV2 ? await capturarCatalogDetalhado({
         parceiroId: destino.parceiroId, lojaId: destino.lojaId, marcaId: destino.marcaId,
         merchantId: destino.merchantId, moduloId: cadastro.moduloId,
-      }, consultar, observar, anterior) : null;
+      }, consultar, observar, anterior, () => { etapa = 'itens'; }) : null;
       const inventario = detalhado ? detalhado.inventario : await lerInventario(destino.merchantId, consultar, observar);
       const itens = inventario.categorias.flatMap(c => c.itens);
       if (!itens.length) return falha('sem-itens');
@@ -279,7 +284,8 @@ async function executar(entrada: Pedido, d: DependenciasCatalogProducao, salvarV
   } catch (erro) {
     if (salvar && fase === 'consulta') {
       const resultado = falha(fase);
-      const detalhe = paginada ? { regra: 'paginacao' } : !recebida ? { regra: 'requisicao' } : falhaDeInventario(erro);
+      const detalhe = paginada ? { regra: 'paginacao' } : !recebida ? { regra: 'requisicao' }
+        : falhaDeInventario(erro, salvarV2 ? etapa : undefined);
       return { ...resultado, recibo: { ...resultado.recibo, etapa, consultas, ...detalhe } };
     }
     return falha(fase);

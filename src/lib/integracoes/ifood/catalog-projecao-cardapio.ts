@@ -5,6 +5,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { componenteComparavel, conflitoDeVenda, idComparavel, mesmoSegmento } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import { ErroContratoCatalog, segmentoCatalog } from './catalog-listagem';
 import { exigirCompleto } from './catalog-test-inventario';
@@ -150,14 +151,14 @@ function relacionar(d: Detalhe) {
 }
 
 function conferirEscopo(valor: unknown, alvo: z.infer<typeof origem>, categoriaId: string) {
-  // conferirRespostaCatalogTeste já limitou profundidade e validou merchantId/catalogId.
+  // A validação anterior já limitou a profundidade. O escopo segue estrito.
   if (!valor || typeof valor !== 'object') return;
   const r = valor as Record<string, unknown>;
-  if (r.merchant !== undefined) exigir(z.object({ id: z.literal(alvo.merchantId) }).safeParse(r.merchant).success);
+  if (r.merchant !== undefined) exigir(mesmoSegmento(z.object({ id: uuid }).parse(r.merchant).id, alvo.merchantId));
   for (const campo of ['parceiroId', 'lojaId', 'marcaId', 'moduloId'] as const) {
     exigir(r[campo] === undefined || r[campo] === alvo[campo]);
   }
-  exigir(r.categoryId === undefined || r.categoryId === categoriaId);
+  exigir(r.categoryId === undefined || mesmoSegmento(r.categoryId, categoriaId));
   exigir(!r.failed && !r.errorType && !r.error_type);
   for (const filho of Object.values(r)) conferirEscopo(filho, alvo, categoriaId);
 }
@@ -172,7 +173,7 @@ function projetar(dados: z.infer<typeof captura>) {
   const itens = new Set<string>();
   const vendas = new Set<string>();
   const categorias = new Set<string>();
-  const produtos = new Map<string, Produto>();
+  const produtos = new Map<string, Record<string, unknown>>();
   const produtoDaOpcao = new Map<string, string>();
   const donos = new Map<string, string>();
   // Orçamento do leitor em memória, antes de multiplicar referências por contexto.
@@ -183,10 +184,11 @@ function projetar(dados: z.infer<typeof captura>) {
   exigir(isoladas.length <= 1);
   const disputado = isoladas.length ? chave(isoladas[0].productId) : null;
   return dados.categorias.flatMap(({ categoria, detalhes, divergencia }) => {
-    exigir(!categorias.has(categoria.id));
-    categorias.add(categoria.id);
+    const categoriaId = idComparavel(categoria.id);
+    exigir(!categorias.has(categoriaId));
+    categorias.add(categoriaId);
     conferirEscopo(categoria, dados.origem, categoria.id);
-    exigir(categoria.groupId === undefined || categoria.groupId === dados.origem.groupId);
+    exigir(categoria.groupId === undefined || mesmoSegmento(categoria.groupId, dados.origem.groupId));
     exigir([categoria.itemCount, categoria.itemsCount].every(n => n == null || n === detalhes.length));
     // includeItems=false pode trazer uma lista vazia. Se houver itens, conferir por UUID, sem depender da ordem.
     const listadoPorId = categoria.items?.length ? indexar(categoria.items) : null;
@@ -201,15 +203,19 @@ function projetar(dados: z.infer<typeof captura>) {
     return detalhes.flatMap(d => {
       const { item } = d;
       conferirEscopo(d, dados.origem, categoria.id);
-      exigir(d.groupId === undefined || d.groupId === dados.origem.groupId);
+      exigir(d.groupId === undefined || mesmoSegmento(d.groupId, dados.origem.groupId));
       conferirIdentidade(item, d);
       exigir(item.itemId === undefined || chave(item.itemId) === chave(item.id));
       if (listadoPorId) {
         const listado = listadoPorId(item.id);
         conferirIdentidade(item, listado);
-        if (listado.item) conferirIdentidade(item, listado.item);
+        exigir(!conflitoDeVenda(listado, item, dados.origem.merchantId));
+        if (listado.item) {
+          conferirIdentidade(item, listado.item);
+          exigir(!conflitoDeVenda(listado.item, item, dados.origem.merchantId));
+        }
       }
-      exigir(item.categoryId === categoria.id && !itens.has(chave(item.id)));
+      exigir(mesmoSegmento(item.categoryId, categoriaId) && !itens.has(chave(item.id)));
       itens.add(chave(item.id));
       if (divergencia && chave(item.id) === chave(divergencia.itemId)) {
         const [canal] = item.contextModifiers;
@@ -227,7 +233,7 @@ function projetar(dados: z.infer<typeof captura>) {
       for (const p of d.products) {
         exigir(chave(p.id) !== disputado);
         const id = chave(p.id);
-        const normalizado = { ...p, id };
+        const normalizado = componenteComparavel('products', p, dados.origem.merchantId);
         exigir(!produtos.has(id) || isDeepStrictEqual(produtos.get(id), normalizado));
         produtos.set(id, normalizado);
       }
@@ -253,7 +259,7 @@ function projetar(dados: z.infer<typeof captura>) {
         exigir(!vendas.has(chave(c.itemContextId)));
         vendas.add(chave(c.itemContextId));
         return {
-          categoriaId: categoria.id, categoria: categoria.name, statusCategoria: categoria.status,
+          categoriaId, categoria: categoria.name, statusCategoria: categoria.status,
           itemId: item.id, itemContextId: c.itemContextId, contexto: c.catalogContext,
           ...dadosDaVenda(item, principal, c),
           opcoes: vinculadas.map(({ g, o, p, porCanal, porcao }) => {
@@ -278,7 +284,7 @@ function projetar(dados: z.infer<typeof captura>) {
 export function lerProjecaoCardapio(esperada: unknown, entrada: unknown) {
   const alvo = origem.safeParse(esperada);
   exigir(alvo.success);
-  conferirRespostaCatalogTeste(entrada, alvo.data);
+  conferirRespostaCatalogTeste(entrada, alvo.data, mesmoSegmento);
   exigirCompleto(entrada);
   const anterior = esquemaInventario.safeParse(entrada);
   if (anterior.success) {
