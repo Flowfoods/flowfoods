@@ -205,6 +205,48 @@ describe('Recibo de inventário sem detalhes da loja', () => {
   // Uma referência de foto nunca pode encobrir, no mesmo retorno, o desvio
   // do recurso consultado. A resposta deve ser examinada antes do GET seguinte.
   const fotoExterna = { imagePath: outro + '/reservada.jpg' };
+  const produtoComFoto = { ...envelope.products[0], ...fotoExterna };
+  const listaComFoto = (imagePath: unknown) => ({ ...envelope, products: [{ ...envelope.products[0], imagePath }] });
+
+  it.each([
+    { posicaoImagem: 'produto', causaImagem: 'pasta-inicial', fim: [listaComFoto(fotoExterna.imagePath)] },
+    { posicaoImagem: 'produto', causaImagem: 'pasta-inicial',
+      fim: [listaComFoto('https://static-images.ifood.com.br/pratos/' + fotoExterna.imagePath)] },
+    { posicaoImagem: 'produto', causaImagem: 'pasta-intermediaria',
+      fim: [listaComFoto(alvo.merchantId + '/' + fotoExterna.imagePath)] },
+    { posicaoImagem: 'produto', causaImagem: 'uuid-isolado', fim: [listaComFoto(outro)] },
+    { posicaoImagem: 'produto', causaImagem: 'formato', fim: [listaComFoto(42)] },
+    { posicaoImagem: 'produto', causaImagem: 'caminho', fim: [listaComFoto('../reservada.jpg')] },
+    { posicaoImagem: 'produto', causaImagem: 'pasta-inicial', fim: [envelope, { item, products: [produtoComFoto] }] },
+    { posicaoImagem: 'produto', causaImagem: 'pasta-inicial', fim: [[{ ...item, products: [produtoComFoto] }]] },
+    { posicaoImagem: 'outro', causaImagem: 'pasta-inicial', fim: [{ ...envelope, items: [{ ...item, ...fotoExterna }] }] },
+    { posicaoImagem: 'outro', causaImagem: 'pasta-inicial', fim: [{ ...envelope, options: [produtoComFoto] }] },
+    ...[{ item: fotoExterna }, { items: [fotoExterna] }].map(extra => ({
+      posicaoImagem: 'extensao', causaImagem: 'pasta-inicial',
+      fim: [{ ...envelope, products: [{ ...envelope.products[0], ...extra }] }],
+    })),
+    { posicaoImagem: 'extensao', causaImagem: 'pasta-inicial',
+      fim: [{ ...envelope, products: [{ ...envelope.products[0], extensaoPrivada: [fotoExterna] }] }] },
+    { posicaoImagem: 'extensao', causaImagem: 'pasta-inicial',
+      fim: [{ ...envelope, options: [{ extensaoPrivada: { products: [produtoComFoto] } }] }] },
+    { posicaoImagem: 'extensao', causaImagem: 'uuid-isolado',
+      fim: [envelope, { item, extensaoPrivada: { products: [{ id: outro, imagePath: outro }] } }] },
+  ])('recusa a imagem por posição e causa sem revelar a referência ($posicaoImagem, $causaImagem, %#)',
+    async ({ posicaoImagem, causaImagem, fim }) => {
+      const { d } = cenario();
+      const respostas = [[catalogo], [categoria], ...fim].map(dado => resposta(dado));
+      d.transporte.mockImplementation(async p => p.metodo === 'POST' ? acesso : respostas.shift()!);
+      const gravar = vi.fn(async () => true);
+      const resultado = await importarCatalogDetalhado(entrada, { ...d, anterior: async () => anterior }, gravar);
+      expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+      expect(d.transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST', 'GET', 'GET', ...fim.map(() => 'GET')]);
+      expect(gravar).not.toHaveBeenCalled();
+      expect(resultado.recibo).toMatchObject({ estado: 'INCONCLUSIVA', etapa: fim.length === 1 ? 'itens' : 'detalhe',
+        consultas: 2 + fim.length, regra: 'origem', campo: 'imagePath', posicaoImagem, causaImagem,
+        conflito: causaImagem.startsWith('pasta-') ? 'pasta-imagem' : 'formato-imagem' });
+      expect(JSON.stringify(resultado)).not.toMatch(/reservad|extensaoPrivada|sintetico|merchant-api|pratos|00000000|\.jpg/i);
+    });
+
   it.each([
     { etapa: 'catalogos', campo: 'merchantId', fim: [[{ ...catalogo, ...fotoExterna, merchantId: outro }]] },
     { etapa: 'categorias', campo: 'groupId', fim: [[catalogo], [{ ...categoria, ...fotoExterna, groupId: 'outro' }]] },
@@ -261,6 +303,15 @@ describe('Recibo de inventário sem detalhes da loja', () => {
   it('não aceita valores, propriedades excedentes ou pares incompatíveis no diagnóstico de origem', () => {
     const valido = { campo: 'imagePath', conflito: 'formato-imagem' };
     expect(conflitoDeOrigem.safeParse(valido).success).toBe(true);
+    expect(conflitoDeOrigem.safeParse({ ...valido, conflito: 'pasta-imagem' }).success).toBe(true);
+    const detalhado = { ...valido, posicaoImagem: 'extensao', causaImagem: 'uuid-isolado' };
+    expect(conflitoDeOrigem.safeParse(detalhado).success).toBe(true);
+    for (const extra of [{ causaImagem: 'pasta-inicial' }, { conflito: 'pasta-imagem' }, { posicaoImagem: outro },
+      { causaImagem: 'reservado' }, { caminho: outro }, { campo: 'merchantId', conflito: 'escopo' }]) {
+      expect(conflitoDeOrigem.safeParse({ ...detalhado, ...extra }).success).toBe(false);
+    }
+    expect(conflitoDeOrigem.safeParse({ ...valido, posicaoImagem: 'produto' }).success).toBe(false);
+    expect(conflitoDeOrigem.safeParse({ ...valido, causaImagem: 'formato' }).success).toBe(false);
     for (const extra of [{ campo: outro }, { conflito: 'valor reservado' }, { merchantId: outro },
       { campo: 'lojaId' }, { conflito: 'escopo' }, { campo: 'name', conflito: 'item' }]) {
       expect(conflitoDeOrigem.safeParse({ ...valido, ...extra }).success).toBe(false);

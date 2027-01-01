@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel, conflitoDeImagem, mesmoSegmento } from './catalog-comparacao';
+import { componenteComparavel, conflitoDeImagem, diagnosticoDeImagem, mesmoSegmento } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import {
   chamadaDaListagemCategoriasCatalog, conferirCatalogos, ErroContratoCatalog, segmentoCatalog,
@@ -55,14 +55,16 @@ export const conflitoDaListagem = z.strictObject({
 });
 type Conflito = z.infer<typeof conflitoDaListagem>;
 
-// Pares fechados para o recibo privado V2. O caminho e os identificadores
+// Códigos fechados para o recibo privado V2. O caminho e os identificadores
 // recebidos nunca fazem parte do diagnóstico.
 export const conflitoDeOrigem = z.union([
   z.strictObject({
     campo: z.enum(['parceiroId', 'lojaId', 'marcaId', 'moduloId', 'merchantId', 'merchant', 'catalogId', 'groupId', 'categoryId', 'itemId']),
     conflito: z.literal('escopo'),
   }),
+  // Recibos anteriores não informavam a posição nem a causa específica.
   z.strictObject({ campo: z.literal('imagePath'), conflito: z.enum(['formato-imagem', 'pasta-imagem']) }),
+  diagnosticoDeImagem,
 ]);
 type Origem = z.infer<typeof conflitoDeOrigem>;
 
@@ -105,9 +107,9 @@ function conferir(dados: unknown, merchantId: string, catalogId?: string, catego
 
 // Avaliar a foto da resposta inteira só após confirmar o escopo da rota
 // e antes de prosseguir para outro recurso. A leitura V1 não importa fotos.
-function conferirImagens(dados: unknown, merchantId: string) {
-  const conflito = conflitoDeImagem(dados, merchantId);
-  if (conflito) throw new ErroInventario('origem', undefined, { campo: 'imagePath', conflito });
+function conferirImagens(dados: unknown, merchantId: string, estrutura: 'lista' | 'linha' | 'outro' = 'outro') {
+  const diagnostico = conflitoDeImagem(dados, merchantId, estrutura);
+  if (diagnostico) throw new ErroInventario('origem', undefined, diagnostico);
 }
 
 // O grupo é usado em vendáveis. A listagem de categorias só depende do catálogo.
@@ -341,7 +343,7 @@ export async function lerInventario(
     if (detalhar) {
       // Considerar também as linhas posteriores, antes de solicitar o primeiro flat.
       for (const l of lista.items) identificarVenda(l.item ? [l, l.item] : [l]);
-      conferirImagens(resposta, merchantId);
+      conferirImagens(resposta, merchantId, Array.isArray(resposta) ? 'linha' : 'lista');
     }
     const registrar = detalhar?.({ catalogo, categoria: c, original: dados[posicao], listagem: resposta });
     const produtos = indexar(lista.products, lote);
@@ -376,7 +378,7 @@ export async function lerInventario(
         exigirEscopo(venda.categoryId === id, 'categoryId');
         if (detalhar) {
           exigirEscopo([detalhe.id, detalhe.itemId, venda.itemId].every(v => v === undefined || v === item.id), 'itemId');
-          conferirImagens(flat, merchantId);
+          conferirImagens(flat, merchantId, 'linha');
         }
         item = projetar([l, detalhe], produtos, lote);
         registrar?.item(originais[n], flat);

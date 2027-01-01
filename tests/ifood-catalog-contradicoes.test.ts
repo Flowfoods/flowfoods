@@ -137,6 +137,27 @@ describe('C2 · equivalência por identidade na lista de categoria e nos detalhe
     expect(ofertas.every(o => o.imagem === t.flats[0].products[0].imagePath)).toBe(true);
   });
 
+  it('não confunde um UUID no nome do arquivo com uma pasta divergente', async () => {
+    const t = cenario();
+    const imagem = origem.merchantId + '/' + id(999) + '.png';
+    t.lista.products[0].imagePath = imagem;
+    for (const flat of t.flats) flat.products[0].imagePath = fotos + imagem;
+    const ofertas = await t.confirmar();
+    expect(ofertas.every(o => o.imagem === fotos + imagem)).toBe(true);
+  });
+
+  it.each([id(999), id(999) + '/foto.png', origem.merchantId + '/' + id(999) + '/foto.png'])(
+    'preserva o bloqueio de referência divergente também na releitura em uma extensão · %#', async imagePath => {
+      const { envelope } = await cenario().capturar();
+      const referencia = { id: id(1000), imagePath: caminho };
+      for (const detalhe of envelope.categorias[0].detalhes) {
+        Object.assign(detalhe.products[0], { extensao: { products: [referencia] } });
+      }
+      expect(lerProjecaoCardapio(envelope.origem, envelope).versao).toBe(2);
+      referencia.imagePath = imagePath;
+      expect(() => lerProjecaoCardapio(envelope.origem, envelope)).toThrow();
+    });
+
   it('não equipara duas chaves de arquivo diferentes só por conterem o mesmo UUID', async () => {
     const t = cenario();
     t.lista.products[0].imagePath = fotos + origem.merchantId.toUpperCase() + '/principal.png';
