@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { armazemEmMemoria } from '@/lib/integracoes/ifood/auth';
-import { conflitoDaListagem } from '@/lib/integracoes/ifood/inventario-producao';
+import { conflitoDaListagem, conflitoDeOrigem } from '@/lib/integracoes/ifood/inventario-producao';
 import { Limitador } from '@/lib/integracoes/ifood/limitador';
 import { conferirCatalogProducao, importarCatalogDetalhado, importarCatalogProducao, type DependenciasCatalogProducao } from '@/lib/integracoes/ifood/leitura-catalog-producao';
 import { FalhaDeRede, type PedidoHttp } from '@/lib/integracoes/ifood/transporte';
@@ -142,6 +142,64 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
     expect(d.transporte).toHaveBeenCalledTimes(5);
     expect(gravar).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ...['parceiroId', 'lojaId', 'marcaId', 'moduloId', 'catalogId', 'categoryId'].map(campo =>
+      ({ campo, conflito: 'escopo', dado: { [campo]: 'outro-reservado' } })),
+    { campo: 'merchantId', conflito: 'escopo', dado: { merchantId: outro } },
+    { campo: 'merchant', conflito: 'escopo', dado: { merchant: { id: outro } } },
+    ...[42, 'foto.png?chave=reservada', '../foto.png', 'pasta//foto.png', 'https://outro.invalid/foto.png'].map(imagePath =>
+      ({ campo: 'imagePath', conflito: 'formato-imagem', dado: { imagePath } })),
+    { campo: 'imagePath', conflito: 'pasta-imagem', dado: { imagePath: outro + '/foto.png' } },
+  ])('identifica a origem recusada em campo aninhado sem guardar a resposta ($campo, $conflito, %#)', async caso => {
+    const { d } = cenario();
+    const lista = { ...envelope, products: [{ ...envelope.products[0], extensaoPrivada: [caso.dado] }] };
+    const respostas = [resposta([catalogo]), resposta([categoria]), resposta(lista)];
+    d.transporte.mockImplementation(async p => p.metodo === 'POST' ? acesso : respostas.shift()!);
+    const gravar = vi.fn(async () => true);
+    const resultado = await importarCatalogDetalhado(entrada, { ...d, anterior: async () => anterior }, gravar);
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte.mock.calls.map(([p]) => p.metodo)).toEqual(['POST', 'GET', 'GET', 'GET']);
+    expect(gravar).not.toHaveBeenCalled();
+    expect(JSON.stringify(resultado)).not.toMatch(/extensaoPrivada|reservad|foto[.]png|outro[.]invalid|00000000|sintetico|pratos/i);
+    expect(resultado).toMatchObject({ codigo: 1, recibo: { estado: 'INCONCLUSIVA', versao: 2, etapa: 'itens',
+      consultas: 3, http: 200, regra: 'origem', campo: caso.campo, conflito: caso.conflito,
+      recibos: Array.from({ length: 3 }, () => ({ http: 200, resposta: expect.stringMatching(/^[a-f0-9]{64}$/) })) } });
+  });
+
+  it.each([
+    { etapa: 'catalogos', campo: 'merchantId', fim: [[{ ...catalogo, merchantId: outro }]] },
+    { etapa: 'categorias', campo: 'categoryId', fim: [[catalogo], [{ ...categoria, categoryId: 'outra' }]] },
+    { etapa: 'detalhe', campo: 'itemId', fim: [[catalogo], [categoria], envelope, { item: { ...item, id: id(9) } }] },
+    { etapa: 'detalhe', campo: 'categoryId', fim: [[catalogo], [categoria], envelope, { item: { ...item, categoryId: undefined } }] },
+  ])('mantém a etapa da recusa de origem em $etapa para $campo', async ({ etapa, campo, fim }) => {
+    const { d } = cenario();
+    const respostas = fim.map(v => resposta(v));
+    d.transporte.mockImplementation(async p => p.metodo === 'POST' ? acesso : respostas.shift()!);
+    const gravar = vi.fn(async () => true);
+    const resultado = await importarCatalogDetalhado(entrada, { ...d, anterior: async () => anterior }, gravar);
+    expect(d.consumirUmaVez).toHaveBeenCalledTimes(1);
+    expect(d.transporte).toHaveBeenCalledTimes(fim.length + 1);
+    expect(gravar).not.toHaveBeenCalled();
+    expect(resultado.recibo).toMatchObject({ estado: 'INCONCLUSIVA', versao: 2, etapa, consultas: fim.length,
+      regra: 'origem', campo, conflito: 'escopo' });
+  });
+
+  it('preserva o recibo de origem da leitura legada sem expor o novo diagnóstico', async () => {
+    const recibo = await simular([resposta([catalogo]), resposta([categoria]), resposta({ ...envelope, merchantId: outro })]);
+    expect(recibo).toMatchObject({ estado: 'INCONCLUSIVA', regra: 'origem', etapa: 'itens', consultas: 3 });
+    expect(recibo).not.toHaveProperty('campo');
+    expect(recibo).not.toHaveProperty('conflito');
+  });
+
+  it('não aceita valores, propriedades excedentes ou pares incompatíveis no diagnóstico de origem', () => {
+    const valido = { campo: 'imagePath', conflito: 'formato-imagem' };
+    expect(conflitoDeOrigem.safeParse(valido).success).toBe(true);
+    for (const extra of [{ campo: outro }, { conflito: 'valor reservado' }, { merchantId: outro },
+      { campo: 'lojaId' }, { conflito: 'escopo' }, { campo: 'name', conflito: 'item' }]) {
+      expect(conflitoDeOrigem.safeParse({ ...valido, ...extra }).success).toBe(false);
+    }
   });
 
   it('não aceita valores livres ou informação excedente no diagnóstico da listagem', () => {

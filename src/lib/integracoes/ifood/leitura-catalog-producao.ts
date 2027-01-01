@@ -9,7 +9,7 @@ import { statusCatalog } from './catalog-item';
 import { chamadaDaListagemCatalog, conferirCatalogos, ErroContratoCatalog } from './catalog-listagem';
 import { conferirRespostaCatalogTeste } from './catalog-test-resposta';
 import { criarClienteIfood } from './http';
-import { conflitoDaListagem, ErroInventario, lerInventario, type Inventario } from './inventario-producao';
+import { conflitoDaListagem, conflitoDeOrigem, ErroInventario, lerInventario, type Inventario } from './inventario-producao';
 import type { Limitador } from './limitador';
 import type { Transporte } from './transporte';
 
@@ -104,6 +104,10 @@ const campoPublico = z.enum([
 function falhaDeInventario(erro: unknown, etapaDetalhada?: string) {
   if (erro instanceof ErroInventario) {
     const regra = z.enum(['origem', 'contexto', 'cobertura', 'contradicao', 'repeticao', 'limite', 'estrutura']);
+    if (erro.regra === 'origem' && etapaDetalhada && ['catalogos', 'categorias', 'itens', 'detalhe'].includes(etapaDetalhada)) {
+      const diagnostico = conflitoDeOrigem.safeParse(erro.diagnostico);
+      if (diagnostico.success) return { regra: erro.regra, ...diagnostico.data };
+    }
     if (erro.regra === 'contradicao' && (etapaDetalhada === 'itens'
         || (etapaDetalhada === 'detalhe' && erro.diagnostico?.conflito === 'lista-detalhe'))) {
       const diagnostico = conflitoDaListagem.safeParse(erro.diagnostico);
