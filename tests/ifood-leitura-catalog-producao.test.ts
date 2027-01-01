@@ -221,7 +221,8 @@ describe('Recibo de inventário sem detalhes da loja', () => {
     { posicaoImagem: 'produto', causaImagem: 'pasta-inicial', fim: [[{ ...item, products: [produtoComFoto] }]] },
     { posicaoImagem: 'outro', causaImagem: 'pasta-inicial', fim: [{ ...envelope, items: [{ ...item, ...fotoExterna }] }] },
     { posicaoImagem: 'outro', causaImagem: 'pasta-inicial', fim: [{ ...envelope, options: [produtoComFoto] }] },
-    ...[{ item: fotoExterna }, { items: [fotoExterna] }].map(extra => ({
+    ...[{ item: fotoExterna }, { items: [fotoExterna] }, { options: [fotoExterna] }, { contextModifiers: [fotoExterna] },
+      { optionGroups: [fotoExterna] }, { weight: fotoExterna }].map(extra => ({
       posicaoImagem: 'extensao', causaImagem: 'pasta-inicial',
       fim: [{ ...envelope, products: [{ ...envelope.products[0], ...extra }] }],
     })),

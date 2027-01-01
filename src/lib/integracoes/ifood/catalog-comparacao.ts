@@ -66,7 +66,9 @@ type NoImagem = 'lista' | 'linha' | z.infer<typeof posicaoImagem>;
 // Só a lista e as linhas já analisadas pelo esquema de inventário têm
 // products[] validado. Um campo com esse nome numa extensão não o simula.
 function filhoImagem(no: NoImagem, chave: string, valor: object): NoImagem {
-  if (no === 'extensao' || (no === 'produto' && (chave === 'item' || chave === 'items'))) return 'extensao';
+  // ProductDto só declara imagePath no próprio produto. Nem peso nem
+  // relações de grupos de opções possuem um campo de imagem no contrato.
+  if (no === 'extensao' || no === 'produto') return 'extensao';
   if (Array.isArray(valor)) {
     if ((no === 'lista' || no === 'linha') && chave === 'products') return 'produto';
     if (no === 'lista' && chave === 'items') return 'linha';
