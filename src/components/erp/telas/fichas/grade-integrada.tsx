@@ -36,7 +36,7 @@ function Foto({ linha: l, base, detalhe }: Oferta & { detalhe?: boolean }) {
       {l.financeiro && <span className="sr-only">CMV da ficha no iFood · {farol(l)}</span>}
     </span>
     {detalhe && aviso && <p className="text-sm text-suave">{aviso}{pendente &&
-      '. O iFood informou um caminho de imagem, mas não há cópia validada disponível nesta visualização.'}</p>}
+      '. Não há cópia validada para exibição. Criar ou vincular uma ficha não baixa a foto do iFood.'}</p>}
   </>;
 }
 
@@ -89,7 +89,26 @@ function FiltrosGrade({ dados, atual, aplicar }: {
   </form>;
 }
 
-function Detalhe({ linha: l, base, revisao, salvar }: Oferta & ControlesDaGrade) {
+type DadosDoDetalhe = Oferta & ControlesDaGrade & { cobertura: Grade['cobertura'] };
+
+function avisoDoVinculo({ linha, base, cobertura, revisao, salvar }: DadosDoDetalhe) {
+  if (!base) return null;
+  if (cobertura !== 'itensEComplementos') {
+    return 'Para criar ou vincular uma ficha pela oferta, é necessária uma captura detalhada do cardápio.';
+  }
+  if (linha.pendente) return 'A identificação do produto ou do contexto está pendente. O vínculo ainda não pode ser editado.';
+  if (linha.contexto !== 'Padrão') return 'Só é possível criar ou vincular fichas no contexto Padrão.';
+  if (!salvar || !revisao) {
+    if (base === '/erp') return 'Nesta tela, os vínculos com fichas estão disponíveis apenas para consulta.';
+    // A ausência da revisão, por si só, não distingue acesso de captura indisponível.
+    return 'Edição indisponível. É preciso ter uma captura válida e permissão para editar fichas e consultar preços.';
+  }
+  return null;
+}
+
+function Detalhe(props: DadosDoDetalhe) {
+  const { linha: l, base, revisao, salvar, cobertura } = props;
+  const aviso = avisoDoVinculo(props);
   return <div className="gi-detalhe">
     <Foto linha={l} base={base} detalhe/>
     <h3>{l.nome}</h3>
@@ -98,7 +117,7 @@ function Detalhe({ linha: l, base, revisao, salvar }: Oferta & ControlesDaGrade)
     {l.descricao && <p>{l.descricao}</p>}
     <Estado linha={l}/>
     {!!l.pausas.length && <p>Pausa observada em {l.pausas.join(' e ')}. {pausaPropria(l) && !l.duracao && 'Duração não confirmada.'}</p>}
-    {l.pendente && <p>Há pendências na identificação do produto ou do contexto.</p>}
+    {l.pendente && (!base || cobertura !== 'itensEComplementos') && <p>Há pendências na identificação do produto ou do contexto.</p>}
     {l.financeiro && <><strong>Preço iFood · {preco(l)}</strong>
       {l.financeiro.precoOriginal != null && <p>Preço cheio · {moeda.format(l.financeiro.precoOriginal)}</p>}
       <p>CMV ao preço observado no iFood · {l.financeiro.cmvOferta ?? '—'}</p>
@@ -108,7 +127,8 @@ function Detalhe({ linha: l, base, revisao, salvar }: Oferta & ControlesDaGrade)
     {l.ficha ? <><strong>Ficha técnica · {l.ficha.nome}</strong>
       {base && <a className={classeDeBotao('primario')} target="_blank" rel="noopener noreferrer"
         href={base + '/fichas/' + encodeURIComponent(l.ficha.id)}>Abrir ficha em nova aba</a>}</> : <strong>Sem ficha</strong>}
-    {salvar && <VincularOferta key={l.chave} linha={l} revisao={revisao} salvar={salvar}/>}
+    {aviso ? <p className="text-sm text-suave">{aviso}</p>
+      : base && salvar && <VincularOferta key={l.chave} linha={l} revisao={revisao} salvar={salvar}/>}
   </div>;
 }
 
@@ -244,7 +264,7 @@ export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categor
     </>}
     <Dialogo aberto={!!atual} titulo="Detalhes da oferta" aoFechar={() => abrir(null)} voltarPara={origem}
       gaveta={aberto?.largo} lado="direita" sheet={!aberto?.largo} className="w-[min(30rem,calc(100vw-2rem))]">
-      {atual && <Detalhe key={atual.chave} base={base} linha={atual} revisao={revisao} salvar={salvar}/>}
+      {atual && <Detalhe key={atual.chave} base={base} linha={atual} cobertura={dados.cobertura} revisao={revisao} salvar={salvar}/>}
     </Dialogo>
   </section>;
 }

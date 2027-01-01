@@ -6,7 +6,12 @@ import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { tipoPelosBytes } from '@/lib/erp/foto';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { revisarOcorrencias, registrarOcorrencia } from '@/lib/erp/ocorrencias-catalog';
+import { prepararVinculos, salvarNaGrade } from '@/lib/erp/oferta-ficha-integrada';
+import { gravarDetalheCatalog } from '@/lib/integracoes/core/detalhe-catalog';
+import { lerGradeCardapio } from '@/lib/integracoes/core/grade-cardapio';
 import { gravarInventario } from '@/lib/integracoes/core/inventario-salvo';
+import { capturarCatalogDetalhado } from '@/lib/integracoes/ifood/captura-catalog-detalhada';
+import type { ReciboCatalog } from '@/lib/integracoes/ifood/leitura-catalog-producao';
 import { identificarLeituraCatalog, consumirLeituraCatalog } from '@/lib/integracoes/ifood/autorizacao-catalog-producao';
 import { buscarOrigemCatalogProducao } from '@/lib/integracoes/ifood/origem-catalog-producao';
 import { criarAppCatalog, criarLojaCatalog, criarVinculoCatalog, limparCenarioCatalog } from './ifood-catalog-producao-apoio';
@@ -43,13 +48,17 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
     const { alvo, modulo: { id: moduloId } } = await criarVinculoCatalog(loja, app, { nomeMarca: randomUUID() });
     const origem = await buscarOrigemCatalogProducao(alvo, db);
     if (!origem) throw new Error('Origem inválida');
-    const autorizacaoId = randomUUID(), operacao = 'IMPORTAR_INVENTARIO';
-    const pedido = { autorizacaoId, operacao, origem };
-    await cliente.autorizacaoLeituraCatalog.create({ data: {
-      id: autorizacaoId, parceiroId, moduloId, autorId: 'operador', origemSha256: identificarLeituraCatalog(pedido),
-      expiraEm: new Date(Date.now() + 60_000),
-    } });
-    expect(await consumirLeituraCatalog(pedido, db)).not.toBeNull();
+    const autorizar = async () => {
+      const autorizacaoId = randomUUID();
+      const pedido = { autorizacaoId, operacao: 'IMPORTAR_INVENTARIO', origem };
+      await cliente.autorizacaoLeituraCatalog.create({ data: {
+        id: autorizacaoId, parceiroId, moduloId, autorId: 'operador', origemSha256: identificarLeituraCatalog(pedido),
+        expiraEm: new Date(Date.now() + 60_000),
+      } });
+      expect(await consumirLeituraCatalog(pedido, db)).not.toBeNull();
+      return autorizacaoId;
+    };
+    const autorizacaoId = await autorizar();
     const id = randomUUID(), produtoId = randomUUID(), grupoId = randomUUID();
     const categoriaId = randomUUID(), itemContextoId = randomUUID();
     const item = { id, produtoId, itemContextoId, status, nome: 'Sanduíche', nomeProduto: 'Sanduíche', codigoExterno: null };
@@ -80,8 +89,53 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
     const escolher = (i: number, dados: object, versao = 0) =>
       ({ revisao: tela.revisao, chave: tela.linhas[i].chave, versao, ...dados });
     const confirmar = (i: number, dados: object, versao = 0) => registrarOcorrencia(ctx, moduloId, fonte, escolher(i, dados, versao));
-    return { ctx, fonte, tela, consultar, confirmar, escolher, moduloId, detalhe };
+    return { ctx, fonte, tela, consultar, confirmar, escolher, moduloId, detalhe, origem, autorizar };
   }
+
+  it('avisa na grade sobre foto comercial pendente ao criar, vincular e reenviar sem bytes da imagem', async () => {
+    const loja = await criarLojaCatalog(db, parceiros);
+    const { ctx, fonte, detalhe, origem, autorizar } = await vitrine(loja);
+    const { categoria } = fonte.envelope.categorias[0];
+    const { item, products } = detalhe;
+    const respostas = [
+      [{ catalogId: 'cat', context: ['DEFAULT'], status, modifiedAt: 1 }],
+      [categoria], { categoryId: categoria.id, items: [item], products }, detalhe,
+    ];
+    const recibos: ReciboCatalog[] = [];
+    const sha = (valor: string) => createHash('sha256').update(valor).digest('hex');
+    const autorizacaoId = await autorizar();
+    const dados = await capturarCatalogDetalhado(fonte.envelope.origem, async caminho => {
+      const resposta = respostas.shift();
+      if (!resposta) throw new Error('Recurso sintético inesperado');
+      recibos.push({ recurso: sha(caminho), resposta: sha(JSON.stringify(resposta)), http: 200, inicio: new Date().toISOString() });
+      return resposta;
+    });
+    expect(await gravarDetalheCatalog(origem, autorizacaoId, dados, recibos, db)).toBe(true);
+    const aviso = ' Foto comercial pendente. A imagem do iFood não foi copiada.';
+    for (const acao of ['CRIAR', 'VINCULAR'] as const) {
+      const grade = await lerGradeCardapio(ctx);
+      const revisao = await prepararVinculos(ctx, undefined, grade);
+      if (!revisao) throw new Error('Grade sintética indisponível');
+      const decisao = revisao.decisoes.find(d => d.oferta === grade.linhas[0].chave);
+      if (!decisao) throw new Error('Oferta sintética indisponível');
+      const pedido = {
+        acao, chave: decisao.chave, versao: decisao.versao, revisao: revisao.revisao,
+        porcaoMg: 200000, composicao: 'Pão e hambúrguer', equivalenciaConferida: true,
+        ...(acao === 'VINCULAR' && { fichaId: revisao.candidatas[0].id, fichaRevisao: revisao.candidatas[0].fichaRevisao }),
+      };
+      const salvar = () => salvarNaGrade(ctx, undefined, revisao.vitrine, pedido);
+      expect(await salvar()).toEqual({ ok: true, mensagem: 'Decisão registrada no ERP.' + aviso });
+      expect(await salvar()).toEqual({ ok: true, mensagem: 'Decisão já registrada.' + aviso });
+      const linha = (await lerGradeCardapio(ctx)).linhas[0];
+      expect(linha).toMatchObject({ fotoComercialPendente: true, ficha: { nome: 'Sanduíche' } });
+      expect(linha.miniaturaComercial).toBeUndefined();
+      expect(JSON.stringify(linha)).not.toContain('lanche.png');
+    }
+    expect(await loja.cliente.fichaTecnica.count()).toBe(1);
+    expect(await loja.cliente.ocorrenciaCatalogFicha.findMany({
+      orderBy: { versao: 'asc' }, select: { acao: true, fotoHash: true, miniatura: true },
+    })).toEqual([{ acao: 'CRIAR', fotoHash: null, miniatura: null }, { acao: 'VINCULAR', fotoHash: null, miniatura: null }]);
+  });
 
   it('cria uma única ficha incompleta, exige equivalência e preserva os preços de cada ocorrência', async () => {
     const loja = await criarLojaCatalog(db, parceiros);
@@ -89,6 +143,8 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
     const { cliente } = loja;
     const repetido = await Promise.all([a.confirmar(1, criar), a.confirmar(1, criar)]);
     expect(repetido.every(r => r.ok)).toBe(true);
+    // O complemento não tem referência de imagem. Não prometer uma foto pendente.
+    expect(repetido.map(r => r.mensagem)).toEqual(expect.arrayContaining(['Decisão registrada no ERP.', 'Decisão já registrada.']));
     expect(await cliente.fichaTecnica.count()).toBe(1);
     const ficha = await cliente.fichaTecnica.findFirstOrThrow({ include: { itens: true } });
     expect(ficha.itens).toEqual([]);
@@ -222,12 +278,20 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
     const sha256 = createHash('sha256').update(PNG_LIMPO).digest('hex');
     for (const [vitrineAtual, outra, absoluta] of [[a, b, true], [b, a, false]] as const) {
       const { ctx, moduloId, fonte } = vitrineAtual;
-      const salvar = async (pasta: string) => {
+      const preparar = (pasta: string) => {
         const caminho = pasta + '/Lanche-1.png';
         const url = 'https://' + hostDeFotos + '/pratos/' + caminho;
         const copia = { ...structuredClone(fonte), hostDeFotos, foto: { url, bytes: PNG_LIMPO, sha256 } };
         Object.assign(copia.envelope.categorias[0].detalhes[0].products[0], { imagePath: absoluta ? url : caminho });
-        const previa = await revisarOcorrencias(ctx, moduloId, copia);
+        return copia;
+      };
+      const { merchantId } = fonte.envelope.origem;
+      const propria = preparar(merchantId);
+      const cruzada = preparar(outra.fonte.envelope.origem.merchantId);
+      // Mesmo que a URL e o caminho coincidam, a origem cruzada já recusa a prévia.
+      expect(await revisarOcorrencias(ctx, moduloId, cruzada)).toBeNull();
+      const salvar = async (copia: typeof propria) => {
+        const previa = await revisarOcorrencias(ctx, moduloId, propria);
         if (!previa) throw new Error('Revisão sintética indisponível');
         return registrarOcorrencia(ctx, moduloId, copia, {
           acao: 'VINCULAR', chave: previa.linhas[0].chave, versao: 0, revisao: previa.revisao,
@@ -235,11 +299,13 @@ describe.skipIf(!url)('Ocorrências do catálogo com duas vitrines sintéticas',
           composicao: 'Hambúrguer', porcaoMg: 200000, equivalenciaConferida: true,
         });
       };
-      // A URL da cópia e o caminho declarado coincidem até no caso indevido.
-      expect((await salvar(outra.fonte.envelope.origem.merchantId)).ok).toBe(false);
+      // Revalidar também se a troca ocorreu depois da prévia.
+      expect((await salvar(cruzada)).ok).toBe(false);
+      expect((await salvar({ ...propria, foto: cruzada.foto })).ok).toBe(false);
+      expect((await salvar({ ...propria, foto: { ...propria.foto, bytes: JPG_LIMPO } })).ok).toBe(false);
       expect(await cliente.ocorrenciaCatalogFicha.count({ where: { moduloId } })).toBe(0);
-      const { merchantId } = fonte.envelope.origem;
-      expect((await salvar(merchantId)).ok).toBe(true);
+      expect(await salvar(propria)).toEqual({ ok: true, mensagem: 'Decisão registrada no ERP.' });
+      expect(await salvar(propria)).toEqual({ ok: true, mensagem: 'Decisão já registrada.' });
       const evento = await cliente.ocorrenciaCatalogFicha.findFirstOrThrow({ where: { moduloId } });
       expect(evento).toMatchObject({ merchantId, fichaId: ficha.id, versao: 1, fotoMime: 'image/png', fotoHash: sha256 });
       expect(evento.foto).toEqual(PNG_LIMPO);

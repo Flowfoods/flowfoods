@@ -186,17 +186,24 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
       }
       const anterior = await tx.ocorrenciaCatalogFicha.findFirst({
         where: { moduloId, chave: p.chave }, orderBy: { versao: 'desc' },
-        select: { envio: true, versao: true, acao: true },
+        select: { envio: true, versao: true, acao: true, fotoHash: true },
+      });
+      const consumo = p.acao === 'VINCULAR' || p.acao === 'CRIAR' ? p : null;
+      const sucesso = (mensagem: string, fotoHash?: string | null) => ({
+        ok: true, mensagem: consumo && imagem && !fotoHash
+          ? mensagem + ' Foto comercial pendente. A imagem do iFood não foi copiada.'
+          : mensagem,
       });
       const envio = hash([ctx.sessao.userId, p]);
-      if (anterior?.envio === envio && anterior.versao === p.versao + 1) return { ok: true, mensagem: 'Decisão já registrada.' };
+      if (anterior?.envio === envio && anterior.versao === p.versao + 1) {
+        return sucesso('Decisão já registrada.', anterior.fotoHash);
+      }
       exigir((anterior?.versao ?? 0) === p.versao);
       if (p.acao === 'CRIAR') exigir(!anterior || anterior.acao === 'REMOVER');
       if (p.acao === 'REMOVER') exigir(anterior && anterior.acao !== 'REMOVER');
       if (p.acao === 'MONTAGEM') exigir(alvo.opcaoId);
       if (copia) exigir(origemFoto && origemFoto.merchantId === salvo.merchantId
         && imagem === origemFoto.caminho && copia.fotoHash === fonte.foto?.sha256);
-      const consumo = p.acao === 'VINCULAR' || p.acao === 'CRIAR' ? p : null;
       // No revínculo, uma cópia validada só serve à mesma oferta e à mesma
       // captura imutável. A referência comercial nunca substitui a foto da receita.
       if (consumo && !copia && imagem && salvo.envelope && p.versao > 0) {
@@ -225,7 +232,7 @@ export async function registrarOcorrencia(ctx: ContextoDoParceiro, moduloId: str
         fichaId: ficha?.id ?? null, fichaNome: ficha?.nome ?? null, fichaRevisao: ficha ? hash(ficha) : null,
         porcaoMg: consumo?.porcaoMg ?? null, composicao: consumo?.composicao ?? null,
       } });
-      return { ok: true, mensagem: 'Decisão registrada no ERP.' };
+      return sucesso('Decisão registrada no ERP.', copia?.fotoHash);
     }) ?? recusar;
   } catch (e) {
     if (!conflito(e)) throw e;

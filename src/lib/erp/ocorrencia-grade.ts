@@ -2,11 +2,31 @@ import { createHash } from 'node:crypto';
 import type { LinhaGrade } from './grade-cardapio-campos';
 import type { ClienteDoParceiro } from './tenant';
 import { chaveDaGrade } from '@/lib/integracoes/core/linhas-cardapio';
+import { idComparavel } from '@/lib/integracoes/ifood/catalog-comparacao';
 import type { CapturaCatalog } from '@/lib/integracoes/core/inventario-salvo';
 import type { lerProjecaoCardapio } from '@/lib/integracoes/ifood/catalog-projecao-cardapio';
 import { prepararFoto } from './foto';
 
 type Ofertas = Extract<ReturnType<typeof lerProjecaoCardapio>, { versao: 2 }>['ofertas'];
+
+// A chave visual identifica a posição no cardápio. A ficha também depende
+// do produto dessa posição e, em um complemento, do produto do item pai.
+function identidade(...ids: (string | null)[]) {
+  return JSON.stringify(ids.map(id => id === null ? null : idComparavel(id)));
+}
+
+function identidadesAtuais(ofertas: Ofertas) {
+  const vigentes = new Set<string>();
+  for (const i of ofertas) {
+    if (i.contexto !== 'DEFAULT') continue;
+    const pai = [i.categoriaId, i.itemId, i.itemContextId, i.produtoId];
+    vigentes.add(identidade(...pai, null, null, null, i.produtoId));
+    for (const o of i.opcoes) {
+      vigentes.add(identidade(...pai, o.grupoId, o.opcaoId, o.opcaoContextoId, o.produtoId));
+    }
+  }
+  return vigentes;
+}
 
 // Mesmo JSON das decisões já gravadas. Reaproveitar o prefixo por autor
 // evita serializar e resumir o catálogo inteiro para cada foto.
@@ -50,12 +70,16 @@ export async function aplicarOcorrenciasNaGrade(tx: ClienteDoParceiro, salvo: Ca
     where: escopo,
     orderBy: [{ chave: 'asc' }, { versao: 'desc' }], distinct: ['chave'],
     select: { chave: true, versao: true, acao: true, autorId: true, revisao: true, fotoHash: true,
-      autorizacaoId: true, fichaId: true, fichaRevisao: true, nome: true,
+      autorizacaoId: true, fichaId: true, fichaRevisao: true, nome: true, produtoItemId: true, produtoId: true,
       categoriaId: true, itemId: true, itemContextoId: true, grupoId: true, opcaoId: true, opcaoContextoId: true },
   });
   // Filtrar só depois de obter a última versão, inclusive as remoções sem foto.
+  if (!decisoes.length) return;
+  const vigentes = identidadesAtuais(ofertas);
   const atuais = decisoes.filter(d => d.autorizacaoId === autorizacaoId &&
-    (d.acao === 'CRIAR' || d.acao === 'VINCULAR' || (d.acao === 'MONTAGEM' && d.opcaoId && d.fotoHash)));
+    (d.acao === 'CRIAR' || d.acao === 'VINCULAR' || (d.acao === 'MONTAGEM' && d.opcaoId && d.fotoHash)) &&
+    vigentes.has(identidade(d.categoriaId, d.itemId, d.itemContextoId, d.produtoItemId,
+      d.grupoId, d.opcaoId, d.opcaoContextoId, d.produtoId)));
   if (!atuais.length) return;
   const fichas = await tx.fichaTecnica.findMany({
     where: { ativa: true, tipo: 'PRATO', id: { in: atuais.flatMap(d => d.fichaId ? [d.fichaId] : []) } },
@@ -71,7 +95,7 @@ export async function aplicarOcorrenciasNaGrade(tx: ClienteDoParceiro, salvo: Ca
   const revisoes = new Map<string, ReturnType<typeof iniciarRevisao>>();
   const candidatas = new Map<string, { linha: LinhaGrade; versao: number }>();
   for (const d of atuais) {
-    const ids = [d.categoriaId, d.itemId, d.itemContextoId, ...(d.opcaoId ? [d.grupoId, d.opcaoId, d.opcaoContextoId] : [])];
+    const ids = [idComparavel(d.categoriaId), d.itemId, d.itemContextoId, ...(d.opcaoId ? [d.grupoId, d.opcaoId, d.opcaoContextoId] : [])];
     const chave = chaveDaGrade(vitrine, [salvo.dados.catalogoId, salvo.dados.grupoId], ids);
     const l = porChave.get(chave);
     if (!l || l.pendente || l.ficha || l.nome !== d.nome) continue;

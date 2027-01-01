@@ -69,21 +69,29 @@ describe('Projeção da cópia local da última decisão', () => {
   const inventario = { lojaId: origem.lojaId, marcaId: null, merchantId: origem.merchantId, origemSha256: 'origem',
     autorizacaoId: 'autorizacao', dados: { catalogoId: origem.catalogId, grupoId: null } };
   const fotoHash = createHash('sha256').update(JPG_LIMPO).digest('hex');
-  const ofertas = [{ imagem: 'privado/origem.jpg' }];
+  const produto = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const grupo = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const extra = { grupoId: grupo, opcaoId: 'opcao', opcaoContextoId: null, produtoId: 'ProdutoExtra' };
+  const ofertas = [{ imagem: 'privado/origem.jpg', categoriaId: 'categoria', itemId: 'item',
+    contexto: 'DEFAULT', itemContextId: 'contexto', produtoId: produto.toUpperCase(),
+    opcoes: [{ ...extra, grupoId: grupo.toUpperCase() }] }];
   const revisao = (foto?: string) =>
     revisaoDasOfertas('autor', 'origem', 'autorizacao', origem, ofertas, foto);
   const ficha = { id: manual.id, nome: manual.nome, itens: [] };
   const decisao = { autorizacaoId: 'autorizacao', nome: oferta.nome, chave: 'identidade', versao: 3, acao: 'VINCULAR',
     fichaId: ficha.id, fichaRevisao: createHash('sha256').update(JSON.stringify(ficha)).digest('hex'),
-    itemId: 'item', categoriaId: 'categoria', itemContextoId: 'contexto', fotoHash, autorId: 'autor', revisao: revisao(fotoHash) };
-  async function exibir(alteracao = {}, miniatura = WEBP_LIMPO, versao = 3) {
-    const linha = { ...oferta, chave: chaveDaGrade('v', [origem.catalogId, null], ['categoria', 'item', 'contexto']),
+    itemId: 'item', categoriaId: 'categoria', itemContextoId: 'contexto', fotoHash, autorId: 'autor', revisao: revisao(fotoHash),
+    produtoItemId: produto, produtoId: produto, grupoId: null, opcaoId: null, opcaoContextoId: null };
+  async function exibir(alteracao = {}, miniatura = WEBP_LIMPO, versao = 3, complemento = false) {
+    const ids = ['categoria', 'item', 'contexto', ...(complemento ? [grupo, extra.opcaoId, extra.opcaoContextoId] : [])];
+    const linha = { ...oferta, chave: chaveDaGrade('v', [origem.catalogId, null], ids),
       ficha: null, fotoComercialPendente: true };
     const consultas: string[] = [];
     const tx = { parceiroId: origem.parceiroId, fichaTecnica: { findMany: () => [{ ...ficha, fotoArquivo: manual.foto }] },
       ocorrenciaCatalogFicha: { findMany: (args: object) => {
         consultas.push(JSON.stringify(args));
-        return consultas.length === 1 ? [{ ...decisao, ...alteracao }] : [{ chave: decisao.chave, versao, miniatura }];
+        return consultas.length === 1 ? [{ ...decisao, ...(complemento && extra), ...alteracao }]
+          : [{ chave: decisao.chave, versao, miniatura }];
       } } };
     type Parametros = Parameters<typeof aplicarOcorrenciasNaGrade>;
     await aplicarOcorrenciasNaGrade(tx as unknown as Parametros[0], inventario as unknown as Parametros[1],
@@ -117,6 +125,36 @@ describe('Projeção da cópia local da última decisão', () => {
       expect(linha.fotoComercialPendente).toBe(true);
     }
     expect((await exibir({ revisao: revisao() })).linha.ficha).toEqual(manual);
+  });
+  it('não herda a ficha nem busca foto pelo nome quando o produto da oferta não confere', async () => {
+    for (const alteracao of [{ produtoId: 'outro', produtoItemId: 'outro' }, { grupoId: grupo }, { opcaoContextoId: 'outro' }]) {
+      const { linha, consultas } = await exibir(alteracao);
+      expect(linha.ficha).toBeNull();
+      expect(linha.vinculoDaOferta).toBeUndefined();
+      expect(linha.miniaturaComercial).toBeUndefined();
+      expect(consultas).toHaveLength(1);
+    }
+  });
+  it('confere o produto pai, produto da opção, grupo e contexto antes de atribuir a ficha ou foto do complemento', async () => {
+    for (const alteracao of [{ produtoItemId: 'outro' }, { produtoId: 'produtoextra' }, { grupoId: 'outro' },
+      { opcaoId: 'outra' }, { opcaoContextoId: 'outro' }, { itemId: 'outro' }, { categoriaId: 'Categoria' },
+      { acao: 'MONTAGEM', produtoId: 'outro', fichaId: null }]) {
+      const { linha, consultas } = await exibir(alteracao, WEBP_LIMPO, 3, true);
+      expect(linha.ficha).toBeNull();
+      expect(linha.vinculoDaOferta).toBeUndefined();
+      expect(linha.miniaturaComercial).toBeUndefined();
+      expect(consultas).toHaveLength(1);
+    }
+  });
+  it('preserva IDs opacos, UUIDs em caixa diferente, opções sem modificador e montagem sem ficha', async () => {
+    const { linha, consultas } = await exibir({}, WEBP_LIMPO, 3, true);
+    expect(linha).toMatchObject({ ficha: manual, vinculoDaOferta: true, miniaturaComercial: comercial });
+    expect(JSON.parse(consultas[0]).select).toMatchObject({ produtoItemId: true, produtoId: true });
+    expect(JSON.stringify(linha)).not.toMatch(/ProdutoExtra|aaaaaaaa-bbbb/i);
+    const montagem = await exibir({ acao: 'MONTAGEM', fichaId: null }, WEBP_LIMPO, 3, true);
+    expect(montagem.linha).toMatchObject({ ficha: null, miniaturaComercial: comercial });
+    const semCopia = await exibir({ revisao: revisao(), fotoHash: null }, WEBP_LIMPO, 3, true);
+    expect(semCopia.linha).toMatchObject({ ficha: manual, vinculoDaOferta: true, fotoComercialPendente: true });
   });
   it('mantém o vínculo e o aviso se a miniatura estiver inválida, grande demais ou desatualizada', async () => {
     for (const { linha } of [await exibir({}, JPG_LIMPO), await exibir({}, new Uint8Array(65537)), await exibir({}, WEBP_LIMPO, 1)]) {

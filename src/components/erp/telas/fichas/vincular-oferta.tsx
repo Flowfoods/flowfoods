@@ -17,7 +17,8 @@ export function VincularOferta({ linha, revisao, salvar }: ControlesDaGrade & { 
   const [ocupado, iniciar] = useTransition();
   const router = useRouter();
   const alvo = revisao?.decisoes.find(d => d.oferta === linha.chave);
-  if (!alvo || !salvar || !revisao) return null;
+  if (!salvar || !revisao) return null;
+  if (!alvo) return <p className="text-sm text-suave">A edição do vínculo está indisponível para esta oferta.</p>;
   const candidata = modo === 'VINCULAR' ? revisao.candidatas.find(f => f.id === id) : undefined;
   function mudar(proximo: typeof modo, mensagem = '') {
     selecionar('');
@@ -73,6 +74,8 @@ export function VincularOferta({ linha, revisao, salvar }: ControlesDaGrade & { 
         </select></label>}
         {modo !== 'REMOVER' && <div className="grid min-w-0 gap-3" key={id}>
           <p>O ERP guarda os dados comerciais da oferta separadamente da receita, da foto manual e do preço interno.</p>
+          {modo === 'CRIAR' && linha.descricao && linha.descricao.length > 280 &&
+            <p>A descrição excede o limite de 280 caracteres da ficha. O texto completo fica na oferta e a nova ficha fica sem descrição.</p>}
           <label>Porção (g)<input className={CAMPO} name="gramas" required inputMode="decimal"
             defaultValue={candidata?.porcaoMg ? candidata.porcaoMg / 1000 : ''} /></label>
           <label>Composição da porção<input className={CAMPO} name="composicao" required maxLength={250}
