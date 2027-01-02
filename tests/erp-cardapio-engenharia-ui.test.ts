@@ -21,11 +21,17 @@ const render = (d: Parameters<typeof DemonstracaoEngenharia>[0]['dados']) =>
 describe('Leitura visual da engenharia', () => {
   it('mantém o aviso sem montar dados de demonstração automaticamente', () => {
     const h = render(null);
-    expect(h).toContain('Vendas por produto pendentes');
+    expect(h.match(/Vendas por item sem cobertura comprovada/g)).toHaveLength(1);
+    expect(h).toContain('iFood');
+    expect(h).toContain('C10');
+    expect(h.match(/class="eng-quadrante"/g)).toHaveLength(4);
+    expect(h).not.toMatch(/eng-bolha|eng-tick|eng-rastros|0 itens|0 unidades/);
     expect(h).not.toContain('Dados ilustrativos');
   });
   it('usa as mesmas métricas e grupos na tabela, no gráfico e na legenda', () => {
     const h = render(dados);
+    expect(h).not.toContain('data-neutro="true"');
+    expect(h.match(/class="eng-quadrante"/g)).toHaveLength(4);
     for (const texto of ['Dados ilustrativos', '<table', 'Farol CMV', 'Itens sem dados', 'Quebra-cabeças',
       'Cavalos de batalha', 'Abacaxis', 'Estrelas', '36,2%', '27,50', 'Especial', 'Custo histórico pendente']) expect(h).toContain(texto);
     expect(h).not.toContain('NaN');
@@ -41,6 +47,8 @@ describe('Leitura visual da engenharia', () => {
   it('não confirma cobertura quando a amostra está vazia', () => {
     const h = render({ ...dados, atual: [], anterior: [] });
     expect(h).toContain('Cobertura pendente');
+    expect(h).toContain('data-neutro="true"');
+    expect(h.match(/class="eng-quadrante"/g)).toHaveLength(4);
     expect(h).not.toContain('Todos os produtos têm dados suficientes');
   });
   it('identifica a base atual na tabela e na bolha sem depender de abrir a ficha', () => {
@@ -105,7 +113,7 @@ describe('Leitura visual da engenharia', () => {
 
   it('distingue a falta de integração, o zero confirmado e a cobertura incompleta', () => {
     const sem = render(null);
-    expect(sem).toContain('Aguardando dados do iFood');
+    expect(sem).toContain('Vendas por item sem cobertura comprovada');
     expect(sem).toContain('Engenharia de cardápio');
     const zero = render({ ...dados, atual: [{ ...linha, unidades: 0 }] });
     expect(zero).toContain('Nenhuma venda no período');

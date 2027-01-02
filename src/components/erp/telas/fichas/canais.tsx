@@ -177,17 +177,19 @@ export function TelaCanaisDeVenda({
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
           <Painel titulo="Como cada canal entra no custo" subtitulo="Vale para todas as fichas de prato; as embalagens e o preço se escolhem em cada ficha" semRespiro>
-            <table className="w-full text-sm">
+            {/* No celular, a descrição fica sob o canal. As três colunas visíveis
+                dividem a largura do painel, mesmo com uma fonte de sistema larga. */}
+            <table className="w-full text-sm max-sm:table-fixed max-sm:[overflow-wrap:anywhere] max-sm:[&_:is(th,td)]:px-1.5">
               <caption className="sr-only">Canais de venda: o que entra no custo e o que o canal cobra sobre o preço.</caption>
               <thead>
                 <tr className="bg-forte text-left text-[12px] text-suave">
-                  <th scope="col" className="h-10 pl-4 pr-3 font-semibold sm:pl-5">
+                  <th scope="col" className="h-10 pl-4 pr-3 font-semibold max-sm:w-[33%] sm:pl-5">
                     Canal
                   </th>
                   <th scope="col" className="hidden h-10 px-3 font-semibold sm:table-cell">
                     O que entra no custo
                   </th>
-                  <th scope="col" className="h-10 px-3 text-right font-semibold">
+                  <th scope="col" className="h-10 px-3 text-right font-semibold max-sm:w-[41%]">
                     Sobre o preço
                   </th>
                   <th scope="col" className="h-10 pl-3 pr-4 text-right font-semibold sm:pr-5">
@@ -203,16 +205,16 @@ export function TelaCanaisDeVenda({
                       <span className="block text-[12px] font-normal text-suave sm:hidden">{O_QUE_ENTRA[c]}</span>
                     </th>
                     <td className="hidden px-3 py-2.5 text-suave sm:table-cell">{O_QUE_ENTRA[c]}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                    <td className="px-3 py-2.5 text-right tabular-nums sm:whitespace-nowrap">
                       {c !== 'IFOOD' ? (
                         <span className="text-suave">nada</span>
                       ) : taxa ? (
                         <span className="font-semibold text-texto">{formatarPontosBase(taxaTotalBp(taxa))}</span>
                       ) : (
-                        <Selo tom="alerta">Não configurada</Selo>
+                        <Selo tom="alerta"><span className="min-w-0 text-center max-sm:whitespace-normal">Não configurada</span></Selo>
                       )}
                     </td>
-                    <td className="whitespace-nowrap py-2.5 pl-3 pr-4 text-right tabular-nums sm:pr-5">
+                    <td className="py-2.5 pl-3 pr-4 text-right tabular-nums sm:whitespace-nowrap sm:pr-5">
                       {metas[c] === null ? <span className="text-suave">sem meta</span> : <span className="font-semibold text-texto">{formatarPontosBase(metas[c]!)}</span>}
                     </td>
                   </tr>

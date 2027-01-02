@@ -1,3 +1,4 @@
+import { ZodError } from 'zod';
 import { aplicarOcorrenciasNaGrade } from '@/lib/erp/ocorrencia-grade';
 import { cmvDaLista } from '@/lib/erp/canais';
 import { cmvTeoricoBp, porcentagemDoCmv } from '@/lib/erp/cmv-produto-campos';
@@ -9,16 +10,31 @@ import type { CapturaCatalog } from './inventario-salvo';
 import { linhasDaProjecao } from './linhas-cardapio';
 
 import { lerProjecaoCardapio } from '../ifood/catalog-projecao-cardapio';
+import { ErroContratoCatalog } from '../ifood/catalog-listagem';
+
+export function fonteDaGrade(parceiroId: string, moduloId: string, salvo: CapturaCatalog) {
+  // Só a ausência do registro de detalhe identifica uma V1. Se há detalhe,
+  // não exibir o inventário simples no lugar de uma V2 rejeitada.
+  if (salvo.envelope === undefined) return { versao: 1 as const, inventario: salvo.dados };
+  try {
+    const fonte = lerProjecaoCardapio({
+      parceiroId, moduloId, lojaId: salvo.lojaId, marcaId: salvo.marcaId,
+      merchantId: salvo.merchantId, catalogId: salvo.dados.catalogoId, groupId: salvo.dados.grupoId,
+    }, salvo.envelope);
+    return fonte.versao === 2 ? fonte : null;
+  } catch (erro) {
+    if (erro instanceof ZodError || (erro instanceof ErroContratoCatalog && erro.codigo === 'ESQUEMA')) return null;
+    throw erro;
+  }
+}
 
 // Não preencher preço comercial com o preço
 // da ficha nem atribuir o vínculo de um item a uma opção.
 export async function projetarGradeSalva(
   tx: ClienteDoParceiro, salvo: CapturaCatalog, moduloId: string, vitrine: string, financeiro: boolean,
 ) {
-  const fonte = salvo.envelope ? lerProjecaoCardapio({
-    parceiroId: tx.parceiroId, moduloId, lojaId: salvo.lojaId, marcaId: salvo.marcaId,
-    merchantId: salvo.merchantId, catalogId: salvo.dados.catalogoId, groupId: salvo.dados.grupoId,
-  }, salvo.envelope) : { versao: 1 as const, inventario: salvo.dados };
+  const fonte = fonteDaGrade(tx.parceiroId, moduloId, salvo);
+  if (!fonte) return null;
   const linhas = linhasDaProjecao(fonte, vitrine, financeiro);
   // Uma divergência histórica continua contada e visível, fora da
   // projeção comercial. Nenhuma opção herda identidade ou preço dela.

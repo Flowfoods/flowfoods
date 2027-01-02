@@ -1,11 +1,11 @@
 'use client';
 
-import { useContext, useMemo, useRef, useState } from 'react';
+import { useContext, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   CirclePause, Clock3, CookingPot, FileText, FileX2, GlassWater, Sandwich,
   Layers, LayoutGrid, List, Puzzle, Utensils,
 } from 'lucide-react';
-import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
+import { AVISO_CAPTURA_REJEITADA, recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '../../ui/cabecalho';
 import { CAMPO, ROTULO } from '../../ui/campos';
@@ -22,11 +22,33 @@ const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 const preco = (l: LinhaGrade) => l.financeiro?.preco == null ? 'Preço pendente' : moeda.format(l.financeiro.preco);
 const cor = (l: LinhaGrade) => l.financeiro ? faixas[l.financeiro.faixa].cor : null;
 const anel = (tom: CorDaFaixa | null) => corDoAnel(tom) ?? 'var(--gi-neutro)';
+// O farol de Fichas é a fonte das cores. A grade controla só a ênfase de cada estado.
+const tonsDaGrade = {
+  '--gi-destaque': corDoAnel('amarelo'), '--gi-restricao': corDoAnel('vermelho'),
+  '--gi-aviso': corDoAnel('laranja'), '--gi-positivo': corDoAnel('verde'),
+} as CSSProperties;
 const farol = (l: LinhaGrade) => l.financeiro ? [l.financeiro.cmv, faixas[l.financeiro.faixa].rotulo].filter(Boolean).join(' · ') : '';
 type Filtros = typeof semFiltros;
 type Oferta = { linha: LinhaGrade; base: string | null };
 const avisoCobertura = 'Esta captura inclui apenas itens. Os complementos não foram consultados.';
+const horario = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
+});
 
+function Captura({ dados }: { dados: Grade }) {
+  const { observadoEm, cobertura, totalVitrinesLoja: total } = dados;
+  if (!cobertura) return null;
+  const data = observadoEm ? new Date(observadoEm) : null;
+  return <span className="gi-cobertura">
+    {data && Number.isFinite(data.getTime())
+      ? <>Captura de <time dateTime={data.toISOString()}>{horario.format(data)}</time> (Brasília)</>
+      : 'Data da captura indisponível'}
+    {total != null && Number.isInteger(total) && total > 0 && <>
+      {' · Cobertura desta tela: '}<span className="gi-contagem">1 de {total}{total === 1 ? ' vitrine' : ' vitrines da loja'}</span>
+    </>}
+    {' · '}{cobertura === 'itens' ? avisoCobertura : 'Itens e complementos'}
+  </span>;
+}
 
 function Foto({ linha: l, base, detalhe }: Oferta & { detalhe?: boolean }) {
   const { imagem, aviso, pendente, semFoto } = useFotoDaOferta(l, base);
@@ -139,9 +161,12 @@ function iconeCategoria(nome: string) {
   return CookingPot;
 }
 
-export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categoriaInicial = '' }: ControlesDaGrade & {
+export function GradeIntegrada({ dados: grade, base, parceiro, revisao, salvar, categoriaInicial = '' }: ControlesDaGrade & {
   dados: Grade; base: string | null; parceiro: string; categoriaInicial?: string;
 }) {
+  // A rejeição invalida também o detalhe aberto e os filtros da captura anterior.
+  const dados = useMemo<Grade>(() => grade.capturaRejeitada
+    ? { ...grade, cobertura: null, observadoEm: null, linhas: [] } : grade, [grade]);
   const [escolha, aplicar] = useState({ ...semFiltros, categoria: categoriaInicial });
   const comComplementos = dados.cobertura === 'itensEComplementos';
   const busca = comComplementos ? 'Buscar produto ou complemento' : 'Buscar produto';
@@ -178,12 +203,12 @@ export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categor
     {repetidos.has(l.chave) && <small>{repetidos.get(l.chave)}</small>}
     {l.principal && <small>{l.grupo} · {l.principal}</small>}{l.contexto !== 'Padrão' && <small>{l.contexto}</small>}</>;
   const ficha = (l: LinhaGrade) => l.ficha ? <><FileText/> Ficha</> : <><FileX2/> Sem ficha</>;
-  return <section className="gi">
+  return <section className="gi" style={tonsDaGrade}>
     <PageHeader titulo="Cardápio integrado" icone="fichas" cor={COR.fichas}
       subtitulo={<span className="break-words">
         Empresa: {parceiro}{selecionada && selecionada.nome !== parceiro && ' · ' + selecionada.nome} · iFood
         {' · '}{base ? 'Somente leitura no iFood' : 'Dados ilustrativos'}
-        {dados.observadoEm && dados.totalVitrinesLoja && ' · Cobertura desta tela: 1 de ' + dados.totalVitrinesLoja + (dados.totalVitrinesLoja === 1 ? ' vitrine' : ' vitrines da loja')}
+        <Captura dados={dados}/>
       </span>}>
       <div className="flex min-w-0 flex-wrap items-end gap-2 [&>button]:!min-h-11">
         {!!dados.linhas.length && <div className="min-w-0 max-w-xl flex-1 basis-52">
@@ -196,8 +221,9 @@ export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categor
         </BotaoFiltro>}
       </div>
     </PageHeader>
-    {dados.cobertura === 'itens' && <p className="gi-cobertura">{avisoCobertura}</p>}
-    {!dados.linhas.length ? <div className="gi-vazio">
+    {dados.capturaRejeitada ? <p role="alert" className="rounded-xl border border-linha bg-painel p-4 text-sm">
+      <strong className="block">Captura indisponível</strong> {AVISO_CAPTURA_REJEITADA}
+    </p> : !dados.linhas.length ? <div className="gi-vazio">
       <Utensils/>
       <strong>{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.' : !selecionada
         ? 'Escolha uma vitrine em Filtro.' : dados.cobertura
@@ -221,12 +247,12 @@ export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categor
           {[{ chave: '', nome: 'Todos', total }, ...categorias].map(c => {
             const Icone = c.chave ? iconeCategoria(c.nome) : Layers;
             return <button type="button" key={c.chave} aria-pressed={c.chave === f.categoria}
-              onClick={() => aplicar({ ...f, categoria: c.chave })}><Icone/>{c.nome}<b>{c.total}</b></button>;
+              onClick={() => aplicar({ ...f, categoria: c.chave })}><Icone/><span>{c.nome}</span><b>{c.total}</b></button>;
           })}
         </nav>
         <div className="gi-lista">
           <div className="gi-acoes">
-            <div role="status">{linhas.length} de {dados.linhas.length}
+            <div role="status"><span className="gi-contagem">{linhas.length} de {dados.linhas.length}</span>
               {filtros > 0 && (filtros === 1 ? ' · 1 filtro ativo' : ' · ' + filtros + ' filtros ativos')}</div>
             {recorte && <button type="button" onClick={() => aplicar(semFiltros)}>Limpar</button>}
           </div>
@@ -235,8 +261,8 @@ export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categor
               <article key={l.chave}>
                 <button type="button" className="gi-card" onClick={mostrar(l)}>
                   <span className="sr-only">{'Detalhes de ' + titulo(l)}</span>
-                  <Foto linha={l} base={base}/><span aria-hidden="true" className="contents">{nome(l)}</span>
-                  {l.financeiro && <span className="gi-preco">{preco(l)}</span>}
+                  <Foto linha={l} base={base}/><span aria-hidden="true" className="gi-nome">{nome(l)}</span>
+                  {l.financeiro && <span className={l.financeiro.preco == null ? 'gi-preco-pendente' : 'gi-preco'}>{preco(l)}</span>}
                   <Estado linha={l}/>
                   <span className="gi-ficha">{ficha(l)}</span>
                 </button>
@@ -259,8 +285,7 @@ export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categor
           <span key={k}><i style={{ borderColor: anel(v.cor) }}/>{v.rotulo}</span>)}
         <span><i/>Sem faixa</span>
       </footer>}
-      <p className="gi-nota">{dados.observadoEm && 'Captura de ' + new Date(dados.observadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (Brasília). '}
-        Estado cadastral observado. Horários, estoque e promoções não verificados. Pausa e reativação desativadas.</p>
+      <p className="gi-nota">Estado cadastral observado. Horários, estoque e promoções não verificados. Pausa e reativação desativadas.</p>
     </>}
     <Dialogo aberto={!!atual} titulo="Detalhes da oferta" aoFechar={() => abrir(null)} voltarPara={origem}
       gaveta={aberto?.largo} lado="direita" sheet={!aberto?.largo} className="w-[min(30rem,calc(100vw-2rem))]">

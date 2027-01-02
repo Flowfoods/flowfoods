@@ -7,6 +7,7 @@ import { formatarDinheiro } from '@/lib/erp/unidades';
 import { Dialogo } from '../../ui/Dialogo';
 import { ICONE_DE_ACAO } from './acao-quadrada';
 import { DESTAQUE_DA_MARGEM } from './farol';
+import { SemDado } from './engenharia-sem-dados';
 import { CAMPO } from '../../ui/campos';
 
 const moeda = (n: number | null) => n == null ? '—' : formatarDinheiro(n === 0 ? 0 : n);
@@ -49,10 +50,10 @@ export function CartoesMargem({ atual: a, anterior: b }: Dados) {
         className={`min-w-0 rounded-xl border border-t-[3px] p-3 ${tom(cor)} ${i === 0 ? 'col-span-2' : ''} ${i < 3 ? 'lg:col-span-4' : 'lg:col-span-3'}`}>
         <h3 className="text-sm font-semibold">{titulo}</h3>
         {a ? <strong className="mt-2 block text-lg">{i !== 6 ? moeda(atual ?? null) : faixa.length ? abaixo + ' de ' + faixa.length + ' abaixo' : '—'}</strong>
-          : <strong className="mt-3 block text-sm text-suave">Aguardando dados do iFood</strong>}
+          : <strong className="mt-2 block text-lg text-suave"><SemDado motivo="Sem dados para comparar"/></strong>}
         {nota && <p className="text-xs">{nota}</p>}
-        <div className="mt-2 text-xs">
-          {i === 6 && a && (faixa.length ? (['Na meta', 'Atenção', 'Crítico'] as const).map(f =>
+        {a && <div className="mt-2 text-xs">
+          {i === 6 && (faixa.length ? (['Na meta', 'Atenção', 'Crítico'] as const).map(f =>
             <span key={f} className={'mb-1 mr-1 inline-block rounded-full border px-1.5 ' + tom(f)}>{faixa.filter(p => p.faixa === f).length} {f}</span>)
             : 'Sem meta ou base de cálculo')}
           {i === 6 ? variacao(faixa.length ? abaixo : null, mesmaMeta ? anterioresAbaixo : null, 'custo')
@@ -60,7 +61,7 @@ export function CartoesMargem({ atual: a, anterior: b }: Dados) {
           {i === 5 && a?.margem != null && b?.margem != null && <p className={a.margem < b.margem ? 'text-erro' : a.margem > b.margem ? 'text-ok' : 'text-suave'}>
             {(a.margem - b.margem).toLocaleString('pt-BR', { maximumFractionDigits: 1, signDisplay: 'exceptZero' })} p.p. na margem
           </p>}
-        </div>
+        </div>}
       </section>;
     })}
   </div>;

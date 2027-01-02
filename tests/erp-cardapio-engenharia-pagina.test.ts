@@ -27,7 +27,7 @@ describe('C7 e V5 · custo físico por produto geral', () => {
       produtoVenda,
     };
     const cliente = { parceiroId: 'teste', transacao: (f: (t: typeof tx) => unknown) => f(tx) } as unknown as ClienteDoParceiro;
-    const tela = await PaginaEngenharia({ cliente, empresa: 'Teste', recorte: 'Rede', base: '/erp/fichas',
+    const tela = await PaginaEngenharia({ cliente, empresa: 'Teste', recorte: { tipo: 'rede' }, base: '/erp/fichas',
       consulta: inverter ? { analise: 'margem' } : {} });
     expect(produtoVenda.findMany).toHaveBeenCalledWith({
       where: { marcaId: null, fichaId: { in: ['uma', 'duas'] } }, select: { fichaId: true },

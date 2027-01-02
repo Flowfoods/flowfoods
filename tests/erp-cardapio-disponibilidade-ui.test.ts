@@ -18,9 +18,30 @@ describe('Disponibilidade de cadastro em modo de consulta', () => {
   it('distingue restrição, cobertura e ausência de previsão, sem botões de comando', () => {
     const h = abrir();
     for (const trecho of ['>Disponibilidade<', 'Batata', 'categoria', 'Complementos não consultados', 'Filtro',
-      'Consultar itens pausados', 'Somente leitura', 'estoque', 'horários']) expect(h).toContain(trecho);
+      'Consultar itens pausados', 'Somente leitura', 'Estoque', 'horários']) expect(h).toContain(trecho);
     expect(h).not.toMatch(/type="checkbox"|>Pausar<|>Reativar<|Sem previsão|0 min|R\$/);
     expect(abrir(dados, '/rodolfo/erp/x')).not.toContain('/erp/integracoes/itens-pausados');
+  });
+  it('separa o estado observado da venda atual em cada item e complemento, inclusive pausas e incertezas', () => {
+    const l = dados.linhas[0];
+    const h = abrir({ ...dados, cobertura: 'itensEComplementos', linhas: [
+      { ...l, chave: 'ativo', pausas: [] },
+      { ...l, chave: 'pendente', pausas: [], pendente: true },
+      { ...l, chave: 'pausa', pausas: ['item'] },
+      { ...l, chave: 'adicional', nome: 'Molho', grupo: 'Extras', pausas: ['categoria'] },
+    ] });
+    const linhas = h.match(/<li .*?<\/li>/gs) ?? [];
+    expect(linhas).toHaveLength(4);
+    for (const linha of linhas) {
+      expect(linha).toContain('Estado no cadastro');
+      expect(linha).toContain('Disponível para venda agora?');
+      expect(linha).toContain('Sem confirmação');
+      expect(linha).not.toMatch(/>Sim<|>Não<|>Pausar<|>Reativar</);
+    }
+    for (const estado of ['Ativo no cadastro', 'Pausado', 'Restrição observada', 'A confirmar']) {
+      expect(linhas.filter(linha => linha.includes(estado))).toHaveLength(1);
+    }
+    expect(abrir({ ...dados, observadoEm: null })).not.toContain('Disponível para venda agora?');
   });
   it('só o ensaio separado oferece seleção manual e comandos de simulação', () => {
     const op = { parceiro: 'a', loja: 'l1', vitrine: 'a', usuario: 'dono', alcance: ALCANCE_FLOWFOODS };

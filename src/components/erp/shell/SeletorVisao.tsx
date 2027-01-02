@@ -27,6 +27,16 @@ export function SeletorVisao({ visao }: { visao: VisaoDoParceiro | VisaoDoNivel1
   return visao.modo === 'parceiro' ? <DoParceiro visao={visao} /> : <DoNivel1 visao={visao} />;
 }
 
+// O seletor define o contexto de acesso. A cobertura da captura e das
+// vendas é informada pela própria tela, nunca pelo número de lojas aqui.
+function opcoesNoCaminho(opcoes: OpcaoDeVisao[], caminho: string) {
+  if (!/^\/(?:rodolfo\/erp\/[^/]+|erp)\/fichas(?:\/|$)/.test(caminho)) return opcoes;
+  return opcoes.map(o => {
+    if (o.valor === 'rede') return { ...o, rotulo: 'Rede' };
+    return /^rede( completa)?$/i.test(o.rotulo.trim()) ? { ...o, rotulo: 'Loja · ' + o.rotulo } : o;
+  });
+}
+
 function ListaDeOpcoes({
   opcoes,
   valor,
@@ -72,7 +82,8 @@ function DoParceiro({ visao }: { visao: VisaoDoParceiro }) {
   const { avisarTrocaDeVisao } = useContextoDaConsulta();
   const [pendente, iniciar] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
-  const atual = visao.opcoes.find((o) => o.valor === visao.valor);
+  const opcoes = opcoesNoCaminho(visao.opcoes, usePathname());
+  const atual = opcoes.find((o) => o.valor === visao.valor);
   // Uma opção só (a única loja de quem é N3): mostra, sem fingir que dá para trocar.
   if (visao.opcoes.length <= 1) {
     return (
@@ -116,7 +127,7 @@ function DoParceiro({ visao }: { visao: VisaoDoParceiro }) {
     >
       {(fechar) => (
         <ListaDeOpcoes
-          opcoes={visao.opcoes}
+          opcoes={opcoes}
           valor={visao.valor}
           erro={erro}
           aoEscolher={(v) =>
@@ -158,7 +169,8 @@ function DoNivel1({ visao }: { visao: VisaoDoNivel1 }) {
     };
   }, [slugDoParceiro]);
 
-  const rotuloDaLoja = lojas?.opcoes.find((o) => o.valor === lojas.valor)?.rotulo;
+  const opcoes = opcoesNoCaminho(lojas?.opcoes ?? [], caminho);
+  const rotuloDaLoja = opcoes.find((o) => o.valor === lojas?.valor)?.rotulo;
 
   return (
     <div className="flex min-w-0 items-center gap-1.5">
@@ -222,7 +234,7 @@ function DoNivel1({ visao }: { visao: VisaoDoNivel1 }) {
         >
           {(fechar) => (
             <ListaDeOpcoes
-              opcoes={lojas.opcoes}
+              opcoes={opcoes}
               valor={lojas.valor}
               erro={erro}
               aoEscolher={(v) =>

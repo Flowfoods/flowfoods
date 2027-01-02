@@ -16,6 +16,7 @@ import { RodapeDoFiltro } from '../../ui/filtros';
 import { FecharFiltro } from '../../ui/limpar-filtro';
 import { classeDeBotao } from '../../ui/estilos';
 import { Aviso } from '../../ui/superficies';
+import { AvisoDeVendas } from './engenharia-sem-dados';
 import { APRESENTACAO_DA_FAIXA, SeloDaFaixa, corDoAnel, type CorDaFaixa } from './farol';
 
 const anel = (cor: CorDaFaixa | null) => ({ '--ring': corDoAnel(cor) } as React.CSSProperties);
@@ -341,10 +342,11 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
     alvo.current?.focus({ preventScroll: true });
     alvo.current?.scrollIntoView({ block: 'nearest' });
   }
-  if (!dados) return <>
-    <PageHeader titulo="Engenharia de cardápio" icone="fichas" cor={COR.fichas} subtitulo="Vendas por produto pendentes"/>
-    <Aviso titulo="Aguardando dados do iFood">Popularidade e contribuição realizada ficam indisponíveis até a conferência das vendas e dos custos por produto.</Aviso>
-  </>;
+  if (!dados) return <div className="eng-matriz">
+    <PageHeader titulo="Engenharia de cardápio" icone="fichas" cor={COR.fichas}/>
+    <AvisoDeVendas/>
+    <MatrizEmEspera/>
+  </div>;
   const { filtro, cortes: alternativos } = recorte ?? { filtro: {} as Recorte, cortes: dados.cortes };
   const { pontos, pendentes, total } = calcularMatriz(dados.atual, filtro, alternativos);
   const cortes = alternativos ?? cortesClassicos(pontos, filtro.popularidadeBp);
@@ -426,8 +428,11 @@ export function DemonstracaoEngenharia({ dados }: { dados: Dados | null }) {
     <Cartoes pontos={pontos} total={total} guia={guia} guiaId={guiaId}
       abrir={(i, botao) => { origemGuia.current = botao; setTocou(false); setGuia(i); }}/>
     {(!largo || !visiveis.length) && ajuda}
-    {!visiveis.length || !cortes ? <Aviso titulo={total === 0 ? 'Nenhuma venda no período' : pontos.length
-      ? 'Nenhum produto encontrado.' : 'Sem produtos elegíveis neste recorte.'} /> :
+    {!visiveis.length || !cortes ? <>
+      <Aviso titulo={total === 0 ? 'Nenhuma venda no período' : pontos.length
+        ? 'Nenhum produto encontrado.' : 'Sem produtos elegíveis neste recorte.'} />
+      {!pontos.length && <GraficoSemPontos/>}
+    </> :
       <div className="eng-painel">
         <p className="eng-cortes"><strong>{metodo}</strong> · Popularidade {percentual(cortes.mixBp)} · Contribuição {formatarDinheiro(cortes.contribuicao)} por unidade</p>
         <div className="eng-corpo">
@@ -478,16 +483,16 @@ function Cartoes({ pontos, total, guia, guiaId, abrir }: {
   pontos: Ponto[]; total: number | null; guia: number | null; guiaId: string;
   abrir: (i: number, botao: HTMLButtonElement) => void;
 }) {
-  return <div className="eng-categorias">{grupos.map((grupo, i) => {
+  return <div className="eng-categorias" data-neutro={!pontos.length}>{grupos.map((grupo, i) => {
       const Icone = icones[i];
       const n = pontos.filter(p => p.grupo === grupo).length;
-      const quantidade = total === null ? 'Pendente' : n + (n === 1 ? ' item' : ' itens');
+      const quantidade = total === null ? 'Sem classificação' : n + (n === 1 ? ' item' : ' itens');
       return <button type="button" key={grupo} data-quadrante={i} aria-haspopup="dialog"
         aria-label={'Entender ' + grupo + ' · ' + quantidade + ' · ' + orientacao[i].acao}
         aria-expanded={guia === i} aria-controls={guia === i ? guiaId : undefined}
         onClick={e => abrir(i, e.currentTarget)}>
         <Icone aria-hidden/><span><strong>{grupo}</strong><small>{orientacao[i].acao}</small></span>
-        <b>{total === null ? '—' : n}</b><Info aria-hidden/>
+        <b aria-hidden>{total === null ? '—' : n}</b><Info aria-hidden/>
       </button>;
     })}</div>;
 }
@@ -497,6 +502,18 @@ function Legenda({ pontos }: { pontos: Ponto[] }) {
   return <div className="eng-legenda"><strong>Farol CMV</strong>
     {[...FAIXAS_DO_CMV, ...(semDados ? ['semDados' as const] : [])].map(f =>
       <span key={f} style={anel(APRESENTACAO_DA_FAIXA[f].cor)}><i />{APRESENTACAO_DA_FAIXA[f].rotulo}</span>)}
+  </div>;
+}
+
+// Sem uma base de vendas não há escala, cortes numéricos nem pontos a posicionar.
+function GraficoSemPontos() {
+  return <div className="eng-grafico" role="img" data-neutro="true"
+    aria-label="Matriz de popularidade e contribuição sem produtos classificados">
+    <span className="eng-eixo-y">Contribuição por unidade (R$)</span>
+    <div className="eng-campo">
+      {grupos.map((g, i) => <div key={g} data-quadrante={i} className="eng-quadrante"><span>{g}</span></div>)}
+    </div>
+    <span className="eng-eixo-x">Popularidade</span>
   </div>;
 }
 
@@ -513,10 +530,7 @@ export function MatrizEmEspera() {
       voltar={() => setGuia(null)}/>}
     <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <div className="eng-painel">
-        <div className="grid min-h-56 place-content-center rounded-xl border border-dashed border-linha-forte p-5 text-center text-sm text-suave">
-          <strong className="text-base text-texto">Aguardando dados do iFood</strong>
-          <p>Sem vendas por item, a popularidade e a contribuição por unidade ficam pendentes.</p>
-        </div>
+        <GraficoSemPontos/>
         <Legenda pontos={[]}/>
       </div>
       <aside className="eng-guia">

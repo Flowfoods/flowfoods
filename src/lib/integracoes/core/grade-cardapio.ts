@@ -16,6 +16,7 @@ export async function lerGradeCardapio(ctx: ContextoDoParceiro, filtro?: unknown
   const selecionada = vitrines[indice].chave;
   const leitura = await lerGradeDaCaptura(ctx, modulo.id, modulo.conexao.lojaId, selecionada);
   if (!leitura) return { ...vazio, selecionada };
+  if ('capturaRejeitada' in leitura) return { ...vazio, selecionada, capturaRejeitada: true };
   const total = await ctx.cliente.integracaoConexao.findMany({
     where: { provedor: 'IFOOD', ambiente: 'PRODUCAO', estado: 'ATIVA',
       lojaId: modulo.conexao.lojaId, loja: { ativa: true }, OR: [{ marcaId: null }, { marca: { ativa: true } }] },

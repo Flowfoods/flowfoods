@@ -5,6 +5,7 @@ import { calcularMargem, compararMargem, type FonteMargem, type VendaMargem } fr
 import { calcularMatriz, cortesClassicos, periodoAnterior, type LinhaEngenharia } from '@/lib/erp/cardapio-engenharia';
 import { ContaMargem, DemonstracaoMargem } from '@/components/erp/telas/fichas/margem';
 import { CadastroEngenharia, recortarFichasEngenharia } from '@/components/erp/telas/fichas/engenharia-cadastro';
+import { ROTULO_REDE } from '@/lib/erp/visao';
 import Parceiro from '@/app/erp/fichas/engenharia/page';
 import Suporte from '@/app/rodolfo/(painel)/erp/[slug]/fichas/engenharia/page';
 
@@ -173,16 +174,47 @@ describe('C7 · cadastro da rede e simulação desacoplada', () => {
   const fichas = [ficha, { ...ficha, id: 'f2', nome: 'Suco', setor: null, subsetor: null, cmv: null, faixa: 'semDados' as const }];
   it.each([true, false])('não cria classificação, faturamento ou margem na rota sem C10, margem = %s', margem => {
     const html = renderToStaticMarkup(createElement(CadastroEngenharia, { base: '/erp/fichas', fichas, margem,
-      empresa: 'Loja de teste', recorte: 'Rede', periodo, parcial: false }));
-    expect(html).toContain('Aguardando dados do iFood');
-    expect(html).toContain('C10');
+      empresa: 'Loja de teste', recorte: { tipo: 'rede' }, periodo, parcial: false }));
+    expect(html).toContain('Visão da rede');
+    expect(html).toContain('Fichas internas da rede');
+    expect(html).toContain('Período de vendas');
+    expect(html).not.toMatch(/Rede Completa|Aguardando dados do iFood|Sem comparação confiável/);
+    expect(html.match(/Vendas por item sem cobertura comprovada/g)).toHaveLength(1);
+    expect(html.match(/C10/g)).toHaveLength(1);
+    expect(html).toContain('iFood');
+    expect(html).toContain('comparar períodos');
+    expect(html.match(/role="note"/g)).toHaveLength(1);
+    expect(html.match(/aria-hidden="true">—<\/(?:b|span)>/g)?.length).toBe(html.split('—').length - 1);
     expect(html).toContain('30,0%');
     expect(html).toContain('href="/erp/fichas/f1"');
     expect(html).toContain('Abrir ficha de Pão');
     expect(html).toContain('>Filtro</button>');
     expect(html).not.toMatch(/Dados ilustrativos|R\$\s?0,00|NaN|Infinity|eng-bolha/);
-    if (margem) expect(html.match(/Aguardando dados do iFood/g)).toHaveLength(7);
-    else expect(html.match(/aria-label="Entender /g)).toHaveLength(4);
+    if (margem) {
+      expect(html.match(/<h3 /g)).toHaveLength(7);
+      expect(html.match(/class="sr-only">Sem dados para comparar/g)).toHaveLength(7);
+      expect(html).toContain('promoções');
+      expect(html).not.toContain('eng-quadrante');
+    } else {
+      expect(html.match(/aria-label="Entender /g)).toHaveLength(4);
+      expect(html).toContain('data-neutro="true"');
+      expect(html.match(/class="eng-quadrante"/g)).toHaveLength(4);
+      expect(html).toContain('Matriz de popularidade e contribuição sem produtos classificados');
+      expect(html).not.toMatch(/eng-tick|eng-rastros|0 itens/);
+    }
+  });
+  it('diferencia a visão selecionada da cobertura do cadastro e das vendas', () => {
+    const html = renderToStaticMarkup(createElement(CadastroEngenharia, { base: '/erp/fichas', fichas: [], margem: false,
+      empresa: 'Empresa de teste', recorte: { tipo: 'loja', lojaId: 'l1', nome: 'Unidade Centro' }, periodo, parcial: true }));
+    expect(html).toContain('Unidade Centro');
+    expect(html).toContain('Fichas internas da rede');
+    expect(html).toContain('Consulta parcial dos primeiros 5.000 pratos');
+    expect(html).toContain('Vendas por item sem cobertura comprovada');
+    expect(html).not.toMatch(/1 de 4 vitrines|Rede Completa/);
+    const homonima = renderToStaticMarkup(createElement(CadastroEngenharia, { base: '/erp/fichas', fichas: [], margem: true,
+      empresa: 'Empresa de teste', recorte: { tipo: 'loja', lojaId: 'l2', nome: ROTULO_REDE }, periodo, parcial: false }));
+    expect(homonima).toContain('Visão selecionada · Rede Completa');
+    expect(homonima).not.toContain('Visão da rede');
   });
   it('filtra por termo, setor, subsetor e CMV da ficha', () => {
     const filtro = { periodo, setor: '1', subsetor: '2', faixa: 'confortavel' };

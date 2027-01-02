@@ -2,7 +2,7 @@
 
 import { useContext, useState } from 'react';
 import { CirclePause, Clock3, ShieldAlert } from 'lucide-react';
-import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
+import { AVISO_CAPTURA_REJEITADA, recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import { COR } from '@/lib/erp/modulos';
 import { useFotoDaOferta } from './foto-da-oferta';
 import { PageHeader } from '../../ui/cabecalho';
@@ -36,7 +36,7 @@ function Opcoes({ dados, atual, aplicar }: { dados: Grade; atual: Filtros; aplic
         <option disabled value="">Escolha a vitrine</option>
         {dados.vitrines.map(v => <option key={v.chave} value={v.chave}>{v.nome}</option>)}
       </select></label>
-    {trocar ? <p>A outra vitrine abre sem os filtros atuais.</p> : dados.linhas.length > 0 && <>
+    {trocar ? <p>A outra vitrine abre sem os filtros atuais.</p> : !dados.capturaRejeitada && dados.linhas.length > 0 && <>
       {campo('estado', 'Estado observado', [['ativo', 'Ativos'], ['pausado', 'Pausados ou com restrição'], ['pendente', 'A confirmar']])}
       {campo('categoria', 'Categoria', Array.from(new Map(dados.linhas.map(l => [l.categoriaId, l.categoria]))))}
       {dados.cobertura === 'itensEComplementos' && <>
@@ -67,7 +67,7 @@ function Identificacao({ linha: l, base }: { linha: LinhaGrade; base: string }) 
 
 function Estado({ linha }: { linha: LinhaGrade }) {
   if (!linha.pausas.length) return linha.pendente ? <span className="text-suave">A confirmar</span>
-    : <span className="text-ok">Ativo no cadastro</span>;
+    : <span>Ativo no cadastro</span>;
   const propria = linha.pausas.includes(linha.grupo ? 'opção' : 'item');
   return <div className="space-y-1">
     <div className="flex items-center gap-1.5 font-semibold text-erro">
@@ -88,7 +88,7 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
   const [f, aplicar] = useState({ ...inicial, estado: restritas ? 'pausado' : '' });
   const vitrine = dados.vitrines.find(v => v.chave === dados.selecionada);
   const data = dados.observadoEm && new Date(dados.observadoEm);
-  const temLeitura = !!(vitrine && dados.cobertura && data && Number.isFinite(data.getTime()));
+  const temLeitura = !dados.capturaRejeitada && !!(vitrine && dados.cobertura && data && Number.isFinite(data.getTime()));
   const busca = dados.cobertura === 'itensEComplementos' ? 'Buscar produto ou complemento' : 'Buscar produto';
   const linhas = recortarGrade(temLeitura ? dados.linhas : [], f).linhas.filter(l =>
     (!f.grupo || l.grupo === f.grupo) && (!f.contexto || l.contexto === f.contexto));
@@ -98,7 +98,7 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
   return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
     <PageHeader titulo="Disponibilidade" icone="fichas" cor={COR.fichas}
       subtitulo={['Empresa: ' + parceiro, vitrine?.nome, 'iFood', 'Somente leitura'].filter(Boolean).join(' · ')}
-      acao={base === '/erp' ? <a className={classeDeBotao('secundario')} href={'/erp/integracoes/itens-pausados' + (vitrine && temLeitura ? '?fonte=' + encodeURIComponent(vitrine.chave) : '')}>Consultar itens pausados</a>
+      acao={dados.capturaRejeitada ? null : base === '/erp' ? <a className={classeDeBotao('secundario')} href={'/erp/integracoes/itens-pausados' + (vitrine && temLeitura ? '?fonte=' + encodeURIComponent(vitrine.chave) : '')}>Consultar itens pausados</a>
         : <a className={classeDeBotao('secundario')} href={base + '/fichas'}>Ver fichas técnicas</a>}>
       <div className="flex min-w-0 flex-wrap items-end gap-2">
         {temLeitura && <div className="min-w-0 max-w-xl flex-1 basis-48">
@@ -111,11 +111,14 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
         </BotaoFiltro>}
       </div>
     </PageHeader>
-    <p className="flex items-start gap-2 text-sm text-suave"><ShieldAlert size={18} className="shrink-0" aria-hidden/>
-      O cadastro não confirma estoque, horários ou disponibilidade para venda. Por enquanto, o desbloqueio ainda é feito no iFood.
-    </p>
-    {resumo}
-    {!temLeitura || !data ? <p role="status">{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.'
+    {!dados.capturaRejeitada && <p className="flex items-start gap-2 text-sm text-suave"><ShieldAlert size={18} className="shrink-0" aria-hidden/>
+      A captura mostra o cadastro naquele momento. Estoque, horários e pausas em tempo real não foram consultados.
+      Por enquanto, o desbloqueio ainda é feito no iFood.
+    </p>}
+    {!dados.capturaRejeitada && resumo}
+    {dados.capturaRejeitada ? <p role="alert" className="rounded-xl border border-linha bg-painel p-4 text-sm">
+      <strong className="block">Captura indisponível</strong> {AVISO_CAPTURA_REJEITADA}
+    </p> : !temLeitura || !data ? <p role="status">{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.'
       : !vitrine ? 'Escolha uma loja e vitrine em Filtro.' : 'Aguardando leitura do catálogo.'}</p> : <>
       <p className="text-sm text-suave">Leitura de {data.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} (Brasília).
         {!!dados.totalVitrinesLoja && ' Cobertura desta leitura · 1 de ' + dados.totalVitrinesLoja +
@@ -136,7 +139,16 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
       {linhas.length ? <ul className="divide-y divide-linha rounded-xl border border-linha bg-painel">
         {linhas.map(l => <li key={l.chave} className="grid min-w-0 gap-2 p-4 text-sm sm:grid-cols-2 sm:items-center">
           <Identificacao linha={l} base={base}/>
-          <Estado linha={l}/>
+          <dl className="grid min-w-0 grid-cols-2 gap-3">
+            <div>
+              <dt className="mb-1 text-xs text-suave">Estado no cadastro</dt>
+              <dd><Estado linha={l}/></dd>
+            </div>
+            <div>
+              <dt className="mb-1 text-xs text-suave">Disponível para venda agora?</dt>
+              <dd className="text-suave">Sem confirmação</dd>
+            </div>
+          </dl>
         </li>)}
       </ul> : <p>{dados.linhas.length ? 'Nenhum resultado para este recorte.' : 'Nenhum item nesta leitura.'}</p>}
       <p className="text-sm text-suave">Uma captura isolada não determina o início das pausas nem a frequência histórica.</p>

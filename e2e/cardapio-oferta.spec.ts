@@ -190,6 +190,56 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
     await expect(link).toHaveAttribute('href', base + '/' + ficha.id);
     await expect(page.getByText(/Não há cópia validada/)).toBeVisible();
     await captura('revinculada');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.gi-cobertura time')).toHaveCount(1);
+    await expect(page.locator('.gi-cobertura')).toContainText('1 de 1 vitrine');
+    await abrir(page, base + '/disponibilidade');
+    const cadastrado = page.getByRole('listitem').filter({ hasText: nome });
+    await expect(cadastrado).toContainText('Ativo no cadastro');
+    await expect(cadastrado).toContainText('Disponível para venda agora?');
+    await expect(cadastrado).toContainText('Sem confirmação');
+    await expect(page.getByRole('button', { name: /^(Pausar|Reativar|Desbloquear)/ })).toHaveCount(0);
+    await abrir(page, base + '/canais');
+    await expect(page.getByText(/Captura de .*1 de 1 vitrine/)).toBeVisible();
+    await expect(page.getByText(/Revise a ficha e a composição desta oferta/)).toBeVisible();
+    const canais = page.getByRole('table', { name: /^Canais de venda:/ });
+    await expect(canais.getByText('Não configurada', { exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        async function conferirCanais(leitura: string) {
+          const medidas = await canais.evaluate(tabela => {
+            const painel = tabela.closest('section')!.getBoundingClientRect();
+            const caixa = tabela.getBoundingClientRect();
+            const cabe = caixa.left >= painel.left - 1 && caixa.right <= painel.right + 1 &&
+              document.documentElement.scrollWidth <= window.innerWidth + 1;
+            // Uma tabela fixa pode caber e ainda deixar o texto ou o selo invadir outra coluna.
+            const excedentes = [...tabela.querySelectorAll<HTMLElement>('th, td, th span, td span')]
+              .filter(el => el.getClientRects().length && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0)
+              .map(el => [el.tagName, el.clientWidth, el.scrollWidth]);
+            return { cabe, excedentes, painel: [painel.left, painel.right], tabela: [caixa.left, caixa.right],
+              pagina: document.documentElement.scrollWidth, janela: window.innerWidth };
+          });
+          const contexto = `Canais de venda a ${width} px em ${colorScheme} · ${leitura} · ${JSON.stringify(medidas)}`;
+          expect(medidas.cabe, contexto).toBe(true);
+          expect(medidas.excedentes, contexto).toEqual([]);
+        }
+        await conferirCanais('fonte do sistema');
+        // A fonte do sistema muda entre plataformas. Exercitar texto mais largo
+        // independentemente das fontes instaladas e sem modificar a tabela original.
+        const amplo = await page.addStyleTag({ content: 'table, table * { letter-spacing: 0.12em !important }' });
+        try {
+          await conferirCanais('espaçamento ampliado');
+        } finally {
+          await amplo.evaluate(el => {
+            if (!(el instanceof HTMLStyleElement)) throw new Error('Estilo de teste não identificado.');
+            el.remove();
+          });
+        }
+      }
+    }
     expect(await cliente.fichaTecnica.count()).toBe(1);
     expect(await cliente.produtoVenda.count()).toBe(0);
     expect(await cliente.ocorrenciaCatalogFicha.count()).toBe(3);

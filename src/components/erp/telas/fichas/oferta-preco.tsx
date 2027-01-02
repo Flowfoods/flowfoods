@@ -5,7 +5,7 @@ import { useState, useTransition } from 'react';
 import type { DadosPrecoOferta } from '@/lib/erp/oferta-preco';
 import { paraCampo, precoEmCentavos, reais, simularPrecoOferta, transicaoRascunho,
   type AcaoRascunho, type EtapaRascunho } from '@/lib/erp/oferta-preco-campos';
-import { recortarGrade, semFiltros } from '@/lib/erp/grade-cardapio-campos';
+import { AVISO_CAPTURA_REJEITADA, recortarGrade, semFiltros } from '@/lib/erp/grade-cardapio-campos';
 import { CAMPO, ROTULO } from '../../ui/campos';
 import { classeDeBotao } from '../../ui/estilos';
 import { Painel } from '../../ui/superficies';
@@ -108,8 +108,11 @@ export function OfertaPreco({ dados, base, salvar }: { dados: DadosPrecoOferta; 
   const categorias = new Map(grade.linhas.map(l => [l.categoriaId, l.categoria]));
   const selecionada = itens.some(l => l.chave === oferta) ? oferta : itens[0]?.chave ?? '';
   const url = base + '/canais';
-  return <Painel titulo="Preço por oferta · iFood" subtitulo={grade.observadoEm
-    ? 'Captura de ' + horario(grade.observadoEm) + ' (Brasília)' + (grade.cobertura === 'itens' ? ' · Sem complementos consultados' : '')
+  const total = grade.totalVitrinesLoja;
+  const cobertura = grade.selecionada && grade.cobertura && total
+    ? ' · 1 de ' + total + (total === 1 ? ' vitrine' : ' vitrines') : '';
+  return <Painel titulo="Preço por oferta · iFood" subtitulo={!grade.capturaRejeitada && grade.observadoEm
+    ? 'Captura de ' + horario(grade.observadoEm) + ' (Brasília)' + cobertura + (grade.cobertura === 'itens' ? ' · Sem complementos consultados' : '')
     : 'Consulta do cardápio salvo no ERP'}>
     <div className="min-w-0 space-y-4 text-texto [overflow-wrap:anywhere]">
       <form method="get" action={url} className="flex flex-wrap items-end gap-3">
@@ -122,6 +125,10 @@ export function OfertaPreco({ dados, base, salvar }: { dados: DadosPrecoOferta; 
         </label>
         <button className={classeDeBotao('secundario')} type="submit">Consultar vitrine</button>
       </form>
+      {grade.capturaRejeitada ? <p role="alert" className="rounded-xl border border-linha bg-painel p-4 text-sm">
+        <strong className="block">Captura indisponível</strong> {AVISO_CAPTURA_REJEITADA}
+      </p> : grade.selecionada && grade.observadoEm && grade.cobertura && !grade.linhas.length
+        ? <p role="status">Nenhum item nesta captura.</p> : <>
       {grade.selecionada && grade.linhas.length > 0 && <form method="get" action={url} className="grid min-w-0 items-end gap-3 md:grid-cols-2 xl:grid-cols-[1fr_1fr_2fr_auto]">
         <input type="hidden" name="vitrine" value={grade.selecionada} />
         <label className="min-w-0"><span className={ROTULO}>Buscar por nome</span>
@@ -149,6 +156,7 @@ export function OfertaPreco({ dados, base, salvar }: { dados: DadosPrecoOferta; 
       {pendencia && <p className="text-sm text-suave">{pendencia}</p>}
       {simulacao && linha && grade.selecionada && <Simulador key={simulacao.revisao}
         dados={simulacao} oferta={linha.chave} vitrine={grade.selecionada} salvar={salvar} />}
+      </>}
     </div>
   </Painel>;
 }
