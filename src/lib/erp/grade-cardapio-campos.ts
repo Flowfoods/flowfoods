@@ -2,6 +2,7 @@ import type { ResultadoDoFarol } from './cmv-faixas-campos';
 
 export type LinhaGrade = {
   chave: string; categoriaId: string; categoria: string; nome: string;
+  semNomeNaCaptura?: boolean;
   grupo: string | null; principal: string | null; contexto: string;
   vinculoDaOferta?: boolean; fotoComercialPendente?: boolean;
   /** Somente a miniatura WebP local e validada. Nunca o caminho externo ou a imagem original. */

@@ -6,6 +6,7 @@ import { ALCANCE_FLOWFOODS } from '@/lib/erp/permissoes';
 import { Disponibilidade } from '@/components/erp/telas/fichas/disponibilidade';
 import { ConferenciaDisponibilidade, conferirRecorte, semSelecao, type Selecao } from '@/components/erp/telas/fichas/conferencia-disponibilidade';
 import type { Grade } from '@/lib/erp/grade-cardapio-campos';
+import { linhasDaProjecao } from '@/lib/integracoes/core/linhas-cardapio';
 
 const dados: Grade = { vitrines: [{ chave: 'a', nome: 'Centro' }], selecionada: 'a',
   cobertura: 'itens', observadoEm: '2026-12-30T12:00:00.000Z', linhas: [
@@ -16,6 +17,20 @@ const abrir = (grade = dados, base = '/erp') =>
   renderToStaticMarkup(createElement(Disponibilidade, { dados: grade, base, parceiro: 'Alfa Burger' }));
 
 describe('Disponibilidade de cadastro em modo de consulta', () => {
+  it('não identifica uma ocorrência pelo texto substituto de um nome ausente na V1', () => {
+    for (const nomeProduto of [null, 'Item sem nome']) {
+      const linhas = linhasDaProjecao({ versao: 1, inventario: {
+        catalogoId: 'cardapio', grupoId: null, categorias: [
+          { id: 'cat', nome: 'Pratos', status: 'AVAILABLE', itens: [
+            { id: 'id', nome: null, nomeProduto, status: 'AVAILABLE', produtoId: 'p', itemContextoId: 'c', codigoExterno: null },
+          ] },
+        ],
+      } }, 'vitrine', false);
+      expect(linhas[0].nome).toBe('Item sem nome');
+      const resumo = conferirRecorte(linhas, linhas, new Set([linhas[0].chave]));
+      expect(resumo.selecionadas).toHaveLength(nomeProduto === null ? 0 : 1);
+    }
+  });
   it('distingue restrição, cobertura e ausência de previsão, sem botões de comando', () => {
     const h = abrir();
     for (const trecho of ['>Disponibilidade<', 'Batata', 'categoria', 'Complementos não consultados', 'Filtro',

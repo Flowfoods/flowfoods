@@ -16,13 +16,17 @@ export function linhasDaProjecao(
   const financeiro = (preco: number | null, original?: number | null) => verPrecos ? {
     ...(original != null && { precoOriginal: original }), preco, cmv: null, faixa: 'semDados' as const } : null;
   const pausa = (estado: string, qual: string) => estado === 'UNAVAILABLE' ? [qual] : [];
-  if (fonte.versao === 1) return fonte.inventario.categorias.flatMap(c => c.itens.map(i => ({
-    chave: chave(c.id, i.id, i.itemContextoId), nome: i.nome ?? (i.pendencia === 'PRODUTO_DIVERGENTE' ? null : i.nomeProduto) ?? 'Item sem nome',
-    categoria: c.nome, categoriaId: chave(c.id), descricao: null, grupo: null, principal: null,
-    contexto: i.pendencia === 'CONTEXTO_AMBIGUO' ? 'Contexto ambíguo' : i.itemContextoId ? 'Padrão' : 'Contexto não confirmado',
-    pausas: [...pausa(c.status, 'categoria'), ...pausa(i.status, 'item')],
-    pendente: !!i.pendencia || !i.produtoId || !i.itemContextoId, ficha: null, financeiro: financeiro(null),
-  })));
+  if (fonte.versao === 1) return fonte.inventario.categorias.flatMap(c => c.itens.map(i => {
+    const nome = i.nome ?? (i.pendencia === 'PRODUTO_DIVERGENTE' ? null : i.nomeProduto);
+    return {
+      chave: chave(c.id, i.id, i.itemContextoId), nome: nome ?? 'Item sem nome',
+      ...(nome == null && { semNomeNaCaptura: true }),
+      categoria: c.nome, categoriaId: chave(c.id), descricao: null, grupo: null, principal: null,
+      contexto: i.pendencia === 'CONTEXTO_AMBIGUO' ? 'Contexto ambíguo' : i.itemContextoId ? 'Padrão' : 'Contexto não confirmado',
+      pausas: [...pausa(c.status, 'categoria'), ...pausa(i.status, 'item')],
+      pendente: !!i.pendencia || !i.produtoId || !i.itemContextoId, ficha: null, financeiro: financeiro(null),
+    };
+  }));
   return fonte.ofertas.flatMap(i => {
     const ids = [i.categoriaId, i.itemId, i.itemContextId];
     const base = {

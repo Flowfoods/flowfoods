@@ -13,7 +13,8 @@ export type Selecao = {
 export const semSelecao = (): Selecao => ({ marcadas: new Set(), anterior: null, revisando: false });
 
 const rotulo = (l: LinhaGrade) => [l.nome, l.categoria, l.grupo, l.principal, l.contexto].filter(Boolean).join(' · ');
-const nomeVisivel = (l: LinhaGrade) => rotulo(l).normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+const visivel = (s: string) => s.normalize('NFKC').replace(/\p{Cf}/gu, '').trim().replace(/\s+/g, ' ');
+const nomeVisivel = (l: LinhaGrade) => visivel(rotulo(l)).toLocaleLowerCase('pt-BR');
 
 // Conferir toda a captura antes do filtro. Nem a posição da linha, nem um
 // nome igual em outra categoria ou contexto substituem a chave da ocorrência.
@@ -26,9 +27,9 @@ export function conferirRecorte(todas: LinhaGrade[], linhas: LinhaGrade[], marca
     nomes.set(nome, (nomes.get(nome) ?? 0) + 1);
   }
   function impedimento(l: LinhaGrade) {
-    if (l.pendente || !l.chave.trim() || !l.nome.trim() || !l.categoriaId.trim() || !l.categoria.trim()
+    if (l.pendente || l.semNomeNaCaptura || !l.chave.trim() || !visivel(l.nome) || !l.categoriaId.trim() || !visivel(l.categoria)
       || !['Padrão', 'Salão', 'Canal próprio'].includes(l.contexto)
-      || (l.grupo !== null || l.principal !== null) && (!l.grupo?.trim() || !l.principal?.trim())) {
+      || (l.grupo !== null || l.principal !== null) && (!visivel(l.grupo ?? '') || !visivel(l.principal ?? ''))) {
       return 'A identificação da oferta ou do contexto está pendente.';
     }
     if (chaves.get(l.chave) !== 1 || nomes.get(nomeVisivel(l)) !== 1) {

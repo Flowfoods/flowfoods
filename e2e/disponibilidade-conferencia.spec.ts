@@ -46,7 +46,7 @@ test('Disponibilidade · histórico de cadastro e conferência em lote sem coman
       } });
       return pedido;
     };
-    const pratos = ['Risoto', 'Sopa de legumes', 'Batata', 'Batata'].map(nomeProduto => ({
+    const pratos = ['Risoto', 'Sopa de legumes', 'Batata', 'Batata', null].map(nomeProduto => ({
       nomeProduto, nome: null, id: randomUUID(), produtoId: randomUUID(), itemContextoId: randomUUID(), codigoExterno: null,
     }));
     const registrar = async (anterior: boolean) => {
@@ -77,36 +77,38 @@ test('Disponibilidade · histórico de cadastro e conferência em lote sem coman
     await expect(marcacoes).toHaveCount(0);
     await page.locator('summary').filter({ hasText: 'Histórico de capturas' }).press('Enter');
     await expect(historico.locator('time')).toHaveCount(2);
-    await expect(historico.getByRole('listitem').first().locator('dd')).toHaveText(['4', '1', '0', '0']);
-    await expect(historico.getByRole('listitem').last().locator('dd')).toHaveText(['4', '0', '4', '0']);
+    await expect(historico.getByRole('listitem').first().locator('dd')).toHaveText(['5', '1', '0', '0']);
+    await expect(historico.getByRole('listitem').last().locator('dd')).toHaveText(['5', '0', '5', '0']);
     await expect(historico).not.toContainText('R$');
     await botao('Conferir em lote').press('Enter');
-    await expect(resumo).toContainText('Selecionados: 0 de 4');
-    await expect(resumo).toContainText('Impedidos no recorte: 2');
+    await expect(resumo).toContainText('Selecionados: 0 de 5');
+    await expect(resumo).toContainText('Impedidos no recorte: 3');
     await expect(marcacoes).toHaveCount(2);
+    await expect(page.getByRole('checkbox', { name: /^Selecionar Item sem nome/ })).toHaveCount(0);
+    await expect(page.getByText('Item sem nome', { exact: true })).toBeVisible();
     await expect(botao('Revisar seleção')).toBeDisabled();
     await page.getByRole('checkbox', { name: /^Selecionar Risoto/ }).press('Space');
     await expect(resumo).toContainText('Com restrição: 1');
     await botao('Selecionar recorte').click();
     await expect(resumo).toBeFocused();
-    await expect(resumo).toContainText('Selecionados: 2 de 4');
+    await expect(resumo).toContainText('Selecionados: 2 de 5');
     await expect(resumo).toContainText('Ativos no cadastro: 1');
     await botao('Desfazer').click();
-    await expect(resumo).toContainText('Selecionados: 1 de 4');
+    await expect(resumo).toContainText('Selecionados: 1 de 5');
     await botao('Revisar seleção').click();
     await expect(page.getByText('Sopa de legumes', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Risoto', { exact: true })).toBeVisible();
     await botao('Voltar ao recorte').click();
     await botao('Limpar seleção').click();
-    await expect(resumo).toContainText('Selecionados: 0 de 4');
+    await expect(resumo).toContainText('Selecionados: 0 de 5');
     await botao('Selecionar recorte').click();
     await page.getByRole('searchbox', { name: 'Buscar produto' }).fill('sopa');
     await expect(resumo).toContainText('Selecionados: 0 de 1');
     await expect(botao('Desfazer')).toBeDisabled();
-    await expect(historico.getByRole('listitem').first().locator('dd')).toHaveText(['4', '1', '0', '0']);
+    await expect(historico.getByRole('listitem').first().locator('dd')).toHaveText(['5', '1', '0', '0']);
     await botao('Selecionar recorte').click();
     await botao('Limpar').click();
-    await expect(resumo).toContainText('Selecionados: 0 de 4');
+    await expect(resumo).toContainText('Selecionados: 0 de 5');
     await botao('Sair da conferência').click();
     await expect(painel).toHaveCount(0);
     await botao('Conferir em lote').click();
