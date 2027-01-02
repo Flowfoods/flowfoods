@@ -183,13 +183,13 @@ export function TelaCanaisDeVenda({
               <caption className="sr-only">Canais de venda: o que entra no custo e o que o canal cobra sobre o preço.</caption>
               <thead>
                 <tr className="bg-forte text-left text-[12px] text-suave">
-                  <th scope="col" className="h-10 pl-4 pr-3 font-semibold max-sm:w-[36%] sm:pl-5">
+                  <th scope="col" className="h-10 pl-4 pr-3 font-semibold max-sm:w-[33%] sm:pl-5">
                     Canal
                   </th>
                   <th scope="col" className="hidden h-10 px-3 font-semibold sm:table-cell">
                     O que entra no custo
                   </th>
-                  <th scope="col" className="h-10 px-3 text-right font-semibold max-sm:w-[38%]">
+                  <th scope="col" className="h-10 px-3 text-right font-semibold max-sm:w-[41%]">
                     Sobre o preço
                   </th>
                   <th scope="col" className="h-10 pl-3 pr-4 text-right font-semibold sm:pr-5">
