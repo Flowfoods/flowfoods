@@ -63,6 +63,7 @@ export default async function ParceiroFichasPage(
       {saude && (
         <PainelDeSaude
           saude={saude}
+          periodoVendas={filtros.periodoVendas}
           base={base}
           configuracaoHref={`${base}/canais`}
           rota={`${base}/saude`}

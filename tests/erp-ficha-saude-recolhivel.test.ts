@@ -1,7 +1,6 @@
 /**
- * Saúde do cardápio recolhível (11/12/2026, decisão de Rodolfo; DECISOES 548): fechada, uma linha com pratos prontos e o
- * resumo de CADA canal com as mesmas três contas das barras (na meta, acima, sem dados), em qualquer largura; os detalhes
- * (barras, "o que falta" e os atalhos) continuam iguais; o aparelho lembra a escolha de cada pessoa num cookie que o
+ * C1 (01/01/2027): só o cartão soma pratos prontos. O controle abre diagnóstico, canais e atalhos.
+ * A escolha continua individual, em cookie que o
  * servidor lê, e ERP e Barney são pessoas distintas. Quem grava é uma rota simples (`POST .../fichas/saude`), com a
  * pessoa tirada da sessão, nunca do pedido.
  */
@@ -77,18 +76,26 @@ describe('Saúde do cardápio recolhível', () => {
     expect(h).toMatch(/href="\/erp\/fichas\?preco=pendente"[^>]*>Ver os sem preço<\/a>/);
   });
 
-  it('abre fechada: a linha tem pratos prontos e cada canal com as três contas das barras', () => {
+  it('começa fechada e deixa as contagens por canal só nos detalhes', () => {
     const h = html();
-    // Um <details> com o <summary> como primeiro filho: abre e fecha sem JavaScript.
     expect(h).toMatch(/<details\b[^>]*><summary\b/);
     expect(h).not.toMatch(/<details[^>]*\sopen/);
-    const linha = texto(summaryDe(h));
-    expect(linha).toBe(
-      'Saúde do cardápio3 de 13 pratos prontos · Loja: 2 na meta, 1 acima, 10 sem dados · Delivery: nenhum prato oferecido · iFood: 5 sem dados' +
-        'Ver detalhesOcultar detalhes',
-    );
-    // Sem dado não é zero: nenhuma conta zerada aparece, e os sem dados aparecem mesmo quando há prato na meta.
-    expect(linha).not.toMatch(/(?<![\d.])0 (na meta|acima|sem dados)/);
+    expect(texto(summaryDe(h))).toBe('Saúde do cardápioMostrar detalhesOcultar detalhes');
+    expect(texto(h)).not.toContain('3 de 13');
+    expect(texto(h)).toContain('Loja: 2 na meta, 1 acima, 10 sem dados');
+    expect(texto(h)).toContain('Delivery: nenhum prato oferecido');
+    expect(texto(h)).toContain('iFood: 5 sem dados');
+    expect(texto(h)).not.toMatch(/(?<![\d.])0 (na meta|acima|sem dados)/);
+  });
+
+  it('mantém o período da lista ao abrir pendências de preço, custo e canal', () => {
+    const h = renderToStaticMarkup(createElement(PainelDeSaude, {
+      saude, base: BASE, configuracaoHref: BASE + '/canais', rota: ROTA,
+      periodoVendas: { de: '2026-12-01', ate: '2026-12-30' },
+    }));
+    for (const q of ['preco=pendente', 'tipo=PRATO&custo=incompleto', 'cmv=IFOOD-semDados']) {
+      expect(h).toContain(amp(BASE + '?' + q + '&vendasDe=2026-12-01&vendasAte=2026-12-30'));
+    }
   });
 
   it('o summary só tem título e texto; o estado é o do próprio <details> e o alvo fica para o leitor de tela', () => {
@@ -104,10 +111,8 @@ describe('Saúde do cardápio recolhível', () => {
     // O título nomeia a região.
     const titulo = h.match(/<section aria-labelledby="([^"]+)"/)?.[1];
     expect(summary).toMatch(new RegExp(`<h2 id="${titulo}"[^>]*>Saúde do cardápio</h2>`));
-    // Nenhum nó só de espaço entre o número e a frase (o Chromium o descarta do nome: "13pratos"). O HTML hidratável
-    // separa nós de texto vizinhos com <!-- -->: o espaço tem de estar DENTRO do texto da frase.
     const hidratavel = summaryDe(renderToString(createElement(PainelDeSaude, { saude, base: BASE, configuracaoHref: `${BASE}/canais`, rota: ROTA })));
-    expect(hidratavel).toMatch(/>3 de 13<\/span> pratos prontos</);
+    expect(texto(hidratavel)).toBe(texto(summary));
     expect(hidratavel).not.toMatch(/>\s+<!-- -->/);
   });
 
@@ -164,15 +169,15 @@ describe('Saúde do cardápio recolhível', () => {
 
   it('singular, milhar e cardápio vazio, na linha e nos detalhes', () => {
     const um = { ...saude, pratos: 1, prontos: 0, custoIncompleto: 1, canais: [canal({ ofertados: 1, semCusto: 1 })] };
-    expect(texto(summaryDe(html(um)))).toContain('0 de 1 prato pronto · Loja: 1 sem dados');
+    expect(texto(html(um))).toContain('Loja: 1 sem dados');
     const grande = { ...saude, pratos: 1234, prontos: 1200, custoIncompleto: 0, canais: [canal({ ofertados: 1234, dentro: 1200, acima: 1000, semPreco: 34 })] };
     const h = html(grande);
-    expect(texto(summaryDe(h))).toContain('1.200 de 1.234 pratos prontos · Loja: 1.200 na meta, 1.000 acima, 34 sem dados');
+    expect(texto(h)).not.toContain('1.200 de 1.234');
     const corpo = h.slice(h.indexOf('</summary>'));
-    expect(texto(corpo)).toContain('1.200 dentro da meta · 1.000 acima · 34 sem dados');
-    expect(texto(corpo)).toContain('Pratos prontos para decidir o preço1.200de 1.234');
+    expect(texto(corpo)).toContain('Loja: 1.200 na meta, 1.000 acima, 34 sem dados');
+    expect(texto(corpo)).toContain('1.234 pratos ativos');
     expect(corpo).toContain('aria-label="Loja: 1.200 dentro da meta, 1.000 acima da meta, 34 sem dados"');
-    expect(corpo).toContain('1.200 de 1.234 pratos com CMV calculado em todos os canais que oferecem');
+    expect(corpo).not.toContain('1.200 de 1.234');
     expect(html({ ...saude, pratos: 0, prontos: 0 })).toBe('');
   });
 });
