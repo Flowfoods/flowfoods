@@ -50,6 +50,7 @@ export async function precificarOferta(ctx: ContextoDoParceiro, loja: string | n
       !pode(ctx.alcance, 'precos.ver') || !pode(ctx.alcance, 'integracao.ver') || !pode(ctx.alcance, 'fichas.ver')) return null;
   const grade = await lerGradeCardapio(ctx, filtros.vitrine, loja);
   if (!grade.vitrines.length) return null;
+  if (grade.capturaRejeitada) return { grade, linha: null, pendencia: null, simulacao: null };
   const revisaoVinculos = await prepararVinculos(ctx, loja, grade);
   const oferta = filtros.oferta === undefined
     ? grade.linhas.find(l => l.ficha && !l.pendente && l.contexto === 'Padrão')?.chave ?? grade.linhas[0]?.chave

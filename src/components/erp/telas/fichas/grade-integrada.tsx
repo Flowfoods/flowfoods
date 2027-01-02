@@ -5,7 +5,7 @@ import {
   CirclePause, Clock3, CookingPot, FileText, FileX2, GlassWater, Sandwich,
   Layers, LayoutGrid, List, Puzzle, Utensils,
 } from 'lucide-react';
-import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
+import { AVISO_CAPTURA_REJEITADA, recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import { COR } from '@/lib/erp/modulos';
 import { PageHeader } from '../../ui/cabecalho';
 import { CAMPO, ROTULO } from '../../ui/campos';
@@ -161,9 +161,12 @@ function iconeCategoria(nome: string) {
   return CookingPot;
 }
 
-export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categoriaInicial = '' }: ControlesDaGrade & {
+export function GradeIntegrada({ dados: grade, base, parceiro, revisao, salvar, categoriaInicial = '' }: ControlesDaGrade & {
   dados: Grade; base: string | null; parceiro: string; categoriaInicial?: string;
 }) {
+  // A rejeição invalida também o detalhe aberto e os filtros da captura anterior.
+  const dados = useMemo<Grade>(() => grade.capturaRejeitada
+    ? { ...grade, cobertura: null, observadoEm: null, linhas: [] } : grade, [grade]);
   const [escolha, aplicar] = useState({ ...semFiltros, categoria: categoriaInicial });
   const comComplementos = dados.cobertura === 'itensEComplementos';
   const busca = comComplementos ? 'Buscar produto ou complemento' : 'Buscar produto';
@@ -218,7 +221,9 @@ export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categor
         </BotaoFiltro>}
       </div>
     </PageHeader>
-    {!dados.linhas.length ? <div className="gi-vazio">
+    {dados.capturaRejeitada ? <p role="alert" className="rounded-xl border border-linha bg-painel p-4 text-sm">
+      <strong className="block">Captura indisponível</strong> {AVISO_CAPTURA_REJEITADA}
+    </p> : !dados.linhas.length ? <div className="gi-vazio">
       <Utensils/>
       <strong>{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.' : !selecionada
         ? 'Escolha uma vitrine em Filtro.' : dados.cobertura

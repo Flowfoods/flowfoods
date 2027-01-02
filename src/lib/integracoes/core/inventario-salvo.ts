@@ -1,4 +1,4 @@
-import { projetarGradeSalva } from './grade-salva';
+import { fonteDaGrade, projetarGradeSalva } from './grade-salva';
 import type { PrismaClient } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
 import { pode } from '@/lib/erp/permissoes';
@@ -83,7 +83,13 @@ export async function temInventarioSalvo(ctx: ContextoDoParceiro, moduloId: stri
 
 async function lerCaptura(cliente: ClienteDoParceiro, origem: OrigemCatalog) {
   const captura = await consultar(cliente, origem, true);
-  if (!captura) return null;
+  const salvo = captura ? decodificarCaptura(captura) : null;
+  // A prévia administrativa, a consulta de pausas e a confirmação de vínculos
+  // não podem usar os dados simples de uma V2 recusada pela grade.
+  return salvo && fonteDaGrade(cliente.parceiroId, origem.moduloId, salvo) ? salvo : null;
+}
+
+function decodificarCaptura(captura: NonNullable<Awaited<ReturnType<typeof consultar>>>) {
   const { registro, alvo } = captura;
   const dados = esquemaInventario.safeParse(registro.dados);
   if (!dados.success) return null;
@@ -128,7 +134,7 @@ export async function lerInventarioSalvo(ctx: ContextoDoParceiro, moduloId: stri
   return origem ? lerCaptura(ctx.cliente, origem) : null;
 }
 
-export type CapturaCatalog = NonNullable<Awaited<ReturnType<typeof lerCaptura>>>;
+export type CapturaCatalog = NonNullable<ReturnType<typeof decodificarCaptura>>;
 
 /** Captura, histórico e produtos compartilham o mesmo retrato do banco. */
 export async function consultarComInventario<T>(
@@ -175,10 +181,13 @@ export async function lerGradeDaCaptura(ctx: ContextoDoParceiro, moduloId: strin
   const origem = await origemDeLeitura(ctx, moduloId, lojaId);
   if (!origem) return null;
   return ctx.cliente.transacao(async tx => {
-    const salvo = await lerCaptura(tx, origem);
-    if (!salvo) return null;
+    const captura = await consultar(tx, origem, true);
+    if (!captura) return null;
+    const salvo = decodificarCaptura(captura);
+    if (!salvo) return { capturaRejeitada: true } as const;
     const financeiro = pode(ctx.alcance, 'precos.ver', { lojaId });
     const linhas = await projetarGradeSalva(tx, salvo, moduloId, vitrine, financeiro);
+    if (!linhas) return { capturaRejeitada: true } as const;
     return { linhas, observadoEm: salvo.observadoEm.toISOString(), comDetalhes: !!salvo.envelope };
   }, { repetivel: true });
 }
