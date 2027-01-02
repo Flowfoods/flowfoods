@@ -36,6 +36,7 @@ export function resumirFiltrosAplicados(base: string, f: FiltrosDeFicha, classif
   if (f.tipo) adicionar('tipo', `Tipo: ${TIPOS_DE_FICHA[f.tipo]}`, { tipo: null });
   if (f.situacao !== 'ativas') adicionar('situacao', `Situação: ${SITUACOES_DAS_FICHAS[f.situacao]}`, { situacao: 'ativas' });
   if (f.incompleto) adicionar('custo', 'Só custo incompleto', { incompleto: false });
+  if (f.precoPendente) adicionar('preco', 'Preço de venda a definir', { precoPendente: false });
   for (const par of f.cmv) {
     const valor = valorDoFiltroDoCmv(par);
     adicionar(`cmv-${valor}`, `Meta: ${CANAIS[par.canal].curto} · ${STATUS_DO_CMV[par.status].rotulo}`, { cmv: f.cmv.filter(p => valorDoFiltroDoCmv(p) !== valor) });

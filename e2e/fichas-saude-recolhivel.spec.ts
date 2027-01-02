@@ -37,6 +37,46 @@ async function chegaAberta(page: Page, caminho: string) {
 const guardaSaude = (page: Page, lista: string) =>
   page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `${lista}/saude`);
 
+test('preço a definir em três canais leva a uma única ficha e o filtro pode ser removido', async ({ page }) => {
+  const db = new PrismaClient();
+  const canais = ['LOJA', 'DELIVERY_PROPRIO', 'IFOOD'] as const;
+  const ids = canais.map(() => randomUUID());
+  try {
+    const { parceiroId } = await db.fichaTecnica.findUniqueOrThrow({
+      where: { id: dados().alfa.ficha.id }, select: { parceiroId: true },
+    });
+    // A ficha sintética tem custo, mas nenhum preço. Guardar apenas os IDs criados neste teste.
+    await db.canalConfig.createMany({
+      data: canais.map((canal, i) => ({ id: ids[i], parceiroId, canal, metaCmvPadraoBp: 3000 })),
+      skipDuplicates: true,
+    });
+    await fecharAjudaQuandoAbrir(page);
+    await abrir(page, '/erp/fichas');
+    const painel = saudeDa(page);
+    await painel.locator('summary').press('Enter');
+    await expect(painel.getByText('Definir o preço de 1 prato', { exact: true })).toBeVisible();
+    const atalho = painel.getByRole('link', { name: 'Ver os sem preço', exact: true });
+    await expect(atalho).toHaveAttribute('href', '/erp/fichas?preco=pendente');
+    await atalho.click();
+    await expect(page).toHaveURL(/\/erp\/fichas\?preco=pendente$/);
+    await page.reload();
+    const ficha = page.locator(`a[href^="/erp/fichas/${dados().alfa.ficha.id}?"]:visible`).first();
+    await expect(ficha).toBeVisible();
+    await expect(ficha).toHaveAttribute('href', /de=preco%3Dpendente/);
+    await page.getByRole('button', { name: 'Filtro', exact: true }).click();
+    const popup = page.getByRole('dialog', { name: 'Filtros' });
+    await popup.getByRole('button', { name: /^Mais filtros/ }).click();
+    await expect(popup.getByRole('checkbox', { name: /^Preço de venda a definir/ })).toBeChecked();
+    await page.keyboard.press('Escape');
+    await page.getByRole('link', { name: 'Remover Preço de venda a definir' }).click();
+    await expect(page).toHaveURL(/\/erp\/fichas$/);
+    await expect(painel).toBeVisible();
+  } finally {
+    await db.canalConfig.deleteMany({ where: { id: { in: ids } } });
+    await db.$disconnect();
+  }
+});
+
 test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo aparelho começa fechada', async ({ page, browser, baseURL }) => {
   await fecharAjudaQuandoAbrir(page);
   await abrir(page, '/erp/fichas');

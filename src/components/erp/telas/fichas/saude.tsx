@@ -94,13 +94,11 @@ export function PainelDeSaude({
   // Cada montagem no servidor tem a sua: ao voltar pelo histórico, o navegador sabe que a página é a de antes.
   const geracao = novaGeracao();
   const semMeta = saude.canais.reduce((n, c) => n + c.semMeta, 0);
-  const semPreco = saude.canais.reduce((n, c) => n + c.semPreco, 0);
-  const canalSemPreco = saude.canais.find((c) => c.semPreco > 0);
   const passos = [
     saude.custoIncompleto > 0 && {
       titulo: `Completar o custo de ${plural(saude.custoIncompleto, 'prato', 'pratos')}`,
       texto: 'Falta preço em algum insumo da receita. Sem custo completo não há CMV nem sugestão.',
-      href: `${base}?${queryDosFiltrosDeFicha({ ...FILTROS_DE_FICHA_PADRAO, incompleto: true })}`,
+      href: `${base}?${queryDosFiltrosDeFicha({ ...FILTROS_DE_FICHA_PADRAO, tipo: 'PRATO', incompleto: true })}`,
       acao: 'Ver os incompletos',
     },
     semMeta > 0 && {
@@ -109,11 +107,11 @@ export function PainelDeSaude({
       href: configuracaoHref,
       acao: 'Abrir a Precificação',
     },
-    semPreco > 0 && canalSemPreco && {
-      titulo: `Escolher o preço que falta (${fmt(semPreco)})`,
-      texto: 'O custo e a meta já estão lá: a ficha mostra a sugestão; o preço é escolha sua.',
-      href: filtroDoCanal(base, canalSemPreco),
-      acao: `Ver os sem preço ${noCanal(canalSemPreco.canal)}`,
+    saude.pratosSemPreco > 0 && {
+      titulo: `Definir o preço de ${plural(saude.pratosSemPreco, 'prato', 'pratos')}`,
+      texto: 'Cada prato aparece uma vez, mesmo quando falta preço em mais de um canal com custo e meta definidos.',
+      href: `${base}?${queryDosFiltrosDeFicha({ ...FILTROS_DE_FICHA_PADRAO, precoPendente: true })}`,
+      acao: 'Ver os sem preço',
     },
   ].filter(Boolean) as { titulo: string; texto: string; href: string; acao: string }[];
 
@@ -171,7 +169,9 @@ export function PainelDeSaude({
             <Barra valor={saude.prontos} total={saude.pratos} tom={saude.prontos === saude.pratos ? 'ok' : 'alerta'} rotulo={`${fmt(saude.prontos)} de ${fmt(saude.pratos)} pratos com CMV calculado em todos os canais que oferecem`} />
           </div>
           {passos.length === 0 ? (
-            <p className="mt-3 text-[13px] text-suave">Tudo pronto: cada prato tem CMV calculado nos canais em que vende.</p>
+            <p className="mt-3 text-[13px] text-suave">{saude.prontos === saude.pratos
+              ? 'Tudo pronto: cada prato tem CMV calculado nos canais em que vende.'
+              : 'Confira os canais ofertados e o custo físico dos pratos pendentes.'}</p>
           ) : (
             <ol className="mt-4 space-y-3">
               {passos.map((p, n) => (

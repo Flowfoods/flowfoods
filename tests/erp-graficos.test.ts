@@ -77,7 +77,7 @@ const conta = (canal: CmvDoCanal['canal'], o: Partial<CmvDoCanal> & { completo?:
   ({
     canal,
     ofertado: true,
-    fisico: { valor: { num: 0n, den: 1n }, embalagens: { num: 0n, den: 1n }, completo: o.completo ?? true, falta: [] },
+    fisico: { valor: { num: 300n, den: 1n }, embalagens: { num: 0n, den: 1n }, completo: o.completo ?? true, falta: [] },
     metaBp: 3000,
     sugerido: {} as never,
     precoCentavos: 1000,
@@ -89,6 +89,30 @@ const conta = (canal: CmvDoCanal['canal'], o: Partial<CmvDoCanal> & { completo?:
   }) as CmvDoCanal;
 
 describe('saúde do cardápio', () => {
+  it('um prato com preço a definir em três canais conta uma vez entre quatro pratos', () => {
+    const pratos = ['a', 'b', 'c', 'd'].map(id => ({ id, custoCompleto: true }));
+    const canais = ['LOJA', 'DELIVERY_PROPRIO', 'IFOOD'] as const;
+    const cmv = new Map(pratos.map(({ id }) => [id, canais.map(canal =>
+      conta(canal, id === 'd' ? { precoCentavos: null } : { status: 'dentro' }))]));
+    const saude = resumirSaude(pratos, cmv);
+    expect(saude).toMatchObject({ pratos: 4, prontos: 3, pratosSemPreco: 1 });
+    expect(saude.canais.map(c => c.semPreco)).toEqual([1, 1, 1]);
+  });
+
+  it('não sugere preço para custo zero, custo incompleto, meta ausente ou canal não ofertado', () => {
+    const zero = conta('LOJA', {});
+    zero.fisico.valor = { num: 0n, den: 1n };
+    const cmv = new Map([
+      ['a', [zero, conta('IFOOD', { ofertado: false, status: 'naoOfertado', precoCentavos: null })]],
+      ['b', [conta('IFOOD', { metaBp: null, precoCentavos: null })]],
+      ['c', [conta('LOJA', { completo: false, precoCentavos: null })]],
+    ]);
+    const s = resumirSaude([...cmv.keys()].map(id => ({ id, custoCompleto: id !== 'c' })), cmv);
+    expect(s.pratosSemPreco).toBe(0);
+    expect(s.canais.map(c => c.semPreco)).toEqual([0, 0, 0]);
+    expect(s.canais[0].semCusto).toBe(2);
+  });
+
   it('pronto só com CMV em todo canal ofertado; sem dados pela primeira coisa que falta (custo → meta → preço)', () => {
     const cmv = new Map<string, CmvDoCanal[]>([
       ['a', [conta('LOJA', { status: 'dentro' }), conta('DELIVERY_PROPRIO', { status: 'acima' }), conta('IFOOD', { ofertado: false, status: 'naoOfertado' })]],

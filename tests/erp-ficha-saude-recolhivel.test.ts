@@ -51,6 +51,7 @@ const BASE = '/erp/fichas';
 const ROTA = `${BASE}/saude`;
 const saude: SaudeDoCardapio = {
   pratos: 13,
+  pratosSemPreco: 6,
   prontos: 3,
   custoIncompleto: 4,
   canais: [
@@ -68,6 +69,14 @@ const texto = (h: string) => h.replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, ''
 const canal = (c: Partial<SaudeDoCanal>): SaudeDoCanal => ({ canal: 'LOJA', ofertados: 0, dentro: 0, acima: 0, semCusto: 0, semMeta: 0, semPreco: 0, ...c });
 
 describe('Saúde do cardápio recolhível', () => {
+  it('mostra uma ficha para os três canais e leva à lista de preços pendentes, não a todos os sem dados', () => {
+    const canais = saude.canais.map(({ canal: c }) => canal({ canal: c, ofertados: 4, dentro: 3, semPreco: 1 }));
+    const h = html({ pratos: 4, prontos: 3, pratosSemPreco: 1, custoIncompleto: 0, canais });
+    expect(texto(h)).toContain('Definir o preço de 1 prato');
+    expect(texto(h)).not.toContain('Escolher o preço que falta (3)');
+    expect(h).toMatch(/href="\/erp\/fichas\?preco=pendente"[^>]*>Ver os sem preço<\/a>/);
+  });
+
   it('abre fechada: a linha tem pratos prontos e cada canal com as três contas das barras', () => {
     const h = html();
     // Um <details> com o <summary> como primeiro filho: abre e fecha sem JavaScript.
@@ -146,7 +155,7 @@ describe('Saúde do cardápio recolhível', () => {
     expect(corpo).toContain('role="img"');
     expect(texto(corpo)).toContain('Pratos prontos para decidir o preço');
     expect(texto(corpo)).toContain('Completar o custo de 4 pratos');
-    expect(corpo).toContain(`href="${amp(`${BASE}?${queryDosFiltrosDeFicha({ ...FILTROS_DE_FICHA_PADRAO, incompleto: true })}`)}"`);
+    expect(corpo).toContain(`href="${amp(`${BASE}?${queryDosFiltrosDeFicha({ ...FILTROS_DE_FICHA_PADRAO, tipo: 'PRATO', incompleto: true })}`)}"`);
     expect(corpo).toContain(`href="${BASE}/canais"`);
     expect(corpo).toContain(`href="${amp(`${BASE}?${queryDosFiltrosDeFicha({ ...FILTROS_DE_FICHA_PADRAO, cmv: [{ canal: 'LOJA', status: 'semDados' }] })}`)}"`);
     expect(texto(corpo)).toContain('Ver os sem dados na Loja');

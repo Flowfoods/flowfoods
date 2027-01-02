@@ -31,7 +31,7 @@ import type { ClienteDoParceiro } from './tenant';
 import { checkVioladoDe, ehDeadlock, ehErroDeUnicidade } from './tenant';
 import { listarHistorico } from './historico';
 import { idsDeFichaPelaBusca } from './busca';
-import { resumirSaude } from './saude-do-cardapio';
+import { faltaDefinirPreco, resumirSaude } from './saude-do-cardapio';
 import { cmvDaLista, custoPorCanal, contextoMateriaisDaFicha, materiaisDaFicha, salvarEmbalagensNaTransacao, RecusaDoCanal, PRODUTOS_GERAIS_AMBIGUOS } from './canais';
 import { filtrosFaixasCmvCanonicos, type FiltroDaFaixaDoCmv } from './cmv-faixas-campos';
 import { classificacaoDaLinha, ErroDeClassificacao, resolverClassificacao, SELECAO_DA_CLASSIFICACAO, travarClassificacao } from './ficha-secoes';
@@ -1008,12 +1008,13 @@ export async function listarFichas(cliente: ClienteDoParceiro, filtros: Partial<
     const correspondencias = new Map<string, FiltroDoCmv[]>();
     const correspondenciasFaixas = new Map<string, FiltroDaFaixaDoCmv[]>();
     let idsDoCmv: string[] | null = null;
-    if (f.cmv.length || f.faixasCmv.length) {
+    if (f.cmv.length || f.faixasCmv.length || f.precoPendente) {
       // Um universo antes da página; OR entre os pares escolhidos, AND com todos os outros filtros.
       const ids = (await tx.fichaTecnica.findMany({ where: { AND: [base, { tipo: 'PRATO' }] }, select: { id: true } })).map(r => r.id);
       cascataCmv = await custosEmCascata(tx, ids);
       mapaCmv = await cmvDaLista(tx, ids.map(id => ({ id, tipo: 'PRATO', custo: cascataCmv!.custo(id)! })));
       idsDoCmv = ids.filter(id => {
+        if (f.precoPendente && !mapaCmv!.get(id)?.some(faltaDefinirPreco)) return false;
         const pares = f.cmv.filter(par => mapaCmv!.get(id)?.some(c => c.canal === par.canal && c.status === par.status));
         const faixas = f.faixasCmv.filter(par => mapaCmv!.get(id)?.some(c => c.canal === par.canal && c.farol.faixa === par.faixa));
         if (pares.length) correspondencias.set(id, pares);
