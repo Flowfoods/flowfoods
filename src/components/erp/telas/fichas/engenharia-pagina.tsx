@@ -3,6 +3,7 @@ import { porcentagemDoCmv } from '@/lib/erp/cmv-produto-campos';
 import { custosEmCascata } from '@/lib/erp/ficha-custos';
 import { ultimosTrintaDiasFechados } from '@/lib/erp/ficha-vendas';
 import type { ClienteDoParceiro } from '@/lib/erp/tenant';
+import type { Visao } from '@/lib/erp/visao';
 import { formatarDinheiro, formatarFracao } from '@/lib/erp/unidades';
 import { CadastroEngenharia } from './engenharia-cadastro';
 
@@ -11,7 +12,7 @@ export type ConsultaEngenharia = Record<string, string | string[] | undefined>;
 // Somente o cadastro geral de pratos do parceiro. Não consulta capturas,
 // transações ou provedores, nem atribui a um canal vendas de outra fonte.
 export async function PaginaEngenharia({ cliente, base, empresa, recorte, consulta }: {
-  cliente: ClienteDoParceiro; base: string; empresa: string; recorte: string; consulta: ConsultaEngenharia;
+  cliente: ClienteDoParceiro; base: string; empresa: string; recorte: Visao; consulta: ConsultaEngenharia;
 }) {
   const { fichas, parcial } = await cliente.transacao(async tx => {
     const pratos = await tx.fichaTecnica.findMany({
@@ -50,6 +51,7 @@ export async function PaginaEngenharia({ cliente, base, empresa, recorte, consul
     });
     return { fichas, parcial: lote.length < pratos.length };
   }, { repetivel: true });
-  return <CadastroEngenharia key={cliente.parceiroId + recorte} base={base} empresa={empresa} recorte={recorte}
+  const chave = recorte.tipo === 'loja' ? recorte.lojaId : recorte.tipo;
+  return <CadastroEngenharia key={cliente.parceiroId + ':' + chave} base={base} empresa={empresa} recorte={recorte}
     fichas={fichas} parcial={parcial} periodo={ultimosTrintaDiasFechados()} margem={consulta.analise === 'margem'} />;
 }

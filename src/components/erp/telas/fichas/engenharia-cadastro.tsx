@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Eye, Percent } from 'lucide-react';
 import { useContext, useId, useState } from 'react';
 import { COR } from '@/lib/erp/modulos';
-import { ROTULO_REDE } from '@/lib/erp/visao';
+import { rotuloDaVisao, type Visao } from '@/lib/erp/visao';
 import type { ResultadoDoFarol } from '@/lib/erp/cmv-faixas-campos';
 import { periodoVendas, type PeriodoVendas } from '@/lib/erp/ficha-vendas';
 import { BotaoFiltro } from '../../ui/filtro-popup';
@@ -26,7 +26,7 @@ type Ficha = {
   cmv: string | null; preco: string | null; custo: string | null; faixa: ResultadoDoFarol['faixa'];
 };
 type Dados = {
-  base: string; empresa: string; recorte: string; periodo: PeriodoVendas; fichas: Ficha[]; parcial: boolean; margem: boolean;
+  base: string; empresa: string; recorte: Visao; periodo: PeriodoVendas; fichas: Ficha[]; parcial: boolean; margem: boolean;
 };
 type Selecao = { setor: string; subsetor: string; faixa: string; periodo: PeriodoVendas };
 const texto = (v: string) => v.trim().normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
@@ -89,7 +89,7 @@ export function CadastroEngenharia({ base, empresa, recorte, periodo, fichas, pa
   const inicio = pagina * 4;
   const rota = base + '/engenharia';
   const janela = data(selecao.periodo.de) + ' a ' + data(selecao.periodo.ate);
-  const visao = recorte === ROTULO_REDE ? 'Visão da rede' : 'Visão selecionada · ' + recorte;
+  const visao = recorte.tipo === 'rede' ? 'Visão da rede' : 'Visão selecionada · ' + rotuloDaVisao(recorte);
   const colunas = margem ? ['Produto', 'Preço e custo', 'CMV teórico', 'Receita com e sem promoção', 'Investimento da loja', 'Subsídio iFood', 'Margem final', 'Farol de margem']
     : ['Item', 'Classificação', 'Popularidade', 'Contribuição por unidade', 'CMV teórico'];
   return <div className="eng-matriz">

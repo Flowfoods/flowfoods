@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { abrir, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
+import { abrir, dados, fecharAjudaQuandoAbrir, sessaoDe } from './apoio';
 
 test.use({ storageState: sessaoDe('dono') });
 
@@ -33,5 +33,17 @@ test('Cardápio · a escolha de rede não afirma cobertura de vendas em Engenhar
   await expect(page.getByText('Aguardando dados do iFood', { exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Voltar à engenharia' }).click();
   await expect(matriz).toBeVisible();
-  await expect(visao).toBeVisible();
+  const loja = dados().alfa.lojaDelivery.nome;
+  const opcoes = page.getByRole('list', { name: 'Visão' });
+  await visao.click();
+  await opcoes.getByRole('button', { name: loja, exact: true }).click();
+  const recorte = page.getByText('Visão selecionada · ' + loja, { exact: false });
+  await expect(recorte).toBeVisible();
+  await abrir(page, '/erp/fichas/engenharia');
+  await expect(recorte).toBeVisible();
+  await expect(aviso).toHaveCount(1);
+  await page.getByRole('button', { name: 'Visão: ' + loja + '. Trocar' }).click();
+  await rede.click();
+  await expect(page.getByText(/Visão da rede · Fichas internas da rede/)).toBeVisible();
+  await expect(aviso).toHaveCount(1);
 });

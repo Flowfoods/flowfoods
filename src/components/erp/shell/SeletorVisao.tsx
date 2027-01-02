@@ -31,7 +31,10 @@ export function SeletorVisao({ visao }: { visao: VisaoDoParceiro | VisaoDoNivel1
 // vendas é informada pela própria tela, nunca pelo número de lojas aqui.
 function opcoesNoCaminho(opcoes: OpcaoDeVisao[], caminho: string) {
   if (!/^\/(?:rodolfo\/erp\/[^/]+|erp)\/fichas(?:\/|$)/.test(caminho)) return opcoes;
-  return opcoes.map(o => o.valor === 'rede' ? { ...o, rotulo: 'Rede' } : o);
+  return opcoes.map(o => {
+    if (o.valor === 'rede') return { ...o, rotulo: 'Rede' };
+    return /^rede( completa)?$/i.test(o.rotulo.trim()) ? { ...o, rotulo: 'Loja · ' + o.rotulo } : o;
+  });
 }
 
 function ListaDeOpcoes({

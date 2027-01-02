@@ -174,7 +174,7 @@ describe('C7 · cadastro da rede e simulação desacoplada', () => {
   const fichas = [ficha, { ...ficha, id: 'f2', nome: 'Suco', setor: null, subsetor: null, cmv: null, faixa: 'semDados' as const }];
   it.each([true, false])('não cria classificação, faturamento ou margem na rota sem C10, margem = %s', margem => {
     const html = renderToStaticMarkup(createElement(CadastroEngenharia, { base: '/erp/fichas', fichas, margem,
-      empresa: 'Loja de teste', recorte: ROTULO_REDE, periodo, parcial: false }));
+      empresa: 'Loja de teste', recorte: { tipo: 'rede' }, periodo, parcial: false }));
     expect(html).toContain('Visão da rede');
     expect(html).toContain('Fichas internas da rede');
     expect(html).toContain('Período de vendas');
@@ -205,12 +205,16 @@ describe('C7 · cadastro da rede e simulação desacoplada', () => {
   });
   it('diferencia a visão selecionada da cobertura do cadastro e das vendas', () => {
     const html = renderToStaticMarkup(createElement(CadastroEngenharia, { base: '/erp/fichas', fichas: [], margem: false,
-      empresa: 'Empresa de teste', recorte: 'Unidade Centro', periodo, parcial: true }));
+      empresa: 'Empresa de teste', recorte: { tipo: 'loja', lojaId: 'l1', nome: 'Unidade Centro' }, periodo, parcial: true }));
     expect(html).toContain('Unidade Centro');
     expect(html).toContain('Fichas internas da rede');
     expect(html).toContain('Consulta parcial dos primeiros 5.000 pratos');
     expect(html).toContain('Vendas por item sem cobertura comprovada');
     expect(html).not.toMatch(/1 de 4 vitrines|Rede Completa/);
+    const homonima = renderToStaticMarkup(createElement(CadastroEngenharia, { base: '/erp/fichas', fichas: [], margem: true,
+      empresa: 'Empresa de teste', recorte: { tipo: 'loja', lojaId: 'l2', nome: ROTULO_REDE }, periodo, parcial: false }));
+    expect(homonima).toContain('Visão selecionada · Rede Completa');
+    expect(homonima).not.toContain('Visão da rede');
   });
   it('filtra por termo, setor, subsetor e CMV da ficha', () => {
     const filtro = { periodo, setor: '1', subsetor: '2', faixa: 'confortavel' };
