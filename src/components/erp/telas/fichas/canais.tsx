@@ -177,7 +177,7 @@ export function TelaCanaisDeVenda({
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
           <Painel titulo="Como cada canal entra no custo" subtitulo="Vale para todas as fichas de prato; as embalagens e o preço se escolhem em cada ficha" semRespiro>
-            <table className="w-full text-sm">
+            <table className="w-full text-sm max-[360px]:[&_:is(th,td)]:px-1.5">
               <caption className="sr-only">Canais de venda: o que entra no custo e o que o canal cobra sobre o preço.</caption>
               <thead>
                 <tr className="bg-forte text-left text-[12px] text-suave">

@@ -202,6 +202,22 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
     await abrir(page, base + '/canais');
     await expect(page.getByText(/Captura de .*1 de 1 vitrine/)).toBeVisible();
     await expect(page.getByText(/Revise a ficha e a composição desta oferta/)).toBeVisible();
+    const canais = page.getByRole('table', { name: /^Canais de venda:/ });
+    await expect(canais.getByText('Não configurada', { exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        const cabe = await canais.evaluate(tabela => {
+          const painel = tabela.closest('section')!.getBoundingClientRect();
+          const caixa = tabela.getBoundingClientRect();
+          return caixa.left >= painel.left - 1 && caixa.right <= painel.right + 1 &&
+            document.documentElement.scrollWidth <= window.innerWidth + 1;
+        });
+        expect(cabe, `Canais de venda a ${width} px em ${colorScheme}`).toBe(true);
+      }
+    }
     expect(await cliente.fichaTecnica.count()).toBe(1);
     expect(await cliente.produtoVenda.count()).toBe(0);
     expect(await cliente.ocorrenciaCatalogFicha.count()).toBe(3);
