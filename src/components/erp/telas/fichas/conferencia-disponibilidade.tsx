@@ -45,12 +45,12 @@ export function conferirRecorte(todas: LinhaGrade[], linhas: LinhaGrade[], marca
 
 const estilo = classeDeBotao('secundario', 'max-w-full !whitespace-normal sm:!min-h-11');
 
-export function ConferenciaDisponibilidade({ todas, linhas, selecao, mudar, children }: {
+export function ConferenciaDisponibilidade({ todas, linhas, selecao, mudar, renderizarLista }: {
   todas: LinhaGrade[];
   linhas: LinhaGrade[];
   selecao: Selecao;
   mudar: (nova: Selecao) => void;
-  children: (exibir: LinhaGrade[], marcar?: (l: LinhaGrade) => ReactNode) => ReactNode;
+  renderizarLista: (exibir: LinhaGrade[], marcar?: (l: LinhaGrade) => ReactNode) => ReactNode;
 }) {
   const resumo = useRef<HTMLParagraphElement>(null);
   const { impedimento, elegiveis, selecionadas, restritas } = conferirRecorte(todas, linhas, selecao.marcadas);
@@ -102,6 +102,6 @@ export function ConferenciaDisponibilidade({ todas, linhas, selecao, mudar, chil
           onClick={() => atualizar(semSelecao())}>Limpar seleção</button>
       </div>
     </section>
-    {children(revisando ? selecionadas : linhas, revisando ? undefined : marcar)}
+    {renderizarLista(revisando ? selecionadas : linhas, revisando ? undefined : marcar)}
   </>;
 }

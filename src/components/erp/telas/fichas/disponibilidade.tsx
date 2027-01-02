@@ -173,9 +173,8 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
           </div>)}
       </dl>}
       {!linhas.length ? <p>{dados.linhas.length ? 'Nenhum resultado para este recorte.' : 'Nenhum item nesta leitura.'}</p>
-        : selecao ? <ConferenciaDisponibilidade todas={dados.linhas} linhas={linhas} selecao={selecao} mudar={mudarSelecao}>
-          {lista}
-        </ConferenciaDisponibilidade> : lista(linhas)}
+        : selecao ? <ConferenciaDisponibilidade todas={dados.linhas} linhas={linhas} selecao={selecao}
+          mudar={mudarSelecao} renderizarLista={lista}/> : lista(linhas)}
       <HistoricoCapturas historico={dados.historico}/>
     </>}
   </section>;

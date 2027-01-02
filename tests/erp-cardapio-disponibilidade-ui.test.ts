@@ -116,7 +116,7 @@ describe('Conferência em lote na captura salva', () => {
   function montar(selecao: Selecao, linhas = todas) {
     return renderToStaticMarkup(createElement(ConferenciaDisponibilidade, {
       todas, linhas, selecao, mudar: () => { throw Error('A montagem não altera a seleção.'); },
-      children: (exibir, marcar) => createElement('ul', null, exibir.map((l, i) =>
+      renderizarLista: (exibir, marcar) => createElement('ul', null, exibir.map((l, i) =>
         createElement('li', { key: i }, l.nome, marcar?.(l)))),
     }));
   }
