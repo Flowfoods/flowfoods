@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Eye, Percent } from 'lucide-react';
 import { useContext, useId, useState } from 'react';
 import { COR } from '@/lib/erp/modulos';
+import { ROTULO_REDE } from '@/lib/erp/visao';
 import type { ResultadoDoFarol } from '@/lib/erp/cmv-faixas-campos';
 import { periodoVendas, type PeriodoVendas } from '@/lib/erp/ficha-vendas';
 import { BotaoFiltro } from '../../ui/filtro-popup';
@@ -16,6 +17,7 @@ import { ICONE_DE_ACAO } from './acao-quadrada';
 import { Miniatura } from './miniatura';
 import { APRESENTACAO_DA_FAIXA, SeloDaFaixa } from './farol';
 import { MatrizEmEspera } from './engenharia';
+import { AvisoDeVendas, SemDado } from './engenharia-sem-dados';
 import { CartoesMargem } from './margem';
 
 type Secao = { id: string; nome: string } | null;
@@ -72,7 +74,7 @@ function FiltroCadastro({ fichas, selecao, aplicar, limpar }: {
       <label>Até<input type="date" className={CAMPO} required name="ate" defaultValue={selecao.periodo.ate}/></label>
     </fieldset>
     {erro && <p role="alert">Confira as datas de início e fim.</p>}
-    <p className="text-sm text-suave">O período define a janela de vendas. As fichas mostram o cadastro atual da rede. Filtros de vitrine, dia e turno dependem da conciliação do iFood.</p>
+    <p className="text-sm text-suave">O período define a janela de vendas. As fichas mostram o cadastro atual da rede.</p>
     <RodapeDoFiltro/>
   </form>;
 }
@@ -87,11 +89,12 @@ export function CadastroEngenharia({ base, empresa, recorte, periodo, fichas, pa
   const inicio = pagina * 4;
   const rota = base + '/engenharia';
   const janela = data(selecao.periodo.de) + ' a ' + data(selecao.periodo.ate);
+  const visao = recorte === ROTULO_REDE ? 'Visão da rede' : 'Visão selecionada · ' + recorte;
   const colunas = margem ? ['Produto', 'Preço e custo', 'CMV teórico', 'Receita com e sem promoção', 'Investimento da loja', 'Subsídio iFood', 'Margem final', 'Farol de margem']
     : ['Item', 'Classificação', 'Popularidade', 'Contribuição por unidade', 'CMV teórico'];
   return <div className="eng-matriz">
     <PageHeader titulo={margem ? 'Margem pós-promoção' : 'Engenharia de cardápio'} icone="fichas" cor={COR.fichas}
-      subtitulo={empresa + ' · ' + recorte + ' · iFood · ' + janela}
+      subtitulo={empresa + ' · ' + visao + ' · Fichas internas da rede · Período de vendas ' + janela}
       acao={<Link href={margem ? rota : rota + '?analise=margem'} className={classeDeBotao('secundario')}>
         {margem ? 'Voltar à engenharia' : <><Percent size={16} aria-hidden/> Margem pós-promoção</>}</Link>}>
       <div className="flex min-w-0 flex-wrap items-end gap-2">
@@ -109,8 +112,7 @@ export function CadastroEngenharia({ base, empresa, recorte, periodo, fichas, pa
           limpar={() => { filtrar(todos(periodo)); buscar(''); digitar(''); paginar(0); }}/></BotaoFiltro>
       </div>
     </PageHeader>
-    <p className="mb-3 text-sm text-suave"><strong>Vendas por produto pendentes</strong> · A C10 precisa conciliar pedidos, eventos e financeiro do iFood por vitrine.
-      A comparação com o período anterior está indisponível.</p>
+    <AvisoDeVendas margem={margem} />
     {margem ? <CartoesMargem atual={null} anterior={null}/> : <MatrizEmEspera/>}
     <div className="eng-base">
       <h2 className="font-semibold">{margem ? 'Resultado por produto' : 'Pratos da rede'}</h2>
@@ -118,7 +120,7 @@ export function CadastroEngenharia({ base, empresa, recorte, periodo, fichas, pa
     </div>
     <p className="mb-2 text-sm text-suave">Preço, custo e CMV teórico vêm da ficha atual para o canal iFood. O período selecionado não altera o cadastro da rede.
       {parcial && ' Consulta parcial dos primeiros 5.000 pratos.'}</p>
-    <div className="eng-tabela border border-linha bg-painel"><table aria-label="Fichas e classificação pendente">
+    <div className="eng-tabela border border-linha bg-painel"><table aria-label={margem ? 'Fichas e margem pós-promoção' : 'Fichas e classificação'}>
       <thead><tr>{[...colunas, 'Ficha'].map(t => <th scope="col" key={t}>{t}</th>)}</tr></thead>
       <tbody>{visiveis.slice(inicio, inicio + 4).map(f => <tr key={f.id}>
         <th scope="row"><div className="flex items-center gap-2 py-2"><Miniatura id={f.id} base={base} foto={f.foto}/>
@@ -127,12 +129,13 @@ export function CadastroEngenharia({ base, empresa, recorte, periodo, fichas, pa
           </div>
         </div></th>
         {margem ? <>
-          <td data-rotulo="Preço e custo">{f.preco ?? '—'}<br/>{f.custo ?? '—'}</td>
-          <td data-rotulo="CMV">{f.cmv ?? '—'}</td>
-          {colunas.slice(3).map(c => <td key={c} data-rotulo={c}>{c === 'Farol de margem' ? 'Sem dados' : '—'}</td>)}
+          <td data-rotulo="Preço e custo">{f.preco ?? <SemDado motivo="Preço indisponível"/>}<br/>{f.custo ?? <SemDado motivo="Custo indisponível"/>}</td>
+          <td data-rotulo="CMV">{f.cmv ?? <SemDado/>}</td>
+          {colunas.slice(3).map(c => <td key={c} data-rotulo={c}><SemDado/></td>)}
         </> : <>
-          <td>Sem classificação</td><td data-rotulo="Popularidade">—</td><td data-rotulo="Contribuição">—</td>
-          <td data-rotulo="CMV">{f.cmv ?? '—'} {f.cmv && <SeloDaFaixa faixa={f.faixa}/>}</td>
+          <td data-rotulo="Classificação"><SemDado motivo="Sem classificação"/></td>
+          <td data-rotulo="Popularidade"><SemDado/></td><td data-rotulo="Contribuição"><SemDado/></td>
+          <td data-rotulo="CMV">{f.cmv ?? <SemDado/>} {f.cmv && <SeloDaFaixa faixa={f.faixa}/>}</td>
         </>}
         <td><Link className={ICONE_DE_ACAO} href={base + '/' + encodeURIComponent(f.id)} aria-label={'Abrir ficha de ' + f.nome}>
           <Eye size={16} aria-hidden/></Link></td>

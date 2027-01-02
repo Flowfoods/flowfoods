@@ -62,9 +62,12 @@ describe('C5 · simulador por oferta', () => {
       grupo: null, principal: null, descricao: null, pendente: false, ficha: { id: 'f', nome: 'Ficha', foto: null },
       financeiro: { preco: null, interno: 24.5, cmv: null, faixa: 'semDados' as const } };
     const dados: DadosPrecoOferta = { grade: { vitrines: [{ chave: 'v', nome: 'Loja' }], selecionada: 'v', observadoEm: '2026-01-30T00:00:00Z',
-      cobertura: 'itens', linhas: [linha] }, linha, pendencia: null, simulacao: {
+      cobertura: 'itens', totalVitrinesLoja: 4, linhas: [linha] }, linha, pendencia: null, simulacao: {
         base: { ...base(), atual: null }, revisao: 'r', laboratorio: false, historico: [] } };
     const html = renderToStaticMarkup(createElement(OfertaPreco, { dados, base: '/erp/fichas' }));
+    expect(html).toContain('1 de 4 vitrines');
+    const semLeitura = { ...dados, grade: { ...dados.grade, observadoEm: null, cobertura: null, linhas: [] }, linha: null, simulacao: null };
+    expect(renderToStaticMarkup(createElement(OfertaPreco, { dados: semLeitura, base: '/erp/fichas' }))).not.toContain('1 de 4 vitrines');
     for (const trecho of ['Preço da captura pendente', 'Preço interno da ficha', 'Preço simulado', 'Usar sugestão',
       'Sem complementos consultados', 'Publicação bloqueada']) expect(html).toContain(trecho);
     expect(html).not.toContain('Salvar rascunho');

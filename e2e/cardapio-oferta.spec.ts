@@ -190,6 +190,18 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
     await expect(link).toHaveAttribute('href', base + '/' + ficha.id);
     await expect(page.getByText(/Não há cópia validada/)).toBeVisible();
     await captura('revinculada');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.gi-cobertura time')).toHaveCount(1);
+    await expect(page.locator('.gi-cobertura')).toContainText('1 de 1 vitrine');
+    await abrir(page, base + '/disponibilidade');
+    const cadastrado = page.getByRole('listitem').filter({ hasText: nome });
+    await expect(cadastrado).toContainText('Ativo no cadastro');
+    await expect(cadastrado).toContainText('Disponível para venda agora?');
+    await expect(cadastrado).toContainText('Sem confirmação');
+    await expect(page.getByRole('button', { name: /^(Pausar|Reativar|Desbloquear)/ })).toHaveCount(0);
+    await abrir(page, base + '/canais');
+    await expect(page.getByText(/Captura de .*1 de 1 vitrine/)).toBeVisible();
+    await expect(page.getByText(/Revise a ficha e a composição desta oferta/)).toBeVisible();
     expect(await cliente.fichaTecnica.count()).toBe(1);
     expect(await cliente.produtoVenda.count()).toBe(0);
     expect(await cliente.ocorrenciaCatalogFicha.count()).toBe(3);

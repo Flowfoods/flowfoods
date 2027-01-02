@@ -108,8 +108,11 @@ export function OfertaPreco({ dados, base, salvar }: { dados: DadosPrecoOferta; 
   const categorias = new Map(grade.linhas.map(l => [l.categoriaId, l.categoria]));
   const selecionada = itens.some(l => l.chave === oferta) ? oferta : itens[0]?.chave ?? '';
   const url = base + '/canais';
+  const total = grade.totalVitrinesLoja;
+  const cobertura = grade.selecionada && grade.cobertura && total
+    ? ' · 1 de ' + total + (total === 1 ? ' vitrine' : ' vitrines') : '';
   return <Painel titulo="Preço por oferta · iFood" subtitulo={grade.observadoEm
-    ? 'Captura de ' + horario(grade.observadoEm) + ' (Brasília)' + (grade.cobertura === 'itens' ? ' · Sem complementos consultados' : '')
+    ? 'Captura de ' + horario(grade.observadoEm) + ' (Brasília)' + cobertura + (grade.cobertura === 'itens' ? ' · Sem complementos consultados' : '')
     : 'Consulta do cardápio salvo no ERP'}>
     <div className="min-w-0 space-y-4 text-texto [overflow-wrap:anywhere]">
       <form method="get" action={url} className="flex flex-wrap items-end gap-3">

@@ -67,7 +67,7 @@ function Identificacao({ linha: l, base }: { linha: LinhaGrade; base: string }) 
 
 function Estado({ linha }: { linha: LinhaGrade }) {
   if (!linha.pausas.length) return linha.pendente ? <span className="text-suave">A confirmar</span>
-    : <span className="text-ok">Ativo no cadastro</span>;
+    : <span>Ativo no cadastro</span>;
   const propria = linha.pausas.includes(linha.grupo ? 'opção' : 'item');
   return <div className="space-y-1">
     <div className="flex items-center gap-1.5 font-semibold text-erro">
@@ -112,7 +112,8 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
       </div>
     </PageHeader>
     <p className="flex items-start gap-2 text-sm text-suave"><ShieldAlert size={18} className="shrink-0" aria-hidden/>
-      O cadastro não confirma estoque, horários ou disponibilidade para venda. Por enquanto, o desbloqueio ainda é feito no iFood.
+      A captura mostra o cadastro naquele momento. Estoque, horários e pausas em tempo real não foram consultados.
+      Por enquanto, o desbloqueio ainda é feito no iFood.
     </p>
     {resumo}
     {!temLeitura || !data ? <p role="status">{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.'
@@ -136,7 +137,16 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
       {linhas.length ? <ul className="divide-y divide-linha rounded-xl border border-linha bg-painel">
         {linhas.map(l => <li key={l.chave} className="grid min-w-0 gap-2 p-4 text-sm sm:grid-cols-2 sm:items-center">
           <Identificacao linha={l} base={base}/>
-          <Estado linha={l}/>
+          <dl className="grid min-w-0 grid-cols-2 gap-3">
+            <div>
+              <dt className="mb-1 text-xs text-suave">Estado no cadastro</dt>
+              <dd><Estado linha={l}/></dd>
+            </div>
+            <div>
+              <dt className="mb-1 text-xs text-suave">Disponível para venda agora?</dt>
+              <dd className="text-suave">Sem confirmação</dd>
+            </div>
+          </dl>
         </li>)}
       </ul> : <p>{dados.linhas.length ? 'Nenhum resultado para este recorte.' : 'Nenhum item nesta leitura.'}</p>}
       <p className="text-sm text-suave">Uma captura isolada não determina o início das pausas nem a frequência histórica.</p>

@@ -19,6 +19,20 @@
   --eng-label: color-mix(in srgb, var(--tone) 56%, var(--eng-ink));
   --eng-bg: color-mix(in srgb, var(--wash) 17%, var(--eng-paper));
 }
+.eng-matriz [data-neutro=true] [data-quadrante] {
+  --tone: var(--eng-muted);
+  --wash: var(--eng-silver);
+  --eng-label: var(--eng-muted);
+  --eng-bg: var(--eng-paper);
+}
+.eng-categorias[data-neutro=true] > button { border:1px solid var(--eng-line); }
+.eng-grafico[data-neutro=true] { min-height:0; }
+.eng-grafico[data-neutro=true] .eng-campo {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:1fr 1fr;
+  margin:8px 4px 12px 8px; height:auto; min-height:clamp(180px,22cqw,260px);
+}
+.eng-grafico[data-neutro=true] .eng-quadrante { position:static; }
+.eng-grafico[data-neutro=true] .eng-eixo-x { margin-left:0; }
 .eng-matriz button { touch-action: manipulation; }
 .eng-comandos,.eng-comandos > label,.eng-selos,.eng-legenda,.eng-legenda span,.eng-base,.eng-base button,.eng-tabela button,.eng-anterior,.eng-recomendacao {
   display:flex; align-items:center; gap: 10px;

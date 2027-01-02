@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { GradeIntegrada } from '@/components/erp/telas/fichas/grade-integrada';
 import type { Grade, LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import { VincularOferta, type ControlesDaGrade } from '@/components/erp/telas/fichas/vincular-oferta';
+import { WEBP_LIMPO } from './erp-fotos-teste';
 
 // Abre o detalhe ou o formulário na renderização do servidor.
 // O diálogo, a foto, os controles e as mensagens são os componentes da tela.
@@ -106,6 +107,77 @@ describe('Vínculo no detalhe da oferta', () => {
 });
 
 describe('Cobertura do cardápio integrado', () => {
+  it('informa hora de Brasília, alcance da loja e conteúdo da captura antes da busca, mesmo sem ofertas', () => {
+    const observadoEm = '2027-01-02T01:45:00.000Z';
+    for (const linhas of [[item], []]) {
+      const html = abrir({ ...grade, linhas, observadoEm, cobertura: 'itensEComplementos', totalVitrinesLoja: 4 });
+      const topo = html.split('</header>')[0].split('id="gi-busca"')[0];
+      expect(topo).toContain('Empresa: Exemplo');
+      expect(topo).toContain('dateTime="' + observadoEm + '"');
+      expect(topo).toMatch(/01\/01\/2027.*22:45.*Brasília/);
+      expect(topo).toContain('1 de 4 vitrines da loja');
+      expect(topo).toContain('Itens e complementos');
+      expect(html.match(/01\/01\/2027/g)).toHaveLength(1);
+    }
+    const topo = abrir({ ...grade, totalVitrinesLoja: 1 }).split('id="gi-busca"')[0];
+    expect(topo).toContain('1 de 1 vitrine');
+    expect(topo).toContain('Os complementos não foram consultados.');
+  });
+
+  it('não inventa data nem quantidade de vitrines quando o alcance é desconhecido', () => {
+    for (const observadoEm of [null, 'data inválida']) {
+      const html = abrir({ ...grade, observadoEm, totalVitrinesLoja: 0 });
+      expect(html).not.toMatch(/Invalid Date|1 de 0|<time\b|Brasília/);
+      expect(html).toContain('Data da captura indisponível');
+    }
+    const semCaptura = abrir({ ...grade, observadoEm: null, cobertura: null, linhas: [] });
+    expect(semCaptura).not.toMatch(/Data da captura|<time\b|Cobertura desta tela/);
+  });
+
+  it('separa o nome completo da categoria e a contagem, inclusive com três dígitos e ofertas homônimas', () => {
+    const categoria = 'Combos de hambúrguer artesanal e acompanhamentos para compartilhar';
+    const nome = 'Hambúrguer vegetariano com cebola caramelizada e queijo da Serra da Canastra';
+    const linhas = Array.from({ length: 131 }, (_, i) => ({ ...item, chave: String(i), nome, categoria }));
+    const [controles, ...cartoes] = abrir({ ...grade, linhas }).split('<article>');
+    expect(controles).toContain('<span>' + categoria + '</span><b>131</b>');
+    expect(controles).toContain('Todos <b>131</b>');
+    expect(controles).toContain('Sem ficha <b>131</b>');
+    expect(controles).toContain('131 de 131');
+    expect(cartoes).toHaveLength(131);
+    expect(cartoes[130]).toContain('<strong>' + nome + '</strong>');
+    expect(cartoes[130]).toContain('Detalhes de ' + nome + ' · ' + categoria + ' · Oferta 131');
+  });
+
+  it('destaca o preço observado e a foto local, preservando a paleta dos anéis, o estado e as ausências', () => {
+    const miniaturaComercial = 'data:image/webp;base64,' + Buffer.from(WEBP_LIMPO).toString('base64');
+    const cores = { muitoFavoravel: 'azul', favoravel: 'verde', confortavel: 'amarelo', atencao: 'laranja', critico: 'vermelho' };
+    const linhas: LinhaGrade[] = (Object.keys(cores) as (keyof typeof cores)[]).map((faixa, i) => ({
+      ...item, chave: faixa, pausas: i ? [] : ['item'], miniaturaComercial,
+      financeiro: { preco: 29.9, interno: 18, cmv: '25%', faixa },
+    }));
+    const cartoes = abrir({ ...grade, linhas }).split('<article>').slice(1);
+    expect(cartoes).toHaveLength(5);
+    for (const [i, cartao] of cartoes.entries()) {
+      const trecho = cartao.split('</article>')[0];
+      expect(trecho).toContain('var(--ff-cmv-' + Object.values(cores)[i] + ')');
+      expect(trecho).toContain('src="' + miniaturaComercial + '"');
+      expect(trecho).toContain('data-pausada="' + (i === 0) + '"');
+      expect(trecho).toContain(i ? 'Ativo' : 'Pausado');
+      expect(trecho).toMatch(/class="gi-preco">R\$\s29,90/);
+      expect(trecho).not.toContain('18,00');
+    }
+    const parcial = { ...item, financeiro: { preco: null, cmv: null, faixa: 'semDados' } } as const;
+    const cartao = abrir({ ...grade, linhas: [parcial] }).split('<article>')[1].split('</article>')[0];
+    expect(cartao).toContain('class="gi-preco-pendente">Preço pendente');
+    expect(cartao).toContain('var(--gi-neutro)');
+    expect(cartao).toContain('aria-label="Sem foto"');
+    expect(cartao).not.toMatch(/<img|R\$|0%/);
+    const gratuito = { ...parcial, grupo: 'Extras', principal: 'Prato', financeiro: { ...parcial.financeiro, preco: 0 } };
+    expect(abrir({ ...grade, cobertura: 'itensEComplementos', linhas: [gratuito] })).toMatch(/class="gi-preco">R\$\s0,00/);
+    const semAcesso = abrir(grade);
+    expect(semAcesso).not.toMatch(/gi-preco|Preço pendente|R\$/);
+  });
+
   for (const base of ['/erp', '/rodolfo/erp/exemplo']) {
     it('limita o recorte de itens à cobertura da captura em ' + base, () => {
       const html = abrir(grade, base);
