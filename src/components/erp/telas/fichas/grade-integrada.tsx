@@ -1,6 +1,6 @@
 'use client';
 
-import { useContext, useMemo, useRef, useState } from 'react';
+import { useContext, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   CirclePause, Clock3, CookingPot, FileText, FileX2, GlassWater, Sandwich,
   Layers, LayoutGrid, List, Puzzle, Utensils,
@@ -22,6 +22,11 @@ const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 const preco = (l: LinhaGrade) => l.financeiro?.preco == null ? 'Preço pendente' : moeda.format(l.financeiro.preco);
 const cor = (l: LinhaGrade) => l.financeiro ? faixas[l.financeiro.faixa].cor : null;
 const anel = (tom: CorDaFaixa | null) => corDoAnel(tom) ?? 'var(--gi-neutro)';
+// O farol de Fichas é a fonte das cores. A grade controla só a ênfase de cada estado.
+const tonsDaGrade = {
+  '--gi-destaque': corDoAnel('amarelo'), '--gi-restricao': corDoAnel('vermelho'),
+  '--gi-aviso': corDoAnel('laranja'), '--gi-positivo': corDoAnel('verde'),
+} as CSSProperties;
 const farol = (l: LinhaGrade) => l.financeiro ? [l.financeiro.cmv, faixas[l.financeiro.faixa].rotulo].filter(Boolean).join(' · ') : '';
 type Filtros = typeof semFiltros;
 type Oferta = { linha: LinhaGrade; base: string | null };
@@ -195,7 +200,7 @@ export function GradeIntegrada({ dados, base, parceiro, revisao, salvar, categor
     {repetidos.has(l.chave) && <small>{repetidos.get(l.chave)}</small>}
     {l.principal && <small>{l.grupo} · {l.principal}</small>}{l.contexto !== 'Padrão' && <small>{l.contexto}</small>}</>;
   const ficha = (l: LinhaGrade) => l.ficha ? <><FileText/> Ficha</> : <><FileX2/> Sem ficha</>;
-  return <section className="gi">
+  return <section className="gi" style={tonsDaGrade}>
     <PageHeader titulo="Cardápio integrado" icone="fichas" cor={COR.fichas}
       subtitulo={<span className="break-words">
         Empresa: {parceiro}{selecionada && selecionada.nome !== parceiro && ' · ' + selecionada.nome} · iFood

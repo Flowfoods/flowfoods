@@ -29,11 +29,11 @@
 .gi .gi-totais small { grid-column: 1/-1; font-size: 13px }
 .gi-totais span { display: flex; gap: .6cqw; align-items: center; text-align: center; padding: 4px .45cqw }
 .gi-totais b { font-size: 1.21em }
-.gi-totais span:first-of-type, .gi-preco { background: rgb(var(--ff-cmv-amarelo) / .12) }
-.gi .gi-pausa { background: rgb(var(--ff-cmv-vermelho) / .12); --gi-tom: rgb(var(--ff-erro)) }
-.gi .gi-indefinida { background: rgb(var(--ff-cmv-laranja) / .16) }
-.gi .gi-sem-ficha { background: rgb(var(--ff-cmv-amarelo) / .19) }
-.gi .gi-ativo { background: rgb(var(--ff-cmv-verde) / .12) }
+.gi-totais span:first-of-type, .gi-preco { background: color-mix(in srgb, var(--gi-destaque) 12%, transparent) }
+.gi .gi-pausa { background: color-mix(in srgb, var(--gi-restricao) 12%, transparent); --gi-tom: rgb(var(--ff-erro)) }
+.gi .gi-indefinida { background: color-mix(in srgb, var(--gi-aviso) 16%, transparent) }
+.gi .gi-sem-ficha { background: color-mix(in srgb, var(--gi-destaque) 19%, transparent) }
+.gi .gi-ativo { background: color-mix(in srgb, var(--gi-positivo) 12%, transparent) }
 .gi-totais span b { color: color-mix(in srgb, var(--gi-tom, currentColor) 50%, currentColor) }
 .gi-corpo { display: grid; grid-template-columns: max(220px,19%) minmax(0,1fr); gap: 1cqw; align-items: start }
 .gi-categorias, .gi-cartoes article, .gi-legenda, .gi-vazio, .gi-tabela { border-radius: 20px; border: 1px solid var(--gi-borda); box-shadow: var(--gi-sombra); background: var(--gi-fundo) }
