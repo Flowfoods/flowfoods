@@ -33,11 +33,19 @@ export interface SaudeDoCanal {
 export interface SaudeDoCardapio {
   ifood?: { metaBp: number | null; farois: Record<FaixaDoCmv, number> };
   pratos: number;
+  /** Pratos distintos com preço a definir em pelo menos um canal. */
+  pratosSemPreco: number;
   /** Pratos com o custo dos ingredientes incompleto (falta preço de insumo). */
   custoIncompleto: number;
   canais: SaudeDoCanal[];
   /** Pratos com CMV calculado em todos os canais que oferecem. */
   prontos: number;
+}
+
+/** Mesma pendência no diagnóstico e no atalho da lista. Custo e meta vêm antes do preço. */
+export function faltaDefinirPreco(c: CmvDoCanal): boolean {
+  return c.ofertado && c.status === 'semDados' && c.fisico.completo && c.fisico.valor.num > 0n
+    && c.metaBp !== null && c.precoCentavos === null;
 }
 
 /** Pura: junta o CMV de cada prato. `cmv` = o que `cmvDaLista` devolve (por id). */
@@ -46,8 +54,10 @@ export function resumirSaude(pratos: readonly { id: string; custoCompleto: boole
   const metas = new Set<number | null>();
   const canais = new Map<CanalVenda, SaudeDoCanal>(ORDEM_DOS_CANAIS.map((c) => [c, { canal: c, ofertados: 0, dentro: 0, acima: 0, semCusto: 0, semMeta: 0, semPreco: 0 }]));
   let prontos = 0;
+  let pratosSemPreco = 0;
   for (const p of pratos) {
     const contas = cmv.get(p.id) ?? [];
+    let precoPendente = false;
     let todos = contas.some((x) => x.ofertado);
     for (const x of contas) {
       if (!x.ofertado || x.status === 'naoOfertado') continue;
@@ -62,15 +72,19 @@ export function resumirSaude(pratos: readonly { id: string; custoCompleto: boole
       else if (x.status === 'acima') s.acima++;
       else {
         todos = false;
-        if (!x.fisico.completo) s.semCusto++;
-        else if (x.metaBp === null) s.semMeta++;
-        else s.semPreco++;
+        if (faltaDefinirPreco(x)) {
+          s.semPreco++;
+          precoPendente = true;
+        } else if (!x.fisico.completo || x.fisico.valor.num <= 0n) s.semCusto++;
+        else s.semMeta++;
       }
     }
     if (todos) prontos++;
+    if (precoPendente) pratosSemPreco++;
   }
   return {
     pratos: pratos.length,
+    pratosSemPreco,
     ifood: { metaBp: metas.size === 1 ? [...metas][0] : null, farois },
     custoIncompleto: pratos.filter((p) => !p.custoCompleto).length,
     canais: ORDEM_DOS_CANAIS.map((c) => canais.get(c)!),
