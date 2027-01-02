@@ -230,7 +230,14 @@ test('Cardápio · criar, reler, desvincular e vincular pelo detalhe, sem duplic
         // A fonte do sistema muda entre plataformas. Exercitar texto mais largo
         // independentemente das fontes instaladas e sem modificar a tabela original.
         const amplo = await page.addStyleTag({ content: 'table, table * { letter-spacing: 0.12em !important }' });
-        try { await conferirCanais('espaçamento ampliado'); } finally { await amplo.evaluate(el => el.remove()); }
+        try {
+          await conferirCanais('espaçamento ampliado');
+        } finally {
+          await amplo.evaluate(el => {
+            if (!(el instanceof HTMLStyleElement)) throw new Error('Estilo de teste não identificado.');
+            el.remove();
+          });
+        }
       }
     }
     expect(await cliente.fichaTecnica.count()).toBe(1);
