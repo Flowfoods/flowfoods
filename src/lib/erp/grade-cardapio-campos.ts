@@ -22,7 +22,10 @@ export type HistoricoDisponibilidade = {
   limitado: boolean;
 };
 
+export const AVISO_CAPTURA_REJEITADA = 'Não foi possível validar o cardápio salvo para esta vitrine. Recarregue a página ou escolha outra vitrine.';
+
 export type Grade = {
+  capturaRejeitada?: true;
   historico?: HistoricoDisponibilidade;
   totalVitrinesLoja?: number;
   vitrines: { chave: string; nome: string }[];

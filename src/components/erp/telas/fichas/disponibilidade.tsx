@@ -2,7 +2,7 @@
 
 import { useContext, useRef, useState } from 'react';
 import { CirclePause, Clock3, ShieldAlert } from 'lucide-react';
-import { recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
+import { AVISO_CAPTURA_REJEITADA, recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import { COR } from '@/lib/erp/modulos';
 import { useFotoDaOferta } from './foto-da-oferta';
 import { ConferenciaDisponibilidade, semSelecao, type Selecao } from './conferencia-disponibilidade';
@@ -38,7 +38,7 @@ function Opcoes({ dados, atual, aplicar }: { dados: Grade; atual: Filtros; aplic
         <option disabled value="">Escolha a vitrine</option>
         {dados.vitrines.map(v => <option key={v.chave} value={v.chave}>{v.nome}</option>)}
       </select></label>
-    {trocar ? <p>A outra vitrine abre sem os filtros atuais.</p> : dados.linhas.length > 0 && <>
+    {trocar ? <p>A outra vitrine abre sem os filtros atuais.</p> : !dados.capturaRejeitada && dados.linhas.length > 0 && <>
       {campo('estado', 'Estado observado', [['ativo', 'Ativos'], ['pausado', 'Pausados ou com restrição'], ['pendente', 'A confirmar']])}
       {campo('categoria', 'Categoria', Array.from(new Map(dados.linhas.map(l => [l.categoriaId, l.categoria]))))}
       {dados.cobertura === 'itensEComplementos' && <>
@@ -97,7 +97,7 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
   const candidatas = dados.vitrines.filter(v => v.chave && v.chave === dados.selecionada);
   const vitrine = candidatas.length === 1 ? candidatas[0] : null;
   const data = dados.observadoEm && new Date(dados.observadoEm);
-  const temLeitura = !!(vitrine && dados.cobertura && data && Number.isFinite(data.getTime()));
+  const temLeitura = !dados.capturaRejeitada && !!(vitrine && dados.cobertura && data && Number.isFinite(data.getTime()));
   const busca = dados.cobertura === 'itensEComplementos' ? 'Buscar produto ou complemento' : 'Buscar produto';
   const linhas = recortarGrade(temLeitura ? dados.linhas : [], f).linhas.filter(l =>
     (!f.grupo || l.grupo === f.grupo) && (!f.contexto || l.contexto === f.contexto));
@@ -126,7 +126,7 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
   return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
     <PageHeader titulo="Disponibilidade" icone="fichas" cor={COR.fichas}
       subtitulo={['Empresa: ' + parceiro, vitrine?.nome, 'iFood', 'Somente leitura'].filter(Boolean).join(' · ')}
-      acao={base === '/erp' ? <a className={classeDeBotao('secundario')} href={'/erp/integracoes/itens-pausados' + (vitrine && temLeitura ? '?fonte=' + encodeURIComponent(vitrine.chave) : '')}>Consultar itens pausados</a>
+      acao={dados.capturaRejeitada ? null : base === '/erp' ? <a className={classeDeBotao('secundario')} href={'/erp/integracoes/itens-pausados' + (vitrine && temLeitura ? '?fonte=' + encodeURIComponent(vitrine.chave) : '')}>Consultar itens pausados</a>
         : <a className={classeDeBotao('secundario')} href={base + '/fichas'}>Ver fichas técnicas</a>}>
       <div className="flex min-w-0 flex-wrap items-end gap-2">
         {temLeitura && <div className="min-w-0 max-w-xl flex-1 basis-48">
@@ -139,12 +139,14 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
         </BotaoFiltro>}
       </div>
     </PageHeader>
-    <p className="flex items-start gap-2 text-sm text-suave"><ShieldAlert size={18} className="shrink-0" aria-hidden/>
+    {!dados.capturaRejeitada && <p className="flex items-start gap-2 text-sm text-suave"><ShieldAlert size={18} className="shrink-0" aria-hidden/>
       A captura mostra o cadastro naquele momento. Estoque, horários e pausas em tempo real não foram consultados.
       Por enquanto, o desbloqueio ainda é feito no iFood.
-    </p>
-    {resumo}
-    {!temLeitura || !data ? <p role="status">{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.'
+    </p>}
+    {!dados.capturaRejeitada && resumo}
+    {dados.capturaRejeitada ? <p role="alert" className="rounded-xl border border-linha bg-painel p-4 text-sm">
+      <strong className="block">Captura indisponível</strong> {AVISO_CAPTURA_REJEITADA}
+    </p> : !temLeitura || !data ? <p role="status">{!dados.vitrines.length ? 'Nenhuma vitrine disponível para consulta.'
       : !vitrine ? 'Escolha uma loja e vitrine em Filtro.' : 'Aguardando leitura do catálogo.'}</p> : <>
       <p className="text-sm text-suave">Leitura de {data.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} (Brasília).
         {!!dados.totalVitrinesLoja && ' Cobertura desta leitura · 1 de ' + dados.totalVitrinesLoja +
