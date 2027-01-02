@@ -15,6 +15,16 @@ const classificacao: ClassificacaoDosFiltros = {
 const todos = lerFiltrosDeFicha({ q: 'Prato', tipo: 'PRATO', situacao: 'todas', secao: 'secao-a', subsecao: 'sub-a', custo: 'incompleto', cmv: ['LOJA-acima', 'IFOOD-semDados'], faixaCmv: ['DELIVERY_PROPRIO-critico', 'IFOOD-naoOfertado'], pagina: '3' });
 
 describe('FT-FILTROS-UX: resumo da URL aplicada e remoção', () => {
+  it.each(['/erp/fichas', '/rodolfo/erp/casa-ficticia/fichas'])('preço pendente em %s é removível e restrito a quem vê preços', base => {
+    const f = lerFiltrosDeFicha({ preco: 'pendente', q: 'Sopa', pagina: '2' });
+    expect(f.precoPendente).toBe(true);
+    expect(queryDosFiltrosDeFicha(f)).toBe('q=Sopa&preco=pendente&pagina=2');
+    expect(resumirFiltrosAplicados(base, f)).toContainEqual({
+      chave: 'preco', rotulo: 'Preço de venda a definir', removerHref: base + '?q=Sopa',
+    });
+    expect(queryDosFiltrosDeFicha(filtrosDaFichaPermitidos(f, false))).toBe('q=Sopa&pagina=2');
+    expect(lerFiltrosDeFicha({ preco: 'qualquer' }).precoPendente).toBeUndefined();
+  });
   it('representa todos os critérios e nomes arquivados; paginação não entra na contagem', () => {
     const resumo = resumirFiltrosAplicados('/erp/fichas', todos, classificacao);
     expect(resumo).toHaveLength(10);

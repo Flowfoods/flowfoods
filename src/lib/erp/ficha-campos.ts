@@ -586,6 +586,8 @@ export interface FiltrosDeFicha {
   situacao: SituacaoDaFicha;
   /** Só fichas com custo incompleto (insumo "Sem preço", inclusive dentro de pré-preparo). */
   incompleto: boolean;
+  /** Preço de venda a definir em algum canal ofertado com custo e meta disponíveis. */
+  precoPendente?: boolean;
   /** OR de pares explícitos; aplicado antes da paginação, só para quem vê preços. */
   cmv: FiltroDoCmv[];
   /** OR neste grupo; AND com o grupo de comparação com a meta. */
@@ -622,6 +624,7 @@ export function filtrosDaFichaPermitidos(f: FiltrosDeFicha, verPrecos: boolean):
   if (verPrecos) return f;
   const permitidos = { ...f, incompleto: false, cmv: [], faixasCmv: [] };
   delete permitidos.periodoVendas;
+  delete permitidos.precoPendente;
   return permitidos;
 }
 
@@ -644,6 +647,7 @@ export function lerFiltrosDeFicha(sp: Record<string, string | string[] | undefin
     tipo: um(v('tipo'), Object.keys(TIPOS_DE_FICHA) as TipoFicha[]),
     situacao: um(v('situacao'), ['ativas', 'desativadas', 'todas'] as const) ?? 'ativas',
     incompleto: marcado(v('custo')) || v('custo') === 'incompleto',
+    ...(v('preco') === 'pendente' ? { precoPendente: true } : {}),
     cmv: filtrosCmvCanonicos(todos('cmv').flatMap(s => { const par = lerFiltroDoCmv(s); return par ? [par] : []; })),
     faixasCmv: filtrosFaixasCmvCanonicos(todos('faixaCmv').flatMap(s => { const par = lerFiltroDaFaixaDoCmv(s); return par ? [par] : []; })),
     secao,
@@ -658,6 +662,7 @@ export function queryDosFiltrosDeFicha(f: FiltrosDeFicha): string {
   if (f.tipo) p.set('tipo', f.tipo);
   if (f.situacao !== 'ativas') p.set('situacao', f.situacao);
   if (f.incompleto) p.set('custo', 'incompleto');
+  if (f.precoPendente) p.set('preco', 'pendente');
   for (const par of filtrosCmvCanonicos(f.cmv)) p.append('cmv', valorDoFiltroDoCmv(par));
   for (const par of filtrosFaixasCmvCanonicos(f.faixasCmv ?? [])) p.append('faixaCmv', valorDoFiltroDaFaixaDoCmv(par));
   if (f.periodoVendas) {
@@ -678,5 +683,5 @@ export function deSeguroDaFicha(valor: unknown, verPrecos = true): string {
 }
 
 export function temFiltroDeFicha(f: FiltrosDeFicha): boolean {
-  return !!(f.q || f.tipo || f.situacao !== 'ativas' || f.incompleto || f.cmv.length || f.faixasCmv?.length || f.secao || f.subsecao);
+  return !!(f.q || f.tipo || f.situacao !== 'ativas' || f.incompleto || f.precoPendente || f.cmv.length || f.faixasCmv?.length || f.secao || f.subsecao);
 }

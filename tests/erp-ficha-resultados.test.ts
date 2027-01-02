@@ -31,12 +31,13 @@ const fichas = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id }));
 const conta = (custo: number, precoCentavos: number | null = 10000) => cmvDoCanal({
   canal: 'IFOOD', custoDaFicha: { porRendimento: { num: BigInt(custo), den: 1n }, faltaPreco: [] }, embalagens: [], taxa: null,
 }, { metaBp: 3000, precoCentavos, cortesDoFarol: { aBp: 2500, bBp: 3000, cBp: 3500, dBp: 4000 } });
-const saude = resumirSaude(fichas.map(f => ({ ...f, custoCompleto: true })), new Map([
+const contas = new Map([
   ['a', [conta(2500)]], ['b', [conta(2800)]], ['c', [conta(3500)]], ['d', [conta(5000)]], ['e', [conta(2200, null)]],
-]));
+]);
+const saude = resumirSaude(fichas.map(f => ({ ...f, custoCompleto: true })), contas);
 const filtros = lerFiltrosDeFicha({ vendasDe: periodo.de, vendasAte: periodo.ate, q: 'Torta' });
-const render = (resultado: typeof vendas | null) => renderToStaticMarkup(createElement(ResultadosDasFichas, {
-  saude, base: '/erp/fichas', filtros, vendas: resultado,
+const render = (resultado: typeof vendas | null, resumo = saude) => renderToStaticMarkup(createElement(ResultadosDasFichas, {
+  saude: resumo, base: '/erp/fichas', filtros, vendas: resultado,
 }));
 
 describe('C1 · receita reconciliada da ficha e classificação acumulada', () => {
@@ -102,6 +103,7 @@ describe('C1 · receita reconciliada da ficha e classificação acumulada', () =
     expect(vazia).toMatchObject({ unidades: 0, receitaCentavos: 0 });
     expect(render(vazia)).toContain('Sem faturamento para classificar');
     const semReceita = render(vazia);
+    expect(semReceita.replace(/<[^>]+>/g, ' ')).toMatch(/Vendas no período\s+0\s+R\$\s*0,00/);
     expect(semReceita).toContain('Sem faturamento para calcular o CMV');
     expect(semReceita.split('Curva ABC · faturamento')[1]).not.toContain('Aguardando dados');
     const semClasse = renderToStaticMarkup(createElement(DadosDaFicha, {
@@ -153,19 +155,53 @@ describe('C1 · período, cards e leitura restrita das vendas', () => {
     expect(lerFiltrosDeFicha({ vendasDe: '2026-02-30', vendasAte: periodo.ate }).periodoVendas).toBeUndefined();
   });
 
-  it('sem C10 exibe os cinco cartões e mantém atalhos dos faróis, sem faturamento ou classe inventada', () => {
+  it('sem C10 mantém a ordem e um único traço acessível em cada indicador que depende de vendas', () => {
+    const titulos = ['CMV Teórico · iFood', 'Distribuição dos faróis', 'Saúde das fichas', 'Vendas no período', 'Curva ABC · faturamento'];
+    const separador = new RegExp(titulos.join('|'), 'g');
+    for (const resumo of [saude, resumirSaude([], new Map())]) {
+      const html = render(null, resumo);
+      expect(html.match(separador)).toEqual(titulos);
+      const [aviso, cmv, , , unidades, abc] = html.split(separador);
+      expect(aviso).toContain('Aguardando dados de vendas por item do iFood (C10)');
+      for (const cartao of [cmv, unidades, abc]) {
+        expect(cartao.match(/—/g)).toHaveLength(1);
+        expect(cartao.match(/Aguardando dados/g)).toHaveLength(1);
+      }
+      expect(html).not.toContain('R$');
+      expect(html).not.toContain('Fichas por classe');
+      expect(html).not.toContain('Sem classificação');
+      if (resumo.ifood?.metaBp != null) expect(cmv).toContain('Meta iFood 30%');
+      else expect(cmv).not.toContain('Meta iFood');
+    }
+  });
+
+  it('mostra uma só contagem de prontas mesmo quando os faróis têm os mesmos totais', () => {
+    const quatro = fichas.filter(f => f.id !== 'd').map(f => ({ ...f, custoCompleto: true }));
+    const html = render(null, resumirSaude(quatro, contas));
+    const texto = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(texto.match(/3 de 4/g)).toHaveLength(1);
+    expect(texto).toContain('Saúde das fichas 3 de 4');
+    expect(texto).not.toMatch(/3 prontos?|3 prontas?|3\s*\/\s*4/);
+    expect(texto).toContain('1 pendente');
+    expect(texto).toContain('3 calculadas');
+    expect(texto).toContain('4 ofertadas no iFood');
+  });
+
+  it('preserva os atalhos e a legenda dos faróis mesmo sem C10', () => {
     const html = render(null);
-    for (const rotulo of ['CMV Teórico', 'Distribuição dos faróis', 'Saúde das fichas', 'Vendas no período', 'Curva ABC', 'C10']) {
-      expect(html).toContain(rotulo);
+    const legenda = html.split('aria-label="Legenda dos faróis"')[1];
+    for (const rotulo of ['Muito favorável', 'Favorável', 'Confortável', 'Atenção', 'Crítico']) {
+      expect(legenda).toContain(rotulo);
     }
     expect(html).toContain('q=Torta&amp;tipo=PRATO&amp;faixaCmv=IFOOD-critico&amp;vendasDe=2026-12-01');
-    expect(html).not.toContain('R$');
     expect(saude.ifood).toEqual({ metaBp: 3000, farois: { muitoFavoravel: 0, favoravel: 2, confortavel: 1, atencao: 0, critico: 1 } });
     expect(saude.prontos).toBe(4);
   });
 
   it('usa custo vendido de 30 sobre receita 100, separando venda do preço da ficha', () => {
     const html = render(vendas);
+    expect(html).toContain('Fichas por classe');
+    expect(html).not.toContain('Aguardando dados');
     for (const valor of ['30,0%', '80,0%', '15,0%', '5,0%', '100,00']) expect(html).toContain(valor);
     const linha = renderToStaticMarkup(createElement(DadosDaFicha, { venda: vendas.porFicha.get('a'), preco: 2190 }));
     expect(linha).toContain('Preço interno iFood');
