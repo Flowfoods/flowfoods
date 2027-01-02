@@ -1,10 +1,12 @@
 'use client';
 
-import { useContext, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { CirclePause, Clock3, ShieldAlert } from 'lucide-react';
 import { AVISO_CAPTURA_REJEITADA, recortarGrade, semFiltros, type Grade, type LinhaGrade } from '@/lib/erp/grade-cardapio-campos';
 import { COR } from '@/lib/erp/modulos';
 import { useFotoDaOferta } from './foto-da-oferta';
+import { ConferenciaDisponibilidade, semSelecao, type Selecao } from './conferencia-disponibilidade';
+import { HistoricoCapturas } from './historico-capturas';
 import { PageHeader } from '../../ui/cabecalho';
 import { CAMPO, ROTULO } from '../../ui/campos';
 import { BotaoFiltro } from '../../ui/filtro-popup';
@@ -85,8 +87,15 @@ function Estado({ linha }: { linha: LinhaGrade }) {
 export function Disponibilidade({ dados, base, parceiro, restritas = false, resumo }: {
   dados: Grade; base: string; parceiro: string; restritas?: boolean; resumo?: React.ReactNode;
 }) {
-  const [f, aplicar] = useState({ ...inicial, estado: restritas ? 'pausado' : '' });
-  const vitrine = dados.vitrines.find(v => v.chave === dados.selecionada);
+  const [f, definirFiltros] = useState({ ...inicial, estado: restritas ? 'pausado' : '' });
+  const [selecao, mudarSelecao] = useState<Selecao | null>(null);
+  const campoBusca = useRef<HTMLInputElement>(null);
+  function aplicar(novos: Filtros) {
+    definirFiltros(novos);
+    mudarSelecao(atual => atual && semSelecao());
+  }
+  const candidatas = dados.vitrines.filter(v => v.chave && v.chave === dados.selecionada);
+  const vitrine = candidatas.length === 1 ? candidatas[0] : null;
   const data = dados.observadoEm && new Date(dados.observadoEm);
   const temLeitura = !dados.capturaRejeitada && !!(vitrine && dados.cobertura && data && Number.isFinite(data.getTime()));
   const busca = dados.cobertura === 'itensEComplementos' ? 'Buscar produto ou complemento' : 'Buscar produto';
@@ -95,6 +104,25 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
   const pausadas = linhas.filter(l => l.pausas.length);
   const incertas = linhas.filter(l => !l.pausas.length && l.pendente);
   const filtro = Object.values(f).filter(Boolean).length;
+  const lista = (exibir: LinhaGrade[], marcar?: (l: LinhaGrade) => React.ReactNode) =>
+    <ul className="divide-y divide-linha rounded-xl border border-linha bg-painel">
+      {exibir.map((l, i) => <li key={i + ':' + l.chave} className="grid min-w-0 gap-2 p-4 text-sm sm:grid-cols-2 sm:items-center">
+        <div className="min-w-0">
+          <Identificacao linha={l} base={base}/>
+          {marcar?.(l)}
+        </div>
+        <dl className="grid min-w-0 grid-cols-2 gap-3">
+          <div>
+            <dt className="mb-1 text-xs text-suave">Estado no cadastro</dt>
+            <dd><Estado linha={l}/></dd>
+          </div>
+          <div>
+            <dt className="mb-1 text-xs text-suave">Disponível para venda agora?</dt>
+            <dd className="text-suave">Sem confirmação</dd>
+          </div>
+        </dl>
+      </li>)}
+    </ul>;
   return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
     <PageHeader titulo="Disponibilidade" icone="fichas" cor={COR.fichas}
       subtitulo={['Empresa: ' + parceiro, vitrine?.nome, 'iFood', 'Somente leitura'].filter(Boolean).join(' · ')}
@@ -103,7 +131,7 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
       <div className="flex min-w-0 flex-wrap items-end gap-2">
         {temLeitura && <div className="min-w-0 max-w-xl flex-1 basis-48">
           <label className={ROTULO} htmlFor="disponibilidade-busca">{busca}</label>
-          <input id="disponibilidade-busca" className={CAMPO + ' sm:!min-h-11'} type="search" placeholder="Nome do produto"
+          <input ref={campoBusca} id="disponibilidade-busca" className={CAMPO + ' sm:!min-h-11'} type="search" placeholder="Nome do produto"
             value={f.busca} onChange={e => aplicar({ ...f, busca: e.target.value })}/>
         </div>}
         {!!dados.vitrines.length && <BotaoFiltro id="disp-filtro" contornado>
@@ -127,7 +155,17 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div role="status" className="text-sm">{linhas.length} de {dados.linhas.length} no recorte
           {filtro > 0 && ' · ' + filtro + (filtro === 1 ? ' filtro ativo' : ' filtros ativos')}</div>
-        {!!filtro && <button type="button" className={classeDeBotao('secundario')} onClick={() => aplicar(inicial)}>Limpar</button>}
+        <div className="flex min-w-0 flex-wrap gap-2">
+          {!!filtro && <button type="button" className={classeDeBotao('secundario')} onClick={() => aplicar(inicial)}>Limpar</button>}
+          {(!!linhas.length || !!selecao) && <button type="button" aria-expanded={!!selecao && !!linhas.length}
+            className={classeDeBotao('secundario', 'max-w-full !whitespace-normal sm:!min-h-11')}
+            onClick={() => {
+              if (!linhas.length) campoBusca.current?.focus();
+              mudarSelecao(selecao ? null : semSelecao());
+            }}>
+            {selecao ? 'Sair da conferência' : 'Conferir em lote'}
+          </button>}
+        </div>
       </div>
       {!!linhas.length && <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
         {([['Ativos no cadastro', linhas.length - pausadas.length - incertas.length], ['Em pausa ou com restrição', pausadas.length],
@@ -136,22 +174,10 @@ export function Disponibilidade({ dados, base, parceiro, restritas = false, resu
             <dt>{rotulo}</dt><dd className="text-xl font-semibold tabular-nums">{total}</dd>
           </div>)}
       </dl>}
-      {linhas.length ? <ul className="divide-y divide-linha rounded-xl border border-linha bg-painel">
-        {linhas.map(l => <li key={l.chave} className="grid min-w-0 gap-2 p-4 text-sm sm:grid-cols-2 sm:items-center">
-          <Identificacao linha={l} base={base}/>
-          <dl className="grid min-w-0 grid-cols-2 gap-3">
-            <div>
-              <dt className="mb-1 text-xs text-suave">Estado no cadastro</dt>
-              <dd><Estado linha={l}/></dd>
-            </div>
-            <div>
-              <dt className="mb-1 text-xs text-suave">Disponível para venda agora?</dt>
-              <dd className="text-suave">Sem confirmação</dd>
-            </div>
-          </dl>
-        </li>)}
-      </ul> : <p>{dados.linhas.length ? 'Nenhum resultado para este recorte.' : 'Nenhum item nesta leitura.'}</p>}
-      <p className="text-sm text-suave">Uma captura isolada não determina o início das pausas nem a frequência histórica.</p>
+      {!linhas.length ? <p>{dados.linhas.length ? 'Nenhum resultado para este recorte.' : 'Nenhum item nesta leitura.'}</p>
+        : selecao ? <ConferenciaDisponibilidade todas={dados.linhas} linhas={linhas} selecao={selecao}
+          mudar={mudarSelecao} renderizarLista={lista}/> : lista(linhas)}
+      <HistoricoCapturas historico={dados.historico}/>
     </>}
   </section>;
 }

@@ -119,6 +119,7 @@ describe.skipIf(!url)('C2/M3 · captura anterior incompatível com o contrato vi
 
     for (const alcance of [ctx.alcance, ALCANCE_FLOWFOODS]) {
       const grade = await lerGradeCardapio({ ...ctx, alcance }, vitrine, lojaId);
+      expect(await lerGradeCardapio({ ...ctx, alcance }, vitrine, lojaId, true)).toStrictEqual(grade);
       expect(grade).toStrictEqual({
         vitrines: [{ chave: vitrine, nome: 'Unidade sintética · Vitrine sintética' }],
         selecionada: vitrine, capturaRejeitada: true, linhas: [], cobertura: null, observadoEm: null,

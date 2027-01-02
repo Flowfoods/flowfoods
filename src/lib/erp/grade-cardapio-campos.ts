@@ -2,6 +2,7 @@ import type { ResultadoDoFarol } from './cmv-faixas-campos';
 
 export type LinhaGrade = {
   chave: string; categoriaId: string; categoria: string; nome: string;
+  semNomeNaCaptura?: boolean;
   grupo: string | null; principal: string | null; contexto: string;
   vinculoDaOferta?: boolean; fotoComercialPendente?: boolean;
   /** Somente a miniatura WebP local e validada. Nunca o caminho externo ou a imagem original. */
@@ -12,10 +13,20 @@ export type LinhaGrade = {
   financeiro: { precoOriginal?: number | null; interno?: number | null; cmvOferta?: string | null; preco: number | null; cmv: string | null; faixa: ResultadoDoFarol['faixa'] } | null;
 };
 
+/** Observações do cadastro completo da vitrine, antes de aplicar filtros da tela. */
+export type HistoricoDisponibilidade = {
+  capturas: ({
+    observadoEm: string; cobertura: 'itens' | 'itensEComplementos';
+    total: number; proprias: number; herdadas: number; pendentes: number;
+  } | { observadoEm: string; indisponivel: true })[];
+  limitado: boolean;
+};
+
 export const AVISO_CAPTURA_REJEITADA = 'Não foi possível validar o cardápio salvo para esta vitrine. Recarregue a página ou escolha outra vitrine.';
 
 export type Grade = {
   capturaRejeitada?: true;
+  historico?: HistoricoDisponibilidade;
   totalVitrinesLoja?: number;
   vitrines: { chave: string; nome: string }[];
   selecionada: string | null;
