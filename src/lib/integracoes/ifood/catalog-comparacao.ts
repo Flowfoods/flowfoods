@@ -35,6 +35,10 @@ export function imagemComparavel(valor: unknown, merchantId: string) {
 // O diagnóstico só descreve a posição estrutural e a primeira causa de
 // recusa. Um UUID de pasta não comprova o titular da imagem nem do catálogo.
 const posicaoImagem = z.enum(['produto', 'extensao', 'outro']);
+// GetCategoryItemsDto e FullItemDto usam ProductDto. O limite é do
+// campo recebido inteiro, antes de separar a URL para comparar a origem.
+// Não se aplica a GetItemDto nem a campos de extensão.
+export const imagemDeProduto = z.string().max(120).nullish();
 export const diagnosticoDeImagem = z.union([
   z.strictObject({
     campo: z.literal('imagePath'), posicaoImagem, conflito: z.literal('pasta-imagem'),
@@ -61,16 +65,19 @@ function conflitoDaReferencia(valor: unknown, merchantId: string) {
   return null;
 }
 
-type NoImagem = 'lista' | 'linha' | z.infer<typeof posicaoImagem>;
+type NoImagem = 'lista' | 'flat' | 'linha' | 'produto-aninhado' | z.infer<typeof posicaoImagem>;
 
 // Só a lista e as linhas já analisadas pelo esquema de inventário têm
 // products[] validado. Um campo com esse nome numa extensão não o simula.
 function filhoImagem(no: NoImagem, chave: string, valor: object): NoImagem {
   // ProductDto só declara imagePath no próprio produto. Nem peso nem
   // relações de grupos de opções possuem um campo de imagem no contrato.
-  if (no === 'extensao' || no === 'produto') return 'extensao';
+  if (no === 'extensao' || no === 'produto' || no === 'produto-aninhado') return 'extensao';
   if (Array.isArray(valor)) {
-    if ((no === 'lista' || no === 'linha') && chave === 'products') return 'produto';
+    if ((no === 'lista' || no === 'flat') && chave === 'products') return 'produto';
+    // Uma linha da lista também pode trazer cópia local de products[].
+    // Mantém o diagnóstico e a guarda de origem, sem presumir ProductDto.
+    if (no === 'linha' && chave === 'products') return 'produto-aninhado';
     if (no === 'lista' && chave === 'items') return 'linha';
     if (['items', 'options', 'optionGroups', 'contextModifiers'].includes(chave)) return 'outro';
   }
@@ -83,11 +90,14 @@ export function conflitoDeImagem(dados: unknown, merchantId: string, no: NoImage
   if (!dados || typeof dados !== 'object') return null;
   if (objeto(dados) && dados.imagePath != null) {
     const causaImagem = conflitoDaReferencia(dados.imagePath, merchantId);
-    const posicaoImagem = no === 'produto' || no === 'extensao' ? no : 'outro';
+    const posicaoImagem = no === 'produto' || no === 'produto-aninhado' ? 'produto' : no === 'extensao' ? no : 'outro';
     if (causaImagem === 'pasta-inicial' || causaImagem === 'pasta-intermediaria') {
       return { campo: 'imagePath', conflito: 'pasta-imagem', posicaoImagem, causaImagem };
     }
     if (causaImagem) return { campo: 'imagePath', conflito: 'formato-imagem', posicaoImagem, causaImagem };
+    if (no === 'produto' && !imagemDeProduto.safeParse(dados.imagePath).success) {
+      return { campo: 'imagePath', conflito: 'formato-imagem', posicaoImagem, causaImagem: 'formato' };
+    }
   }
   for (const [chave, valor] of Object.entries(dados)) {
     if (!valor || typeof valor !== 'object') continue;

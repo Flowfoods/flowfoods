@@ -5,7 +5,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { componenteComparavel, conflitoDeImagem, conflitoDeVenda, idComparavel, imagemComparavel, mesmoSegmento, produtosPendentesDivergem } from './catalog-comparacao';
+import { componenteComparavel, conflitoDeImagem, conflitoDeVenda, idComparavel, imagemComparavel, imagemDeProduto, mesmoSegmento, produtosPendentesDivergem } from './catalog-comparacao';
 import { statusCatalog } from './catalog-item';
 import { ErroContratoCatalog, segmentoCatalog } from './catalog-listagem';
 import { exigirCompleto } from './catalog-test-inventario';
@@ -41,7 +41,7 @@ const referencia = z.looseObject({ id: uuid, min: z.int().nonnegative().optional
 const produto = z.looseObject({
   // Ausência de nome só é tolerada na evidência de uma pendência isolada.
   id: uuid, name: texto.nullish(), description: z.string().max(4000).nullish(),
-  imagePath: z.string().max(2048).nullish(), externalCode: codigo,
+  imagePath: imagemDeProduto, externalCode: codigo,
   optionGroups: z.array(referencia).max(500).nullish(),
 });
 const grupo = referencia.extend({

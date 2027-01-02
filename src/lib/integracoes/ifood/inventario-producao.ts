@@ -107,7 +107,7 @@ function conferir(dados: unknown, merchantId: string, catalogId?: string, catego
 
 // Avaliar a foto da resposta inteira só após confirmar o escopo da rota
 // e antes de prosseguir para outro recurso. A leitura V1 não importa fotos.
-function conferirImagens(dados: unknown, merchantId: string, estrutura: 'lista' | 'linha' | 'outro' = 'outro') {
+function conferirImagens(dados: unknown, merchantId: string, estrutura: 'lista' | 'linha' | 'flat' | 'outro' = 'outro') {
   const diagnostico = conflitoDeImagem(dados, merchantId, estrutura);
   if (diagnostico) throw new ErroInventario('origem', undefined, diagnostico);
 }
@@ -378,7 +378,7 @@ export async function lerInventario(
         exigirEscopo(venda.categoryId === id, 'categoryId');
         if (detalhar) {
           exigirEscopo([detalhe.id, detalhe.itemId, venda.itemId].every(v => v === undefined || v === item.id), 'itemId');
-          conferirImagens(flat, merchantId, 'linha');
+          conferirImagens(flat, merchantId, 'flat');
         }
         item = projetar([l, detalhe], produtos, lote);
         registrar?.item(originais[n], flat);
