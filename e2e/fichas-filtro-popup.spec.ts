@@ -221,11 +221,11 @@ test.describe('Perfil próprio · só consulta fichas', () => {
   test.use({ storageState: sessaoDe('proprio') });
 
   test('um link antigo não libera custos, CMV ou gestão e a busca não reenvia critérios restritos', async ({ page }) => {
-    await abrir(page, lista + '?tipo=PRATO&custo=incompleto&cmv=LOJA-acima&faixaCmv=DELIVERY_PROPRIO-critico&vendasDe=2026-12-01&vendasAte=2026-12-30');
-    const restritos = page.locator('[name="custo"], [name="cmv"], [name="faixaCmv"], [name="vendasDe"], [name="vendasAte"]');
+    await abrir(page, lista + '?tipo=PRATO&custo=incompleto&preco=pendente&cmv=LOJA-acima&faixaCmv=DELIVERY_PROPRIO-critico&vendasDe=2026-12-01&vendasAte=2026-12-30');
+    const restritos = page.locator('[name="preco"], [name="custo"], [name="cmv"], [name="faixaCmv"], [name="vendasDe"], [name="vendasAte"]');
     await expect(page.getByRole('region', { name: 'Indicadores das fichas' })).toHaveCount(0);
     await expect(restritos).toHaveCount(0);
-    await expect(page.getByRole('link', { name: /^Remover (Meta:|Faixa:|Só custo)/ })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /^Remover (Meta:|Faixa:|Só custo|Preço de venda a definir)/ })).toHaveCount(0);
     const p = await abrirFiltros(page);
     await expect(p.getByLabel('Tipo', { exact: true })).toHaveValue('PRATO');
     await expect(p.getByRole('button', { name: /^(Mais filtros|Nova seção|Nova subseção)/ })).toHaveCount(0);
@@ -239,6 +239,6 @@ test.describe('Perfil próprio · só consulta fichas', () => {
     await page.waitForURL(u => u.searchParams.get('q') === nome);
     const query = new URL(page.url()).searchParams;
     expect(query.get('tipo')).toBe('PRATO');
-    for (const chave of ['custo', 'cmv', 'faixaCmv', 'vendasDe', 'vendasAte']) expect(query.has(chave), chave).toBe(false);
+    for (const chave of ['custo', 'preco', 'cmv', 'faixaCmv', 'vendasDe', 'vendasAte']) expect(query.has(chave), chave).toBe(false);
   });
 });

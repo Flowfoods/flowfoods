@@ -67,6 +67,7 @@ export default async function ErpFichasPage(
       {saude && (
         <PainelDeSaude
           saude={saude}
+          periodoVendas={filtros.periodoVendas}
           base={BASE}
           configuracaoHref={`${BASE}/canais`}
           rota={`${BASE}/saude`}

@@ -1,6 +1,6 @@
 /**
- * Saúde do cardápio recolhível (11/12/2026, decisão de Rodolfo; DECISOES 548): na lista de fichas, a Saúde abre fechada
- * numa linha com pratos prontos e o resumo de cada canal; abre ao tocar e o aparelho lembra a escolha DA PESSOA num cookie
+ * Saúde do cardápio (C1): o resumo de pratos fica nos indicadores e o diagnóstico abre ao tocar.
+ * O aparelho lembra a escolha DA PESSOA num cookie
  * que o servidor lê — a página já chega como a pessoa deixou. Outra pessoa no MESMO aparelho (mesmo cookie, outra sessão)
  * começa fechada, e quem abre o parceiro pelo Barney é outra pessoa (outra entrada), mesmo no mesmo aparelho. Quem
  * grava é a rota `POST .../fichas/saude` (204 com o cookie, a pessoa vem da sessão): uma ação do servidor faria o Next
@@ -37,22 +37,75 @@ async function chegaAberta(page: Page, caminho: string) {
 const guardaSaude = (page: Page, lista: string) =>
   page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `${lista}/saude`);
 
+test('preço a definir em três canais conta cada ficha uma vez e o filtro pode ser removido', async ({ page, baseURL }) => {
+  for (const destino of [baseURL, process.env.DATABASE_URL]) {
+    if (!destino || !['localhost', '127.0.0.1'].includes(new URL(destino).hostname)) throw new Error('Somente ERP local de teste.');
+  }
+  const db = new PrismaClient();
+  const canais = ['LOJA', 'DELIVERY_PROPRIO', 'IFOOD'] as const;
+  const ids = canais.map(() => randomUUID());
+  try {
+    const { id: parceiroId } = await db.parceiroFlow.findUniqueOrThrow({ where: { slug: 'teste-casa-alfa' } });
+    // A suíte de importação preserva um prato a cada largura, com a mesma receita do X-Burger.
+    const controle = dados().alfa.ficha.id;
+    const pratos = await db.fichaTecnica.findMany({
+      where: { parceiroId, ativa: true, tipo: 'PRATO', OR: [{ id: controle }, { nome: { startsWith: 'Prato CSV ' } }] },
+      select: { id: true },
+    });
+    expect(pratos.map(p => p.id)).toContain(controle);
+    await db.canalConfig.createMany({
+      data: canais.map((canal, i) => ({ id: ids[i], parceiroId, canal, metaCmvPadraoBp: 3000 })),
+      skipDuplicates: true,
+    });
+    await fecharAjudaQuandoAbrir(page);
+    await abrir(page, '/erp/fichas');
+    const painel = saudeDa(page);
+    await painel.locator('summary').press('Enter');
+    const titulo = painel.getByText(/^Definir o preço de [\d.]+ pratos?$/);
+    await expect(titulo).toBeVisible();
+    const quantidade = Number((await titulo.innerText()).replace(/\D/g, ''));
+    const atalho = painel.getByRole('link', { name: 'Ver os sem preço', exact: true });
+    await expect(atalho).toHaveAttribute('href', '/erp/fichas?preco=pendente');
+    await atalho.click();
+    await expect(page).toHaveURL(/\/erp\/fichas\?preco=pendente$/);
+    await page.reload();
+    const links = page.locator('a[href^="/erp/fichas/"][href$="?de=preco%3Dpendente"]:visible');
+    await expect(links.first()).toBeVisible();
+    const destinos = await links.evaluateAll(as => as.map(a => (a as HTMLAnchorElement).pathname));
+    const detalhes = new Set(destinos.filter(caminho => /^\/erp\/fichas\/[^/]+$/.test(caminho)
+      && !['/erp/fichas/nova', '/erp/fichas/importar'].includes(caminho)));
+    for (const prato of pratos) expect(detalhes).toContain('/erp/fichas/' + prato.id);
+    expect(detalhes.size).toBe(quantidade);
+    await page.getByRole('button', { name: 'Filtro', exact: true }).click();
+    const popup = page.getByRole('dialog', { name: 'Filtros' });
+    await popup.getByRole('button', { name: /^Mais filtros/ }).click();
+    await expect(popup.getByRole('checkbox', { name: /^Preço de venda a definir/ })).toBeChecked();
+    await page.keyboard.press('Escape');
+    await page.getByRole('link', { name: 'Remover Preço de venda a definir' }).click();
+    await expect(page).toHaveURL(/\/erp\/fichas$/);
+    await expect(painel).toBeVisible();
+  } finally {
+    await db.canalConfig.deleteMany({ where: { id: { in: ids } } });
+    await db.$disconnect();
+  }
+});
+
 test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo aparelho começa fechada', async ({ page, browser, baseURL }) => {
   await fecharAjudaQuandoAbrir(page);
   await abrir(page, '/erp/fichas');
   const saude = saudeDa(page);
   await expect(saude).toHaveCount(1);
   await expect(saude).not.toHaveAttribute('open');
-  // A linha fechada: pratos prontos e cada canal com as contas das barras (nunca "0 na meta").
   const linha = saude.locator('summary');
-  await expect(linha).toContainText(/\d+ de \d+ pratos? prontos? · Loja: /);
-  await expect(linha).toContainText('Delivery: ');
-  await expect(linha).toContainText('iFood: ');
-  await expect(linha).not.toContainText(/(?<![\d.])0\s(na\smeta|acima|sem\sdados)/);
+  const indicadores = page.getByRole('region', { name: 'Indicadores das fichas' });
+  const antes = await indicadores.innerText();
+  await expect(linha).toHaveAccessibleName('Saúde do cardápio Mostrar detalhes');
+  await expect(linha).not.toContainText(/Loja:|Delivery:|iFood:|pratos? prontos?/);
+  await expect(indicadores).toBeVisible();
   await expect(saude.getByText('Pratos prontos para decidir o preço', { exact: true })).toBeHidden();
 
   const guardou = guardaSaude(page, '/erp/fichas');
-  await linha.click();
+  await linha.press('Enter');
   await expect(saude).toHaveAttribute('open', '');
   // Guardou pela rota, com só a escolha no corpo (a pessoa vem da sessão), e a resposta é só o 204 (que não tem corpo; o
   // Chrome nem guarda o corpo de um pedido keepalive para o teste ler).
@@ -61,6 +114,13 @@ test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo 
   expect(resposta.request().postDataJSON()).toEqual({ aberta: true });
   await expect(saude.getByText('Pratos prontos para decidir o preço', { exact: true })).toBeVisible();
   await expect(saude.getByText('Ocultar detalhes')).toBeVisible();
+  await expect(linha).toHaveAccessibleName('Saúde do cardápio Ocultar detalhes');
+  await expect(saude).toContainText('Loja: ');
+  await expect(saude).toContainText('Delivery: ');
+  await expect(saude).toContainText('iFood: ');
+  await expect(saude).not.toContainText(/(?<![\d.])0\s(na\smeta|acima|sem\sdados)/);
+  await expect(indicadores).toBeVisible();
+  expect(await indicadores.innerText()).toBe(antes);
   // Sinal explícito de que a escolha foi guardada: o cookie do aparelho já tem esta pessoa, e só ela.
   await expect.poll(() => cookieDaSaude(page.context())).toMatch(/^erp:[\w-]+$/);
   const doDono = await cookieDaSaude(page.context());
@@ -69,6 +129,8 @@ test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo 
   expect(await chegaAberta(page, '/erp/fichas')).toBe(true);
   await page.reload();
   await expect(saudeDa(page)).toHaveAttribute('open', '');
+  await expect(linha).toHaveAccessibleName('Saúde do cardápio Ocultar detalhes');
+  expect(await indicadores.innerText()).toBe(antes);
 
   // Mesmo aparelho (o cookie do dono), outra pessoa (sessão do gerente): começa fechada, já no servidor.
   const outro = await browser.newContext({ baseURL, viewport: page.viewportSize(), storageState: sessaoDe('gerente') });
@@ -85,6 +147,8 @@ test('a saúde chega como a pessoa deixou neste aparelho; outra pessoa no mesmo 
   const fechou = guardaSaude(page, '/erp/fichas');
   await saudeDa(page).locator('summary').click();
   await expect(saudeDa(page)).not.toHaveAttribute('open');
+  await expect(linha).toHaveAccessibleName('Saúde do cardápio Mostrar detalhes');
+  expect(await indicadores.innerText()).toBe(antes);
   expect((await fechou).request().postDataJSON()).toEqual({ aberta: false });
   await expect.poll(() => cookieDaSaude(page.context())).toBe('');
   expect(await chegaAberta(page, '/erp/fichas')).toBe(false);
