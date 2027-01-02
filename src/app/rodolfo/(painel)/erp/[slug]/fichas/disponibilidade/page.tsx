@@ -13,12 +13,13 @@ export default async function PaginaCardapio(props: { params: Promise<{ slug: st
   const { visao } = await visaoDaRequisicao(ctx);
   const loja = visao.tipo === 'nenhuma' ? null : visao.tipo === 'loja' ? visao.lojaId : undefined;
   const { vitrine, estado } = await props.searchParams;
-  const captura = await lerGradeCardapio(ctx, vitrine, loja);
+  const captura = await lerGradeCardapio(ctx, vitrine, loja, true);
   const restritas = estado === 'pausado';
   const dados = { ...captura, linhas: captura.linhas.map(l => ({
     ...l, financeiro: null, ficha: l.ficha?.foto ? { id: l.ficha.id, nome: '', foto: l.ficha.foto } : null, descricao: null,
   })) };
   const previa = previaDaVitrine(dados, ctx.sessao.userId, ctx.parceiro.slug);
   return <Disponibilidade resumo={previa && <ResumoDiario key={previa.chave} previa={previa} nome={ctx.sessao.autorNome}/>}
-    key={String(dados.selecionada) + restritas} restritas={restritas} dados={dados} base={`/rodolfo/erp/${ctx.parceiro.slug}`} parceiro={ctx.parceiro.nome} />;
+    key={JSON.stringify([previa?.chave, dados.selecionada, dados.observadoEm, restritas])}
+    restritas={restritas} dados={dados} base={`/rodolfo/erp/${ctx.parceiro.slug}`} parceiro={ctx.parceiro.nome} />;
 }

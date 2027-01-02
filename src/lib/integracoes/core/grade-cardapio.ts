@@ -3,7 +3,7 @@ import type { Grade } from '@/lib/erp/grade-cardapio-campos';
 import { lerGradeDaCaptura } from './inventario-salvo';
 import { listarVitrinesCatalog } from './itens-pausados';
 
-export async function lerGradeCardapio(ctx: ContextoDoParceiro, filtro?: unknown, loja?: string | null): Promise<Grade> {
+export async function lerGradeCardapio(ctx: ContextoDoParceiro, filtro?: unknown, loja?: string | null, historico = false): Promise<Grade> {
   const { opcoes, modulos } = await listarVitrinesCatalog(ctx, loja);
   const nomes = opcoes.map(o => o.loja + ' · ' + o.vitrine);
   const vitrines = opcoes.map((o, i) => ({
@@ -14,7 +14,7 @@ export async function lerGradeCardapio(ctx: ContextoDoParceiro, filtro?: unknown
   if (indice < 0) return vazio;
   const modulo = modulos[indice];
   const selecionada = vitrines[indice].chave;
-  const leitura = await lerGradeDaCaptura(ctx, modulo.id, modulo.conexao.lojaId, selecionada);
+  const leitura = await lerGradeDaCaptura(ctx, modulo.id, modulo.conexao.lojaId, selecionada, historico);
   if (!leitura) return { ...vazio, selecionada };
   const total = await ctx.cliente.integracaoConexao.findMany({
     where: { provedor: 'IFOOD', ambiente: 'PRODUCAO', estado: 'ATIVA',
@@ -22,5 +22,6 @@ export async function lerGradeCardapio(ctx: ContextoDoParceiro, filtro?: unknown
     select: { idExterno: true }, distinct: ['idExterno'],
   });
   return { ...vazio, selecionada, linhas: leitura.linhas, observadoEm: leitura.observadoEm,
+    ...(leitura.historico && { historico: leitura.historico }),
     totalVitrinesLoja: total.length || undefined, cobertura: leitura.comDetalhes ? 'itensEComplementos' : 'itens' };
 }

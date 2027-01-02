@@ -1,6 +1,8 @@
 import { projetarGradeSalva } from './grade-salva';
-import type { PrismaClient } from '@prisma/client';
+import { observarCapturas } from './observacoes-capturas';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import type { ContextoDoParceiro } from '@/lib/erp/contexto-base';
+import type { Grade } from '@/lib/erp/grade-cardapio-campos';
 import { pode } from '@/lib/erp/permissoes';
 import type { ResumoPausas } from './itens-pausados';
 import { doParceiro, ErroDeTenant, type ClienteDoParceiro } from '@/lib/erp/tenant';
@@ -49,11 +51,9 @@ async function resolverOrigem(ctx: ContextoDoParceiro, moduloId: string) {
   return origem?.moduloId === moduloId ? origem : null;
 }
 
-async function consultar(cliente: ClienteDoParceiro, origem: OrigemCatalog, comDados: boolean) {
+function criteriosDeLeitura(origem: OrigemCatalog, origemSha256: string) {
   const { moduloId, alvo } = origem;
-  // A autorização não integra o hash, só a operação e a origem.
-  const origemSha256 = identificarLeituraCatalog({ autorizacaoId: moduloId, operacao, origem });
-  const registro = await cliente.inventarioCatalogProducao.findFirst({
+  return {
     where: {
       moduloId, autorizacao: { moduloId, origemSha256, consumidaEm: { not: null }, revogadaEm: null },
       modulo: {
@@ -67,13 +67,21 @@ async function consultar(cliente: ClienteDoParceiro, origem: OrigemCatalog, comD
     },
     // Uma coleta antiga que terminou depois não substitui a mais nova.
     orderBy: [{ autorizacao: { consumidaEm: 'desc' } }, { observadoEm: 'desc' }, { autorizacaoId: 'desc' }],
+  } satisfies Prisma.InventarioCatalogProducaoFindManyArgs;
+}
+
+async function consultar(cliente: ClienteDoParceiro, origem: OrigemCatalog, comDados: boolean) {
+  // A autorização não integra o hash, só a operação e a origem.
+  const origemSha256 = identificarLeituraCatalog({ autorizacaoId: origem.moduloId, operacao, origem });
+  const registro = await cliente.inventarioCatalogProducao.findFirst({
+    ...criteriosDeLeitura(origem, origemSha256),
     select: {
       detalhe: comDados ? { select: { envelope: true } } : false,
       dados: comDados, observadoEm: true, autorizacaoId: true,
       modulo: { select: { conexao: { select: { nomeExterno: true, loja: { select: { nome: true } } } } } },
     },
   });
-  return registro ? { registro, alvo, origemSha256 } : null;
+  return registro ? { registro, alvo: origem.alvo, origemSha256 } : null;
 }
 
 export async function temInventarioSalvo(ctx: ContextoDoParceiro, moduloId: string): Promise<boolean> {
@@ -171,7 +179,9 @@ async function origemDeLeitura(ctx: ContextoDoParceiro, moduloId: string, lojaId
 }
 
 /** Apenas a projeção autorizada chega à rota. A captura administrativa continua privada. */
-export async function lerGradeDaCaptura(ctx: ContextoDoParceiro, moduloId: string, lojaId: string, vitrine: string) {
+export async function lerGradeDaCaptura(
+  ctx: ContextoDoParceiro, moduloId: string, lojaId: string, vitrine: string, historico = false,
+): Promise<(Pick<Grade, 'linhas' | 'historico'> & { observadoEm: string; comDetalhes: boolean }) | null> {
   const origem = await origemDeLeitura(ctx, moduloId, lojaId);
   if (!origem) return null;
   return ctx.cliente.transacao(async tx => {
@@ -179,6 +189,21 @@ export async function lerGradeDaCaptura(ctx: ContextoDoParceiro, moduloId: strin
     if (!salvo) return null;
     const financeiro = pode(ctx.alcance, 'precos.ver', { lojaId });
     const linhas = await projetarGradeSalva(tx, salvo, moduloId, vitrine, financeiro);
-    return { linhas, observadoEm: salvo.observadoEm.toISOString(), comDetalhes: !!salvo.envelope };
+    const grade = { linhas, observadoEm: salvo.observadoEm.toISOString(), comDetalhes: !!salvo.envelope };
+    if (!historico) return grade;
+
+    // A primeira já é a grade acima. Ordenação e fotografia do banco são as mesmas.
+    const limite = 5;
+    const criterios = criteriosDeLeitura(origem, salvo.origemSha256);
+    const anteriores = await tx.inventarioCatalogProducao.findMany({
+      ...criterios, skip: 1, take: limite - 1,
+      select: { observadoEm: true, dados: true, detalhe: { select: { envelope: true } } },
+    });
+    // A sexta só indica que houve corte. Se a quinta é detalhada, pode precisar
+    // do inventário anterior para provar uma divergência. Nunca ler o sexto envelope.
+    const extra = anteriores.length < limite - 1 ? null : await tx.inventarioCatalogProducao.findFirst({
+      ...criterios, skip: limite, select: { autorizacaoId: true, dados: !!anteriores.at(-1)?.detalhe },
+    });
+    return { ...grade, historico: observarCapturas(grade, origem, salvo.dados, vitrine, anteriores, extra) };
   }, { repetivel: true });
 }

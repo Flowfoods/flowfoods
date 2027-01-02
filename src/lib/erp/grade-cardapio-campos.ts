@@ -12,7 +12,17 @@ export type LinhaGrade = {
   financeiro: { precoOriginal?: number | null; interno?: number | null; cmvOferta?: string | null; preco: number | null; cmv: string | null; faixa: ResultadoDoFarol['faixa'] } | null;
 };
 
+/** Observações do cadastro completo da vitrine, antes de aplicar filtros da tela. */
+export type HistoricoDisponibilidade = {
+  capturas: ({
+    observadoEm: string; cobertura: 'itens' | 'itensEComplementos';
+    total: number; proprias: number; herdadas: number; pendentes: number;
+  } | { observadoEm: string; indisponivel: true })[];
+  limitado: boolean;
+};
+
 export type Grade = {
+  historico?: HistoricoDisponibilidade;
   totalVitrinesLoja?: number;
   vitrines: { chave: string; nome: string }[];
   selecionada: string | null;
