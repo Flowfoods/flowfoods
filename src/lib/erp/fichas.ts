@@ -1021,7 +1021,9 @@ export async function listarFichas(cliente: ClienteDoParceiro, filtros: Partial<
         if (faixas.length) correspondenciasFaixas.set(id, faixas);
         return (!f.cmv.length || pares.length > 0) && (!f.faixasCmv.length || faixas.length > 0);
       });
-      if (f.tipo === 'PRE_PREPARO') avisoFiltro = 'Os filtros de CMV são dos pratos vendidos. Retire esses filtros para ver pré-preparos.';
+      if (f.tipo === 'PRE_PREPARO') avisoFiltro = f.precoPendente
+        ? 'Pré-preparos não têm preço de venda por canal. Retire o filtro de preço e os de CMV para vê-los.'
+        : 'Os filtros de CMV são dos pratos vendidos. Retire esses filtros para ver pré-preparos.';
     }
     const where: Prisma.FichaTecnicaWhereInput = idsDoCmv === null ? base : { AND: [base, { id: { in: idsDoCmv } }] };
     const total = await tx.fichaTecnica.count({ where });

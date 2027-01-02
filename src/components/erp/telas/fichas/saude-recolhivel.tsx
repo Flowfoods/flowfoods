@@ -106,12 +106,15 @@ export function SaudeRecolhivel({
   const detalhes = useRef<HTMLDetailsElement>(null);
   // Só a primeira montagem: numa montagem nova na mesma instância, o `abertaInicial` pode ser de antes do último toque.
   const [abertaNaMontagem] = useState(abertaInicial);
+  // Só um rótulo no DOM, inclusive para leitores que não interpretam as variantes CSS de <details>.
+  const [mostraDiagnostico, definirMostraDiagnostico] = useState(abertaInicial);
   const guardada = useRef(abertaInicial);
   const fila = useRef<Promise<unknown>>(Promise.resolve());
   const entrada = entradaDaRota(rota);
 
   const guardar = useCallback(
     (aberta: boolean) => {
+      definirMostraDiagnostico(aberta);
       if (aberta === guardada.current) return;
       guardada.current = aberta;
       memoriaDaAba.escolheu(entrada, aberta);
@@ -158,8 +161,7 @@ export function SaudeRecolhivel({
             Saúde do cardápio
           </h2>
           <span className="inline-flex min-h-11 items-center gap-1 text-[13px] font-medium text-texto">
-            <span className="group-open:hidden">Mostrar detalhes</span>
-            <span className="hidden group-open:inline">Ocultar detalhes</span>
+            {mostraDiagnostico ? 'Ocultar detalhes' : 'Mostrar detalhes'}
             <svg aria-hidden viewBox="0 0 16 16" className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none">
               <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>

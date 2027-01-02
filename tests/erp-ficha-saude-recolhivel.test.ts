@@ -80,7 +80,7 @@ describe('Saúde do cardápio recolhível', () => {
     const h = html();
     expect(h).toMatch(/<details\b[^>]*><summary\b/);
     expect(h).not.toMatch(/<details[^>]*\sopen/);
-    expect(texto(summaryDe(h))).toBe('Saúde do cardápioMostrar detalhesOcultar detalhes');
+    expect(texto(summaryDe(h))).toBe('Saúde do cardápioMostrar detalhes');
     expect(texto(h)).not.toContain('3 de 13');
     expect(texto(h)).toContain('Loja: 2 na meta, 1 acima, 10 sem dados');
     expect(texto(h)).toContain('Delivery: nenhum prato oferecido');
@@ -118,6 +118,7 @@ describe('Saúde do cardápio recolhível', () => {
 
   it('chega aberta quando a pessoa deixou aberta neste aparelho', () => {
     const h = html(saude, true);
+    expect(texto(summaryDe(h))).toBe('Saúde do cardápioOcultar detalhes');
     expect(h).toMatch(/<details[^>]*\sopen=""[^>]*><summary\b/);
     expect(h).not.toMatch(/aria-expanded/);
   });
